@@ -2,7 +2,8 @@
   const bubble = document.getElementById('bubble');
   const text = document.getElementById('text');
   const [label, amount, hint] = text.children;
-  const handoff = document.getElementById('handoff-content');
+  const handoff = document.getElementById('handoff-message');
+  const progress = document.getElementById('handoff-bar');
   const heading = document.getElementById('handoff-heading');
   const detail = document.getElementById('handoff-detail');
   const target = document.getElementById('handoff-target');
@@ -78,7 +79,7 @@
   }
 
   function fitCopy(content, lines, shape) {
-    const controls = content === handoff ? Array.from(handoff.querySelectorAll('.handoff-bar, button')) : [];
+    const controls = content === handoff ? [progress] : [];
     const fits = () => copyFits(lines, controls, shape);
     if (fits()) return 1;
 

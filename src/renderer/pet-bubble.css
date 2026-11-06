@@ -40,7 +40,29 @@
   margin-top: 0;
 }
 
-.bubble.handoff .handoff-content { width: 55%; top: 35.43%; gap: calc(var(--u) * 7); }
+.bubble.handoff .handoff-content {
+  inset: 0;
+  width: 100%;
+  transform: none;
+  pointer-events: none;
+}
+.bubble.handoff .handoff-content.changed { animation: none; }
+.handoff-message {
+  position: absolute;
+  left: 44.25%;
+  top: 35.43%;
+  width: 55%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--u) * 7);
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+}
+.root.left .handoff-message { transform: translate(-50%, -50%) scaleX(-1); }
+@media (prefers-reduced-motion: no-preference) {
+  .handoff-content.changed .handoff-message { animation: handoff-in .2s ease-out; }
+}
 .bubble .handoff-target {
   max-width: 82%;
   margin-inline: auto;
@@ -64,12 +86,32 @@
   text-wrap: balance;
 }
 .bubble .handoff-bar { height: calc(var(--u) * 9); margin-top: 0; }
-.bubble .handoff-actions { flex-wrap: wrap; max-width: 100%; }
+.bubble .handoff-actions {
+  position: absolute;
+  left: calc(var(--u) * 20);
+  top: calc(var(--u) * 500);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(var(--u) * 11);
+}
 .bubble .handoff-actions button {
+  pointer-events: auto;
+  border: calc(var(--u) * 8) solid var(--line);
+  border-radius: 52% 48% 46% 54% / 54% 50% 50% 46%;
+  background: #fff;
   font-size: calc(var(--u) * 42);
   line-height: 1.2;
-  padding: calc(var(--u) * 7) calc(var(--u) * 18);
+  padding: calc(var(--u) * 8) calc(var(--u) * 22);
+  white-space: nowrap;
 }
+.bubble .handoff-actions button:first-child {
+  background: var(--line);
+  padding-inline: calc(var(--u) * 16);
+}
+.bubble .handoff-actions button:nth-child(2 of :not([hidden])) { margin-left: calc(var(--u) * 60); }
+.bubble .handoff-actions button:nth-child(3 of :not([hidden])) { margin-left: calc(var(--u) * 125); }
+.bubble .handoff-actions button:hover { transform: none; translate: 0 -1px; }
+.root.left .bubble .handoff-actions button { transform: scaleX(-1); }
 
 .bubble #text > *,
 .bubble .handoff-target,
