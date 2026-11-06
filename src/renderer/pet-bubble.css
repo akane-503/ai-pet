@@ -1,13 +1,29 @@
 .bubble #text { width: 54%; justify-content: flex-start; }
 .bubble.notice #text {
+  width: 58%;
   max-height: none;
-  gap: calc(var(--u) * 4);
+  gap: calc(var(--u) * 8);
   overflow: clip;
 }
-.bubble.notice .label { font-size: calc(var(--u) * 58); }
-.bubble.notice .amount { font-size: calc(var(--u) * 54); margin-top: 0; }
-.bubble.notice .hint { font-size: calc(var(--u) * 50); }
-.bubble.notice #text > * { line-height: 1.3; }
+.bubble.notice .label {
+  max-width: 82%;
+  margin-inline: auto;
+  font-size: calc(var(--u) * 60);
+  line-height: 1.2;
+}
+.bubble.notice .amount {
+  font-size: calc(var(--u) * 53);
+  font-weight: 500;
+  line-height: 1.36;
+  margin-top: 0;
+  text-wrap: balance;
+}
+.bubble.notice .hint {
+  max-width: 79%;
+  margin-inline: auto;
+  font-size: calc(var(--u) * 46);
+  line-height: 1.24;
+}
 .bubble #text > * {
   width: 100%;
   min-height: 0;
@@ -17,18 +33,25 @@
 }
 .bubble:not(.notice, .compact) #l2.amount:not(.wrap) { white-space: nowrap; }
 .bubble:not(.notice, .compact) #text:has(#l1:not(:empty)):has(#l3:not(:empty)) {
-  gap: calc(var(--u) * 4);
+  gap: calc(var(--u) * 7);
 }
 .bubble:not(.notice, .compact) #text:has(#l1:not(:empty)):has(#l3:not(:empty)) > :is(.label, .hint) {
   line-height: 1.18;
   margin-top: 0;
 }
 
-.bubble.handoff .handoff-content { width: 51%; top: 35.43%; gap: calc(var(--u) * 5); }
-.bubble .handoff-target { font-size: calc(var(--u) * 40); line-height: 1.15; }
-.bubble .handoff-target { overflow: clip; overflow-wrap: anywhere; }
+.bubble.handoff .handoff-content { width: 55%; top: 35.43%; gap: calc(var(--u) * 7); }
+.bubble .handoff-target {
+  max-width: 82%;
+  margin-inline: auto;
+  font-size: calc(var(--u) * 40);
+  font-weight: 500;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
 .bubble .handoff-heading {
-  max-width: 100%;
+  max-width: 89%;
+  margin-inline: auto;
   font-size: calc(var(--u) * 56);
   line-height: 1.16;
   white-space: normal;
@@ -36,8 +59,9 @@
 }
 .bubble .handoff-detail {
   font-size: calc(var(--u) * 44);
-  line-height: 1.27;
+  line-height: 1.32;
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 .bubble .handoff-bar { height: calc(var(--u) * 9); margin-top: 0; }
 .bubble .handoff-actions { flex-wrap: wrap; max-width: 100%; }
@@ -58,8 +82,9 @@
 }
 
 .bubble:not(.notice, .compact, .handoff) #text:has(> #l1.label:not(:empty)):has(> #l2.amount:not(:empty)) > :is(#l1, #l3) {
-  max-width: calc(var(--u) * 500);
+  max-width: calc(var(--u) * 490);
   margin-inline: auto;
   white-space: nowrap;
 }
+.bubble:not(.notice, .compact, .handoff) #text > #l1 { font-weight: 600; }
 .bubble #text > :is(.label, .hint), .bubble .handoff-heading { text-wrap: balance; }
