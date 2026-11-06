@@ -50,20 +50,16 @@
   function fitBubble() {
     if (!bubble.classList.contains('open')) return;
     const isHandoff = bubble.classList.contains('handoff');
-    const compact = bubble.classList.contains('compact');
     const unit = bubble.clientWidth / 1026;
     const content = isHandoff ? handoff : text;
     const priority = isHandoff ? handoffLines : textLines;
 
-    // Measure the unabridged copy in the short cloud so a shorter update can
-    // switch back even when the previous message was clamped.
     for (const element of priority) element.style.removeProperty('--bubble-lines');
-    bubble.classList.remove('tall');
     if (!isHandoff) fitAmount();
-    const tall = content.offsetHeight > unit * (compact ? 170 : 235);
-    bubble.classList.toggle('tall', tall);
-    if (tall && !isHandoff) fitAmount();
-    const room = compact ? (tall ? 215 : 170) : (tall ? 326 : 235);
+    // Usable heights inside each existing curve, in SVG viewBox units.
+    const room = isHandoff ? 320
+      : bubble.classList.contains('notice') ? 290
+      : bubble.classList.contains('compact') ? 170 : 285;
     fitLines(content, priority, unit * room);
   }
 
@@ -76,15 +72,8 @@
     });
   }
 
-  const observer = new MutationObserver((records) => {
-    if (records.some((record) => {
-      if (record.target !== bubble || record.attributeName !== 'class') return true;
-      const withoutTall = (value) => value.trim().split(/\s+/).filter((name) => name !== 'tall').join(' ');
-      return withoutTall(record.oldValue) !== withoutTall(bubble.className);
-    })) scheduleFit();
-  });
-  observer.observe(bubble, {
-    attributes: true, attributeFilter: ['class', 'hidden', 'src'], attributeOldValue: true,
+  new MutationObserver(scheduleFit).observe(bubble, {
+    attributes: true, attributeFilter: ['class', 'hidden', 'src'],
     childList: true, characterData: true, subtree: true
   });
   new ResizeObserver(scheduleFit).observe(bubble);
