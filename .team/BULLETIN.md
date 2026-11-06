@@ -1,7 +1,13 @@
 # 公告栏（BULLETIN）
 
 > 项目：ai-pet · 唯一交接渠道 · 由 `team` CLI 维护，勿手改
-> 协议见 [PROTOCOL.md](PROTOCOL.md)；状态真相在 `.team/local/board.json`；生成于 2026-11-05T17:07:39.125Z
+> 协议见 [PROTOCOL.md](PROTOCOL.md)；状态真相在 `.team/local/board.json`；生成于 2026-11-06T10:46:52.838Z
+
+## 待认领
+
+| 任务 | 认领者（会话） | 状态 | 证据 | 阻塞 / 下一步 | 更新 |
+|---|---|---|---|---|---|
+| T-022 气泡按内容适配并增加同风格高版轮廓 | — | 待认领 | — | 等 manager dispatch | 11-06 18:46 |
 
 ## 已完成
 
