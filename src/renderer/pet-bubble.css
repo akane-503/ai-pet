@@ -88,8 +88,8 @@
 .bubble .handoff-bar { height: calc(var(--u) * 9); margin-top: 0; }
 .bubble .handoff-actions {
   position: absolute;
-  left: calc(var(--u) * 20);
-  top: calc(var(--u) * 500);
+  left: calc(var(--u) * 756);
+  top: calc(var(--u) * 22);
   flex-direction: column;
   align-items: flex-start;
   gap: calc(var(--u) * 11);
@@ -106,10 +106,11 @@
 }
 .bubble .handoff-actions button:first-child {
   background: var(--line);
+  font-size: calc(var(--u) * 36);
   padding-inline: calc(var(--u) * 16);
 }
-.bubble .handoff-actions button:nth-child(2 of :not([hidden])) { margin-left: calc(var(--u) * 60); }
-.bubble .handoff-actions button:nth-child(3 of :not([hidden])) { margin-left: calc(var(--u) * 125); }
+.bubble .handoff-actions button:nth-child(2 of :not([hidden])) { margin-left: calc(var(--u) * 62); }
+.bubble .handoff-actions button:nth-child(3 of :not([hidden])) { margin-left: calc(var(--u) * 109); }
 .bubble .handoff-actions button:hover { transform: none; translate: 0 -1px; }
 .root.left .bubble .handoff-actions button { transform: scaleX(-1); }
 
