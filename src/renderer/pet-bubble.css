@@ -88,30 +88,39 @@
 .bubble .handoff-bar { height: calc(var(--u) * 9); margin-top: 0; }
 .bubble .handoff-actions {
   position: absolute;
-  left: calc(var(--u) * 756);
-  top: calc(var(--u) * 22);
+  left: calc(var(--u) * 748);
+  top: calc(var(--u) * 45);
   flex-direction: column;
   align-items: flex-start;
-  gap: calc(var(--u) * 11);
+  gap: calc(var(--u) * 10);
 }
 .bubble .handoff-actions button {
   pointer-events: auto;
-  border: calc(var(--u) * 8) solid var(--line);
-  border-radius: 52% 48% 46% 54% / 54% 50% 50% 46%;
-  background: #fff;
-  font-size: calc(var(--u) * 42);
-  line-height: 1.2;
-  padding: calc(var(--u) * 8) calc(var(--u) * 22);
+  min-width: calc(var(--u) * 166);
+  height: calc(var(--u) * 69);
+  border: calc(var(--u) * 4.5) solid color-mix(in srgb, var(--line) 45%, white);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--line) 3%, white);
+  color: var(--line);
+  box-shadow: 0 calc(var(--u) * 4) calc(var(--u) * 12) color-mix(in srgb, var(--line) 11%, transparent);
+  font-size: calc(var(--u) * 39);
+  line-height: 1.15;
+  padding: 0 calc(var(--u) * 18);
   white-space: nowrap;
 }
 .bubble .handoff-actions button:first-child {
-  background: var(--line);
+  background: color-mix(in srgb, var(--line) 12%, white);
+  color: var(--line);
   font-size: calc(var(--u) * 36);
-  padding-inline: calc(var(--u) * 16);
 }
-.bubble .handoff-actions button:nth-child(2 of :not([hidden])) { margin-left: calc(var(--u) * 62); }
-.bubble .handoff-actions button:nth-child(3 of :not([hidden])) { margin-left: calc(var(--u) * 109); }
-.bubble .handoff-actions button:hover { transform: none; translate: 0 -1px; }
+.bubble .handoff-actions button:nth-child(2 of :not([hidden])) { margin-left: calc(var(--u) * 71); }
+.bubble .handoff-actions button:nth-child(3 of :not([hidden])) { margin-left: calc(var(--u) * 99); }
+.bubble .handoff-actions button:hover:not(:disabled) {
+  transform: none;
+  translate: 0 -1px;
+  filter: none;
+  background: color-mix(in srgb, var(--line) 17%, white);
+}
 .root.left .bubble .handoff-actions button { transform: scaleX(-1); }
 
 .bubble #text > *,
