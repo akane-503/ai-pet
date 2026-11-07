@@ -84,6 +84,34 @@ input[type=checkbox] { accent-color: var(--line); margin: 0; }
 .panel.pm-focus #info, .panel.pm-focus #why, .panel.pm-focus .row, .panel.pm-focus .toggles, .panel.pm-focus .btns { display: none; }
 .panel.pm-focus #project-results { max-height: none; }
 .panel.pm-focus #project-view { margin-top: 0; border-top: 0; padding-top: 0; }
+/* 架构图 v2：面向用户的节点卡片 + 丝滑动画 */
+#project-results { interpolate-size: allow-keywords; }
+.pm-map-wrap { display: flex; flex-direction: column; gap: 8px; }
+.pm-root-card { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; background: var(--line); color: #fff; border-radius: 10px; padding: 8px 12px; font-weight: 700; }
+.pm-root-card b { color: #fff; margin-right: 2px; }
+.pm-root-card .pm-chip { background: #ffffff2e; color: #fff; }
+.pm-progress { flex: 1 0 60px; height: 6px; border-radius: 99px; background: #ffffff3d; overflow: hidden; }
+.pm-progress i { display: block; height: 100%; border-radius: 99px; background: #7ddb9a; transition: width .5s cubic-bezier(.22, 1, .36, 1); }
+.pm-map li { --i: 0; animation: pmIn .32s cubic-bezier(.22, 1, .36, 1) both; animation-delay: calc(var(--i) * 45ms); }
+@keyframes pmIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.pm-ag { border-radius: 9px; border: 1px solid var(--soft); background: white; padding: 6px 10px; margin: 0; }
+.pm-ag.st-working { border-color: color-mix(in srgb, var(--line) 55%, white); }
+.pm-ag.st-blocked { border-color: color-mix(in srgb, #c0392b 45%, white); }
+.pm-ag.st-done { opacity: .82; }
+.pm-ag summary { list-style: none; display: flex; cursor: pointer; }
+.pm-ag summary::-webkit-details-marker { display: none; }
+.pm-node-row { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; overflow-wrap: anywhere; flex: 1; }
+.pm-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--hint); flex: none; margin-right: 2px; }
+.pm-dot.pulse { background: var(--line); animation: pmPulse 1.6s ease-in-out infinite; }
+.pm-dot.alert { background: #c0392b; }
+@keyframes pmPulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--line) 45%, transparent); } 50%, 99% { box-shadow: 0 0 0 5px transparent; } }
+.pm-brief { margin: 5px 0 2px; padding-left: 13px; font-size: 11.5px; color: var(--text); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; user-select: text; }
+.pm-brief.alert { color: #c0392b; }
+.pm-ag .task-meta { margin-top: 6px; border-top: 1px dashed var(--soft); padding-top: 5px; }
+/* details 展开丝滑（Chromium 129+ 的 ::details-content，旧内核静默降级） */
+.pm-ag::details-content { block-size: 0; overflow: hidden; transition: block-size .3s cubic-bezier(.22, 1, .36, 1), content-visibility .3s allow-discrete; }
+.pm-ag[open]::details-content { block-size: auto; }
+@media (prefers-reduced-motion: reduce) { .pm-map li { animation: none; } .pm-dot.pulse { animation: none; } .pm-ag::details-content { transition: none; } }
 </style></head>
 <body><div class="panel">
   <div id="info" class="info"></div>

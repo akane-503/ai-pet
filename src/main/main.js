@@ -353,7 +353,7 @@ function panelPlace(W, H) {
   if (y + H > wa.y + wa.height) y = Math.max(wa.y, wa.y + wa.height - H);
   return { x: Math.round(x), y: Math.round(y) };
 }
-let panelShown = false, panelFallback = null;
+let panelShown = false, panelFallback = null, panelTween = null;
 function togglePanel() {
   if(transferDialog && !transferDialog.win.isDestroyed())transferDialog.win.close();
   if (panelWin && !panelWin.isDestroyed()) { closePanel(); return; }
@@ -387,10 +387,28 @@ function showPanelAt(h, w) {
   } else {
     ({ x, y } = panelPlace(width, h));
   }
-  panelWin.setBounds({ x, y, width, height: Math.round(h) });
-  if (!panelShown) { panelShown = true; panelWin.show(); panelWin.moveTop(); panelWin.focus(); }
+  const to = { x, y, width, height: Math.round(h) };
+  if (!panelShown || width === b.width) {
+    panelWin.setBounds(to);
+    if (!panelShown) { panelShown = true; panelWin.show(); panelWin.moveTop(); panelWin.focus(); }
+    return;
+  }
+  // 拉开/收起做尺寸补间，窗口不瞬间跳变
+  if (panelTween) clearInterval(panelTween);
+  const from = { ...b }, steps = 9;
+  let i = 0;
+  panelTween = setInterval(() => {
+    i++;
+    if (!panelWin || panelWin.isDestroyed()) { clearInterval(panelTween); panelTween = null; return; }
+    const t = i / steps, e = 1 - Math.pow(1 - t, 3);
+    panelWin.setBounds({
+      x: Math.round(from.x + (to.x - from.x) * e), y: Math.round(from.y + (to.y - from.y) * e),
+      width: Math.round(from.width + (to.width - from.width) * e), height: Math.round(from.height + (to.height - from.height) * e),
+    });
+    if (i >= steps) { clearInterval(panelTween); panelTween = null; }
+  }, 16);
 }
-function closePanel() { if (panelWin && !panelWin.isDestroyed()) panelWin.close(); panelWin = null; }
+function closePanel() { if (panelTween) { clearInterval(panelTween); panelTween = null; } if (panelWin && !panelWin.isDestroyed()) panelWin.close(); panelWin = null; }
 
 // ---------- 通知 ----------
 function pushNotification(ev, providerId) {

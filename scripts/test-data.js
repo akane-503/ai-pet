@@ -202,7 +202,7 @@ test('project panel follows the current workspace while preserving a manual edit
   mapTab.listeners.click();
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(text(query('#project-results')), /Project manager/);
-  assert.match(text(query('#project-results')), /T-1 · 已完成/);
+  assert.match(text(query('#project-results')), /T-1 · Finished Task · 已完成/);
   assert.match(text(query('#project-results')), /Assigned Task/);
   assert.doesNotMatch(text(query('#project-results')), /PM 任务树/);
 

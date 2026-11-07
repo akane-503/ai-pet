@@ -137,16 +137,17 @@
     return tabs;
   }
 
-  // 面板版 Agent 架构图：竖向思维导图（根节点在上，工作线/任务向下分叉），点节点看执行详情
+  // 面板版 Agent 架构图：面向用户——先看到谁在忙、忙什么、最新一句进展；PM 细节（编号/工作树/租约）收进展开层
   function projectAgentMap(project) {
     const org = Array.isArray(project.org) ? project.org.filter((o) => o && o.id) : [];
     const tickets = Array.isArray(project.tickets) ? project.tickets : [];
-    const statusLabels = { open: '待办', assigned: '已分派', working: '进行中', ready: '待验收',
-      blocked: '阻塞', waiting: '等待处理', failed: '失败', done: '已完成', ended: '已结束' };
-    const roleLabels = { L1_pm: '决策', L2_workstream: '工作线', L3_executor: '执行' };
-    const tone = (s) => ['done', 'ended'].includes(s) ? 'done' : ['blocked', 'failed'].includes(s) ? 'blocked' : s === 'ready' ? 'ready' : 'working';
+    const statusLabels = { open: '未开始', assigned: '已分派', working: '工作中', ready: '待验收',
+      blocked: '卡住了', waiting: '等人', failed: '失败了', done: '已完成', ended: '已结束' };
+    const tone = (s) => ['done', 'ended'].includes(s) ? 'done' : ['blocked', 'failed'].includes(s) ? 'blocked' : s === 'ready' ? 'ready' : s === 'working' ? 'working' : 'open';
+    const rank = (s) => s === 'working' ? 0 : s === 'ready' ? 1 : ['blocked', 'failed'].includes(s) ? 2 : ['done', 'ended'].includes(s) ? 4 : 3;
     const chip = (text, cls) => { const s = document.createElement('span'); s.className = 'pm-chip' + (cls ? ' ' + cls : ''); s.textContent = text; return s; };
     const factLine = (parent, text, sub) => { const p = document.createElement('p'); if (sub) p.className = 'sub'; p.textContent = text; parent.append(p); };
+    const cleanName = (raw) => { const s = String(raw || '').trim(); if (!s) return ''; const parts = s.split('·'); return parts.length > 1 ? parts[parts.length - 1].trim() : s; };
     const nodes = new Map();
     for (const o of org) nodes.set(o.id, { data: o, parent: null, children: [] });
     for (const n of nodes.values()) {
@@ -168,32 +169,73 @@
     let roots = [...nodes.values()].filter((n) => !n.parent);
     if (!roots.length) roots = [{ data: { id: '__root__', title: project.name || '项目', role: 'L1_pm' }, parent: null, children: [] }];
     if (byNode.has('__stray__')) roots[0].children.push({ data: { id: '__stray__', title: '未归属', role: '' }, parent: roots[0], children: [] });
+    // 只画有动静的节点：没任务、没阻塞、后代也没动静的 PM 骨架直接折叠掉
+    const active = (n) => (byNode.get(n.data.id) || []).length > 0 || !!n.data.blocker || n.children.some(active);
+    const alive = (n) => ({ data: n.data, parent: n.parent, children: n.children.filter(active).map(alive).sort((a, b) => {
+      const ra = (byNode.get(a.data.id) || []).reduce((m, t) => Math.min(m, rank(t.status)), 9);
+      const rb = (byNode.get(b.data.id) || []).reduce((m, t) => Math.min(m, rank(t.status)), 9);
+      return ra - rb;
+    }) });
+    const pruned = roots.map(alive).filter(active);
+
+    const wrap = document.createElement('div'); wrap.className = 'pm-map-wrap';
+    // 根卡片：项目名 + 总进度，一眼看到全局
+    const done = tickets.filter((t) => ['done', 'ended'].includes(t.status)).length;
+    const busy = tickets.filter((t) => t.status === 'working').length;
+    const stuck = tickets.filter((t) => ['blocked', 'failed'].includes(t.status)).length;
+    const root = document.createElement('div'); root.className = 'pm-root-card';
+    const rname = document.createElement('b'); rname.textContent = project.name || '项目';
+    root.append(rname);
+    if (tickets.length) {
+      const bar = document.createElement('span'); bar.className = 'pm-progress';
+      const fill = document.createElement('i'); fill.setAttribute('style', 'width:' + Math.round(done / tickets.length * 100) + '%');
+      bar.append(fill); root.append(bar);
+      root.append(chip(done + '/' + tickets.length + ' 完成', 'ok'));
+      if (busy) root.append(chip(busy + ' 项进行中', 'st-working'));
+      if (stuck) root.append(chip(stuck + ' 项卡住', 'st-blocked'));
+    } else root.append(chip('暂无任务'));
+    wrap.append(root);
+
+    let seq = 0;
     const list = document.createElement('ul'); list.className = 'pm-map';
     const nodeEl = (node) => {
       const li = document.createElement('li');
-      const items = byNode.get(node.data.id) || [];
-      const detail = document.createElement('details');
+      li.setAttribute('style', '--i:' + seq++);
+      const items = (byNode.get(node.data.id) || []).slice().sort((a, b) => rank(a.status) - rank(b.status));
+      const current = items[0];
+      const stateWord = node.data.blocker ? '卡住了' : current ? (statusLabels[current.status] || current.status) : '';
+      const st = current ? tone(current.status) : 'blocked';
+      const detail = document.createElement('details'); detail.className = 'pm-ag st-' + st;
       const summary = document.createElement('summary');
-      const row = document.createElement('span'); row.className = 'pm-node-row' + (node.parent ? '' : ' root');
-      const name = document.createElement('b'); name.textContent = node.data.sessionLabel || node.data.title || node.data.id;
+      const row = document.createElement('span'); row.className = 'pm-node-row';
+      const dot = document.createElement('span'); dot.className = 'pm-dot' + (st === 'working' ? ' pulse' : '') + (st === 'blocked' ? ' alert' : '');
+      row.append(dot);
+      const name = document.createElement('b');
+      name.textContent = cleanName(node.data.sessionLabel) || cleanName(node.data.title) || node.data.id;
+      name.title = node.data.title || '';
       row.append(name);
-      if (node.data.role) row.append(chip(roleLabels[node.data.role] || node.data.role, 'role'));
-      if (node.data.blocker) row.append(chip('阻塞', 'st-blocked'));
-      else if (node.data.state) row.append(chip(node.data.state === 'ready' ? '就绪' : node.data.state, 'ok'));
-      for (const t of items.slice(0, 3)) row.append(chip(t.id + ' · ' + (statusLabels[t.status] || t.status || '状态未知'), 'st-' + tone(t.status)));
-      if (items.length > 3) row.append(chip('+' + (items.length - 3) + ' 项'));
+      if (stateWord) row.append(chip(stateWord, 'st-' + st));
+      for (const t of items.slice(0, 2)) row.append(chip(t.id, 'mm-task'));
+      if (items.length > 2) row.append(chip('+' + (items.length - 2)));
       summary.append(row);
       detail.append(summary);
-      if (items.length || node.data.blocker) {
+      // 一眼能读懂的直接铺开：在忙什么 + 最新一句进展
+      if (items.length) {
+        const brief = document.createElement('p'); brief.className = 'pm-brief';
+        const doing = items.find((t) => ['working', 'assigned', 'ready'].includes(t.status)) || items[0];
+        brief.textContent = (doing.summary || doing.title || '').replace(/\s+/g, ' ').slice(0, 110);
+        detail.append(brief);
+      }
+      if (node.data.blocker) { const p = document.createElement('p'); p.className = 'pm-brief alert'; p.textContent = '阻塞：' + node.data.blocker; detail.append(p); }
+      if (items.length) {
         const facts = document.createElement('div'); facts.className = 'task-meta';
-        if (node.data.blocker) factLine(facts, '阻塞原因 · ' + node.data.blocker);
         for (const t of items) {
-          factLine(facts, t.id + ' · ' + (t.title || '') + ' · ' + (statusLabels[t.status] || t.status || '状态未知'));
+          factLine(facts, t.id + ' · ' + (t.title || '') + ' · ' + (statusLabels[t.status] || t.status));
           const a = t.assignment;
           if (a?.workerId || a?.sessionLabel) factLine(facts, '执行 · ' + (a.workerId || '未知') + (a.sessionLabel ? '（' + a.sessionLabel + '）' : ''), true);
           if (a?.worktree) factLine(facts, '工作树 · ' + a.worktree + (a.worktreeRegistered ? '（已登记）' : '（未核实）'), true);
           if (a?.branch) factLine(facts, '分支 · ' + a.branch, true);
-          if (t.lease) factLine(facts, '租约 · ' + (t.lease.active ? '有效' : '已过期') + ' · ' + new Date(t.lease.expiresAt).toLocaleString(), true);
+          if (t.lease) factLine(facts, '租约 · ' + (t.lease.active ? '有效' : '已过期'), true);
           if (t.evidence) factLine(facts, '最近验证 · ' + (t.evidence.exit === 0 ? '通过' : '失败或未知') + (t.evidence.head ? ' · ' + t.evidence.head.slice(0, 8) : ''), true);
           if (t.summary) factLine(facts, '报告 · ' + t.summary.slice(0, 110), true);
         }
@@ -207,8 +249,13 @@
       }
       return li;
     };
-    for (const r of roots) list.append(nodeEl(r));
-    return list;
+    for (const r of pruned) list.append(nodeEl(r));
+    if (!list.children.length) {
+      const li = document.createElement('li'); li.textContent = tickets.length ? '当前没有进行中的工作，都在收档里。' : '这个项目还没有可显示的任务。';
+      list.append(li);
+    }
+    wrap.append(list);
+    return wrap;
   }
 
   async function readProject() {
