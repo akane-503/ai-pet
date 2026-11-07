@@ -4,6 +4,105 @@
   const fmtMoney = (v, cur) => (v === null || v === undefined || !Number.isFinite(v)) ? '—' : (cur === 'USD' ? '$' : cur === 'CNY' ? '¥' : '') + (Math.abs(v) >= 1000 ? v.toFixed(0) : v.toFixed(2));
   const fmtLeft = (sec) => { const s = Math.max(0, sec); const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60); return d ? `${d}天${h}h` : h ? `${h}h${m}m` : `${m}m`; };
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const projectView = $('#project-view');
+  const projectRoot = $('#project-root');
+  const projectRefresh = $('#project-refresh');
+  const projectMessage = $('#project-message');
+  const projectResults = $('#project-results');
+  const projectKey = 'aipet.projectRoot';
+  const resize = () => requestAnimationFrame(() => window.pet.send('panel:size', {
+    h: Math.ceil(document.querySelector('.panel').scrollHeight) + 16,
+  }));
+  try { projectRoot.value = localStorage.getItem(projectKey) || ''; } catch {}
+
+  function projectGroup(title, rows) {
+    const heading = document.createElement('h2');
+    heading.textContent = title;
+    projectResults.append(heading);
+    const list = document.createElement('ul');
+    for (const { text, id } of rows) {
+      const item = document.createElement('li');
+      item.textContent = text;
+      if (typeof id === 'string' && /^[TE]-[a-z0-9-]{1,48}$/i.test(id)) {
+        const copy = document.createElement('button');
+        copy.type = 'button';
+        copy.textContent = '复制编号';
+        copy.setAttribute('aria-label', '复制编号 ' + id);
+        copy.addEventListener('click', () => {
+          try { copy.textContent = window.projectPanel.copyReference(id) ? '已复制' : '复制失败'; }
+          catch { copy.textContent = '复制失败'; }
+        });
+        item.append(copy);
+      }
+      list.append(item);
+    }
+    projectResults.append(list);
+  }
+
+  async function readProject() {
+    if (projectRefresh.disabled) return;
+    const root = projectRoot.value.trim();
+    if (!root) {
+      projectMessage.textContent = '输入包含 .team 的项目目录。';
+      projectResults.replaceChildren();
+      resize();
+      return;
+    }
+    projectRoot.disabled = projectRefresh.disabled = true;
+    projectMessage.textContent = '正在读取项目…';
+    projectResults.replaceChildren();
+    resize();
+    try {
+      const project = await window.projectPanel.read(root);
+      try { localStorage.setItem(projectKey, root); } catch {}
+      const open = project.tickets.filter((ticket) => ticket.status === 'open');
+      const working = project.tickets.filter((ticket) => ['assigned', 'working'].includes(ticket.status));
+      const review = project.tickets.filter((ticket) => ticket.status === 'ready');
+      const needsAction = project.tickets.filter((ticket) => ['blocked', 'waiting', 'failed'].includes(ticket.status));
+      const done = project.tickets.filter((ticket) => ticket.status === 'done');
+      const ended = project.tickets.filter((ticket) => ticket.status === 'ended');
+      const knownStates = ['open', 'assigned', 'working', 'ready', 'blocked', 'waiting', 'failed', 'done', 'ended'];
+      const other = project.tickets.filter((ticket) => !knownStates.includes(ticket.status));
+      projectMessage.textContent = project.name || '项目进度';
+      const counts = document.createElement('p');
+      counts.id = 'project-counts';
+      counts.textContent = '共 ' + project.tickets.length + ' 项 · 已完成 ' + done.length + ' · 已结束 ' + ended.length;
+      projectResults.append(counts);
+      const attention = project.attention.filter(({ kind }) => !kind.startsWith('engage-') && !kind.startsWith('ticket-'));
+      if (attention.length) projectGroup('待处理 · ' + attention.length, attention.map(({ summary, id }) => ({ text: summary, id })));
+      if (needsAction.length) projectGroup('需要关注 · ' + needsAction.length, needsAction.map(({ id, title, status }) => {
+        const detail = project.attention.find((item) => item.id === id && item.kind === 'ticket-' + status);
+        return {
+          text: id + ' · ' + (detail?.summary || title) + ' · ' + ({ blocked: '阻塞', waiting: '等待处理', failed: '失败' }[status]), id,
+        };
+      }));
+      for (const [label, tickets] of [['待办', open], ['执行中', working], ['待验收', review]]) {
+        if (tickets.length) projectGroup(label + ' · ' + tickets.length, tickets.map(({ id, title }) => ({ text: id + ' · ' + title, id })));
+      }
+      if (other.length) projectGroup('其他状态 · ' + other.length, other.map(({ id, title, status }) => ({
+        text: id + ' · ' + title + ' · ' + (status || '状态未知'), id,
+      })));
+      if (project.engagements.length) projectGroup('外包 · ' + project.engagements.length,
+        project.engagements.map(({ id, title, host, state, returnedAt }) => {
+          const label = state === 'delivered' ? '待验收' : returnedAt ? '已交回' : state === 'in_progress' ? '接包处理中' : '已派出';
+          return { text: [id, title, host, label].filter(Boolean).join(' · '), id };
+        }));
+      if (!project.tickets.length && !attention.length && !project.engagements.length) projectMessage.textContent += ' · 暂无任务';
+    } catch (error) {
+      projectMessage.textContent = error.message || '项目读取失败。';
+    } finally {
+      projectRoot.disabled = projectRefresh.disabled = false;
+      resize();
+    }
+  }
+  $('#project-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    void readProject();
+  });
+  projectView.addEventListener('toggle', () => {
+    if (projectView.open && projectRoot.value.trim()) void readProject();
+    resize();
+  });
   function render(d) {
     const ap = d.config.appearance; const rows = [];
     const pal = d.colors || ['#203170', '#536ba9', '#9fb0d9'];
@@ -42,6 +141,7 @@
     for (const k of ['bubbleOn', 'quipsOn', 'snapWindows', 'alwaysOnTop']) $(`[data-cfg=${k}]`).checked = !!ap[k];
     // 启动按钮独占一行，正常长度都能完整显示；名字特别长时先省掉「打开」，再不行才省略号 + 悬停看全称
     $('#transfer-btn').hidden = !!d.quotaOnly;
+    projectView.hidden = !!d.quotaOnly || !window.projectPanel;
     const lb = $('#launch-btn');
     if (lb) {
       lb.hidden = !!d.quotaOnly;
@@ -52,7 +152,7 @@
       lb.title = '打开 ' + name + '（双击角色也可以）';
     }
     // 内容高度上报，主进程据此调整窗口高度
-    requestAnimationFrame(() => { const panel = document.querySelector('.panel'); window.pet.send('panel:size', { h: Math.ceil(panel.scrollHeight) + 16 }); });
+    resize();
   }
   document.addEventListener('change', (e) => { const k = e.target.dataset.cfg; if (!k) return; let v = e.target.type === 'checkbox' ? e.target.checked : e.target.value; if (k === 'scale' || k === 'volume') v = Number(v); window.pet.send('appearance:set', { [k]: v }); });
   document.addEventListener('input', (e) => { if (e.target.dataset.cfg === 'scale') $('#scale-val').textContent = Math.round(e.target.value * 100) + '%'; });

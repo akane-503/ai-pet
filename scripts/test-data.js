@@ -13,6 +13,45 @@ const { dueCharacters } = require('../src/main/quips');
 const activity = require('../src/main/activity');
 const { isRelay, relayMetric } = require('../src/shared/usage');
 
+test('project panel reads a selected workspace through the trusted CLI', async (t) => {
+  const { readProjectStatus } = require('../src/main/project-status');
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-project-'));
+  const root = path.join(folder, 'sample project');
+  const cli = path.join(folder, 'team.cjs');
+  const previous = process.env.TEAM_PM_CLI;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TEAM_PM_CLI;
+    else process.env.TEAM_PM_CLI = previous;
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+  fs.mkdirSync(path.join(root, '.team'), { recursive: true });
+  fs.writeFileSync(cli, `
+    const [command, flag] = process.argv.slice(2);
+    if (command === 'status' && flag === '--json') {
+      console.log(JSON.stringify({ schemaVersion: 1,
+        repo: { name: 'sample project', root: process.cwd() },
+        personQueue: [{ id: 'T-1', kind: 'ask-sponsor', summary: 'Confirm' }],
+        engagements: [
+          { id: 'E-1', title: 'Active', host: 'codex', state: 'in_progress' },
+          { id: 'E-2', title: 'Closed', state: 'accepted' },
+        ],
+      }));
+    } else if (command === 'ticket' && flag === 'list') {
+      console.log(JSON.stringify({ tickets: [{ id: 'T-1', title: 'Task', status: 'assigned', private: 'omitted' }] }));
+    } else process.exit(2);
+  `);
+  process.env.TEAM_PM_CLI = cli;
+  const status = await readProjectStatus(root);
+  assert.equal(status.name, 'sample project');
+  assert.deepEqual(status.tickets, [{ id: 'T-1', title: 'Task', status: 'assigned' }]);
+  assert.equal(status.attention[0].summary, 'Confirm');
+  assert.deepEqual(status.engagements.map(({ id }) => id), ['E-1']);
+  await assert.rejects(readProjectStatus('relative'), /完整目录路径/);
+  await assert.rejects(readProjectStatus(folder), /没有可读取的 .team/);
+  fs.writeFileSync(cli, `console.log(JSON.stringify({ schemaVersion: 1, repo: { root: process.cwd() + '/.team' } }));`);
+  await assert.rejects(readProjectStatus(root), /无法读取项目状态/);
+});
+
 test('handoff desktop launch failure stays a failure and never requests automatic paste', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const sent = [], copied = [], calls = [];

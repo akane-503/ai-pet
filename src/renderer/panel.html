@@ -39,6 +39,22 @@ input[type=checkbox] { accent-color: var(--line); margin: 0; }
 .btns #launch-btn:hover { background: color-mix(in srgb, var(--line) 85%, black); }
 .btns button.quit { color: #d93d3a; flex: 0 0 auto; border-color: transparent; }
 .btns button.quit:hover { background: #fdecec; }
+.project-view { margin-top: 10px; border-top: 1px solid color-mix(in srgb, var(--hint) 60%, white); padding-top: 8px; }
+.project-view summary { cursor: pointer; font-weight: 700; }
+.project-view form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; margin-top: 8px; }
+.project-view form label { grid-column: 1 / -1; color: var(--text); }
+.project-view input, .project-view button { min-width: 0; border: 1px solid var(--hint); border-radius: 6px; padding: 4px 6px; font: inherit; background: white; color: var(--line); }
+.project-view input { user-select: text; }
+.project-view button:not(:disabled) { cursor: pointer; }
+.project-view button:hover:not(:disabled) { background: var(--soft); }
+.project-view input:focus-visible, .project-view button:focus-visible, .project-view summary:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+.project-view p { margin: 6px 0; overflow-wrap: anywhere; }
+.project-view h2 { font-size: inherit; margin: 8px 0 3px; }
+.project-view ul { margin: 0; padding-left: 16px; }
+.project-view li { margin: 3px 0; overflow-wrap: anywhere; }
+.project-view li button { margin-left: 4px; padding: 1px 4px; font-size: 10px; }
+#project-message { color: var(--text); }
+#project-results { max-height: 190px; overflow-y: auto; scrollbar-width: thin; }
 </style></head>
 <body><div class="panel">
   <div id="info" class="info"></div>
@@ -55,6 +71,16 @@ input[type=checkbox] { accent-color: var(--line); margin: 0; }
   </div>
   <div class="btns"><button data-act="launch" id="launch-btn">打开工具</button>
   <button id="transfer-btn" data-act="transfer">转接到其他工具</button><button data-act="refresh">刷新</button><button data-act="settings">设置</button><button data-act="quit" class="quit">退出</button></div>
+  <details id="project-view" class="project-view" hidden>
+    <summary>项目进度</summary>
+    <form id="project-form">
+      <label for="project-root">项目目录</label>
+      <input id="project-root" type="text" autocomplete="off" spellcheck="false" required>
+      <button id="project-refresh" type="submit">读取</button>
+    </form>
+    <p id="project-message" role="status">输入包含 .team 的项目目录。</p>
+    <div id="project-results"></div>
+  </details>
 </div>
 <script src="../shared/usage.js"></script>
 <script src="panel.js"></script></body></html>
