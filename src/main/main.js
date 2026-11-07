@@ -1877,11 +1877,16 @@ app.whenReady().then(() => {
   // 首次：只把本机装了的预设 agent 加进来
   launcher.discover([...agents(), ...AGENT_PRESETS]).then(() => {
     if (config.data.agents) {
-      // 老配置补新预设：目录存在而列表里没有的 dir 型 agent（如 Pi）自动补进来
+      // 老配置补新预设：目录存在的 dir 型 agent（如 Pi）缺失就整条补进来；
+      // 已有条目缺后续版本新增的模型字段（modelFile/modelPath/modelCatalog）也按 preset 合并，不动用户改过的部分
+      const MODEL_KEYS = ['modelFile', 'modelPath', 'modelCatalog'];
       let changed = false;
       for (const preset of AGENT_PRESETS) {
-        if (preset.dir && fs.existsSync(preset.dir) && !config.data.agents.some((a) => a && a.id === preset.id)) {
-          config.data.agents.push({ ...preset }); changed = true;
+        if (!preset.dir || !fs.existsSync(preset.dir)) continue;
+        const existing = config.data.agents.find((a) => a && a.id === preset.id);
+        if (!existing) { config.data.agents.push({ ...preset }); changed = true; continue; }
+        for (const key of MODEL_KEYS) {
+          if (preset[key] !== undefined && JSON.stringify(existing[key]) !== JSON.stringify(preset[key])) { existing[key] = preset[key]; changed = true; }
         }
       }
       if (changed) { config.save(); updateTrayMenu(); pushData(); }
