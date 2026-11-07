@@ -2407,6 +2407,8 @@ test('pi preset follows its current model from settings.json', () => {
   assert.equal(activity.characterForTitle('pi --model claude-opus-5-5'), 'pi');
   assert.equal(activity.characterForTitle('pi'), 'pi');
   assert.equal(activity.characterForTitle('pip install something'), null);
+  assert.equal(activity.characterForTitle('π - ai-pet'), 'pi');
+  assert.equal(activity.characterForTitle('π - 电控培训'), 'pi');
   const model=require('../src/main/agent-model'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'aipet-pi-'));
   try {
     const settings=path.join(dir,'settings.json');
