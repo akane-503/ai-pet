@@ -9,10 +9,11 @@ contextBridge.exposeInMainWorld('pet', {
   on: (ch, fn) => { const h = (e, p) => fn(p); ipcRenderer.on(ch, h); return () => ipcRenderer.removeListener(ch, h); },
 });
 
-const panelUrl = pathToFileURL(path.resolve(__dirname, '..', 'renderer', 'panel.html')).href;
-const settingsUrl = pathToFileURL(path.resolve(__dirname, '..', 'renderer', 'settings.html')).href;
 // 面板与设置页共用同一套只读项目状态读取器；其他窗口不暴露。
-if (process.isMainFrame && (window.location.href === panelUrl || window.location.href === settingsUrl)) {
+// 页面地址可能带 hash/查询（例如 settings.html#worktree），用前缀匹配而不是全等。
+const isAppPage = (file) => process.isMainFrame
+  && window.location.href.startsWith(pathToFileURL(path.resolve(__dirname, '..', 'renderer', file)).href);
+if (isAppPage('panel.html') || isAppPage('settings.html')) {
   const { readProjectStatus } = require('./project-status');
   contextBridge.exposeInMainWorld('projectPanel', {
     read: readProjectStatus,
