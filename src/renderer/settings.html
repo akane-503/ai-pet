@@ -109,6 +109,27 @@
       <label><input type="checkbox" data-a="snapWindows"> 吸附到其他窗口（坐在窗口顶上、贴窗口两侧，并跟随窗口移动）</label>
     </div>
     <div class="card">
+      <h3>交接操作样式</h3>
+      <p class="hint">转接气泡里「复制指令 / 取消」这些按钮的摆法。点卡片切换预览，保存后应用到桌宠。</p>
+      <div id="handoff-style-cards" class="style-cards">
+        <button type="button" data-style="classic" aria-pressed="false">
+          <span class="style-name">经典按钮</span>
+          <span class="style-demo demo-classic" aria-hidden="true"><i>复制指令</i><i>取消</i></span>
+          <span class="style-desc">现在的错落按钮列</span>
+        </button>
+        <button type="button" data-style="orbit" aria-pressed="false">
+          <span class="style-name">细弧沿边</span>
+          <span class="style-demo demo-orbit" aria-hidden="true"><svg viewBox="0 0 194 268" preserveAspectRatio="none"><path d="M45 48C114 90 131 172 111 215"/></svg><i style="left:23%;top:18%">复制</i><i style="left:57%;top:80%">取消</i></span>
+          <span class="style-desc">操作贴着上肩弧线</span>
+        </button>
+        <button type="button" data-style="edge" aria-pressed="false">
+          <span class="style-name">右侧侧签</span>
+          <span class="style-demo demo-edge" aria-hidden="true"><i>复制指令</i><i>取消</i></span>
+          <span class="style-desc">收成一列贴边小签</span>
+        </button>
+      </div>
+    </div>
+    <div class="card">
       <label><input type="checkbox" id="autostart"> 开机自启</label>
       <label>刷新间隔（秒） <input type="number" min="60" id="interval" style="width:90px"></label>
       <label>模型/公告/RSS 检查间隔（分钟） <input type="number" min="5" id="news-interval" style="width:90px"></label>

@@ -3,6 +3,9 @@
   const text = document.getElementById('text');
   const [label, amount, hint] = text.children;
   const handoff = document.getElementById('handoff-message');
+  const root = document.getElementById('root');
+  const actions = document.querySelector('.handoff-actions');
+  const actionButtons = Array.from(actions.querySelectorAll('button'));
   const progress = document.getElementById('handoff-bar');
   const heading = document.getElementById('handoff-heading');
   const detail = document.getElementById('handoff-detail');
@@ -126,7 +129,18 @@
     }
   }
 
+  // 样式变体靠 data-label 换短文案、靠 data-count 选弧线；与开关状态无关，随时保持最新
+  function markActions() {
+    actions.dataset.count = actionButtons.filter((button) => !button.hidden).length;
+    for (const button of actionButtons) {
+      const label = button.textContent;
+      button.setAttribute('aria-label', label);
+      button.dataset.label = label === '复制指令' ? '复制' : label === '复制给原 AI' ? '复制给\n原 AI' : label;
+    }
+  }
+
   function fitBubble() {
+    markActions();
     if (!bubble.classList.contains('open')) return;
     const isHandoff = bubble.classList.contains('handoff');
     const unit = bubble.clientWidth / 1026;
@@ -165,4 +179,9 @@
   });
   new ResizeObserver(scheduleFit).observe(bubble);
   document.fonts.ready.then(scheduleFit);
+  window.pet.on('data', (data) => {
+    const style = data.config?.appearance?.handoffActionStyle;
+    root.dataset.handoffStyle = ['classic', 'orbit', 'edge'].includes(style) ? style : 'classic';
+    scheduleFit();
+  });
 })();
