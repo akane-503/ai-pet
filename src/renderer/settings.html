@@ -15,6 +15,7 @@
   <div class="nav-label">工具</div>
   <a href="#tools" data-tab="tools">工具与环境</a>
   <a href="#providers" data-tab="providers">账号与额度</a>
+  <a href="#worktree" data-tab="worktree">项目工作树</a>
   <div class="nav-label">可选功能</div>
   <a href="#notify" data-tab="notify">通知</a>
   <a href="#takeover" data-tab="takeover">接手与转接</a>
@@ -148,6 +149,16 @@
       <p class="hint">鲸鱼娘保留原版；其他角色参考原娘化形象统一为大头半身画风。可为每个角色指定本机自定义图片（PNG 透明底最佳）。</p>
       <div id="preview" class="preview"></div>
     </div>
+  </section>
+  <section id="tab-worktree" class="tab hidden">
+    <h1>项目工作树</h1>
+    <p class="hint">图形化查看项目的 Git 工作树：主仓与每个任务工作树的分支、落点、未提交改动和挂载的任务。数据经本机 git 与 team 控制面读取，只读不上传。</p>
+    <div class="toolbar">
+      <input id="worktree-root" type="text" placeholder="项目目录的完整路径">
+      <button id="worktree-detect">自动识别当前项目</button>
+      <button id="worktree-read">读取</button>
+    </div>
+    <div id="worktree-view"><p class="hint">填项目目录后读取；与快捷面板共用最近使用的项目。</p></div>
   </section>
   <section id="tab-activity" class="tab hidden">
     <h1>检测规则</h1>

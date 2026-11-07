@@ -74,6 +74,26 @@ function taskEvidence(task) {
   return last ? { head: last.head || '', exit: last.exit, at: last.at || '' } : null;
 }
 
+// 工作树可视化需要每棵树的落点证据：HEAD、未提交改动数和挂载其上的任务；单个树读失败不影响整体。
+async function describeWorktrees(location, tickets) {
+  const base = ['--no-optional-locks', '--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath='];
+  await Promise.all(location.worktrees.map(async (tree) => {
+    const opts = { cwd: tree.path, encoding: 'utf8', timeout: 4000, maxBuffer: 1024 * 1024, windowsHide: true };
+    const [head, status] = await Promise.all([
+      exec('git', [...base, 'rev-parse', '--short', 'HEAD'], opts).then((r) => r.stdout.trim()).catch(() => ''),
+      exec('git', [...base, 'status', '--porcelain', '-z'], opts)
+        .then((r) => r.stdout.split('\0').filter(Boolean).length).catch(() => -1),
+    ]);
+    tree.head = head;
+    tree.dirty = Math.max(status, 0);
+    tree.dirtyUnknown = status < 0;
+    const task = tickets.find((ticket) => ticket.assignment?.worktree
+      && path.relative(ticket.assignment.worktree, tree.path) === '');
+    tree.task = task ? { id: task.id, title: task.title, status: task.status } : null;
+  }));
+  return location.worktrees;
+}
+
 async function readLegacyProject(location) {
   const file = path.join(location.root, '.team', 'local', 'board.json');
   if ((await fs.stat(file)).size > 2 * 1024 * 1024) throw new Error('旧版 PM 状态过大，无法显示。');
@@ -122,7 +142,9 @@ async function readProjectStatus(directory) {
   const legacy = await fs.stat(path.join(root, '.team', 'local', 'board.json')).catch(() => null);
   const current = await fs.stat(path.join(root, '.team', 'board.json')).catch(() => null);
   if (legacy?.isFile() && !current?.isFile()) {
-    return readLegacyProject(location);
+    const view = await readLegacyProject(location);
+    await describeWorktrees(view, view.tickets);
+    return view;
   }
   const cli = cliPath();
   if (!cli || !(await fs.stat(cli).catch(() => null))?.isFile()) {
@@ -148,7 +170,7 @@ async function readProjectStatus(directory) {
   } catch {
     throw new Error('无法读取项目状态，请确认目录使用新版 team 控制面后重试。');
   }
-  return {
+  const view = {
     ...location,
     name: status.charter?.title || status.repo.name || path.basename(root),
     org: (status.org || []).map(({ id, title, role, parentId, state }) => ({ id, title, role, parentId, state })),
@@ -163,6 +185,8 @@ async function readProjectStatus(directory) {
       .filter(({ state }) => ['out', 'in_progress', 'delivered'].includes(state))
       .map(({ id, title, host, state, returnedAt }) => ({ id, title, host, state, returnedAt })),
   };
+  await describeWorktrees(view, view.tickets);
+  return view;
 }
 
 module.exports = { readProjectStatus };

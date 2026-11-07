@@ -67,6 +67,7 @@
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== 'tab-' + tab));
     if (tab === 'notifications') renderNotifications();
     if (tab === 'appearance') renderPreview();
+    if (tab === 'worktree') renderWorktreeView();
     if (tab === 'takeover' && cfg) loadSkills();
     if (tab === 'tools' && !environment && cfg) scanEnvironment();
   }
@@ -317,6 +318,87 @@
   $('#recover-pet').addEventListener('click', () => window.pet.send('pet:recover'));
   $('#interval').addEventListener('input', (e) => { cfg.refresh.intervalSec = Number(e.target.value); });
   $('#news-interval').addEventListener('input', (e) => { cfg.refresh.newsIntervalMin = Number(e.target.value); });
+
+  // ---------- 项目工作树 ----------
+  const worktreeKey = 'aipet.projectRoot';
+  const worktreeStatusLabels = { open: '待办', assigned: '已分派', working: '进行中', ready: '待验收',
+    blocked: '阻塞', waiting: '等待处理', failed: '失败', done: '已完成', ended: '已结束' };
+  const samePath = (a, b) => String(a || '').replace(/[\\/]+$/, '').toLowerCase() === String(b || '').replace(/[\\/]+$/, '').toLowerCase();
+  function wtChip(text, cls) { const s = document.createElement('span'); s.className = 'wt-chip' + (cls ? ' ' + cls : ''); s.textContent = text; return s; }
+  function wtNode(tree, isMain) {
+    const card = document.createElement('div');
+    card.className = 'wt-node ' + (tree.dirtyUnknown ? 'unknown' : tree.dirty > 0 ? 'dirty' : 'clean')
+      + (isMain ? ' main' : '') + (tree.current ? ' current' : '');
+    const dot = document.createElement('span'); dot.className = 'wt-dot'; card.append(dot);
+    const body = document.createElement('div');
+    const head = document.createElement('div'); head.className = 'wt-head';
+    const branch = document.createElement('span'); branch.className = 'wt-branch';
+    branch.textContent = tree.branch || (tree.detached ? '游离提交' : '未知分支');
+    head.append(branch);
+    if (isMain) head.append(wtChip('主仓', 'main'));
+    if (tree.current) head.append(wtChip('当前打开', 'current'));
+    if (tree.head) { const c = document.createElement('code'); c.textContent = tree.head; head.append(c); }
+    if (tree.locked) head.append(wtChip('已锁定'));
+    if (tree.dirtyUnknown) head.append(wtChip('状态未知'));
+    else if (tree.dirty > 0) head.append(wtChip(tree.dirty + ' 处未提交', 'dirty'));
+    else head.append(wtChip('干净', 'clean'));
+    if (tree.task) {
+      const tone = ['done', 'ended'].includes(tree.task.status) ? 'done'
+        : ['blocked', 'failed'].includes(tree.task.status) ? 'blocked'
+        : tree.task.status === 'ready' ? 'ready' : 'working';
+      head.append(wtChip(tree.task.id + ' · ' + tree.task.title + ' · ' + (worktreeStatusLabels[tree.task.status] || tree.task.status || '状态未知'), 'task-' + tone));
+    }
+    body.append(head);
+    const p = document.createElement('p'); p.className = 'wt-path'; p.textContent = tree.path; body.append(p);
+    card.append(body);
+    return card;
+  }
+  function worktreeGraph(view) {
+    const wrap = document.createElement('div'); wrap.className = 'wt-graph';
+    const trees = Array.isArray(view.worktrees) ? view.worktrees : [];
+    const mainTree = trees.find((t) => samePath(t.path, view.root)) || trees[0];
+    const rootCard = document.createElement('div'); rootCard.className = 'wt-root';
+    const title = document.createElement('p'); title.className = 'wt-title'; title.textContent = view.name || '项目';
+    rootCard.append(title);
+    rootCard.append(wtNode(mainTree || { path: view.root, branch: '', dirtyUnknown: true }, true));
+    wrap.append(rootCard);
+    const rest = trees.filter((t) => t !== mainTree);
+    if (rest.length) {
+      const list = document.createElement('ul'); list.className = 'wt-branches';
+      for (const tree of rest) { const li = document.createElement('li'); li.append(wtNode(tree, false)); list.append(li); }
+      wrap.append(list);
+    }
+    const foot = document.createElement('p'); foot.className = 'hint';
+    foot.textContent = `共 ${trees.length} 个工作树 · 读取于 ${new Date().toLocaleTimeString()}`;
+    wrap.append(foot);
+    return wrap;
+  }
+  async function renderWorktreeView() {
+    const host = $('#worktree-view');
+    const root = $('#worktree-root').value.trim();
+    if (!root) {
+      host.replaceChildren();
+      const p = document.createElement('p'); p.className = 'hint';
+      p.textContent = '填项目目录，或点「自动识别当前项目」。'; host.append(p); return;
+    }
+    host.textContent = '正在读取工作树…';
+    try {
+      const view = await window.projectPanel.read(root);
+      try { localStorage.setItem(worktreeKey, root); } catch {}
+      host.replaceChildren(worktreeGraph(view));
+    } catch (e) { host.textContent = '读取失败：' + e.message; }
+  }
+  $('#worktree-read').addEventListener('click', renderWorktreeView);
+  $('#worktree-root').addEventListener('keydown', (e) => { if (e.key === 'Enter') renderWorktreeView(); });
+  $('#worktree-detect').addEventListener('click', async () => {
+    const host = $('#worktree-view');
+    try {
+      const { project } = await window.pet.invoke('project:workspace');
+      if (project) { $('#worktree-root').value = project; renderWorktreeView(); }
+      else host.textContent = '没有检测到正在工作的项目；先填目录，或在对应项目里开着 AI 会话。';
+    } catch (e) { host.textContent = '识别失败：' + e.message; }
+  });
+  try { $('#worktree-root').value = localStorage.getItem(worktreeKey) || ''; } catch {}
   function imgFor(id) {
     const ap = cfg.appearance; const custom = (ap.customImages || {})[id];
     if (custom) return custom.replace(/\\/g, '/');

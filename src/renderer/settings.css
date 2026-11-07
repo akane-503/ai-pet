@@ -206,3 +206,28 @@ body.wizard-open #nav{opacity:.45;pointer-events:none}
 .demo-edge { display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 6px; padding-left: 34px; }
 .demo-edge i { border-radius: 8px 0 0 8px; border-right: 0; text-align: center; }
 @media(max-width: 800px) { .style-cards { grid-template-columns: 1fr; } }
+
+/* 项目工作树图形：主仓节点 + 分支节点，状态用圆点和徽标区分 */
+.wt-graph { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); padding: 16px 18px; }
+.wt-root .wt-title { margin: 0 0 8px; font-size: 15px; font-weight: 800; color: var(--ink); }
+.wt-node { display: flex; gap: 10px; align-items: flex-start; background: var(--field); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin: 8px 0; }
+.wt-node.main { border-color: color-mix(in srgb, var(--text) 45%, white); background: color-mix(in srgb, var(--text) 4%, white); }
+.wt-node.current { outline: 2px solid color-mix(in srgb, var(--text) 30%, transparent); outline-offset: 1px; }
+.wt-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 7px; flex: none; background: var(--hint); }
+.wt-node.clean .wt-dot { background: var(--ok); }
+.wt-node.dirty .wt-dot { background: #c28a1d; }
+.wt-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.wt-branch { font-family: Consolas, "Cascadia Mono", monospace; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.wt-chip { font-size: 11px; line-height: 1.6; border-radius: 99px; padding: 0 8px; background: var(--surface-muted); color: var(--muted); white-space: nowrap; }
+.wt-chip.main { background: var(--line); color: #fff; }
+.wt-chip.clean { background: color-mix(in srgb, var(--ok) 13%, white); color: var(--ok); }
+.wt-chip.dirty { background: #f5e8c8; color: #8a6410; }
+.wt-chip.task-working { background: color-mix(in srgb, var(--text) 14%, white); color: var(--text); }
+.wt-chip.task-ready { background: #f5e8c8; color: #8a6410; }
+.wt-chip.task-done { background: color-mix(in srgb, var(--ok) 13%, white); color: var(--ok); }
+.wt-chip.task-blocked { background: color-mix(in srgb, var(--err) 12%, white); color: var(--err); }
+.wt-head code { font-size: 11px; }
+.wt-path { margin: 4px 0 0; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; user-select: text; }
+.wt-branches { margin: 12px 0 0; padding-left: 20px; border-left: 2px solid color-mix(in srgb, var(--text) 25%, white); list-style: none; }
+.wt-branches li { position: relative; }
+.wt-branches li::before { content: ""; position: absolute; left: -20px; top: 24px; width: 16px; height: 2px; background: color-mix(in srgb, var(--text) 25%, white); }

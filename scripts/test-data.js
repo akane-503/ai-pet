@@ -104,6 +104,7 @@ test('project panel resolves worktrees to their PM control checkout and identifi
     tokenHash: 'private-hash', token: 'private-token',
   } } }));
   fs.writeFileSync(cli, 'throw new Error("Legacy data must not be read by the modern CLI")');
+  fs.writeFileSync(path.join(tree, 'leftover.txt'), 'uncommitted');
   const legacy = await readProjectStatus(tree);
   assert.equal(legacy.compatibility, 'legacy');
   assert.equal(legacy.worktrees.length, 2);
@@ -116,6 +117,14 @@ test('project panel resolves worktrees to their PM control checkout and identifi
   assert.equal(legacy.tickets[0].lease.active, true);
   assert.equal(legacy.tickets[0].evidence.exit, 0);
   assert.ok(!JSON.stringify(legacy).includes('private-'));
+  // 工作树可视化数据：HEAD、未提交改动数、任务挂载
+  assert.ok(legacy.worktrees.every((item) => /^[0-9a-f]{7,12}$/.test(item.head) && typeof item.dirty === 'number' && !item.dirtyUnknown));
+  const mounted = legacy.worktrees.find((item) => item.task);
+  assert.ok(mounted.dirty >= 1);
+  assert.equal(mounted.task.id, 'T-1');
+  assert.equal(mounted.task.title, 'Legacy Task');
+  assert.equal(mounted.task.status, 'working');
+  assert.ok(legacy.worktrees.filter((item) => !item.task).every((item) => item.task === null));
 });
 
 test('project panel follows the current workspace while preserving a manual edit during detection', async () => {
@@ -171,7 +180,7 @@ test('project panel follows the current workspace while preserving a manual edit
   assert.deepEqual(reads, ['current-project']);
   assert.match(query('#project-source').textContent, /自动识别当前项目\ncurrent-project/);
   const text = (node) => node.textContent + '\n' + node.children.map(text).join('\n');
-  assert.match(text(query('#project-results')), /未检测到 Git 工作树/);
+  assert.match(query('#project-message').textContent, /未检测到 Git 工作树/);
   assert.match(text(query('#project-results')), /PM 任务树/);
   assert.match(text(query('#project-results')), /Finished Task · 已完成/);
   assert.match(text(query('#project-results')), /Agent · 未分派/);

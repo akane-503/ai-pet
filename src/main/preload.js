@@ -10,7 +10,9 @@ contextBridge.exposeInMainWorld('pet', {
 });
 
 const panelUrl = pathToFileURL(path.resolve(__dirname, '..', 'renderer', 'panel.html')).href;
-if (process.isMainFrame && window.location.href === panelUrl) {
+const settingsUrl = pathToFileURL(path.resolve(__dirname, '..', 'renderer', 'settings.html')).href;
+// 面板与设置页共用同一套只读项目状态读取器；其他窗口不暴露。
+if (process.isMainFrame && (window.location.href === panelUrl || window.location.href === settingsUrl)) {
   const { readProjectStatus } = require('./project-status');
   contextBridge.exposeInMainWorld('projectPanel', {
     read: readProjectStatus,

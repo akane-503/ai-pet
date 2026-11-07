@@ -1653,7 +1653,9 @@ ipcMain.on('panel:close', () => closePanel());
 ipcMain.on('panel:size', (e, { h }) => { if (!panelWin || panelWin.isDestroyed()) return; const b = panelWin.getBounds(); if (panelShown && Math.abs(b.height - h) < 2) return; showPanelAt(h); });
 ipcMain.on('panel:ready', () => pushData());
 ipcMain.handle('project:workspace', (e) => {
-  if (!panelWin || panelWin.isDestroyed() || e.sender !== panelWin.webContents) throw new Error('仅项目面板可定位工作区');
+  const fromPanel = panelWin && !panelWin.isDestroyed() && e.sender === panelWin.webContents;
+  const fromSettings = settingsWin && !settingsWin.isDestroyed() && e.sender === settingsWin.webContents;
+  if (!fromPanel && !fromSettings) throw new Error('仅项目面板或设置页可定位工作区');
   if (QUOTA_ONLY) return { project: '' };
   try {
     return { project: workspaceForSource(currentHandoffSource())?.project || '' };

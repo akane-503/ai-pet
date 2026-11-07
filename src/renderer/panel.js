@@ -130,12 +130,9 @@
       if (projectRoot.value.trim() !== root) return;
       try { localStorage.setItem(projectKey, root); } catch {}
       projectMessage.textContent = project.name || '项目进度';
-      if (project.worktrees?.length) projectGroup('工作树 · ' + project.worktrees.length,
-        project.worktrees.map((tree) => ({
-          text: [tree.current ? '当前' : '', tree.path, tree.branch || (tree.detached ? '游离提交' : ''), tree.locked ? '已锁定' : '']
-            .filter(Boolean).join(' · '),
-        })));
-      else projectGroup('工作树', [{ text: '未检测到 Git 工作树' }]);
+      // 工作树明细挪到了 设置 · 项目工作树 的图形页，这里只留一行指引
+      if (project.worktrees?.length) projectMessage.textContent += ` · 工作树 ${project.worktrees.length} 个（图形化：设置 · 项目工作树）`;
+      else projectMessage.textContent += ' · 未检测到 Git 工作树';
       if (project.root && project.currentRoot && project.root !== project.currentRoot) {
         const control = document.createElement('p');
         control.textContent = '控制仓 · ' + project.root;
