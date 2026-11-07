@@ -1,7 +1,7 @@
 # 公告栏（BULLETIN）
 
 > 项目：ai-pet · 唯一交接渠道 · 由 `team` CLI 维护，勿手改
-> 协议见 [PROTOCOL.md](PROTOCOL.md)；状态真相在 `.team/local/board.json`；生成于 2026-11-07T22:09:08.218Z
+> 协议见 [PROTOCOL.md](PROTOCOL.md)；状态真相在 `.team/local/board.json`；生成于 2026-11-07T22:47:50.376Z
 
 ## 已完成
 
@@ -28,11 +28,10 @@
 | T-029 Agent 架构思维导图页 | — | 关闭 | `1aa391b` · 通过 · 4 文件 | 以 1aa391b merge 落地 main：设置「Agent 架构」页改为思维导图（决策→工作线→执行节点，SVG 贝塞尔连线，节点挂任务状态徽标，点击展开执行者/工作树/租约/最近报告），org 数据补 blocker/sessionLabel，npm test 184/0。 | 11-08 04:13 |
 | T-030 Agent 架构独立窗口与右键入口 | — | 关闭 | `78a3071` · 通过 · 8 文件 | 以 78a3071 merge 落地 main：独立 agentmap 窗口（1180×800，自动出图+图例+字体就绪重排），桌宠右键/托盘菜单新增「🧠 Agent 架构」入口，settings 页撤出，projectPanel 暴露面改为 panel+agentmap，npm test 184/0。 | 11-08 04:25 |
 | T-031 架构图嵌入快捷面板视图切换 | — | 关闭 | `d052bff` · 通过 · 4 文件 | 三轮：以 d052bff merge 落地 main——架构图改面向用户呈现（根卡片带总进度条、工作中节点呼吸灯、最新报告直接铺开展示、PM 骨架节点自动折叠、状态按工作中→待验收→卡住排序），动画丝滑化（节点错峰入场、details 展开过渡、拉开/收起窗口尺寸补间），npm test 184/0。 | 11-08 05:21 |
-| T-032 转接目标接入 Pi 并跟随其当前模型 | — | 关闭 | `930f998` · 通过 · 4 文件 | 以 930f998 merge 落地 main：AGENT_PRESETS 新增 pi（会话目录活跃检测、settings.json defaultModel 模型跟随选角色、cli 入口），agentSpec 支持 PATH CLI 预设，老配置自动补 dir 型新预设，npm test 185/0。 | 11-08 06:08 |
+| T-032 转接目标接入 Pi 并跟随其当前模型 | — | 关闭 | `e9a7523` · 通过 · 6 文件 | 二轮：以 e9a7523 merge 落地 main——转接对话框为多模型 harness（pi）加启动模型下拉（读 models.json/models-store.json 目录、默认当前模型、白名单校验防注入），CLI 目标启动命令注入 --model；角色跟随经 live 验证为按最近活跃工具生效，npm test 186/0。 | 11-08 06:47 |
 
 ## 公告 / 通知
 
-- 11-05 16:46 [manager] 命名会话：见 SESSION_MAP.md / .team/cursor-sessions/。窗口标题【Manager】【Exec·T-020】【Exec·T-021】【Integration】。
 - 11-05 16:59 [manager] 布局：只开 ai-pet-team.code-workspace 一窗三根。现在 A=T-020，然后 B=T-021。其它窗关掉。
 - 11-05 17:11 [manager] 全自动：scripts/team-auto.ps1。GUI 窗口可忽略。
 - 11-05 17:16 [manager] 全自动：scripts/team-auto.ps1。GUI 窗口可忽略。
@@ -72,6 +71,7 @@
 - 11-07 17:25 [executor] T-022 等人：由 T-027 实现设置样式，T-022 保留预览证据
 - 11-08 05:06 [manager] T-031 重开：追加面板拉开模式：打开项目进度折叠上方、向右扩宽，撤大图按钮
 - 11-08 05:17 [manager] T-031 重开：面向用户重做架构图呈现 + 动画丝滑化（节点入场/呼吸灯/展开过渡/窗口尺寸补间）
+- 11-08 06:41 [manager] T-032 重开：二轮：转接对话框为 pi 类多模型 harness 增加启动模型选择（catalog 读取 + --model 注入 + 下拉 UI），并让角色跟随 pi 实际模型可见
 
 ## 外包 / 血缘（engagements）
 
