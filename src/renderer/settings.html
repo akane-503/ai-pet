@@ -15,7 +15,7 @@
   <div class="nav-label">工具</div>
   <a href="#tools" data-tab="tools">工具与环境</a>
   <a href="#providers" data-tab="providers">账号与额度</a>
-  <a href="#worktree" data-tab="worktree">项目工作树</a>
+  <a href="#agents" data-tab="agents">Agent 架构</a>
   <div class="nav-label">可选功能</div>
   <a href="#notify" data-tab="notify">通知</a>
   <a href="#takeover" data-tab="takeover">接手与转接</a>
@@ -150,15 +150,15 @@
       <div id="preview" class="preview"></div>
     </div>
   </section>
-  <section id="tab-worktree" class="tab hidden">
-    <h1>项目工作树</h1>
-    <p class="hint">图形化查看项目的 Git 工作树：主仓与每个任务工作树的分支、落点、未提交改动和挂载的任务。数据经本机 git 与 team 控制面读取，只读不上传。</p>
+  <section id="tab-agents" class="tab hidden">
+    <h1>Agent 架构</h1>
+    <p class="hint">把当前项目的 team 控制面画成思维导图：决策者 → 工作线 → 执行，每个节点挂着分派给它的任务与执行情况；点节点展开会话、工作树、租约和最近报告。只读，数据不出本机。</p>
     <div class="toolbar">
-      <input id="worktree-root" type="text" placeholder="项目目录的完整路径">
-      <button id="worktree-detect">自动识别当前项目</button>
-      <button id="worktree-read">读取</button>
+      <input id="agents-root" type="text" placeholder="项目目录的完整路径">
+      <button id="agents-detect">自动识别当前项目</button>
+      <button id="agents-read">读取</button>
     </div>
-    <div id="worktree-view"><p class="hint">填项目目录后读取；与快捷面板共用最近使用的项目。</p></div>
+    <div id="agents-view"><p class="hint">填项目目录后读取；与快捷面板共用最近使用的项目。</p></div>
   </section>
   <section id="tab-activity" class="tab hidden">
     <h1>检测规则</h1>

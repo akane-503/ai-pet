@@ -173,7 +173,7 @@ async function readProjectStatus(directory) {
   const view = {
     ...location,
     name: status.charter?.title || status.repo.name || path.basename(root),
-    org: (status.org || []).map(({ id, title, role, parentId, state }) => ({ id, title, role, parentId, state })),
+    org: (status.org || []).map(({ id, title, role, parentId, state, blocker, sessionLabel }) => ({ id, title, role, parentId, state, blocker: blocker || null, sessionLabel: sessionLabel || '' })),
     tickets: list.tickets.map((task) => ({
       id: task.id, title: task.title, status: task.status, nodeId: task.nodeId || null,
       assignment: taskAssignment(task, location.worktrees),
