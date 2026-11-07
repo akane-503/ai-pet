@@ -185,3 +185,21 @@ body.wizard-open #nav{opacity:.45;pointer-events:none}
   main { overflow: visible; padding: 20px 12px; }.tool-row { padding: 16px; }.tool-heading { align-items: start; }
   .tool-controls { flex-wrap: wrap; }.tool-controls input { flex-basis: 100%; }
 }
+
+/* 交接操作样式卡片：点卡片先看预览，保存后生效 */
+.style-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.style-cards button { height: auto; display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 12px; border: 1.5px solid var(--border); border-radius: 10px; background: var(--field); text-align: left; }
+.style-cards button:hover { border-color: var(--hint); }
+.style-cards button.selected { border-color: var(--text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 16%, transparent); }
+.style-cards .style-name { font-weight: 700; color: var(--ink); }
+.style-cards .style-desc { font-size: 11px; color: var(--muted); }
+.style-demo { position: relative; height: 92px; border-radius: 8px; background: color-mix(in srgb, var(--hint) 12%, white); overflow: hidden; }
+.style-demo i { font-style: normal; font-size: 10px; line-height: 1.5; color: var(--muted); background: white; border: 1px solid color-mix(in srgb, var(--line) 35%, white); border-radius: 99px; padding: 1px 7px; white-space: nowrap; }
+.style-demo i:first-child { color: white; background: var(--line); border-color: var(--line); }
+.demo-classic { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 6px; padding: 10px; }
+.demo-classic i:nth-child(2) { margin-left: 14px; }
+.demo-orbit svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: color-mix(in srgb, var(--line) 40%, white); stroke-width: 3; stroke-linecap: round; }
+.demo-orbit i { position: absolute; translate: -50% -50%; }
+.demo-edge { display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 6px; padding-left: 34px; }
+.demo-edge i { border-radius: 8px 0 0 8px; border-right: 0; text-align: center; }
+@media(max-width: 800px) { .style-cards { grid-template-columns: 1fr; } }

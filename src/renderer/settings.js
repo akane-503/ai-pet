@@ -281,7 +281,24 @@
     document.querySelectorAll('[data-a]').forEach((el) => { const k = el.dataset.a; if (el.type === 'checkbox') el.checked = !!ap[k]; else el.value = ap[k] ?? ''; });
     $('#scale-val').textContent = Math.round(ap.scale * 100) + '%';
     $('#autostart').checked = !!cfg.autostart; $('#interval').value = cfg.refresh.intervalSec; $('#news-interval').value = cfg.refresh.newsIntervalMin;
+    renderHandoffStyleCards();
   }
+  // 交接操作样式：点卡片只切预览，保存时随 cfg.appearance 一起生效
+  function renderHandoffStyleCards() {
+    const cur = ['classic', 'orbit', 'edge'].includes(cfg.appearance.handoffActionStyle) ? cfg.appearance.handoffActionStyle : 'classic';
+    document.querySelectorAll('#handoff-style-cards [data-style]').forEach((b) => {
+      const on = b.dataset.style === cur;
+      b.classList.toggle('selected', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+  }
+  $('#handoff-style-cards').addEventListener('click', (e) => {
+    const card = e.target.closest('[data-style]');
+    if (!card || !cfg) return;
+    cfg.appearance.handoffActionStyle = card.dataset.style;
+    renderHandoffStyleCards();
+    $('#save-msg').textContent = '有未保存的更改';
+  });
   document.querySelectorAll('[data-a]').forEach((el) => el.addEventListener('input', () => {
     const k = el.dataset.a; cfg.appearance[k] = el.type === 'checkbox' ? el.checked : (el.type === 'number' || el.type === 'range' ? Number(el.value) : el.value);
     if (k === 'scale') $('#scale-val').textContent = Math.round(el.value * 100) + '%';
