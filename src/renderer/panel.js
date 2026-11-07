@@ -10,6 +10,7 @@
   const projectMessage = $('#project-message');
   const projectResults = $('#project-results');
   const projectKey = 'aipet.projectRoot';
+  let projectSelection = 0;
   const resize = () => requestAnimationFrame(() => window.pet.send('panel:size', {
     h: Math.ceil(document.querySelector('.panel').scrollHeight) + 16,
   }));
@@ -54,7 +55,18 @@
     resize();
     try {
       const project = await window.projectPanel.read(root);
+      if (projectRoot.value.trim() !== root) return;
       try { localStorage.setItem(projectKey, root); } catch {}
+      projectMessage.textContent = project.name || '项目进度';
+      if (project.worktrees?.length) projectGroup('工作树 · ' + project.worktrees.length,
+        project.worktrees.map((tree) => ({
+          text: [tree.current ? '当前' : '', tree.path, tree.branch || (tree.detached ? '游离提交' : ''), tree.locked ? '已锁定' : '']
+            .filter(Boolean).join(' · '),
+        })));
+      if (project.compatibility === 'legacy') {
+        projectMessage.textContent += ' · 旧版 PM，进度需要兼容读取';
+        return;
+      }
       const open = project.tickets.filter((ticket) => ticket.status === 'open');
       const working = project.tickets.filter((ticket) => ['assigned', 'working'].includes(ticket.status));
       const review = project.tickets.filter((ticket) => ticket.status === 'ready');
@@ -63,7 +75,6 @@
       const ended = project.tickets.filter((ticket) => ticket.status === 'ended');
       const knownStates = ['open', 'assigned', 'working', 'ready', 'blocked', 'waiting', 'failed', 'done', 'ended'];
       const other = project.tickets.filter((ticket) => !knownStates.includes(ticket.status));
-      projectMessage.textContent = project.name || '项目进度';
       const counts = document.createElement('p');
       counts.id = 'project-counts';
       counts.textContent = '共 ' + project.tickets.length + ' 项 · 已完成 ' + done.length + ' · 已结束 ' + ended.length;
@@ -89,18 +100,33 @@
         }));
       if (!project.tickets.length && !attention.length && !project.engagements.length) projectMessage.textContent += ' · 暂无任务';
     } catch (error) {
-      projectMessage.textContent = error.message || '项目读取失败。';
+      if (projectRoot.value.trim() === root) projectMessage.textContent = error.message || '项目读取失败。';
     } finally {
       projectRoot.disabled = projectRefresh.disabled = false;
       resize();
+      if (projectView.open && projectRoot.value.trim() !== root) void readProject();
     }
   }
+  async function readCurrentProject() {
+    const selection = ++projectSelection;
+    try {
+      const current = await window.pet.invoke('project:workspace');
+      if (selection !== projectSelection || !projectView.open) return;
+      if (typeof current?.project === 'string' && current.project) projectRoot.value = current.project;
+    } catch {
+      if (selection !== projectSelection || !projectView.open) return;
+    }
+    if (selection === projectSelection && projectView.open) void readProject();
+  }
+  projectRoot.addEventListener('input', () => { projectSelection++; });
   $('#project-form').addEventListener('submit', (event) => {
     event.preventDefault();
+    projectSelection++;
     void readProject();
   });
   projectView.addEventListener('toggle', () => {
-    if (projectView.open && projectRoot.value.trim()) void readProject();
+    if (projectView.open) void readCurrentProject();
+    else projectSelection++;
     resize();
   });
   function render(d) {

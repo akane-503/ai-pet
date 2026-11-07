@@ -52,6 +52,104 @@ test('project panel reads a selected workspace through the trusted CLI', async (
   await assert.rejects(readProjectStatus(root), /无法读取项目状态/);
 });
 
+test('project panel resolves worktrees to their PM control checkout and identifies legacy state', async (t) => {
+  const { execFileSync } = require('node:child_process');
+  const { readProjectStatus } = require('../src/main/project-status');
+  try { execFileSync('git', ['--version'], { stdio: 'ignore', windowsHide: true }); }
+  catch { t.skip('Git is unavailable'); return; }
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-worktrees-'));
+  const root = path.join(folder, 'control');
+  const tree = path.join(folder, 'task branch');
+  const cli = path.join(folder, 'team.cjs');
+  const previous = process.env.TEAM_PM_CLI;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TEAM_PM_CLI;
+    else process.env.TEAM_PM_CLI = previous;
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+  function git(...args) {
+    return execFileSync('git', args, { encoding: 'utf8', stdio: 'pipe', windowsHide: true });
+  }
+  git('init', '-q', root);
+  git('-C', root, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'fixture');
+  git('-C', root, 'worktree', 'add', '-q', '-b', 'feature', tree);
+  fs.mkdirSync(path.join(root, '.team'));
+  fs.writeFileSync(cli, `
+    console.log(JSON.stringify(process.argv[2] === 'status'
+      ? { schemaVersion: 1, repo: { name: 'control', root: process.cwd() }, personQueue: [], engagements: [] }
+      : { tickets: [{ id: 'T-1', title: 'Task', status: 'done' }] }));
+  `);
+  process.env.TEAM_PM_CLI = cli;
+  const status = await readProjectStatus(tree);
+  assert.equal(status.root, fs.realpathSync(root));
+  assert.equal(status.currentRoot.replace(/\\/g, '/'), tree.replace(/\\/g, '/'));
+  assert.equal(status.worktrees.length, 2);
+  assert.equal(status.worktrees.find((item) => item.current).branch, 'feature');
+  assert.equal(status.tickets[0].status, 'done');
+
+  fs.mkdirSync(path.join(root, '.team', 'local'));
+  fs.writeFileSync(path.join(root, '.team', 'local', 'board.json'), JSON.stringify({ tasks: { 'T-1': { status: '进行中' } } }));
+  fs.writeFileSync(cli, 'throw new Error("Legacy data must not be read by the modern CLI")');
+  const legacy = await readProjectStatus(tree);
+  assert.equal(legacy.compatibility, 'legacy');
+  assert.equal(legacy.worktrees.length, 2);
+});
+
+test('project panel follows the current workspace while preserving a manual edit during detection', async () => {
+  const nodes = new Map();
+  function element() {
+    return { value: '', disabled: false, open: false, textContent: '', scrollHeight: 300, children: [], listeners: {},
+      addEventListener(name, callback) { this.listeners[name] = callback; },
+      append(child) { this.children.push(child); },
+      replaceChildren() { this.children = []; },
+      setAttribute() {},
+    };
+  }
+  const query = (selector) => {
+    if (!nodes.has(selector)) nodes.set(selector, element());
+    return nodes.get(selector);
+  };
+  let detected;
+  const pending = new Promise((resolve) => { detected = resolve; });
+  let probe = () => pending;
+  const reads = [];
+  const ctx = vm.createContext({
+    document: { querySelector: query, createElement: element, addEventListener() {} },
+    localStorage: { getItem: () => '', setItem() {} },
+    requestAnimationFrame: (callback) => callback(),
+    window: {
+      pet: { invoke: () => probe(), on() {}, send() {} }, addEventListener() {},
+      projectPanel: { read: async (root) => {
+        reads.push(root);
+        return { name: 'Fixture', tickets: [], attention: [], engagements: [] };
+      } },
+    },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/renderer/panel.js'), 'utf8'), ctx);
+  const view = query('#project-view'), input = query('#project-root');
+  view.open = true;
+  view.listeners.toggle();
+  input.value = 'manual-project';
+  input.listeners.input();
+  detected({ project: 'old-current-project' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(input.value, 'manual-project');
+  assert.deepEqual(reads, []);
+
+  probe = async () => ({ project: 'current-project' });
+  view.listeners.toggle();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(input.value, 'current-project');
+  assert.deepEqual(reads, ['current-project']);
+
+  input.value = 'chosen-project';
+  probe = async () => ({ project: '' });
+  view.listeners.toggle();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(input.value, 'chosen-project');
+  assert.equal(reads.at(-1), 'chosen-project');
+});
+
 test('handoff desktop launch failure stays a failure and never requests automatic paste', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const sent = [], copied = [], calls = [];

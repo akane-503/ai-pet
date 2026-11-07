@@ -15,16 +15,59 @@ function cliPath() {
   return '';
 }
 
+async function projectLocation(directory) {
+  const selected = await fs.realpath(directory);
+  if (!(await fs.stat(selected)).isDirectory()) throw new Error();
+  let worktrees = [];
+  try {
+    const { stdout } = await exec('git', [
+      '--no-optional-locks', '--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=',
+      'worktree', 'list', '--porcelain', '-z',
+    ], { cwd: selected, encoding: 'utf8', timeout: 4000, maxBuffer: 1024 * 1024, windowsHide: true });
+    worktrees = stdout.split('\0\0').filter(Boolean).map((record) => {
+      const fields = record.split('\0');
+      return {
+        path: fields.find((field) => field.startsWith('worktree '))?.slice(9) || '',
+        branch: fields.find((field) => field.startsWith('branch '))?.slice(7).replace(/^refs\/heads\//, '') || '',
+        detached: fields.includes('detached'),
+        locked: fields.some((field) => field === 'locked' || field.startsWith('locked ')),
+      };
+    }).filter((tree) => path.isAbsolute(tree.path));
+  } catch { /* An unversioned PM workspace can still expose project status. */ }
+  let current = '';
+  for (const tree of worktrees) {
+    const relative = path.relative(tree.path, selected);
+    tree.current = relative === '' || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative));
+    if (tree.current) current = tree.path;
+  }
+  let root = worktrees.length && current ? worktrees[0].path : selected;
+  if (!worktrees.length) {
+    while (!(await fs.stat(path.join(root, '.team')).catch(() => null))?.isDirectory()) {
+      const parent = path.dirname(root);
+      if (parent === root) break;
+      root = parent;
+    }
+  }
+  root = await fs.realpath(root);
+  if (!(await fs.stat(path.join(root, '.team')).catch(() => null))?.isDirectory()) throw new Error();
+  return { root, currentRoot: current || selected, worktrees };
+}
+
 async function readProjectStatus(directory) {
   if (typeof directory !== 'string' || !path.isAbsolute(directory)) {
     throw new Error('请输入项目的完整目录路径。');
   }
-  let root;
+  let location;
   try {
-    root = await fs.realpath(directory);
-    if (!(await fs.stat(path.join(root, '.team'))).isDirectory()) throw new Error();
+    location = await projectLocation(directory);
   } catch {
     throw new Error('此目录没有可读取的 .team，请确认项目目录。');
+  }
+  const { root } = location;
+  const legacy = await fs.stat(path.join(root, '.team', 'local', 'board.json')).catch(() => null);
+  const current = await fs.stat(path.join(root, '.team', 'board.json')).catch(() => null);
+  if (legacy?.isFile() && !current?.isFile()) {
+    return { ...location, compatibility: 'legacy', name: path.basename(root), tickets: [], attention: [], engagements: [] };
   }
   const cli = cliPath();
   if (!cli || !(await fs.stat(cli).catch(() => null))?.isFile()) {
@@ -51,6 +94,7 @@ async function readProjectStatus(directory) {
     throw new Error('无法读取项目状态，请确认目录使用新版 team 控制面后重试。');
   }
   return {
+    ...location,
     name: status.charter?.title || status.repo.name || path.basename(root),
     tickets: list.tickets.map(({ id, title, status }) => ({ id, title, status })),
     attention: status.personQueue.map(({ id, kind, summary, waitingOn }) => ({ id, kind, summary, waitingOn })),
