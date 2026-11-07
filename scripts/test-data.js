@@ -226,6 +226,7 @@ test('handoff desktop launch failure stays a failure and never requests automati
   const sent = [], copied = [], calls = [];
   const ctx = vm.createContext({ QUOTA_ONLY: false,
     path, setTimeout, Date, console, AbortController, state: {data: {}, saveSoon:()=>{}}, handoffEstimate: require('../src/main/handoff-estimate'), handoffReturn: require('../src/main/handoff-return'), handoffJob: null, lastAgentWin: null, lastHandoffJob: null, handoffSerial:0, updateTrayMenu: () => {}, desktopDraft:{isDsh:()=>false}, quipsKey: () => null, handoffApi: { KINDS: {} }, charOf: (k) => k,
+    MODEL_ID_RE: /^[\w][\w.\/:@+-]{0,120}$/,
     launcher: { supportsWorkspace: s => s.kind === 'app', launch: async (...args) => { calls.push(args); return { ok:false, message:'fixture launch failed' }; } },
     launchCfg: () => ({}), recent: {}, pushData: () => {}, log: () => {},
     sendPet: (_ch, p) => sent.push(p), clipboard: { writeText: s => copied.push(s) },
@@ -2412,7 +2413,28 @@ test('pi preset follows its current model from settings.json', () => {
     assert.equal(model.info('pi',{modelFile:settings,modelPath:'defaultModel'}).character,'deepseek');
     const preset=require('../src/main/config').AGENT_PRESETS.find((a)=>a.id==='pi');
     assert.ok(preset && preset.dir && preset.dir.endsWith('sessions') && preset.modelFile && preset.modelPath==='defaultModel' && preset.cli==='pi');
+    assert.ok(Array.isArray(preset.modelCatalog) && preset.modelCatalog.every((f)=>f.endsWith('.json')));
   } finally {model.resetCache();fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('transfer model catalog lists id/name/provider without leaking secrets, and ids sanitize', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const slice = source.slice(source.indexOf('function readCatalogFile'), source.indexOf('function openHandoffPicker'));
+  const ctx = vm.createContext({ fs, path, agentModel: { info: () => ({ ok: true, model: 'claude-opus-5-5', label: 'Claude Opus 5.5' }) } });
+  vm.runInContext(slice, ctx);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-pi-catalog-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'models.json'), JSON.stringify({ providers: { ekti: { id: 'ekti', name: 'My Claude', apiKey: 'sk-fixture-secret', models: [{ id: 'claude-opus-5-5', name: 'Claude Opus 5.5' }] } } }));
+    fs.writeFileSync(path.join(dir, 'models-store.json'), JSON.stringify({ deepseek: { models: [{ id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash', apiKey: 'sk-fixture-2' }] } }));
+    const cat = vm.runInContext(`modelCatalogFor({ id: 'pi', modelCatalog: [${JSON.stringify(path.join(dir, 'models.json'))},${JSON.stringify(path.join(dir, 'models-store.json'))}], modelFile: ${JSON.stringify(path.join(dir, 'models.json'))}, modelPath: 'defaultModel' })`, ctx);
+    assert.equal(cat.ok, true);
+    assert.deepEqual([...cat.models.map((m) => m.id)].sort(), ['claude-opus-5-5', 'deepseek-flash']);
+    assert.equal(cat.current, 'claude-opus-5-5');
+    assert.ok(!JSON.stringify(cat).includes('sk-fixture'));
+    const re = vm.runInContext('MODEL_ID_RE', ctx);
+    assert.ok(re.test('claude-opus-5-5') && re.test('ekti/deepseek-flash:high'));
+    assert.ok(!re.test('x && calc') && !re.test('a "b"') && !re.test('-lead'));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 
@@ -2469,6 +2491,7 @@ test('direct transfer auto-detected and session-remembered workspaces never open
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'aipet-no-folder-picker-'));
   try {const project=path.join(dir,'project');fs.mkdirSync(project);const calls=[],promptMeta=[];let pickers=0;const pointer={ref:'source-1',project};
     const ctx=vm.createContext({path,fs,process,__dirname:path.join(__dirname,'../src/main'),QUOTA_ONLY:false,handoffJob:null,handoffSerial:0,petWin:{},
+      MODEL_ID_RE:/^[\w][\w.\/:@+-]{0,120}$/,
       handoffSourceKey:s=>s.character,pushHandoff:()=>{},updateTrayMenu:()=>{},escToCancel:()=>{},launchTargets:()=>[],transcriptDirs:()=>[],
       handoffApi:{KINDS:{codex:'codex'},sessionPointer:()=>({...pointer})},handoffReturn:{find:()=>null},
       state:{data:{},saveSoon:()=>{}},launcher:{supportsWorkspace:()=>true},app:{isPackaged:false},

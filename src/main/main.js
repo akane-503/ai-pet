@@ -992,6 +992,35 @@ function placeTransferMenu(height) {
   if(Object.keys(next).some(k=>next[k]!==prev[k]))dialog.win.setBounds(next);
   if(!dialog.win.isVisible()){dialog.shownAt=Date.now();dialog.win.show();dialog.win.focus();}
 }
+// 多模型 harness（pi 等）的可选模型目录：只取 id/name/provider，绝不外带 apiKey 等其他字段。
+function readCatalogFile(file, bag) {
+  try {
+    if (fs.statSync(file).size > 4 * 1024 * 1024) return;
+    const visit = (obj, provider) => {
+      if (!obj || typeof obj !== 'object') return;
+      if (Array.isArray(obj.models)) {
+        const name = typeof obj.name === 'string' && obj.name ? obj.name : provider;
+        for (const m of obj.models) {
+          if (m && typeof m.id === 'string' && m.id && !bag.has(m.id)) bag.set(m.id, { id: m.id, name: (typeof m.name === 'string' && m.name) || m.id, provider: name });
+        }
+      }
+      for (const v of Object.values(obj)) if (v && typeof v === 'object') visit(v, typeof obj.id === 'string' ? obj.id : provider);
+    };
+    visit(JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')), '');
+  } catch (_) { /* 目录文件缺失或损坏就跳过这一份 */ }
+}
+function modelCatalogFor(agent) {
+  if (!agent || !Array.isArray(agent.modelCatalog) || !agent.modelCatalog.length) return { ok: false, models: [], current: '' };
+  const bag = new Map();
+  for (const f of agent.modelCatalog) readCatalogFile(f, bag);
+  const current = agentModel.info(agent.id, agent);
+  const models = [...bag.values()];
+  if (current && current.ok && current.model && !bag.has(current.model)) models.unshift({ id: current.model, name: current.label || current.model, provider: '' });
+  return { ok: models.length > 0, models, current: current && current.ok ? current.model : '' };
+}
+// 转接启动模型只允许干净的 id，拼命令行前先过正则，防注入。
+const MODEL_ID_RE = /^[\w][\w.\/:@+-]{0,120}$/;
+
 function openHandoffPicker(source) {
   if (QUOTA_ONLY) return;
   if (handoffJob) { lastSaid=''; pushHandoff(); return; }
@@ -1026,9 +1055,14 @@ ipcMain.handle('transfer:data', e=>{
     file:fromLatest?fromLatest.file:'',fileDir:fromLatest?path.basename(path.dirname(fromLatest.file)):'',
     colors:(allCharacters().find(c=>c.id===currentCharacter)||CHARACTERS[0]).colors,
     // 来源工具不进目标列表：转到同一个工具只会把指令发回它自己的旧对话
-    tools:dialog.targets.map((t,index)=>({t,index})).filter(x=>x.t.id!==sourceKey).map(({t,index})=>({index,label:t.spec.label,
-      kindLabel:({'app':'桌面工具','store':'桌面工具','cli':'本机终端','wsl-cli':'WSL 终端','url':'浏览器入口'})[t.spec.kind]||t.spec.kind,
-      workspace:launcher.supportsWorkspace(t.spec)})),
+    tools:dialog.targets.map((t,index)=>({t,index})).filter(x=>x.t.id!==sourceKey).map(({t,index})=>{
+      const cat=modelCatalogFor(agents().find(a=>a.id===t.id));
+      return {index,label:t.spec.label,
+        kindLabel:({'app':'桌面工具','store':'桌面工具','cli':'本机终端','wsl-cli':'WSL 终端','url':'浏览器入口'})[t.spec.kind]||t.spec.kind,
+        workspace:launcher.supportsWorkspace(t.spec),
+        models:cat.ok?cat.models:[],
+        currentModel:cat.current};
+    }),
     sessions:(cache?.list||[]).map(s=>({file:s.file,name:s.name,project:s.project||'',fresh:s.fresh||''}))};
 });
 ipcMain.handle('transfer:workspace',(e,request)=>{
@@ -1054,7 +1088,11 @@ ipcMain.handle('transfer:start',(e,request)=>{
   if(request.mode==='direct'&&!readable)return {ok:false,error:'当前来源没有可读会话，请先使用来源工具'};
   if(request.mode==='summary'&&(!readable||!quipsKey()))return {ok:false,error:'DS 总结需要可读来源和 DeepSeek Key'};
   if(request.mode==='file'&&!handoff.latest())return {ok:false,error:'没有可用的交接文件'};
-  setImmediate(()=>runHandoff(target.id,target.spec,request.mode==='file'?null:dialog.source,pin,{direct:request.mode==='direct',summaryOnly:request.mode==='summary'}));
+  const agent=agents().find(a=>a.id===target.id);
+  const cat=modelCatalogFor(agent);
+  // 启动模型必须在目标自己的目录里，且过干净 id 正则，才允许拼进命令行
+  const model=request.model&&cat.ok&&cat.models.some((m)=>m.id===request.model)&&MODEL_ID_RE.test(request.model)?request.model:'';
+  setImmediate(()=>runHandoff(target.id,target.spec,request.mode==='file'?null:dialog.source,pin,{direct:request.mode==='direct',summaryOnly:request.mode==='summary',model}));
   return {ok:true};
 });
 ipcMain.on('transfer:close',e=>{const dialog=transferAccess(e);if(dialog)dialog.win.close();});
@@ -1346,12 +1384,12 @@ function watchReceived(job, targetId, spec) {
 }
 
 // 一键交接：让来源 AI 写 HANDOFF → 等 latest.txt 更新 → 在项目目录打开目标工具 → 粘贴接手指令
-async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnly = false } = {}) {
+async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnly = false, model = '' } = {}) {
   if (QUOTA_ONLY) return;
   if (handoffJob) { lastSaid = ''; pushHandoff(); return; }
   // 只有终端能可靠地自动粘贴；桌面应用唤出后焦点常不在输入框，打开好工作区后由用户粘贴
   const cli = /cli$/.test(spec.kind);
-  const job = handoffJob = { id: ++handoffSerial, target: spec.label, cli, direct, workspace: launcher.supportsWorkspace(spec), cancelled: false, done: false, sent: false, text: src && !direct ? handoff.writePrompt(handoffSourceKey(src)) : '', note: '',
+  const job = handoffJob = { id: ++handoffSerial, target: spec.label, cli, direct, model: MODEL_ID_RE.test(model) ? model : '', workspace: launcher.supportsWorkspace(spec), cancelled: false, done: false, sent: false, text: src && !direct ? handoff.writePrompt(handoffSourceKey(src)) : '', note: '',
     title: direct ? `直接接手 → ${spec.label}` : summaryOnly ? `DS 总结后接手 → ${spec.label}` : `交接 → ${spec.label}`,
     steps: direct
       ? [{ t: '认来源会话', s: 'wait' }, { t: '定位工作区', s: 'wait' }, { t: cli ? '启动目标终端' : '打开目标工具', s: 'wait' }, { t: cli ? '发送接手指令' : '指令放进剪贴板', s: 'wait' }]
@@ -1520,13 +1558,13 @@ async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnl
       let already = null;
       if (!returnSession && spec.kind === 'app') { try { already = launcher.isRunning(spec) ? spec.label : null; } catch (_) { already = null; } }
       if (already) job.already = already;
-      let r = await launchFor(targetId, spec, { cwd: direct&&!ws?null:ws, prompt: job.text, session: returnSession, handoff: true });
+      let r = await launchFor(targetId, spec, { cwd: direct&&!ws?null:ws, prompt: job.text, session: returnSession, handoff: true, model: job.model });
       if (!r.ok && returnSession && !job.cancelled) {
         job.returning = false;
         if (!direct) job.text = handoff.takeoverPrompt(job.handoffPath, { project: path.basename(ws), tool: targetId });
         await clipboard.writeText(job.text);
         if (job.cancelled) return;
-        r = await launchFor(targetId, spec, { cwd: ws, prompt: job.text, handoff: true });
+        r = await launchFor(targetId, spec, { cwd: ws, prompt: job.text, handoff: true, model: job.model });
       }
       if (job.cancelled) return;
       if (!r.ok) { jobStep(job, 2, 'fail', r.message || '工具没打开，指令在剪贴板'); return; }
@@ -1558,7 +1596,7 @@ async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnl
     const existing = new Set(winsnap.titledWindows().map((w) => w.hwnd));
     const routed = (w) => { const c = activity.routeForWindow(w, config.data.activity, config.data.providers, agents()); return c && (charOf(c) || c) === targetId; };
     const findTarget = () => winsnap.titledWindows().find((w) => routed(w) && w.hwnd !== (src && src.hwnd) && w.hwnd !== ownHwnd() && !existing.has(w.hwnd));
-    const r = await launchFor(targetId, spec, { cwd: direct&&!ws?null:ws, session: returnSession, handoff: true });
+    const r = await launchFor(targetId, spec, { cwd: direct&&!ws?null:ws, session: returnSession, handoff: true, model: job.model });
     if (job.cancelled) return;
     if (!r.ok) { jobStep(job, 2, 'fail', r.message || '终端没打开，指令在剪贴板'); return; }
     const win = await waitFor(findTarget, 60000, job);

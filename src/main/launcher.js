@@ -201,7 +201,7 @@ function workspaceDirectory(value) {
 }
 
 // 返回 { ok, message }
-async function launch(characterId, userLaunch, { cwd = '', prompt = '', session = null } = {}) {
+async function launch(characterId, userLaunch, { cwd = '', prompt = '', session = null, model = '' } = {}) {
   const spec = resolve(characterId, userLaunch);
   if (!spec) return { ok: false, message: '这个角色还没配置启动方式' };
   const resume = session && require('./handoff-return').UUID.test(session.id || '') && session.tool === characterId;
@@ -261,7 +261,9 @@ async function launch(characterId, userLaunch, { cwd = '', prompt = '', session 
       }
       case 'cli': {
         const wt = path.join(HOME, 'AppData', 'Local', 'Microsoft', 'WindowsApps', 'wt.exe');
-        const line = require('./handoff-return').cliResume(characterId, spec, session) || spec.command || '';
+        // 转接时可带启动模型（id 已在上游按白名单校验，这里再过一次正则防注入）
+        const picked = /^[\w][\w.\/:@+-]{0,120}$/.test(String(model || '')) ? String(model) : '';
+        const line = (require('./handoff-return').cliResume(characterId, spec, session) || spec.command || '') + (picked ? ' --model ' + picked : '');
         if (exists(wt)) await run(wt, ['-w', 'new', ...(ws ? ['-d', ws] : []), 'cmd.exe', '/k', line]);
         else await run('cmd.exe', ['/c', 'start', '""', ...(ws ? ['/d', ws] : []), 'cmd.exe', '/k', line]);
         return { ok: true, message: '正在打开 ' + spec.label };
