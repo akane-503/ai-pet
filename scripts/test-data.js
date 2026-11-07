@@ -141,6 +141,9 @@ test('project panel follows the current workspace while preserving a manual edit
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(input.value, 'current-project');
   assert.deepEqual(reads, ['current-project']);
+  assert.match(query('#project-source').textContent, /自动识别当前项目\ncurrent-project/);
+  const text = (node) => node.textContent + '\n' + node.children.map(text).join('\n');
+  assert.match(text(query('#project-results')), /未检测到 Git 工作树/);
 
   input.value = 'chosen-project';
   probe = async () => ({ project: '' });
@@ -148,6 +151,13 @@ test('project panel follows the current workspace while preserving a manual edit
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(input.value, 'chosen-project');
   assert.equal(reads.at(-1), 'chosen-project');
+  assert.match(query('#project-source').textContent, /未识别到当前项目，保留原目录\nchosen-project/);
+
+  probe = async () => { throw new Error('IPC unavailable'); };
+  view.listeners.toggle();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(input.value, 'chosen-project');
+  assert.match(query('#project-source').textContent, /自动识别暂不可用，保留原目录\nchosen-project/);
 });
 
 test('handoff desktop launch failure stays a failure and never requests automatic paste', async () => {

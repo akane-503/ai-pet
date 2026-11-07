@@ -8,9 +8,11 @@
   const projectRoot = $('#project-root');
   const projectRefresh = $('#project-refresh');
   const projectMessage = $('#project-message');
+  const projectSource = $('#project-source');
   const projectResults = $('#project-results');
   const projectKey = 'aipet.projectRoot';
   let projectSelection = 0;
+  let projectOrigin = '手选目录';
   const resize = () => requestAnimationFrame(() => window.pet.send('panel:size', {
     h: Math.ceil(document.querySelector('.panel').scrollHeight) + 16,
   }));
@@ -43,6 +45,7 @@
   async function readProject() {
     if (projectRefresh.disabled) return;
     const root = projectRoot.value.trim();
+    projectSource.textContent = projectOrigin + (root ? '\n' + root : '');
     if (!root) {
       projectMessage.textContent = '输入包含 .team 的项目目录。';
       projectResults.replaceChildren();
@@ -63,6 +66,12 @@
           text: [tree.current ? '当前' : '', tree.path, tree.branch || (tree.detached ? '游离提交' : ''), tree.locked ? '已锁定' : '']
             .filter(Boolean).join(' · '),
         })));
+      else projectGroup('工作树', [{ text: '未检测到 Git 工作树' }]);
+      if (project.root && project.currentRoot && project.root !== project.currentRoot) {
+        const control = document.createElement('p');
+        control.textContent = '控制仓 · ' + project.root;
+        projectResults.append(control);
+      }
       if (project.compatibility === 'legacy') {
         projectMessage.textContent += ' · 旧版 PM，进度需要兼容读取';
         return;
@@ -109,19 +118,29 @@
   }
   async function readCurrentProject() {
     const selection = ++projectSelection;
+    projectSource.textContent = '正在识别当前项目…';
     try {
       const current = await window.pet.invoke('project:workspace');
       if (selection !== projectSelection || !projectView.open) return;
-      if (typeof current?.project === 'string' && current.project) projectRoot.value = current.project;
+      if (typeof current?.project === 'string' && current.project) {
+        projectRoot.value = current.project;
+        projectOrigin = '自动识别当前项目';
+      } else projectOrigin = '未识别到当前项目，保留原目录';
     } catch {
       if (selection !== projectSelection || !projectView.open) return;
+      projectOrigin = '自动识别暂不可用，保留原目录';
     }
     if (selection === projectSelection && projectView.open) void readProject();
   }
-  projectRoot.addEventListener('input', () => { projectSelection++; });
+  projectRoot.addEventListener('input', () => {
+    projectSelection++;
+    projectOrigin = '手选目录';
+    projectSource.textContent = projectOrigin + '\n' + projectRoot.value.trim();
+  });
   $('#project-form').addEventListener('submit', (event) => {
     event.preventDefault();
     projectSelection++;
+    projectOrigin = '手选目录';
     void readProject();
   });
   projectView.addEventListener('toggle', () => {
