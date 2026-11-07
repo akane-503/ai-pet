@@ -916,6 +916,16 @@ function probeSources() {
   return rows;
 }
 function currentHandoffSource() { return lastAgentWin && winsnap.titledWindows().some((w) => w.hwnd === lastAgentWin.hwnd) ? lastAgentWin : null; }
+function workspaceForSource(source, session) {
+  const kind=source&&handoffApi.KINDS[handoffSourceKey(source)];
+  if(!kind)return null;
+  const pointer=handoffApi.sessionPointer(kind,transcriptDirs(kind),source.title,session);
+  if(!pointer)return null;
+  const key=handoffApi.referenceKey(pointer.ref),remembered=(state.data.handoffWorkspaces||[]).find(r=>(r.key||handoffApi.referenceKey(r.ref))===key);
+  let project=pointer.project;
+  if(!project&&remembered){try{if(fs.statSync(remembered.project).isDirectory())project=remembered.project;}catch(_){}}
+  return {kind,pointer,project:project||''};
+}
 let transferDialog = null;
 const TRANSFER_MAX_H = 440;
 function placeTransferMenu(height) {
@@ -974,13 +984,9 @@ ipcMain.handle('transfer:workspace',(e,request)=>{
   dialog.workspaceProbe=null;
   const pin=request?.session?dialog.allowedSessions.get(request.session):null;
   if(request?.session&&!pin)return {project:'',delegated:true};
-  const kind=dialog.source&&handoffApi.KINDS[handoffSourceKey(dialog.source)];
-  if(!kind)return {project:'',delegated:true};
-  const pointer=handoffApi.sessionPointer(kind,transcriptDirs(kind),dialog.source.title,pin?.file);
-  if(!pointer)return {project:'',delegated:true};
-  const key=handoffApi.referenceKey(pointer.ref),remembered=(state.data.handoffWorkspaces||[]).find(r=>(r.key||handoffApi.referenceKey(r.ref))===key);
-  let project=pointer.project;
-  if(!project&&remembered){try{if(fs.statSync(remembered.project).isDirectory())project=remembered.project;}catch(_){}}
+  const workspace=workspaceForSource(dialog.source,pin?.file);
+  if(!workspace)return {project:'',delegated:true};
+  const {kind,pointer,project}=workspace;
   dialog.workspaceProbe={selection:request?.session||null,pin:{kind,file:pointer.ref,name:pointer.title||pin?.name||''}};
   return {project:project||'',delegated:!project,name:pointer.title||pin?.name||''};
 });
@@ -1629,6 +1635,15 @@ ipcMain.on('panel:toggle', () => togglePanel());
 ipcMain.on('panel:close', () => closePanel());
 ipcMain.on('panel:size', (e, { h }) => { if (!panelWin || panelWin.isDestroyed()) return; const b = panelWin.getBounds(); if (panelShown && Math.abs(b.height - h) < 2) return; showPanelAt(h); });
 ipcMain.on('panel:ready', () => pushData());
+ipcMain.handle('project:workspace', (e) => {
+  if (!panelWin || panelWin.isDestroyed() || e.sender !== panelWin.webContents) throw new Error('仅项目面板可定位工作区');
+  if (QUOTA_ONLY) return { project: '' };
+  try {
+    return { project: workspaceForSource(currentHandoffSource())?.project || '' };
+  } catch {
+    return { project: '' };
+  }
+});
 ipcMain.on('cmd:pet', (e, c) => sendPet('cmd', c));
 ipcMain.on('open-settings', (e, tab) => openSettings(tab));
 ipcMain.on('launch', (e, id) => (QUOTA_ONLY ? openSettings('providers') : id ? launchFor(id) : launchCurrent()));
