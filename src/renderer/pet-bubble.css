@@ -142,7 +142,8 @@
 .bubble #text > :is(.label, .hint), .bubble .handoff-heading { text-wrap: balance; }
 
 /* ---- 交接操作样式变体：classic 即上方基线；orbit 沿上肩弧线，edge 收成右侧薄签 ---- */
-.handoff-orbit { display: none; }
+/* ID 前缀压过 pet.css 的 .bubble svg { display:block; width/height:100% }，否则弧线 SVG 会在 classic 下占位挤出按钮 */
+#root svg.handoff-orbit { display: none; }
 
 #root[data-handoff-style="orbit"] .bubble .handoff-actions {
   width: calc(var(--u) * 194);
