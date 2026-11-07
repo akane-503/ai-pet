@@ -30,6 +30,7 @@ test('project panel reads a selected workspace through the trusted CLI', async (
     if (command === 'status' && flag === '--json') {
       console.log(JSON.stringify({ schemaVersion: 1,
         repo: { name: 'sample project', root: process.cwd() },
+        org: [{ id: 'pm', title: 'PM', role: 'L1_pm', parentId: null }],
         personQueue: [{ id: 'T-1', kind: 'ask-sponsor', summary: 'Confirm' }],
         engagements: [
           { id: 'E-1', title: 'Active', host: 'codex', state: 'in_progress' },
@@ -37,13 +38,19 @@ test('project panel reads a selected workspace through the trusted CLI', async (
         ],
       }));
     } else if (command === 'ticket' && flag === 'list') {
-      console.log(JSON.stringify({ tickets: [{ id: 'T-1', title: 'Task', status: 'assigned', private: 'omitted' }] }));
+      console.log(JSON.stringify({ tickets: [{ id: 'T-1', title: 'Task', status: 'assigned', nodeId: 'pm',
+        assignment: { workerId: 'worker-1', sessionLabel: 'Implement', token: 'private-token' }, private: 'omitted' }] }));
     } else process.exit(2);
   `);
   process.env.TEAM_PM_CLI = cli;
   const status = await readProjectStatus(root);
   assert.equal(status.name, 'sample project');
-  assert.deepEqual(status.tickets, [{ id: 'T-1', title: 'Task', status: 'assigned' }]);
+  assert.equal(status.tickets[0].assignment.workerId, 'worker-1');
+  assert.equal(status.tickets[0].assignment.sessionLabel, 'Implement');
+  assert.equal(status.tickets[0].nodeId, 'pm');
+  assert.equal(status.org[0].role, 'L1_pm');
+  assert.ok(!JSON.stringify(status).includes('private-token'));
+  assert.ok(!JSON.stringify(status).includes('omitted'));
   assert.equal(status.attention[0].summary, 'Confirm');
   assert.deepEqual(status.engagements.map(({ id }) => id), ['E-1']);
   await assert.rejects(readProjectStatus('relative'), /完整目录路径/);
@@ -88,11 +95,27 @@ test('project panel resolves worktrees to their PM control checkout and identifi
   assert.equal(status.tickets[0].status, 'done');
 
   fs.mkdirSync(path.join(root, '.team', 'local'));
-  fs.writeFileSync(path.join(root, '.team', 'local', 'board.json'), JSON.stringify({ tasks: { 'T-1': { status: '进行中' } } }));
+  fs.writeFileSync(path.join(root, '.team', 'local', 'board.json'), JSON.stringify({ tasks: { 'T-1': {
+    title: 'Legacy Task', module: 'renderer', status: '进行中', dispatched: true,
+    sessionName: 'Legacy session', sessionId: '/root/legacy',
+    dispatch: { worktree: tree, branch: 'feature' },
+    claim: { owner: 'private-owner', expiresAt: Date.now() + 60000 },
+    evidence: [{ head: '12345678', exit: 0, at: '2026-11-07T00:00:00Z' }],
+    tokenHash: 'private-hash', token: 'private-token',
+  } } }));
   fs.writeFileSync(cli, 'throw new Error("Legacy data must not be read by the modern CLI")');
   const legacy = await readProjectStatus(tree);
   assert.equal(legacy.compatibility, 'legacy');
   assert.equal(legacy.worktrees.length, 2);
+  assert.equal(legacy.tickets[0].id, 'T-1');
+  assert.equal(legacy.tickets[0].status, 'working');
+  assert.equal(legacy.tickets[0].assignment.sessionLabel, 'Legacy session');
+  assert.equal(legacy.tickets[0].assignment.sessionId, '/root/legacy');
+  assert.equal(legacy.tickets[0].assignment.worktreeRegistered, true);
+  assert.equal(legacy.tickets[0].assignment.workerId, '');
+  assert.equal(legacy.tickets[0].lease.active, true);
+  assert.equal(legacy.tickets[0].evidence.exit, 0);
+  assert.ok(!JSON.stringify(legacy).includes('private-'));
 });
 
 test('project panel follows the current workspace while preserving a manual edit during detection', async () => {
@@ -121,7 +144,12 @@ test('project panel follows the current workspace while preserving a manual edit
       pet: { invoke: () => probe(), on() {}, send() {} }, addEventListener() {},
       projectPanel: { read: async (root) => {
         reads.push(root);
-        return { name: 'Fixture', tickets: [], attention: [], engagements: [] };
+        return { name: 'Fixture', org: [{ id: 'pm', title: 'Project manager', role: 'L1_pm', parentId: null }],
+          tickets: [
+            { id: 'T-1', title: 'Finished Task', status: 'done', nodeId: 'pm', assignment: null },
+            { id: 'T-2', title: 'Assigned Task', status: 'assigned', nodeId: 'pm',
+              assignment: { workerId: 'worker-1', sessionLabel: 'Build UI', worktree: 'fixture-tree', worktreeRegistered: true } },
+          ], attention: [], engagements: [] };
       } },
     },
   });
@@ -144,6 +172,14 @@ test('project panel follows the current workspace while preserving a manual edit
   assert.match(query('#project-source').textContent, /自动识别当前项目\ncurrent-project/);
   const text = (node) => node.textContent + '\n' + node.children.map(text).join('\n');
   assert.match(text(query('#project-results')), /未检测到 Git 工作树/);
+  assert.match(text(query('#project-results')), /PM 任务树/);
+  assert.match(text(query('#project-results')), /Finished Task · 已完成/);
+  assert.match(text(query('#project-results')), /Agent · 未分派/);
+  assert.match(text(query('#project-results')), /会话 · 未分派/);
+  assert.match(text(query('#project-results')), /Assigned Task · 已分派/);
+  assert.match(text(query('#project-results')), /Agent · worker-1/);
+  assert.match(text(query('#project-results')), /会话 · Build UI/);
+  assert.match(text(query('#project-results')), /工作树 · fixture-tree（Git 已登记）/);
 
   input.value = 'chosen-project';
   probe = async () => ({ project: '' });

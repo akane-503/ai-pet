@@ -18,6 +18,19 @@
   }));
   try { projectRoot.value = localStorage.getItem(projectKey) || ''; } catch {}
 
+  function appendReference(parent, id) {
+    if (typeof id !== 'string' || !/^[TE]-[a-z0-9-]{1,48}$/i.test(id)) return;
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.textContent = '复制编号';
+    copy.setAttribute('aria-label', '复制编号 ' + id);
+    copy.addEventListener('click', () => {
+      try { copy.textContent = window.projectPanel.copyReference(id) ? '已复制' : '复制失败'; }
+      catch { copy.textContent = '复制失败'; }
+    });
+    parent.append(copy);
+  }
+
   function projectGroup(title, rows) {
     const heading = document.createElement('h2');
     heading.textContent = title;
@@ -26,20 +39,76 @@
     for (const { text, id } of rows) {
       const item = document.createElement('li');
       item.textContent = text;
-      if (typeof id === 'string' && /^[TE]-[a-z0-9-]{1,48}$/i.test(id)) {
-        const copy = document.createElement('button');
-        copy.type = 'button';
-        copy.textContent = '复制编号';
-        copy.setAttribute('aria-label', '复制编号 ' + id);
-        copy.addEventListener('click', () => {
-          try { copy.textContent = window.projectPanel.copyReference(id) ? '已复制' : '复制失败'; }
-          catch { copy.textContent = '复制失败'; }
-        });
-        item.append(copy);
-      }
+      appendReference(item, id);
       list.append(item);
     }
     projectResults.append(list);
+  }
+
+  function projectTasks(project) {
+    const heading = document.createElement('h2');
+    heading.textContent = 'PM 任务树';
+    projectResults.append(heading);
+    const tree = document.createElement('ul');
+    tree.className = 'project-task-tree';
+    tree.id = 'project-task-tree';
+    projectResults.append(tree);
+    const labels = { open: '待办', assigned: '已分派', working: '进行中', ready: '待验收',
+      blocked: '阻塞', waiting: '等待处理', failed: '失败', done: '已完成', ended: '已结束' };
+    const nodes = project.org || [];
+    const rendered = new Set();
+    function taskRow(ticket, parent) {
+      const row = document.createElement('li');
+      const detail = document.createElement('details');
+      const title = document.createElement('summary');
+      title.textContent = ticket.id + ' · ' + ticket.title + ' · ' + (ticket.rawStatus || labels[ticket.status] || '状态未知');
+      detail.append(title);
+      const assignment = ticket.assignment;
+      const facts = [
+        'Agent · ' + (assignment?.workerId || (assignment ? '未知' : '未分派')),
+        '会话 · ' + (assignment?.sessionLabel
+          ? assignment.sessionLabel + (assignment.sessionId ? ' · ' + assignment.sessionId : '')
+          : assignment?.sessionId || (assignment ? '未知' : '未分派')),
+        '工作树 · ' + (assignment?.worktree
+          ? assignment.worktree + (assignment.worktreeRegistered ? '（Git 已登记）' : '（未核实 Git 登记）')
+          : '未关联'),
+      ];
+      if (assignment?.branch) facts.push('分支 · ' + assignment.branch);
+      if (ticket.lease) facts.push('租约 · ' + (ticket.lease.active ? '有效' : '已过期') + ' · ' + new Date(ticket.lease.expiresAt).toLocaleString());
+      if (ticket.evidence) facts.push('最近验证 · ' + (ticket.evidence.exit === 0 ? '通过' : '结果未知或失败')
+        + (ticket.evidence.head ? ' · ' + ticket.evidence.head.slice(0, 8) : ''));
+      if (ticket.summary) facts.push('报告 · ' + ticket.summary);
+      for (const text of facts) {
+        const fact = document.createElement('p');
+        fact.className = 'task-meta';
+        fact.textContent = text;
+        detail.append(fact);
+      }
+      appendReference(detail, ticket.id);
+      row.append(detail);
+      parent.append(row);
+    }
+    function nodeRow(node, parent) {
+      if (rendered.has(node.id)) return;
+      rendered.add(node.id);
+      const row = document.createElement('li');
+      const title = document.createElement('p');
+      title.textContent = node.title + ' · ' + ({ L1_pm: '项目管理', L2_workstream: '工作线', L3_executor: '执行' }[node.role] || node.role || '角色未知');
+      row.append(title);
+      const children = document.createElement('ul');
+      row.append(children);
+      parent.append(row);
+      for (const ticket of project.tickets.filter((ticket) => ticket.nodeId === node.id)) taskRow(ticket, children);
+      for (const child of nodes.filter((child) => child.parentId === node.id)) nodeRow(child, children);
+    }
+    for (const node of nodes.filter((node) => !node.parentId || !nodes.some((parent) => parent.id === node.parentId))) nodeRow(node, tree);
+    for (const node of nodes) nodeRow(node, tree);
+    for (const ticket of project.tickets.filter((ticket) => !nodes.some((node) => node.id === ticket.nodeId))) taskRow(ticket, tree);
+    if (!nodes.length && !project.tickets.length) {
+      const empty = document.createElement('li');
+      empty.textContent = '暂无 PM 任务';
+      tree.append(empty);
+    }
   }
 
   async function readProject() {
@@ -72,36 +141,16 @@
         control.textContent = '控制仓 · ' + project.root;
         projectResults.append(control);
       }
-      if (project.compatibility === 'legacy') {
-        projectMessage.textContent += ' · 旧版 PM，进度需要兼容读取';
-        return;
-      }
-      const open = project.tickets.filter((ticket) => ticket.status === 'open');
-      const working = project.tickets.filter((ticket) => ['assigned', 'working'].includes(ticket.status));
-      const review = project.tickets.filter((ticket) => ticket.status === 'ready');
-      const needsAction = project.tickets.filter((ticket) => ['blocked', 'waiting', 'failed'].includes(ticket.status));
+      if (project.compatibility === 'legacy') projectMessage.textContent += ' · 旧版 PM 状态';
       const done = project.tickets.filter((ticket) => ticket.status === 'done');
       const ended = project.tickets.filter((ticket) => ticket.status === 'ended');
-      const knownStates = ['open', 'assigned', 'working', 'ready', 'blocked', 'waiting', 'failed', 'done', 'ended'];
-      const other = project.tickets.filter((ticket) => !knownStates.includes(ticket.status));
       const counts = document.createElement('p');
       counts.id = 'project-counts';
       counts.textContent = '共 ' + project.tickets.length + ' 项 · 已完成 ' + done.length + ' · 已结束 ' + ended.length;
       projectResults.append(counts);
+      projectTasks(project);
       const attention = project.attention.filter(({ kind }) => !kind.startsWith('engage-') && !kind.startsWith('ticket-'));
       if (attention.length) projectGroup('待处理 · ' + attention.length, attention.map(({ summary, id }) => ({ text: summary, id })));
-      if (needsAction.length) projectGroup('需要关注 · ' + needsAction.length, needsAction.map(({ id, title, status }) => {
-        const detail = project.attention.find((item) => item.id === id && item.kind === 'ticket-' + status);
-        return {
-          text: id + ' · ' + (detail?.summary || title) + ' · ' + ({ blocked: '阻塞', waiting: '等待处理', failed: '失败' }[status]), id,
-        };
-      }));
-      for (const [label, tickets] of [['待办', open], ['执行中', working], ['待验收', review]]) {
-        if (tickets.length) projectGroup(label + ' · ' + tickets.length, tickets.map(({ id, title }) => ({ text: id + ' · ' + title, id })));
-      }
-      if (other.length) projectGroup('其他状态 · ' + other.length, other.map(({ id, title, status }) => ({
-        text: id + ' · ' + title + ' · ' + (status || '状态未知'), id,
-      })));
       if (project.engagements.length) projectGroup('外包 · ' + project.engagements.length,
         project.engagements.map(({ id, title, host, state, returnedAt }) => {
           const label = state === 'delivered' ? '待验收' : returnedAt ? '已交回' : state === 'in_progress' ? '接包处理中' : '已派出';

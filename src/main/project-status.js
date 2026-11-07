@@ -53,6 +53,61 @@ async function projectLocation(directory) {
   return { root, currentRoot: current || selected, worktrees };
 }
 
+function taskAssignment(task, worktrees) {
+  const assignment = task.assignment;
+  const worktree = task.dispatch?.worktree || assignment?.worktree || '';
+  const branch = task.dispatch?.branch || assignment?.branch || '';
+  const registered = worktrees.find((tree) => worktree && path.relative(tree.path, worktree) === '');
+  if (!assignment && !task.dispatched && !task.sessionId && !task.sessionName) return null;
+  return {
+    workerId: assignment?.workerId || '',
+    sessionLabel: assignment?.sessionLabel || task.sessionName || '',
+    sessionId: task.sessionId || '',
+    worktree,
+    branch: registered?.branch || branch,
+    worktreeRegistered: !!registered,
+  };
+}
+
+function taskEvidence(task) {
+  const last = task.evidence?.at(-1);
+  return last ? { head: last.head || '', exit: last.exit, at: last.at || '' } : null;
+}
+
+async function readLegacyProject(location) {
+  const file = path.join(location.root, '.team', 'local', 'board.json');
+  if ((await fs.stat(file)).size > 2 * 1024 * 1024) throw new Error('旧版 PM 状态过大，无法显示。');
+  let board;
+  try { board = JSON.parse(await fs.readFile(file, 'utf8')); }
+  catch { throw new Error('旧版 PM 状态无法读取。'); }
+  if (!board.tasks || typeof board.tasks !== 'object' || Array.isArray(board.tasks)) throw new Error('旧版 PM 任务数据格式无效。');
+  const states = { 待认领: 'open', 进行中: 'working', 待验收: 'ready', 已集成: 'ready',
+    已完成: 'done', 关闭: 'ended', 阻塞: 'blocked', 等人: 'waiting', 待仲裁: 'blocked', 驳回: 'blocked' };
+  const tasks = Object.entries(board.tasks).filter(([, task]) => task && typeof task === 'object')
+    .map(([id, task]) => ({ ...task, id: task.id || id }));
+  const modules = [...new Set(tasks.map((task) => task.module || '未归属模块'))];
+  return {
+    ...location,
+    compatibility: 'legacy',
+    name: board.project || path.basename(location.root),
+    org: [
+      { id: 'pm', title: board.project || '项目', role: 'L1_pm', parentId: null },
+      ...modules.map((name) => ({ id: 'module:' + name, title: name, role: 'L2_workstream', parentId: 'pm' })),
+    ],
+    tickets: tasks.map((task) => ({
+      id: task.id, title: task.title, status: states[task.status] || 'unknown', rawStatus: task.status || '',
+      nodeId: 'module:' + (task.module || '未归属模块'),
+      assignment: taskAssignment(task, location.worktrees),
+      evidence: taskEvidence(task),
+      summary: task.blockedReason || '',
+      lease: task.claim ? { expiresAt: task.claim.expiresAt, active: Number(task.claim.expiresAt) > Date.now() } : null,
+    })),
+    attention: tasks.filter((task) => ['阻塞', '等人', '待仲裁'].includes(task.status))
+      .map((task) => ({ id: task.id, kind: 'legacy-attention', summary: task.blockedReason || task.title })),
+    engagements: [],
+  };
+}
+
 async function readProjectStatus(directory) {
   if (typeof directory !== 'string' || !path.isAbsolute(directory)) {
     throw new Error('请输入项目的完整目录路径。');
@@ -67,7 +122,7 @@ async function readProjectStatus(directory) {
   const legacy = await fs.stat(path.join(root, '.team', 'local', 'board.json')).catch(() => null);
   const current = await fs.stat(path.join(root, '.team', 'board.json')).catch(() => null);
   if (legacy?.isFile() && !current?.isFile()) {
-    return { ...location, compatibility: 'legacy', name: path.basename(root), tickets: [], attention: [], engagements: [] };
+    return readLegacyProject(location);
   }
   const cli = cliPath();
   if (!cli || !(await fs.stat(cli).catch(() => null))?.isFile()) {
@@ -96,7 +151,13 @@ async function readProjectStatus(directory) {
   return {
     ...location,
     name: status.charter?.title || status.repo.name || path.basename(root),
-    tickets: list.tickets.map(({ id, title, status }) => ({ id, title, status })),
+    org: (status.org || []).map(({ id, title, role, parentId, state }) => ({ id, title, role, parentId, state })),
+    tickets: list.tickets.map((task) => ({
+      id: task.id, title: task.title, status: task.status, nodeId: task.nodeId || null,
+      assignment: taskAssignment(task, location.worktrees),
+      evidence: taskEvidence(task),
+      summary: task.reports?.at(-1)?.summary || '',
+    })),
     attention: status.personQueue.map(({ id, kind, summary, waitingOn }) => ({ id, kind, summary, waitingOn })),
     engagements: status.engagements
       .filter(({ state }) => ['out', 'in_progress', 'delivered'].includes(state))
