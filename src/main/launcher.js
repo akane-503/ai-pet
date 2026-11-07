@@ -103,13 +103,14 @@ function discover(agents = [], { force = false } = {}) {
   })));
 }
 
-// 自定义 agent 的默认启动：显式 target > 搜到的 exe > 常见安装目录里的同名 exe > 网址
+// 自定义 agent 的默认启动：显式 target > 搜到的 exe > 常见安装目录里的同名 exe > PATH 里的 CLI > 网址
 function agentSpec(a) {
   const exes = exeNames(a);
   const dirs = [path.join(HOME, 'AppData', 'Local', 'Programs'), process.env.ProgramFiles || 'C:\\Program Files'];
   const target = a.target || exes.map((exe) => found[exe.toLowerCase()]).find(exists) || [found[labelKey(a)]].find(exists) || (a.paths || []).find(exists)
     || exes.flatMap((exe) => dirs.map((d) => path.join(d, exe.replace(/\.exe$/i, ''), exe))).find(exists);
   if (target) return { kind: 'app', label: a.name, target, process: path.basename(target), match: a.title || '', fallbackUrl: a.url || null };
+  if (a.cli && findCommand(a.cli)) return { kind: 'cli', label: a.name + ' CLI', command: a.cli };
   return a.url ? { kind: 'url', label: (a.web || a.name) + ' 网页', target: a.url, webFallback: true } : null;
 }
 

@@ -2401,6 +2401,20 @@ test('custom model state changes do not reuse cached results from a different fi
   } finally {model.resetCache();fs.rmSync(dir,{recursive:true,force:true});}
 });
 
+test('pi preset follows its current model from settings.json', () => {
+  const model=require('../src/main/agent-model'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'aipet-pi-'));
+  try {
+    const settings=path.join(dir,'settings.json');
+    fs.writeFileSync(settings,JSON.stringify({lastChangelogVersion:'1.5.0',defaultProvider:'ekti',defaultModel:'claude-opus-5-5'}));
+    assert.equal(model.info('pi',{modelFile:settings,modelPath:'defaultModel'}).character,'claude');
+    fs.writeFileSync(settings,JSON.stringify({defaultProvider:'deepseek',defaultModel:'deepseek-flash'}));
+    model.resetCache();
+    assert.equal(model.info('pi',{modelFile:settings,modelPath:'defaultModel'}).character,'deepseek');
+    const preset=require('../src/main/config').AGENT_PRESETS.find((a)=>a.id==='pi');
+    assert.ok(preset && preset.dir && preset.dir.endsWith('sessions') && preset.modelFile && preset.modelPath==='defaultModel' && preset.cli==='pi');
+  } finally {model.resetCache();fs.rmSync(dir,{recursive:true,force:true});}
+});
+
 
 test('DSH pointer reader handles multiple zstd frames without writing or reading other sessions', () => {
   const z=require('node:zlib'); if(!z.zstdCompressSync)return;

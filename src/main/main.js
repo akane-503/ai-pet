@@ -1837,7 +1837,17 @@ app.whenReady().then(() => {
   if (!externalHandoffTimer) externalHandoffTimer = setInterval(pollExternalHandoff, 2000);
   // 首次：只把本机装了的预设 agent 加进来
   launcher.discover([...agents(), ...AGENT_PRESETS]).then(() => {
-    if (config.data.agents) return;
+    if (config.data.agents) {
+      // 老配置补新预设：目录存在而列表里没有的 dir 型 agent（如 Pi）自动补进来
+      let changed = false;
+      for (const preset of AGENT_PRESETS) {
+        if (preset.dir && fs.existsSync(preset.dir) && !config.data.agents.some((a) => a && a.id === preset.id)) {
+          config.data.agents.push({ ...preset }); changed = true;
+        }
+      }
+      if (changed) { config.save(); updateTrayMenu(); pushData(); }
+      return;
+    }
     config.data.agents = AGENT_PRESETS.filter((a) => launcher.agentSpec(a).kind === 'app' || (a.dir && fs.existsSync(a.dir)));
     config.save(); updateTrayMenu(); pushData();
   });

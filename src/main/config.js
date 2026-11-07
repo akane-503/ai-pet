@@ -15,6 +15,7 @@ const AGENT_PRESETS = [
   { id: 'qoder', name: 'Qoder', process: 'Qoder IDE.exe|Qoder.exe', look: 'qwen', url: 'https://qoder.com' },
   { id: 'codebuddy', name: 'CodeBuddy', process: 'CodeBuddy.exe', look: 'kimi', url: 'https://www.codebuddy.ai' },
   { id: 'workbuddy', name: 'WorkBuddy', process: 'WorkBuddy.exe', look: 'qwen', dir: path.join(WIN_HOME, '.workbuddy', 'sessions'), url: 'https://www.workbuddy.cn' },
+  { id: 'pi', name: 'Pi', look: 'claude', dir: path.join(WIN_HOME, '.pi', 'agent', 'sessions'), modelFile: path.join(WIN_HOME, '.pi', 'agent', 'settings.json'), modelPath: 'defaultModel', cli: 'pi', url: 'https://pi.dev' },
   { id: 'yuanbao', name: '元宝', process: 'yuanbao.exe', title: '^腾讯元宝', look: 'deepseek', url: 'https://yuanbao.tencent.com' },
 ];
 
