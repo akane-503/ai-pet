@@ -206,27 +206,3 @@ body.wizard-open #nav{opacity:.45;pointer-events:none}
 .demo-edge { display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 6px; padding-left: 34px; }
 .demo-edge i { border-radius: 8px 0 0 8px; border-right: 0; text-align: center; }
 @media(max-width: 800px) { .style-cards { grid-template-columns: 1fr; } }
-
-/* Agent 架构思维导图：决策 → 工作线 → 执行，SVG 贝塞尔连线，点节点展开执行详情 */
-.mm-wrap { margin-bottom: 14px; }
-.mm-graph { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); overflow: auto; max-height: 560px; }
-.mm-graph svg { position: absolute; top: 0; left: 0; pointer-events: none; }
-.mm-graph svg path { fill: none; stroke: color-mix(in srgb, var(--text) 32%, white); stroke-width: 2; }
-.mm-node { position: absolute; width: 250px; background: var(--field); border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; box-shadow: 0 1px 2px color-mix(in srgb, var(--line) 8%, transparent); }
-.mm-node.root { border-color: var(--line); background: var(--line); }
-.mm-node.root .mm-title { color: #fff; }
-.mm-node.root .mm-chip { background: #ffffff2b; color: #fff; }
-.mm-title { margin: 0; font-weight: 700; font-size: 13px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mm-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
-.mm-chip { font-size: 10.5px; line-height: 1.7; border-radius: 99px; padding: 0 7px; background: var(--surface-muted); color: var(--muted); white-space: nowrap; }
-.mm-chip.role { background: color-mix(in srgb, var(--text) 12%, white); color: var(--text); }
-.mm-chip.ok { background: color-mix(in srgb, var(--ok) 13%, white); color: var(--ok); }
-.mm-chip.st-blocked { background: color-mix(in srgb, var(--err) 12%, white); color: var(--err); }
-.mm-chip.st-working { background: color-mix(in srgb, var(--text) 14%, white); color: var(--text); }
-.mm-chip.st-ready { background: #f5e8c8; color: #8a6410; }
-.mm-chip.st-done { background: color-mix(in srgb, var(--ok) 13%, white); color: var(--ok); }
-.mm-chip.st-blocked { background: color-mix(in srgb, var(--err) 12%, white); color: var(--err); }
-.mm-node .mm-task { font-family: Consolas, "Cascadia Mono", monospace; }
-.mm-detail { margin-top: 7px; border-top: 1px dashed var(--border); padding-top: 6px; font-size: 11px; color: var(--muted); user-select: text; }
-.mm-detail p { margin: 2px 0; overflow-wrap: anywhere; }
-.mm-detail p.mm-sub { padding-left: 10px; color: color-mix(in srgb, var(--muted) 80%, white); }

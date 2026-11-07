@@ -9,11 +9,11 @@ contextBridge.exposeInMainWorld('pet', {
   on: (ch, fn) => { const h = (e, p) => fn(p); ipcRenderer.on(ch, h); return () => ipcRenderer.removeListener(ch, h); },
 });
 
-// 面板与设置页共用同一套只读项目状态读取器；其他窗口不暴露。
-// 页面地址可能带 hash/查询（例如 settings.html#worktree），用前缀匹配而不是全等。
+// 面板与 Agent 架构窗口共用同一套只读项目状态读取器；其他窗口不暴露。
+// 页面地址可能带 hash/查询，用前缀匹配而不是全等。
 const isAppPage = (file) => process.isMainFrame
   && window.location.href.startsWith(pathToFileURL(path.resolve(__dirname, '..', 'renderer', file)).href);
-if (isAppPage('panel.html') || isAppPage('settings.html')) {
+if (isAppPage('panel.html') || isAppPage('agentmap.html')) {
   const { readProjectStatus } = require('./project-status');
   contextBridge.exposeInMainWorld('projectPanel', {
     read: readProjectStatus,

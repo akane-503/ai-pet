@@ -161,7 +161,7 @@ function characterImages() {
   return out;
 }
 
-let petWin = null, settingsWin = null, panelWin = null, tray = null;
+let petWin = null, settingsWin = null, panelWin = null, tray = null, agentMapWin = null;
 let petReady = false, pendingNotices = [];
 let boxReceived = false;
 let petBox = { x: 0, y: 0, w: 200, h: 240 };
@@ -622,6 +622,19 @@ function openSettings(tab) {
   settingsWin.webContents.once('did-finish-load', () => pushData());
 }
 
+// Agent 架构思维导图：独立窗口，从桌宠右键/托盘菜单进入
+function openAgentMap() {
+  if (agentMapWin && !agentMapWin.isDestroyed()) { if (agentMapWin.isMinimized()) agentMapWin.restore(); agentMapWin.show(); agentMapWin.focus(); return; }
+  agentMapWin = new BrowserWindow({
+    width: 1180, height: 800, minWidth: 780, minHeight: 560, skipTaskbar: false, minimizable: true, title: 'AI 桌宠 · Agent 架构', icon: path.join(ASSETS, 'app.ico'), autoHideMenuBar: true, backgroundColor: '#f2f5fa',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false, spellcheck: false },
+  });
+  agentMapWin.setMenu(null);
+  agentMapWin.loadFile(path.join(ROOT, 'src', 'renderer', 'agentmap.html'));
+  agentMapWin.on('closed', () => { agentMapWin = null; });
+  agentMapWin.webContents.on('before-input-event', (e, input) => { if (input.key === 'F12' && input.type === 'keyDown') agentMapWin.webContents.toggleDevTools(); });
+}
+
 // ---------- 吸附 ----------
 function physToDip(r) {
   const a = screen.screenToDipPoint({ x: r.left, y: r.top });
@@ -790,6 +803,7 @@ function buildMenuTemplate() {
     { label: '🎲 随便说句话', click: () => sendPet('cmd', { name: 'random' }) },
     { label: '✋ 摸摸头', click: () => sendPet('cmd', { name: 'headpat' }) },
     { label: `📨 消息记录${unread ? `（${unread} 条未读）` : ''}`, click: () => openSettings('notifications') },
+    { label: '🧠 Agent 架构', click: () => openAgentMap() },
     { type: 'separator' },
     { label: '🎭 角色', submenu: charItems },
     { label: '📐 大小', submenu: [0.7, 0.85, 1, 1.2, 1.5, 1.8, 2.2].map((s) => ({ label: `${Math.round(s * 100)}%`, type: 'radio', checked: Math.abs(ap.scale - s) < 0.01, click: () => setAppearance({ scale: s }) })) },
@@ -830,7 +844,7 @@ function petMenuTemplate() {
     ...(typeof currentHandoffSource === 'function' && currentHandoffSource() && all[2] ? [all[2]] : []),
     { type: 'separator' },
     ...all.slice(7, 9), // 摸头 / 消息
-    ...all.filter((m) => m.label === '⚙️ 设置…'),
+    ...all.filter((m) => ['🧠 Agent 架构', '⚙️ 设置…'].includes(m.label)),
     { label: '隐藏桌宠（托盘图标可唤回）', click: () => setPetVisible(false) },
   ];
 }
@@ -1655,7 +1669,8 @@ ipcMain.on('panel:ready', () => pushData());
 ipcMain.handle('project:workspace', (e) => {
   const fromPanel = panelWin && !panelWin.isDestroyed() && e.sender === panelWin.webContents;
   const fromSettings = settingsWin && !settingsWin.isDestroyed() && e.sender === settingsWin.webContents;
-  if (!fromPanel && !fromSettings) throw new Error('仅项目面板或设置页可定位工作区');
+  const fromAgentMap = agentMapWin && !agentMapWin.isDestroyed() && e.sender === agentMapWin.webContents;
+  if (!fromPanel && !fromSettings && !fromAgentMap) throw new Error('仅项目面板、设置页或 Agent 架构窗口可定位工作区');
   if (QUOTA_ONLY) return { project: '' };
   try {
     return { project: workspaceForSource(currentHandoffSource())?.project || '' };

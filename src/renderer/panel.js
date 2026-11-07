@@ -130,8 +130,8 @@
       if (projectRoot.value.trim() !== root) return;
       try { localStorage.setItem(projectKey, root); } catch {}
       projectMessage.textContent = project.name || '项目进度';
-      // 工作树明细挪到了 设置 · 项目工作树 的图形页，这里只留一行指引
-      if (project.worktrees?.length) projectMessage.textContent += ` · 工作树 ${project.worktrees.length} 个（图形化：设置 · 项目工作树）`;
+      // 工作树明细挪到了独立的「Agent 架构」窗口，这里只留一行指引
+      if (project.worktrees?.length) projectMessage.textContent += ` · 工作树 ${project.worktrees.length} 个（右键菜单「Agent 架构」看图）`;
       else projectMessage.textContent += ' · 未检测到 Git 工作树';
       if (project.root && project.currentRoot && project.root !== project.currentRoot) {
         const control = document.createElement('p');
