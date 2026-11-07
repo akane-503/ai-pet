@@ -2403,6 +2403,10 @@ test('custom model state changes do not reuse cached results from a different fi
 });
 
 test('pi preset follows its current model from settings.json', () => {
+  const activity = require('../src/main/activity');
+  assert.equal(activity.characterForTitle('pi --model claude-opus-5-5'), 'pi');
+  assert.equal(activity.characterForTitle('pi'), 'pi');
+  assert.equal(activity.characterForTitle('pip install something'), null);
   const model=require('../src/main/agent-model'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'aipet-pi-'));
   try {
     const settings=path.join(dir,'settings.json');

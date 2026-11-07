@@ -1594,7 +1594,8 @@ async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnl
     }
     // 等新开终端里的 Claude 起来（标题变成 Claude Code）
     const existing = new Set(winsnap.titledWindows().map((w) => w.hwnd));
-    const routed = (w) => { const c = activity.routeForWindow(w, config.data.activity, config.data.providers, agents()); return c && (charOf(c) || c) === targetId; };
+    // 自定义 agent（pi 等）以 agent id 为准：charOf('pi') 返回它的模型角色，拿去比对目标 id 永远不相等
+    const routed = (w) => { const c = activity.routeForWindow(w, config.data.activity, config.data.providers, agents()); if (!c) return false; return agents().some((a) => a.id === targetId) ? c === targetId : (charOf(c) || c) === targetId; };
     const findTarget = () => winsnap.titledWindows().find((w) => routed(w) && w.hwnd !== (src && src.hwnd) && w.hwnd !== ownHwnd() && !existing.has(w.hwnd));
     const r = await launchFor(targetId, spec, { cwd: direct&&!ws?null:ws, session: returnSession, handoff: true, model: job.model });
     if (job.cancelled) return;

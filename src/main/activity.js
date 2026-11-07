@@ -136,6 +136,8 @@ const NATIVE_RULES = [
   [/DeepSeek Harness|^DSH Desktop/i, 'deepseek'],
   [/^ZCode(\s*[-–—|]|$)/i, 'zcode'],
   [/Claude Code/i, 'claude'],
+  // pi 在终端里跑（cmd 会把标题设成命令行，wt 可用 --title），标题以 pi 开头即认
+  [/^pi(\s|\.|[-–—:）)]|$)/i, 'pi'],
   [/^(Codex|ChatGPT)(\s*[-–—|]|$)/i, 'codex'],
   [/^(?:Google\s+)?Gemini(\s*[-–—|]|$)/i, 'gemini'],
   [/^Kimi\s*(智能助手)?(\s*[-–—|]|$)/, 'kimi'],
