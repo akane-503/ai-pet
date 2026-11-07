@@ -1689,8 +1689,11 @@ function cmdDoctor(opts) {
     if (!fs.existsSync(file)) add('error', 'NO_TASK_FILE', `${t.id} 缺任务书 ${file}`);
     for (const d of t.deps || []) if (!st.tasks[d]) add('error', 'NO_DEP', `${t.id} 依赖不存在的 ${d}`);
     if (t.dispatch) {
-      if (!fs.existsSync(t.dispatch.worktree)) add('error', 'NO_WORKTREE', `${t.id} 工作树不存在：${t.dispatch.worktree}`);
-      else {
+      // clean 会删掉已完成/关闭任务的工作树，缺树是预期结果，不算故障
+      const retired = t.status === '已完成' || t.status === '关闭';
+      if (!fs.existsSync(t.dispatch.worktree)) {
+        if (!retired) add('error', 'NO_WORKTREE', `${t.id} 工作树不存在：${t.dispatch.worktree}`);
+      } else {
         const branch = git(['rev-parse', '--abbrev-ref', 'HEAD'], t.dispatch.worktree, { allowFail: true });
         if (branch && branch !== t.dispatch.branch) add('warn', 'BRANCH_DRIFT', `${t.id} 工作树分支 ${branch} ≠ ${t.dispatch.branch}`);
         if (!isClean(t.dispatch.worktree)) add('warn', 'DIRTY_WORKTREE', `${t.id} 工作树有未提交改动`);
@@ -1734,7 +1737,7 @@ function cmdDoctor(opts) {
   }
 
   const intWt = integrationWorktree(ctx, cfg);
-  if (!allWt.some((w) => samePath(w.path, intWt))) add('error', 'NO_INTEGRATION_WT', `集成工作树不存在：${intWt}`, 'team init --tools-only');
+  if (!allWt.some((w) => samePath(w.path, intWt))) add('error', 'NO_INTEGRATION_WT', `集成工作树不存在：${intWt}`, 'doctor --fix 会按集成分支重建；init --tools-only 只刷新 CLI');
   else if (!isClean(intWt)) add('warn', 'INTEGRATION_DIRTY', '集成工作树有未提交改动');
   else {
     const behind = git(['rev-list', '--count', `${cfg.integrationBranch}..${cfg.baseBranch}`], intWt, { allowFail: true });
@@ -1750,7 +1753,8 @@ function cmdDoctor(opts) {
       pruneLeases(state);
       appendEvent(ctx, { event: 'doctor.fix' });
     });
-    console.log('已修复：清理过期租约、重渲染公告栏');
+    const intPath = ensureIntegrationWorktree(ctx, loadConfig(ctx));
+    console.log(`已修复：清理过期租约、重渲染公告栏、集成工作树 ${intPath}`);
   }
 
   if (opts.json) return jsonOut({ ok: !issues.some((i) => i.level === 'error'), issues });
