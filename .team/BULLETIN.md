@@ -1,7 +1,13 @@
 # 公告栏（BULLETIN）
 
 > 项目：ai-pet · 唯一交接渠道 · 由 `team` CLI 维护，勿手改
-> 协议见 [PROTOCOL.md](PROTOCOL.md)；状态真相在 `.team/local/board.json`；生成于 2026-11-07T20:13:52.986Z
+> 协议见 [PROTOCOL.md](PROTOCOL.md)；状态真相在 `.team/local/board.json`；生成于 2026-11-07T20:21:45.508Z
+
+## 待认领
+
+| 任务 | 认领者（会话） | 状态 | 证据 | 阻塞 / 下一步 | 更新 |
+|---|---|---|---|---|---|
+| T-030 Agent 架构独立窗口与右键入口 | — | 待认领 | — | 等 manager dispatch | 11-08 04:21 |
 
 ## 已完成
 
