@@ -1471,14 +1471,21 @@ async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnl
       if (desktopDraft.isDsh(spec)) {
         job.fillingDraft = true;
         jobStep(job, 2, 'ok'); job.steps[3].t = '填入接手指令'; jobStep(job, 3, 'run');
-        const window = await waitFor(() => winsnap.findWindow('.', 'DSH Desktop.exe'), 12000, job, 300);
+        const window = await waitFor(() => winsnap.findWindow('.', path.basename(spec.target || 'DSH Desktop.exe')), 12000, job, 300);
         if (job.cancelled) return;
         if (window && winsnap.bringToFront(window.hwnd)) {
           job.draftController = new AbortController();
-          const draft = await desktopDraft.prefillDsh({ hwnd: window.hwnd, workspace: ws, prompt: job.text, signal: job.draftController.signal });
+          const draft = await desktopDraft.prefillDsh({ hwnd: window.hwnd, workspace: ws, prompt: job.text, signal: job.draftController.signal, spec });
           if (job.cancelled) return;
           job.prefilled = draft.prefilled; job.prefillLabel = 'DSH'; job.draftPresent = draft.code === 'draft-present';
           log('handoff DSH draft', draft.code, 'workspaceVerified', draft.workspaceVerified === true);
+          if (!draft.workspaceVerified) {
+            jobStep(job, 3, 'fail', draft.code === 'workspace-unregistered' ? 'DSH 工作区未注册或名称重复，请在 DSH 添加本项目后重试；指令已保留在剪贴板' : '未确认 DSH 已切到目标工作区，请先手动选择本项目；指令已保留在剪贴板');
+            return;
+          }
+        } else {
+          jobStep(job, 3, 'fail', '未找到可操作的 DSH 窗口，指令已保留在剪贴板');
+          return;
         }
       }
       jobStep(job, 2, 'ok'); jobStep(job, 3, 'ok', 'Ctrl+V 粘贴接手指令');

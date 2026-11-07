@@ -253,3 +253,26 @@ test('a relabeled known window is not mistaken for a brand-new gift window', () 
   assert.equal(ev.filter((e) => e.claim).length, 0, 'relabel must not fire a claimable new-window gift');
   assert.equal(ev.length, 0);
 });
+
+
+test('DSH NEXT resolves registered workspaces by full path and refuses ambiguous UI titles', (t) => {
+  const draft = require('../src/main/desktop-draft');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-dsh-workspace-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(home, 'storages'));
+  const project = path.join(home, 'actual-project');
+  const save = rows => fs.writeFileSync(path.join(home, 'storages', 'workspace.json'), JSON.stringify({ tables: { workspaces: rows } }));
+  const spec = { kind: 'app', target: path.join(home, 'DSH NEXT.exe') };
+  assert.equal(draft.isDsh(spec), true);
+  assert.equal(draft.isDsh({ ...spec, target: path.join(home, 'DSH Desktop.exe') }), true);
+  assert.equal(draft.isDsh({ ...spec, target: path.join(home, 'other.exe') }), false);
+  save({ one: { path: project, title: 'Renamed project' } });
+  assert.deepEqual(draft.registeredWorkspace(project, home), { title: 'Renamed project' });
+  assert.equal(draft.registeredWorkspace(path.join(home, 'elsewhere'), home), null);
+  save({ one: { path: project, title: 'Same' }, two: { path: path.join(home, 'other'), title: 'Same' } });
+  assert.equal(draft.registeredWorkspace(project, home), null);
+  save({ one: { path: project, title: 'First' }, two: { path: project, title: 'Second' } });
+  assert.equal(draft.registeredWorkspace(project, home), null);
+  fs.writeFileSync(path.join(home, 'storages', 'workspace.json'), '{broken');
+  assert.equal(draft.registeredWorkspace(project, home), null);
+});

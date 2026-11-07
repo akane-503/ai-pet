@@ -44,7 +44,7 @@ function claudeWinSpec() {
 }
 // VS Code 系编辑器：把文件夹当参数就能打开工作区（已开着也会转给现有实例）
 // DSH / ZCode 使用显式开关；WorkBuddy 与编辑器接受目录参数。
-const FOLDER_APPS = /^(code|cursor|windsurf|kiro|trae( cn)?|qoder( ide)?|codebuddy|workbuddy|zcode|dsh desktop)\.exe$/i;
+const FOLDER_APPS = /^(code|cursor|windsurf|kiro|trae( cn)?|qoder( ide)?|codebuddy|workbuddy|zcode|dsh (?:desktop|next))\.exe$/i;
 
 // 每个角色的默认启动方式；用户可在设置里覆盖（config.launch[characterId]）
 function defaults() {
@@ -226,8 +226,9 @@ async function launch(characterId, userLaunch, { cwd = '', prompt = '', session 
         if (!exists(spec.target)) { if (spec.fallbackUrl) { await shell.openExternal(spec.fallbackUrl); return { ok: true, message: '本地没装，打开网页版' }; } return { ok: false, message: '找不到 ' + spec.target }; }
         const exe = path.basename(spec.target).toLowerCase();
         const workspaceArg = exe === 'dsh desktop.exe' ? '--dsh-desktop-workspace=' + ws : exe === 'zcode.exe' ? '--open-workspace=' + ws : ws;
-        await run(spec.target, ws ? [...(spec.args || []), workspaceArg] : (spec.args || []), { cwd: path.dirname(spec.target) });
-        return { ok: true, message: '正在打开 ' + spec.label, workspaceRequested: !!ws };
+        const workspaceArgs = ws && exe !== 'dsh next.exe' ? [...(spec.args || []), workspaceArg] : (spec.args || []);
+        await run(spec.target, workspaceArgs, { cwd: path.dirname(spec.target) });
+        return { ok: true, message: '正在打开 ' + spec.label, workspaceRequested: !!ws && exe !== 'dsh next.exe' };
       case 'store':
         if (resume && characterId === 'codex' && CODEX_STORE_ID.test(spec.target || '')) {
           await shell.openExternal('codex://threads/' + encodeURIComponent(session.id) + (prompt ? '?prompt=' + encodeURIComponent(prompt) : ''));
