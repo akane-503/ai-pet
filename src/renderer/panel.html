@@ -60,6 +60,26 @@ input[type=checkbox] { accent-color: var(--line); margin: 0; }
 #project-message { color: var(--text); }
 #project-source { white-space: pre-line; color: var(--text); user-select: text; }
 #project-results { max-height: 190px; overflow-y: auto; scrollbar-width: thin; }
+.pm-viewtabs { display: flex; gap: 6px; align-items: center; margin: 6px 0 2px; }
+.pm-viewtabs button { font-size: 11px; line-height: 1.6; padding: 1px 10px; border-radius: 99px; border: 1px solid var(--soft); background: transparent; color: var(--text); cursor: pointer; }
+.pm-viewtabs button.on { background: var(--line); color: #fff; border-color: var(--line); }
+.pm-map { padding-left: 0 !important; list-style: none; }
+.pm-map ul { padding-left: 12px; border-left: 1px solid var(--soft); list-style: none; margin: 0; }
+.pm-map li { margin: 5px 0; }
+.pm-map summary { cursor: pointer; }
+.pm-map summary::marker { color: var(--hint); }
+.pm-node-row { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; overflow-wrap: anywhere; }
+.pm-node-row b { color: var(--line); }
+.pm-chip { font-size: 10.5px; line-height: 1.6; border-radius: 99px; padding: 0 7px; background: color-mix(in srgb, var(--hint) 14%, white); color: var(--text); white-space: nowrap; }
+.pm-chip.role { background: color-mix(in srgb, var(--line) 16%, white); color: var(--line); }
+.pm-chip.ok { background: color-mix(in srgb, #1f8a4c 13%, white); color: #1f8a4c; }
+.pm-chip.st-working { background: color-mix(in srgb, var(--line) 14%, white); color: var(--line); }
+.pm-chip.st-ready { background: #f5e8c8; color: #8a6410; }
+.pm-chip.st-done { background: color-mix(in srgb, #1f8a4c 13%, white); color: #1f8a4c; }
+.pm-chip.st-blocked { background: color-mix(in srgb, #c0392b 12%, white); color: #c0392b; }
+.pm-map .task-meta { font-size: 11px; color: var(--text); user-select: text; margin: 4px 0 0; padding-left: 4px; }
+.pm-map .task-meta p { margin: 2px 0; }
+.pm-map .task-meta p.sub { padding-left: 10px; }
 </style></head>
 <body><div class="panel">
   <div id="info" class="info"></div>

@@ -803,7 +803,6 @@ function buildMenuTemplate() {
     { label: '🎲 随便说句话', click: () => sendPet('cmd', { name: 'random' }) },
     { label: '✋ 摸摸头', click: () => sendPet('cmd', { name: 'headpat' }) },
     { label: `📨 消息记录${unread ? `（${unread} 条未读）` : ''}`, click: () => openSettings('notifications') },
-    { label: '🧠 Agent 架构', click: () => openAgentMap() },
     { type: 'separator' },
     { label: '🎭 角色', submenu: charItems },
     { label: '📐 大小', submenu: [0.7, 0.85, 1, 1.2, 1.5, 1.8, 2.2].map((s) => ({ label: `${Math.round(s * 100)}%`, type: 'radio', checked: Math.abs(ap.scale - s) < 0.01, click: () => setAppearance({ scale: s }) })) },
@@ -844,7 +843,7 @@ function petMenuTemplate() {
     ...(typeof currentHandoffSource === 'function' && currentHandoffSource() && all[2] ? [all[2]] : []),
     { type: 'separator' },
     ...all.slice(7, 9), // 摸头 / 消息
-    ...all.filter((m) => ['🧠 Agent 架构', '⚙️ 设置…'].includes(m.label)),
+    ...all.filter((m) => m.label === '⚙️ 设置…'),
     { label: '隐藏桌宠（托盘图标可唤回）', click: () => setPetVisible(false) },
   ];
 }
@@ -1680,6 +1679,7 @@ ipcMain.handle('project:workspace', (e) => {
 });
 ipcMain.on('cmd:pet', (e, c) => sendPet('cmd', c));
 ipcMain.on('open-settings', (e, tab) => openSettings(tab));
+ipcMain.on('open-agent-map', () => openAgentMap());
 ipcMain.on('launch', (e, id) => (QUOTA_ONLY ? openSettings('providers') : id ? launchFor(id) : launchCurrent()));
 ipcMain.handle('agents:presets', async () => { await launcher.discover(AGENT_PRESETS); return AGENT_PRESETS.map((a) => ({ ...a, installed: launcher.agentSpec(a).kind === 'app' })); });
 ipcMain.handle('launch:defaults', async () => { await launcher.discover(agents()); return { ...launcher.defaults(), ...agentLaunch() }; });

@@ -190,6 +190,18 @@ test('project panel follows the current workspace while preserving a manual edit
   assert.match(text(query('#project-results')), /会话 · Build UI/);
   assert.match(text(query('#project-results')), /工作树 · fixture-tree（Git 已登记）/);
 
+  // 视图切换：切到「架构图」渲染组织思维导图，任务挂到对应节点
+  assert.match(text(query('#project-results')), /架构图/);
+  const find = (node, id) => node.id === id ? node : (node.children || []).map((c) => find(c, id)).find(Boolean);
+  const mapTab = find(query('#project-results'), 'project-mode-map');
+  assert.ok(mapTab, '架构图切换按钮存在');
+  mapTab.listeners.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(text(query('#project-results')), /Project manager/);
+  assert.match(text(query('#project-results')), /T-1 · 已完成/);
+  assert.match(text(query('#project-results')), /Assigned Task/);
+  assert.doesNotMatch(text(query('#project-results')), /PM 任务树/);
+
   input.value = 'chosen-project';
   probe = async () => ({ project: '' });
   view.listeners.toggle();

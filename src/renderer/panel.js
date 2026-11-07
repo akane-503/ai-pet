@@ -13,6 +13,8 @@
   const projectKey = 'aipet.projectRoot';
   let projectSelection = 0;
   let projectOrigin = '手选目录';
+  let projectMode = 'tree'; // tree = 任务树（默认）| map = Agent 架构图
+  let lastProjectData = null;
   const resize = () => requestAnimationFrame(() => window.pet.send('panel:size', {
     h: Math.ceil(document.querySelector('.panel').scrollHeight) + 16,
   }));
@@ -111,6 +113,100 @@
     }
   }
 
+  // 项目区视图切换：任务树（默认）/ 架构图（组织思维导图）；「大图」在独立窗口打开
+  function projectModeTabs() {
+    const tabs = document.createElement('div'); tabs.className = 'pm-viewtabs';
+    const make = (id, label, mode) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.id = id; b.textContent = label;
+      b.className = mode === projectMode ? 'on' : '';
+      b.addEventListener('click', () => { if (projectMode !== mode) { projectMode = mode; readProject(); } });
+      return b;
+    };
+    tabs.append(make('project-mode-tree', '任务树', 'tree'));
+    tabs.append(make('project-mode-map', '架构图', 'map'));
+    const big = document.createElement('button');
+    big.type = 'button'; big.id = 'project-mode-big'; big.textContent = '⤢ 大图';
+    big.title = '在独立窗口打开 Agent 架构';
+    big.addEventListener('click', () => window.pet.send('open-agent-map'));
+    tabs.append(big);
+    return tabs;
+  }
+
+  // 面板版 Agent 架构图：竖向思维导图（根节点在上，工作线/任务向下分叉），点节点看执行详情
+  function projectAgentMap(project) {
+    const org = Array.isArray(project.org) ? project.org.filter((o) => o && o.id) : [];
+    const tickets = Array.isArray(project.tickets) ? project.tickets : [];
+    const statusLabels = { open: '待办', assigned: '已分派', working: '进行中', ready: '待验收',
+      blocked: '阻塞', waiting: '等待处理', failed: '失败', done: '已完成', ended: '已结束' };
+    const roleLabels = { L1_pm: '决策', L2_workstream: '工作线', L3_executor: '执行' };
+    const tone = (s) => ['done', 'ended'].includes(s) ? 'done' : ['blocked', 'failed'].includes(s) ? 'blocked' : s === 'ready' ? 'ready' : 'working';
+    const chip = (text, cls) => { const s = document.createElement('span'); s.className = 'pm-chip' + (cls ? ' ' + cls : ''); s.textContent = text; return s; };
+    const factLine = (parent, text, sub) => { const p = document.createElement('p'); if (sub) p.className = 'sub'; p.textContent = text; parent.append(p); };
+    const nodes = new Map();
+    for (const o of org) nodes.set(o.id, { data: o, parent: null, children: [] });
+    for (const n of nodes.values()) {
+      const p = n.data.parentId && n.data.parentId !== n.data.id ? nodes.get(n.data.parentId) : null;
+      if (p) { n.parent = p; p.children.push(n); }
+    }
+    // 环保护：祖先链异常的节点拉回根层
+    for (const n of nodes.values()) {
+      let seen = 0, a = n.parent;
+      while (a && seen <= nodes.size) { seen++; a = a.parent; }
+      if (seen > nodes.size) { n.parent = null; n.children = []; }
+    }
+    const byNode = new Map();
+    for (const t of tickets) {
+      const key = t.nodeId && nodes.has(t.nodeId) ? t.nodeId : '__stray__';
+      if (!byNode.has(key)) byNode.set(key, []);
+      byNode.get(key).push(t);
+    }
+    let roots = [...nodes.values()].filter((n) => !n.parent);
+    if (!roots.length) roots = [{ data: { id: '__root__', title: project.name || '项目', role: 'L1_pm' }, parent: null, children: [] }];
+    if (byNode.has('__stray__')) roots[0].children.push({ data: { id: '__stray__', title: '未归属', role: '' }, parent: roots[0], children: [] });
+    const list = document.createElement('ul'); list.className = 'pm-map';
+    const nodeEl = (node) => {
+      const li = document.createElement('li');
+      const items = byNode.get(node.data.id) || [];
+      const detail = document.createElement('details');
+      const summary = document.createElement('summary');
+      const row = document.createElement('span'); row.className = 'pm-node-row' + (node.parent ? '' : ' root');
+      const name = document.createElement('b'); name.textContent = node.data.sessionLabel || node.data.title || node.data.id;
+      row.append(name);
+      if (node.data.role) row.append(chip(roleLabels[node.data.role] || node.data.role, 'role'));
+      if (node.data.blocker) row.append(chip('阻塞', 'st-blocked'));
+      else if (node.data.state) row.append(chip(node.data.state === 'ready' ? '就绪' : node.data.state, 'ok'));
+      for (const t of items.slice(0, 3)) row.append(chip(t.id + ' · ' + (statusLabels[t.status] || t.status || '状态未知'), 'st-' + tone(t.status)));
+      if (items.length > 3) row.append(chip('+' + (items.length - 3) + ' 项'));
+      summary.append(row);
+      detail.append(summary);
+      if (items.length || node.data.blocker) {
+        const facts = document.createElement('div'); facts.className = 'task-meta';
+        if (node.data.blocker) factLine(facts, '阻塞原因 · ' + node.data.blocker);
+        for (const t of items) {
+          factLine(facts, t.id + ' · ' + (t.title || '') + ' · ' + (statusLabels[t.status] || t.status || '状态未知'));
+          const a = t.assignment;
+          if (a?.workerId || a?.sessionLabel) factLine(facts, '执行 · ' + (a.workerId || '未知') + (a.sessionLabel ? '（' + a.sessionLabel + '）' : ''), true);
+          if (a?.worktree) factLine(facts, '工作树 · ' + a.worktree + (a.worktreeRegistered ? '（已登记）' : '（未核实）'), true);
+          if (a?.branch) factLine(facts, '分支 · ' + a.branch, true);
+          if (t.lease) factLine(facts, '租约 · ' + (t.lease.active ? '有效' : '已过期') + ' · ' + new Date(t.lease.expiresAt).toLocaleString(), true);
+          if (t.evidence) factLine(facts, '最近验证 · ' + (t.evidence.exit === 0 ? '通过' : '失败或未知') + (t.evidence.head ? ' · ' + t.evidence.head.slice(0, 8) : ''), true);
+          if (t.summary) factLine(facts, '报告 · ' + t.summary.slice(0, 110), true);
+        }
+        detail.append(facts);
+      }
+      li.append(detail);
+      if (node.children.length) {
+        const ul = document.createElement('ul');
+        for (const c of node.children) ul.append(nodeEl(c));
+        li.append(ul);
+      }
+      return li;
+    };
+    for (const r of roots) list.append(nodeEl(r));
+    return list;
+  }
+
   async function readProject() {
     if (projectRefresh.disabled) return;
     const root = projectRoot.value.trim();
@@ -129,9 +225,10 @@
       const project = await window.projectPanel.read(root);
       if (projectRoot.value.trim() !== root) return;
       try { localStorage.setItem(projectKey, root); } catch {}
+      lastProjectData = project;
       projectMessage.textContent = project.name || '项目进度';
-      // 工作树明细挪到了独立的「Agent 架构」窗口，这里只留一行指引
-      if (project.worktrees?.length) projectMessage.textContent += ` · 工作树 ${project.worktrees.length} 个（右键菜单「Agent 架构」看图）`;
+      // 工作树明细在「架构图」视图里看，这里只留一行指引
+      if (project.worktrees?.length) projectMessage.textContent += ` · 工作树 ${project.worktrees.length} 个（切「架构图」视图）`;
       else projectMessage.textContent += ' · 未检测到 Git 工作树';
       if (project.root && project.currentRoot && project.root !== project.currentRoot) {
         const control = document.createElement('p');
@@ -145,6 +242,11 @@
       counts.id = 'project-counts';
       counts.textContent = '共 ' + project.tickets.length + ' 项 · 已完成 ' + done.length + ' · 已结束 ' + ended.length;
       projectResults.append(counts);
+      projectResults.append(projectModeTabs());
+      if (projectMode === 'map') {
+        projectResults.append(projectAgentMap(project));
+        return;
+      }
       projectTasks(project);
       const attention = project.attention.filter(({ kind }) => !kind.startsWith('engage-') && !kind.startsWith('ticket-'));
       if (attention.length) projectGroup('待处理 · ' + attention.length, attention.map(({ summary, id }) => ({ text: summary, id })));
