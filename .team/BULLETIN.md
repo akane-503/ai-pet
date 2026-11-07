@@ -1,13 +1,7 @@
 # 公告栏（BULLETIN）
 
 > 项目：ai-pet · 唯一交接渠道 · 由 `team` CLI 维护，勿手改
-> 协议见 [PROTOCOL.md](PROTOCOL.md)；状态真相在 `.team/local/board.json`；生成于 2026-11-07T20:21:45.508Z
-
-## 待认领
-
-| 任务 | 认领者（会话） | 状态 | 证据 | 阻塞 / 下一步 | 更新 |
-|---|---|---|---|---|---|
-| T-030 Agent 架构独立窗口与右键入口 | — | 待认领 | — | 等 manager dispatch | 11-08 04:21 |
+> 协议见 [PROTOCOL.md](PROTOCOL.md)；状态真相在 `.team/local/board.json`；生成于 2026-11-07T20:26:09.153Z
 
 ## 已完成
 
@@ -32,6 +26,7 @@
 | T-027 气泡操作样式选择与设置预览 | `Exec·T-027·气泡样式设置` | 关闭 | `a8a9f73` · 通过 · 7 文件 | 以 7d59bdc merge 落地 main，npm test 184/0；三种样式 classic/orbit/edge 与设置卡片预览就绪，视觉微调走后续反馈。 | 11-07 17:39 |
 | T-028 工作树可视化独立页面 | — | 关闭 | `9ae2c4d` · 通过 · 8 文件 | 以 9ae2c4d merge 落地 main：设置新增「项目工作树」图形页（主仓+分支节点、状态圆点、任务/租约/脏文件徽标），面板工作树列表瘦身为一行指引，npm test 184/0。 | 11-07 22:55 |
 | T-029 Agent 架构思维导图页 | — | 关闭 | `1aa391b` · 通过 · 4 文件 | 以 1aa391b merge 落地 main：设置「Agent 架构」页改为思维导图（决策→工作线→执行节点，SVG 贝塞尔连线，节点挂任务状态徽标，点击展开执行者/工作树/租约/最近报告），org 数据补 blocker/sessionLabel，npm test 184/0。 | 11-08 04:13 |
+| T-030 Agent 架构独立窗口与右键入口 | — | 关闭 | `78a3071` · 通过 · 8 文件 | 以 78a3071 merge 落地 main：独立 agentmap 窗口（1180×800，自动出图+图例+字体就绪重排），桌宠右键/托盘菜单新增「🧠 Agent 架构」入口，settings 页撤出，projectPanel 暴露面改为 panel+agentmap，npm test 184/0。 | 11-08 04:25 |
 
 ## 公告 / 通知
 
