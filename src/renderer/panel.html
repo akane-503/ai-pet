@@ -80,6 +80,10 @@ input[type=checkbox] { accent-color: var(--line); margin: 0; }
 .pm-map .task-meta { font-size: 11px; color: var(--text); user-select: text; margin: 4px 0 0; padding-left: 4px; }
 .pm-map .task-meta p { margin: 2px 0; }
 .pm-map .task-meta p.sub { padding-left: 10px; }
+/* 拉开模式：打开项目进度时折叠上方额度/设置区，画布占满整个气泡 */
+.panel.pm-focus #info, .panel.pm-focus #why, .panel.pm-focus .row, .panel.pm-focus .toggles, .panel.pm-focus .btns { display: none; }
+.panel.pm-focus #project-results { max-height: none; }
+.panel.pm-focus #project-view { margin-top: 0; border-top: 0; padding-top: 0; }
 </style></head>
 <body><div class="panel">
   <div id="info" class="info"></div>

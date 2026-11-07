@@ -14,9 +14,12 @@
   let projectSelection = 0;
   let projectOrigin = '手选目录';
   let projectMode = 'tree'; // tree = 任务树（默认）| map = Agent 架构图
+  let projectWide = false;  // 拉开模式：折叠上方、面板向右扩宽
   let lastProjectData = null;
+  const applyWide = () => { try { document.querySelector('.panel').classList.toggle('pm-focus', projectWide); } catch {} };
   const resize = () => requestAnimationFrame(() => window.pet.send('panel:size', {
     h: Math.ceil(document.querySelector('.panel').scrollHeight) + 16,
+    w: projectWide ? 560 : 296,
   }));
   try { projectRoot.value = localStorage.getItem(projectKey) || ''; } catch {}
 
@@ -120,16 +123,17 @@
       const b = document.createElement('button');
       b.type = 'button'; b.id = id; b.textContent = label;
       b.className = mode === projectMode ? 'on' : '';
-      b.addEventListener('click', () => { if (projectMode !== mode) { projectMode = mode; readProject(); } });
+      b.addEventListener('click', () => {
+        if (projectMode === mode) return;
+        projectMode = mode;
+        // 架构图信息密度高，首次切入自动拉开
+        if (mode === 'map' && !projectWide) { projectWide = true; applyWide(); }
+        readProject();
+      });
       return b;
     };
     tabs.append(make('project-mode-tree', '任务树', 'tree'));
     tabs.append(make('project-mode-map', '架构图', 'map'));
-    const big = document.createElement('button');
-    big.type = 'button'; big.id = 'project-mode-big'; big.textContent = '⤢ 大图';
-    big.title = '在独立窗口打开 Agent 架构';
-    big.addEventListener('click', () => window.pet.send('open-agent-map'));
-    tabs.append(big);
     return tabs;
   }
 
@@ -292,6 +296,9 @@
     void readProject();
   });
   projectView.addEventListener('toggle', () => {
+    // 打开项目管理就拉开：折叠上方、面板向右扩宽；收起还原
+    projectWide = projectView.open;
+    applyWide();
     if (projectView.open) void readCurrentProject();
     else projectSelection++;
     resize();

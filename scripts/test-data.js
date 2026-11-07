@@ -145,12 +145,13 @@ test('project panel follows the current workspace while preserving a manual edit
   const pending = new Promise((resolve) => { detected = resolve; });
   let probe = () => pending;
   const reads = [];
+  const sends = [];
   const ctx = vm.createContext({
     document: { querySelector: query, createElement: element, addEventListener() {} },
     localStorage: { getItem: () => '', setItem() {} },
     requestAnimationFrame: (callback) => callback(),
     window: {
-      pet: { invoke: () => probe(), on() {}, send() {} }, addEventListener() {},
+      pet: { invoke: () => probe(), on() {}, send: (ch, p) => sends.push({ ch, p }) }, addEventListener() {},
       projectPanel: { read: async (root) => {
         reads.push(root);
         return { name: 'Fixture', org: [{ id: 'pm', title: 'Project manager', role: 'L1_pm', parentId: null }],
@@ -174,10 +175,13 @@ test('project panel follows the current workspace while preserving a manual edit
   assert.deepEqual(reads, []);
 
   probe = async () => ({ project: 'current-project' });
+  view.open = true;
   view.listeners.toggle();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(input.value, 'current-project');
   assert.deepEqual(reads, ['current-project']);
+  // 打开项目管理 = 拉开模式：向主进程报扩宽后的面板尺寸
+  assert.ok(sends.some((s) => s.ch === 'panel:size' && s.p.w === 560), '拉开模式应报 560 宽');
   assert.match(query('#project-source').textContent, /自动识别当前项目\ncurrent-project/);
   const text = (node) => node.textContent + '\n' + node.children.map(text).join('\n');
   assert.match(query('#project-message').textContent, /未检测到 Git 工作树/);

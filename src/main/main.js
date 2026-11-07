@@ -372,13 +372,22 @@ function togglePanel() {
   panelWin.on('closed', () => { panelWin = null; sendPet('cmd', { name: 'menu-open', on: false }); });
   sendPet('cmd', { name: 'menu-open', on: true });
 }
-function showPanelAt(h) {
+function showPanelAt(h, w) {
   if (!panelWin || panelWin.isDestroyed()) return;
   clearTimeout(panelFallback);
   const b = panelWin.getBounds();
-  h = Math.max(80, Math.min(h, screen.getDisplayMatching(petWin.getBounds()).workArea.height - 12));
-  const { x, y } = panelPlace(b.width, h);
-  panelWin.setBounds({ x, y, width: b.width, height: Math.round(h) });
+  const wa = screen.getDisplayMatching(petWin.getBounds()).workArea;
+  h = Math.max(80, Math.min(h, wa.height - 12));
+  const width = Math.max(296, Math.min(Number(w) || b.width, wa.width - 12));
+  let x, y;
+  if (width > b.width) {
+    // 项目管理拉开：左缘固定、向右扩宽，贴屏幕右缘再往回收
+    x = Math.max(wa.x, Math.min(b.x, wa.x + wa.width - width));
+    y = b.y;
+  } else {
+    ({ x, y } = panelPlace(width, h));
+  }
+  panelWin.setBounds({ x, y, width, height: Math.round(h) });
   if (!panelShown) { panelShown = true; panelWin.show(); panelWin.moveTop(); panelWin.focus(); }
 }
 function closePanel() { if (panelWin && !panelWin.isDestroyed()) panelWin.close(); panelWin = null; }
@@ -1663,7 +1672,7 @@ registerTransferIpc();
 ipcMain.on('handoff:action', (e, action) => { if (petWin && e.sender === petWin.webContents) handoffAction(action); });
 ipcMain.on('panel:toggle', () => togglePanel());
 ipcMain.on('panel:close', () => closePanel());
-ipcMain.on('panel:size', (e, { h }) => { if (!panelWin || panelWin.isDestroyed()) return; const b = panelWin.getBounds(); if (panelShown && Math.abs(b.height - h) < 2) return; showPanelAt(h); });
+ipcMain.on('panel:size', (e, { h, w }) => { if (!panelWin || panelWin.isDestroyed()) return; const b = panelWin.getBounds(); if (panelShown && Math.abs(b.height - h) < 2 && (Number(w) || b.width) === b.width) return; showPanelAt(h, w); });
 ipcMain.on('panel:ready', () => pushData());
 ipcMain.handle('project:workspace', (e) => {
   const fromPanel = panelWin && !panelWin.isDestroyed() && e.sender === panelWin.webContents;
