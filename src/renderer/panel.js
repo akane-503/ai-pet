@@ -2,7 +2,7 @@
 (function () {
   const $ = (s) => document.querySelector(s);
   const fmtMoney = (v, cur) => (v === null || v === undefined || !Number.isFinite(v)) ? '—' : (cur === 'USD' ? '$' : cur === 'CNY' ? '¥' : '') + (Math.abs(v) >= 1000 ? v.toFixed(0) : v.toFixed(2));
-  const fmtLeft = (sec) => { const s = Math.max(0, sec); const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60); return d ? `${d}天${h}h` : h ? `${h}h${m}m` : `${m}m`; };
+  const fmtLeft = (sec) => { if (!Number.isFinite(sec)) return ''; const s = Math.max(0, sec); const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60); return d ? `${d}天${h}h` : h ? `${h}h${m}m` : `${m}m`; };
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const projectView = $('#project-view');
   const projectRoot = $('#project-root');
@@ -167,7 +167,7 @@
       const s = d.snapshots[p.id]; const led = d.ledgers[p.id];
       if (!s) { rows.push(`<div class="row"><span class="k">${esc(p.name)}</span><span class="v stale">…</span></div>`); continue; }
       if (!s.ok && !s.stale) { rows.push(`<div class="row"><span class="k">${esc(p.name)}</span><span class="v${s.unconfigured ? ' stale' : ' err'}" title="${esc(s.error)}">${s.unconfigured ? '未配置' : esc((s.error || '失败').slice(0, 22))}</span></div>`); continue; }
-      if (window.PetUsage.isRelay(p)) {
+      if (window.PetUsage.isRelay(p, s)) {
         const metric = window.PetUsage.relayMetric(s, led);
         rows.push(`<div class="row"><span class="k">${esc(p.name)}</span><span class="v${s.stale ? ' stale' : ''}" title="${esc(metric.hint)}">${metric.label} ${fmtMoney(metric.value, metric.currency)}</span></div>`);
       }

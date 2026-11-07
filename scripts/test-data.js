@@ -257,7 +257,7 @@ test('pet right-click exposes copy, cancel and hide without squeezing controls i
   assert.equal(menu.some(x=>x.label?.includes('已交回')),false);
   ctx.lastHandoffJob=ctx.handoffJob;ctx.handoffJob=null;
   const completed=vm.runInContext('petMenuTemplate()',ctx);
-  assert.ok(completed.some(x=>x.label?.includes('复制交接指令')));assert.equal(completed.some(x=>x.label?.includes('取消交接')),false);
+  assert.equal(completed.some(x=>x.label?.includes('复制交接指令')),false);assert.equal(completed.some(x=>x.label?.includes('取消交接')),false);
   ctx.lastHandoffJob={id:11,text:'engage',canMarkReturned:true,engageId:'E-1'};
   const retMenu=vm.runInContext('petMenuTemplate()',ctx);
   assert.ok(retMenu.some(x=>x.label?.includes('已交回')));
@@ -1847,8 +1847,11 @@ test('pet right-click drops the redundant launch item: double-click already open
   const menu = vm.runInContext('petMenuTemplate()', ctx);
   assert.equal(menu.some((m) => m.label === 'ordinary 0'), false, '「打开当前工具」不该出现在右键菜单里');
   assert.ok(menu.some((m) => m.label === 'ordinary 1'), '打开其他…要留着');
-  assert.ok(menu.some((m) => m.label === 'ordinary 2'), '交接入口要留着');
+  assert.equal(menu.some((m) => m.label === 'ordinary 2'), false, '没有正在用的工具时，不把转接一直挂在右键里');
   assert.ok(menu.some((m) => m.label === '⚙️ 设置…'), '右键要能直接进设置');
+  ctx.currentHandoffSource = () => ({ title: 'live' });
+  const withSource = vm.runInContext('petMenuTemplate()', ctx);
+  assert.ok(withSource.some((m) => m.label === 'ordinary 2'), '认得出前台工具时才挂转接');
 });
 test('sessions started by a takeover prompt are named by its task label, not the whole command', () => {
   const { sessionName } = require('../src/main/handoff-api');
@@ -2482,7 +2485,7 @@ test('menu opens on the invocation side when space permits and points tool rows 
 test('all tray app windows stay off the taskbar on creation, show and restore', () => {
   const {keepOffTaskbar}=require('../src/main/window-policy');const win=new EventEmitter(),values=[];let destroyed=false;
   win.isDestroyed=()=>destroyed;win.setSkipTaskbar=value=>values.push(value);keepOffTaskbar(win);win.emit('show');win.emit('restore');assert.deepEqual(values,[true,true,true]);destroyed=true;win.emit('show');assert.equal(values.length,3);
-  const main=fs.readFileSync(path.join(__dirname,'../src/main/main.js'),'utf8');assert.match(main,/browser-window-created[^\n]+keepOffTaskbar/);assert.match(main,/minHeight: 520, skipTaskbar:true/);
+  const main=fs.readFileSync(path.join(__dirname,'../src/main/main.js'),'utf8');assert.match(main,/keepOffTaskbar/);assert.match(main,/AI 桌宠 · 设置/);assert.match(main,/minHeight: 520, skipTaskbar: false/);
 });
 
 
@@ -2677,6 +2680,16 @@ test('external handoff announce gate and view', () => {
   const n = notificationFromLatest({ file: 'D:\\cache\\HANDOFF-E-001.md', at: 42 }, () => 'E-001 slice');
   assert.equal(n.title, '收到 AI 交接');
   assert.equal(n.body, 'E-001 slice');
+  const { isScratchHandoff } = require('../src/main/handoff-external');
+  const scratch = path.join(os.tmpdir(), 'aipet-scratch-root');
+  assert.equal(isScratchHandoff('D:\\x.md', () => scratch), true);
+  assert.equal(isScratchHandoff('D:\\x.md', () => 'D:\\work\\ai-pet'), false);
+  assert.equal(isScratchHandoff(path.join(os.tmpdir(), 'HANDOFF.md'), () => null), true);
+  assert.equal(isScratchHandoff(path.join(os.homedir(), '.handoff', 'cache', 'HANDOFF.md'), () => null), false);
+  const gone = path.join(__dirname, '.aipet-scratch-marker.md');
+  fs.writeFileSync(gone, `<!-- ai-pet-project:${JSON.stringify({ root: scratch })} -->\n# HANDOFF — x\n`);
+  try { assert.equal(isScratchHandoff(gone, () => null), true, '临时目录删掉之后也不该当成真交接'); }
+  finally { fs.rmSync(gone, { force: true }); }
 });
 
 test('external handoff picks host from ai-pet-handoff meta (not hard-coded cursor)', () => {
@@ -2701,7 +2714,7 @@ test('external handoff picks host from ai-pet-handoff meta (not hard-coded curso
     assert.equal(toolForExternalHandoff(file), 'codex');
     const v = viewFromLatest({ file, at: 99 }, () => 'E-HOST');
     assert.equal(v.host, 'codex');
-    assert.match(v.detail, /codex/);
+    assert.equal(v.detail, 'E-HOST');
     assert.equal(v.canMarkReturned, true);
     assert.equal(v.returned, false);
   } finally {
@@ -2710,15 +2723,16 @@ test('external handoff picks host from ai-pet-handoff meta (not hard-coded curso
 });
 
 test('writeReturnReceipt writes HANDOFF-RETURN + repo RETURNED.md only (no engagements.json)', () => {
-  const { writeReturnReceipt, metaFromHandoff, viewFromLatest } = require('../src/main/handoff-external');
+  const { writeReturnReceipt, metaFromHandoff, viewFromLatest, notificationFromLatest } = require('../src/main/handoff-external');
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-return-repo-'));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-return-home-'));
   const teamEng = path.join(repo, '.team', 'engagements');
   fs.mkdirSync(teamEng, { recursive: true });
   const engJson = path.join(repo, '.team', 'engagements.json');
   fs.writeFileSync(engJson, JSON.stringify({ version: 1, items: [{ id: 'E-PET', state: 'out' }] }, null, 2));
   const before = fs.readFileSync(engJson, 'utf8');
   try {
-    const r = writeReturnReceipt({ engageId: 'E-PET', repoRoot: repo, host: 'codex' });
+    const r = writeReturnReceipt({ engageId: 'E-PET', repoRoot: repo, host: 'codex', home });
     assert.ok(fs.existsSync(r.handoffFile));
     assert.match(path.basename(r.handoffFile), /HANDOFF-RETURN-E-PET/);
     const body = fs.readFileSync(r.handoffFile, 'utf8');
@@ -2736,8 +2750,14 @@ test('writeReturnReceipt writes HANDOFF-RETURN + repo RETURNED.md only (no engag
     assert.equal(v.returned, true);
     assert.equal(v.canMarkReturned, false);
     assert.equal(v.heading, '外包已交回');
+    assert.equal(v.detail, 'E-PET 已交回');
+    const n = notificationFromLatest({ file: r.handoffFile, at: 1 }, () => 'return E-PET → codex');
+    assert.equal(n.title, '外包已交回');
+    assert.equal(n.body, 'E-PET 已交回');
+    assert.equal(n.host, 'codex');
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
   }
 });
 

@@ -39,7 +39,11 @@ if (dataDirArg) app.setPath('userData', path.resolve(dataDirArg.slice('--data-di
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 if (IS_WIN) app.setAppUserModelId(app.isPackaged ? EDITION.id : process.execPath);
-app.on('browser-window-created',(_event,win)=>require('./window-policy').keepOffTaskbar(win));
+app.on('browser-window-created', (_event, win) => {
+  // 设置是普通窗口：要能最小化到任务栏。桌宠、面板、转接菜单仍不占任务栏。
+  if (win.getTitle() === 'AI 桌宠 · 设置') return;
+  require('./window-policy').keepOffTaskbar(win);
+});
 
 const userData = app.getPath('userData');
 const config = new JsonStore(path.join(userData, 'config.json'), defaultConfig);
@@ -303,12 +307,14 @@ function checkWindows() {
       foreground = { character: mascot, at: Date.now(), tool: fgc, label };
       lastAgentWin = { hwnd: fg.hwnd, title: fg.title, tool: fgc, character: fgc, mascot };
       recent = { character: mascot, at: Date.now(), reason: 'focus', label };
+    } else if (fg && fg.hwnd !== ownHwnd() && activity.isBrowserWindow(fg)) {
+      foreground = { character: null, at: Date.now(), browsing: true };
     } else foreground = { character: null, at: 0 };
     const wins = winsnap.titledWindows();
     const agentWins = new Map();
     for (const w of wins) { const c = activity.routeForWindow(w, config.data.activity, config.data.providers, agents()); if (c && !w.iconic) agentWins.set(w.hwnd, mascotOf(c)); }
-    if (knownAgentWins) {
-      // 同一个终端/浏览器也可能切工具。Z 序中最前的新工具优先。
+    if (knownAgentWins && !foreground.character && !foreground.browsing) {
+      // 前台已经是某个工具或浏览器时，后台窗口的标题变化不能把角色抢走。
       for (const [h, c] of agentWins) if (knownAgentWins.get(h) !== c) { recent = { character: c, at: Date.now(), reason: 'launch' }; log('agent window appeared ->', c); break; }
     }
     knownAgentWins = agentWins;
@@ -606,7 +612,7 @@ function ensureOnScreen() {
 function openSettings(tab) {
   if (settingsWin && !settingsWin.isDestroyed()) { if(settingsWin.isMinimized())settingsWin.restore();settingsWin.show(); settingsWin.focus(); if (tab) sendSettings('goto', tab); return; }
   settingsWin = new BrowserWindow({
-    width: 960, height: 700, minWidth: 760, minHeight: 520, skipTaskbar:true, title: 'AI 桌宠 · 设置', icon: path.join(ASSETS, 'app.ico'), autoHideMenuBar: true, backgroundColor: '#f6f7fb',
+    width: 960, height: 700, minWidth: 760, minHeight: 520, skipTaskbar: false, minimizable: true, title: 'AI 桌宠 · 设置', icon: path.join(ASSETS, 'app.ico'), autoHideMenuBar: true, backgroundColor: '#f6f7fb',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false, spellcheck: false },
   });
   settingsWin.setMenu(null);
@@ -806,16 +812,22 @@ function buildMenuTemplate() {
 function petMenuTemplate() {
   const all = buildMenuTemplate();
   if (QUOTA_ONLY) return all;
-  const job = handoffJob || lastHandoffJob;
+  const job = handoffJob;
+  const parked = !job && lastHandoffJob && lastHandoffJob.canMarkReturned && !lastHandoffJob.returned && !lastHandoffJob.closed ? lastHandoffJob : null;
   return [
     ...(job && job.text ? [
       { label: '📋 复制交接指令', click: () => handoffAction({ action: 'copy', id: job.id }) },
       ...(job.canMarkReturned ? [{ label: '✅ 已交回', click: () => handoffAction({ action: 'mark-returned', id: job.id }) }] : []),
       { label: '收起交接提示', click: () => handoffAction({ action: 'close', id: job.id }) },
-      ...(handoffJob ? [{ label: '⏹ 取消交接', click: () => handoffAction({ action: 'cancel', id: job.id }) }] : []),
+      { label: '⏹ 取消交接', click: () => handoffAction({ action: 'cancel', id: job.id }) },
       { type: 'separator' },
     ] : []),
-    ...all.slice(1, 3), // 打开其他 / 交接（「打开当前工具」双击桌宠就够了）
+    ...(parked ? [
+      { label: '✅ 已交回', click: () => handoffAction({ action: 'mark-returned', id: parked.id }) },
+      { type: 'separator' },
+    ] : []),
+    ...(all[1] ? [all[1]] : []),
+    ...(typeof currentHandoffSource === 'function' && currentHandoffSource() && all[2] ? [all[2]] : []),
     { type: 'separator' },
     ...all.slice(7, 9), // 摸头 / 消息
     ...all.filter((m) => m.label === '⚙️ 设置…'),
@@ -1037,7 +1049,8 @@ function pushHandoff(j = handoffJob) {
   const headings = j.direct ? ['认来源会话', '定位工作区', '正在打开工具', j.cli ? '正在发送指令' : '正在复制指令'] : [j.viaApi ? '读对话记录' : '请原 AI 写交接', j.viaApi ? 'DeepSeek 整理中' : '等 AI 整理好', '正在打开工具', j.cli ? '正在发送指令' : j.fillingDraft ? '正在填入指令' : '正在复制指令'];
   // 还没走成任何一步、又已经知道退回了老流程时，先说清楚原因
   const beforeAnyOk = !j.steps.some((x) => x.s === 'ok');
-  const heading = j.received ? '新 AI 已接手' : j.done ? (j.cancelled ? '交接已停止' : failed ? '还差一步' : j.returning ? (j.cli ? '原会话继续中' : j.prefilled ? '在 Codex 确认发送' : '已请求返回原会话') : j.cli ? '接手指令已发送' : j.prefilled ? `在 ${j.prefillLabel || 'Codex'} 确认发送` : '到新对话粘贴') : (j.fallback && beforeAnyOk ? '退回原流程' : headings[Math.max(0, i)]);
+  const where = j.prefillLabel || j.target || '目标工具';
+  const heading = j.received ? '新 AI 已接手' : j.done ? (j.cancelled ? '交接已停止' : failed ? '还差一步' : j.returning ? (j.cli ? '原会话继续中' : j.prefilled ? `在 ${where} 确认发送` : '已请求返回原会话') : j.cli ? '接手指令已发送' : j.prefilled ? `在 ${where} 确认发送` : '到新对话粘贴') : (j.fallback && beforeAnyOk ? '退回原流程' : headings[Math.max(0, i)]);
   const shortProject = j.project && ([...j.project].length > 12 ? [...j.project].slice(0, 12).join('') + '…' : j.project);
   // 旧版被替换掉多少行、读的是哪个对话：都写进气泡，别让唯一真相源被悄悄重写
   const replaced = j.replaced ? `\n旧版 ${j.replaced} 行已备份` : '';
@@ -1154,6 +1167,10 @@ function handoffAction({ action, id } = {}) {
 
 /** 外部写入 ~/.handoff/latest.txt（如 project-team engage --live）：按 engage 去重，仅状态变化进收件箱 */
 function announceExternalHandoff(latest) {
+  if (handoffExternal.isScratchHandoff(latest && latest.file, (file) => handoff.workspaceOf(file))) {
+    log('external handoff skip scratch', latest && latest.file);
+    return;
+  }
   const decision = handoffExternal.decideAnnounce(latest, externalHandoffMemory);
   externalHandoffMemory = handoffExternal.rememberAnnounce(externalHandoffMemory, decision, latest);
   if (decision.channel === 'skip') return;

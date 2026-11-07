@@ -8,17 +8,19 @@
 </head>
 <body>
 <aside id="nav">
-  <div class="brand">AI 桌宠<small>额度 · 角色 · 提醒</small></div>
+  <div class="brand">AI 桌宠<small id="brand-who">额度 · 角色 · 提醒</small></div>
+  <div class="nav-label">日常</div>
+  <a href="#appearance" data-tab="appearance">外观</a>
+  <a href="#notifications" data-tab="notifications">消息中心 <span id="unread" class="pill hidden"></span></a>
+  <div class="nav-label">工具</div>
   <a href="#tools" data-tab="tools">工具与环境</a>
   <a href="#providers" data-tab="providers">账号与额度</a>
-  <a href="#takeover" data-tab="takeover">接手与转接</a>
+  <div class="nav-label">可选功能</div>
   <a href="#notify" data-tab="notify">通知</a>
-  <a href="#appearance" data-tab="appearance">外观</a>
+  <a href="#takeover" data-tab="takeover">接手与转接</a>
   <a href="#activity" data-tab="activity">检测规则</a>
   <a href="#launch" data-tab="launch">启动覆盖</a>
-  <a href="#notifications" data-tab="notifications">消息中心 <span id="unread" class="pill hidden"></span></a>
-  <a href="#about" data-tab="about">关于</a>
-  <div class="nav-foot"><button id="save" class="primary">保存设置</button><div id="save-msg"></div></div>
+  <div class="nav-foot"><a href="#about" data-tab="about">关于</a><button id="save" class="primary">保存设置</button><div id="save-msg"></div></div>
 </aside>
 <main>
   <section id="tab-tools" class="tab">
