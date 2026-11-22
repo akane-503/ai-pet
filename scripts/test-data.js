@@ -148,7 +148,7 @@ test('project panel follows the current workspace while preserving a manual edit
   const reads = [];
   const sends = [];
   const ctx = vm.createContext({
-    document: { querySelector: query, createElement: element, addEventListener() {} },
+    document: { querySelector: query, createElement: element, createElementNS: (_ns, _tag) => element(), addEventListener() {} },
     localStorage: { getItem: () => '', setItem() {} },
     requestAnimationFrame: (callback) => callback(),
     window: {
@@ -187,10 +187,13 @@ test('project panel follows the current workspace while preserving a manual edit
   const text = (node) => node.textContent + '\n' + node.children.map(text).join('\n');
   assert.match(query('#project-message').textContent, /未检测到 Git 工作树/);
   assert.match(text(query('#project-results')), /PM 任务树/);
-  assert.match(text(query('#project-results')), /Finished Task · 已完成/);
+  // 图形树：标题与状态分属不同节点，各要素都在即可
+  assert.match(text(query('#project-results')), /Finished Task/);
+  assert.match(text(query('#project-results')), /已完成/);
   assert.match(text(query('#project-results')), /Agent · 未分派/);
   assert.match(text(query('#project-results')), /会话 · 未分派/);
-  assert.match(text(query('#project-results')), /Assigned Task · 已分派/);
+  assert.match(text(query('#project-results')), /Assigned Task/);
+  assert.match(text(query('#project-results')), /已分派/);
   assert.match(text(query('#project-results')), /Agent · worker-1/);
   assert.match(text(query('#project-results')), /会话 · Build UI/);
   assert.match(text(query('#project-results')), /工作树 · fixture-tree（Git 已登记）/);

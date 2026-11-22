@@ -14,21 +14,33 @@ input { flex: 1; height: 32px; border: 1px solid var(--border); border-radius: 8
 button { height: 32px; border: 1px solid var(--border); background: white; border-radius: 8px; padding: 0 12px; cursor: pointer; font: inherit; }
 main { flex: 1; overflow: auto; padding: 14px 16px; }
 .hint { color: var(--muted); margin: 0; }
-.mod-tree { display: flex; flex-direction: column; gap: 10px; max-width: 720px; }
+.mod-tree { display: flex; flex-direction: column; gap: 12px; max-width: 720px; }
 .mod-root, .mod-card, .mod-parent { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
-.mod-root { padding: 12px 14px; border-color: var(--line); }
+.mod-root { padding: 12px 14px; border: none; background: linear-gradient(135deg, var(--line), #4f7bd9); color: #fff; box-shadow: 0 2px 10px color-mix(in srgb, var(--line) 20%, transparent); }
+.mod-root .mod-label { color: #ffffffb0; }
 .mod-goal { display: block; font-size: 16px; }
 .mod-label { font-size: 11px; color: var(--muted); }
-.mod-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+/* 图形树轨道：缩进 + 竖轨 + 肘形连线，与面板任务树同一套视觉语言 */
+.mod-list { list-style: none; margin: 0; padding: 0 0 0 16px; position: relative; }
+.mod-list::before { content: ''; position: absolute; left: 6px; top: -8px; bottom: 18px; width: 2px; border-radius: 2px; background: color-mix(in srgb, var(--hint) 34%, transparent); }
+.mod-list > li { position: relative; margin: 8px 0 0 12px; }
+.mod-list > li::before { content: ''; position: absolute; left: -12px; top: 17px; width: 12px; height: 2px; background: color-mix(in srgb, var(--hint) 34%, transparent); }
 .mod-parent { padding: 8px 10px; }
 .mod-parent-name { display: block; margin-bottom: 6px; }
 .mod-summary { list-style: none; display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 10px 12px; }
 .mod-summary::-webkit-details-marker { display: none; }
+.mod-card { border-left: 4px solid #b7c0d4; box-shadow: 0 1px 5px color-mix(in srgb, var(--line) 8%, transparent); }
+.st-doing .mod-card { border-left-color: var(--line); }
+.st-review .mod-card { border-left-color: #c5922a; }
+.st-gap .mod-card { border-left-color: #c0392b; }
+.st-done .mod-card { border-left-color: #1f8a4c; }
 .mod-dot { width: 10px; height: 10px; border-radius: 50%; background: #b7c0d4; flex: none; }
-.st-doing .mod-dot { background: var(--line); }
+.st-doing .mod-dot { background: var(--line); animation: mod-pulse 2.2s ease-in-out infinite; }
 .st-review .mod-dot { background: #c5922a; }
 .st-gap .mod-dot { background: #c0392b; }
 .st-done .mod-dot { background: #1f8a4c; }
+@keyframes mod-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--line) 30%, transparent); } 50% { box-shadow: 0 0 0 5px transparent; } }
+@media (prefers-reduced-motion: reduce) { .st-doing .mod-dot { animation: none; } }
 .mod-body { padding: 0 12px 10px 30px; color: var(--muted); font-size: 12px; }
 .mod-body p { margin: 3px 0; overflow-wrap: anywhere; }
 .mod-empty { margin: 0; color: var(--muted); }

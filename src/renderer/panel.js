@@ -50,24 +50,91 @@
     projectResults.append(list);
   }
 
+  // 任务树：图形化竖向树——根卡片（进度环）→ 角色节点（头像）→ 任务卡（状态点/彩条），
+  // 左侧竖轨 + 肘形连线，点任务卡展开执行细节。纯 CSS 连线，展开收起不用重新测量。
   function projectTasks(project) {
     const heading = document.createElement('h2');
     heading.textContent = 'PM 任务树';
     projectResults.append(heading);
-    const tree = document.createElement('ul');
-    tree.className = 'project-task-tree';
-    tree.id = 'project-task-tree';
-    projectResults.append(tree);
+    const wrap = document.createElement('div');
+    wrap.className = 'gt';
+    wrap.id = 'project-task-tree';
+    projectResults.append(wrap);
     const labels = { open: '待办', assigned: '已分派', working: '进行中', ready: '待验收',
       blocked: '阻塞', waiting: '等待处理', failed: '失败', done: '已完成', ended: '已结束' };
+    const tone = (s) => ['done', 'ended'].includes(s) ? 'done' : ['blocked', 'failed'].includes(s) ? 'blocked'
+      : s === 'ready' ? 'ready' : s === 'working' ? 'working' : 'open';
+    const AVATAR = { L1_pm: '👑', L2_workstream: '🧭', L3_executor: '⚡' };
+    const ROLE = { L1_pm: '项目管理', L2_workstream: '工作线', L3_executor: '执行' };
     const nodes = project.org || [];
+    const tickets = project.tickets || [];
+
+    const ring = (done, total) => {
+      const size = 30, r = 12, c = 2 * Math.PI * r;
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('width', size); svg.setAttribute('height', size); svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
+      const bg = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      bg.setAttribute('cx', size / 2); bg.setAttribute('cy', size / 2); bg.setAttribute('r', r);
+      bg.setAttribute('fill', 'none'); bg.setAttribute('stroke', '#ffffff42'); bg.setAttribute('stroke-width', 3.5);
+      const fg = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      fg.setAttribute('cx', size / 2); fg.setAttribute('cy', size / 2); fg.setAttribute('r', r);
+      fg.setAttribute('fill', 'none'); fg.setAttribute('stroke', '#9fe8bb'); fg.setAttribute('stroke-width', 3.5);
+      fg.setAttribute('stroke-linecap', 'round');
+      fg.setAttribute('stroke-dasharray', `${Math.round(c * (total ? done / total : 0))} ${Math.round(c)}`);
+      fg.setAttribute('transform', `rotate(-90 ${size / 2} ${size / 2})`);
+      const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      label.setAttribute('x', size / 2); label.setAttribute('y', size / 2 + 3); label.setAttribute('text-anchor', 'middle');
+      label.textContent = total ? done : '—';
+      svg.append(bg, fg, label);
+      return svg;
+    };
+
+    const done = tickets.filter((t) => ['done', 'ended'].includes(t.status)).length;
+    const busy = tickets.filter((t) => t.status === 'working').length;
+    const stuck = tickets.filter((t) => ['blocked', 'failed'].includes(t.status)).length;
+    const root = document.createElement('div');
+    root.className = 'gt-root';
+    root.append(ring(done, tickets.length));
+    const name = document.createElement('b');
+    name.className = 'gt-name';
+    name.textContent = project.name || '项目';
+    name.title = project.goal || project.name || '';
+    root.append(name);
+    if (tickets.length) {
+      const chip = (text, cls) => { const s = document.createElement('span'); s.className = 'pm-chip ' + cls; s.textContent = text; return s; };
+      if (busy) root.append(chip(busy + ' 进行中', 'st-working'));
+      if (stuck) root.append(chip(stuck + ' 卡住', 'st-blocked'));
+    }
+    wrap.append(root);
+    const tree = document.createElement('ul');
+    tree.className = 'gt-branch';
+    wrap.append(tree);
     const rendered = new Set();
+
     function taskRow(ticket, parent) {
       const row = document.createElement('li');
-      const detail = document.createElement('details');
-      const title = document.createElement('summary');
-      title.textContent = ticket.id + ' · ' + ticket.title + ' · ' + (ticket.rawStatus || labels[ticket.status] || '状态未知');
-      detail.append(title);
+      row.className = 'gt-item';
+      const st = tone(ticket.status);
+      const card = document.createElement('details');
+      card.className = 'gt-task st-' + st;
+      const summary = document.createElement('summary');
+      const dot = document.createElement('span');
+      dot.className = 'gt-dot' + (ticket.status === 'working' ? ' pulse' : '');
+      summary.append(dot);
+      const id = document.createElement('span');
+      id.className = 'gt-id';
+      id.textContent = ticket.id;
+      summary.append(id);
+      const title = document.createElement('span');
+      title.className = 'gt-title';
+      title.textContent = ticket.title || '';
+      title.title = ticket.id + ' · ' + (ticket.title || '');
+      summary.append(title);
+      const status = document.createElement('span');
+      status.className = 'pm-chip st-' + st;
+      status.textContent = ticket.rawStatus || labels[ticket.status] || '状态未知';
+      summary.append(status);
+      card.append(summary);
       const assignment = ticket.assignment;
       const facts = [
         'Agent · ' + (assignment?.workerId || (assignment ? '未知' : '未分派')),
@@ -87,31 +154,51 @@
         const fact = document.createElement('p');
         fact.className = 'task-meta';
         fact.textContent = text;
-        detail.append(fact);
+        card.append(fact);
       }
-      appendReference(detail, ticket.id);
-      row.append(detail);
+      appendReference(card, ticket.id);
+      row.append(card);
       parent.append(row);
     }
     function nodeRow(node, parent) {
       if (rendered.has(node.id)) return;
       rendered.add(node.id);
       const row = document.createElement('li');
-      const title = document.createElement('p');
-      title.textContent = node.title + ' · ' + ({ L1_pm: '项目管理', L2_workstream: '工作线', L3_executor: '执行' }[node.role] || node.role || '角色未知');
-      row.append(title);
+      row.className = 'gt-item';
+      const card = document.createElement('div');
+      card.className = 'gt-node';
+      const avatar = document.createElement('span');
+      avatar.className = 'gt-avatar';
+      avatar.textContent = AVATAR[node.role] || '🧩';
+      avatar.title = ROLE[node.role] || '未标注角色';
+      card.append(avatar);
+      const title = document.createElement('b');
+      title.className = 'gt-node-name';
+      title.textContent = node.sessionLabel || node.title || node.id;
+      title.title = node.title || '';
+      card.append(title);
+      const role = document.createElement('span');
+      role.className = 'pm-chip';
+      role.textContent = ROLE[node.role] || node.role || '角色未知';
+      card.append(role);
+      row.append(card);
       const children = document.createElement('ul');
+      children.className = 'gt-branch';
       row.append(children);
       parent.append(row);
-      for (const ticket of project.tickets.filter((ticket) => ticket.nodeId === node.id)) taskRow(ticket, children);
+      for (const ticket of tickets.filter((ticket) => ticket.nodeId === node.id)) taskRow(ticket, children);
       for (const child of nodes.filter((child) => child.parentId === node.id)) nodeRow(child, children);
     }
-    for (const node of nodes.filter((node) => !node.parentId || !nodes.some((parent) => parent.id === node.parentId))) nodeRow(node, tree);
+    for (const node of nodes.filter((node) => !node.parentId || !nodes.some((parent) => parent.id === node.id))) nodeRow(node, tree);
     for (const node of nodes) nodeRow(node, tree);
-    for (const ticket of project.tickets.filter((ticket) => !nodes.some((node) => node.id === ticket.nodeId))) taskRow(ticket, tree);
-    if (!nodes.length && !project.tickets.length) {
+    for (const ticket of tickets.filter((ticket) => !nodes.some((node) => node.id === ticket.nodeId))) taskRow(ticket, tree);
+    if (!nodes.length && !tickets.length) {
       const empty = document.createElement('li');
-      empty.textContent = '暂无 PM 任务';
+      empty.className = 'gt-item';
+      const card = document.createElement('div');
+      card.className = 'gt-node';
+      card.textContent = '暂无 PM 任务';
+      empty.append(card);
       tree.append(empty);
     }
   }

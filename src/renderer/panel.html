@@ -57,6 +57,36 @@ input[type=checkbox] { accent-color: var(--line); margin: 0; }
 .project-task-tree ul { padding-left: 10px; border-left: 1px solid var(--soft); list-style: none; }
 .project-task-tree summary { font-weight: 500; overflow-wrap: anywhere; }
 .project-task-tree .task-meta { font-size: 11px; color: var(--text); user-select: text; }
+/* 图形化任务树：根卡片 + 竖轨连线 + 角色/任务节点卡 */
+.gt { margin: 8px 0 4px; }
+.gt-root { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: linear-gradient(135deg, var(--line), color-mix(in srgb, var(--line) 72%, #4f7bd9)); color: #fff; border-radius: 12px; padding: 8px 12px; box-shadow: 0 2px 8px color-mix(in srgb, var(--line) 18%, transparent); }
+.gt-root svg text { fill: #fff; font: 700 10px "Segoe UI", sans-serif; }
+.gt-name { flex: 1 1 auto; min-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.gt-branch { list-style: none; margin: 0; padding: 0 0 0 16px; position: relative; }
+.gt-branch::before { content: ''; position: absolute; left: 6px; top: -6px; bottom: 16px; width: 2px; border-radius: 2px; background: color-mix(in srgb, var(--hint) 30%, transparent); }
+.gt-item { position: relative; margin: 7px 0 0 12px; }
+.gt-item::before { content: ''; position: absolute; left: -12px; top: 15px; width: 12px; height: 2px; background: color-mix(in srgb, var(--hint) 30%, transparent); }
+.gt-node { display: flex; align-items: center; gap: 7px; background: var(--card, #fff); border: 1px solid var(--soft); border-radius: 10px; padding: 5px 10px; box-shadow: 0 1px 4px color-mix(in srgb, var(--line) 8%, transparent); }
+.gt-avatar { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; background: color-mix(in srgb, var(--hint) 12%, #fff); border: 1.5px solid var(--soft); }
+.gt-node-name { flex: 1 1 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.gt-task { background: var(--card, #fff); border: 1px solid var(--soft); border-left: 4px solid var(--text); border-radius: 10px; padding: 5px 10px; }
+.gt-task.st-done { border-left-color: var(--ok, #1f8a4c); }
+.gt-task.st-ready { border-left-color: #d9a521; }
+.gt-task.st-blocked { border-left-color: var(--err, #c0392b); }
+.gt-task.st-open { border-left-color: color-mix(in srgb, var(--hint) 45%, #fff); }
+.gt-task summary { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; font-weight: 500; }
+.gt-task summary::-webkit-details-marker { display: none; }
+.gt-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--text); }
+.gt-task.st-done .gt-dot { background: var(--ok, #1f8a4c); }
+.gt-task.st-ready .gt-dot { background: #d9a521; }
+.gt-task.st-blocked .gt-dot { background: var(--err, #c0392b); }
+.gt-task.st-open .gt-dot { background: color-mix(in srgb, var(--hint) 55%, #fff); }
+.gt-dot.pulse { animation: gt-pulse 2.2s ease-in-out infinite; }
+@keyframes gt-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--text) 30%, transparent); } 50% { box-shadow: 0 0 0 5px transparent; } }
+.gt-id { flex: none; font-family: Consolas, "Cascadia Mono", monospace; font-size: 11px; color: var(--text); }
+.gt-title { flex: 1 1 auto; min-width: 30px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.gt-task .task-meta { font-size: 11px; color: var(--text); user-select: text; margin: 4px 0 0; }
+@media (prefers-reduced-motion: reduce) { .gt-dot.pulse { animation: none; } }
 #project-message { color: var(--text); }
 #project-source { white-space: pre-line; color: var(--text); user-select: text; }
 #project-results { max-height: 190px; overflow-y: auto; scrollbar-width: thin; }
