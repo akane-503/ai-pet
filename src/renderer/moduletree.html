@@ -4,19 +4,19 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
 <title>AI 桌宠 · 模块进度</title>
+<link rel="stylesheet" href="tokens.css">
 <style>
-:root { --line: #203170; --text: #536ba9; --hint: #7b8cb3; --page: #f2f5fa; --surface: #fff; --border: #d5dced; --muted: #5c6b8a; }
 * { box-sizing: border-box; }
-body { margin: 0; height: 100vh; display: flex; flex-direction: column; font-family: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif; font-size: 13px; color: #24304a; background: var(--page); }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; font-family: var(--font-sans); font-size: var(--font-size-md); color: var(--color-ink); background: var(--page); }
 header { display: flex; gap: 8px; align-items: center; padding: 10px 14px; background: var(--surface); border-bottom: 1px solid var(--border); }
 header b { color: var(--line); white-space: nowrap; }
-input { flex: 1; height: 32px; border: 1px solid var(--border); border-radius: 8px; padding: 0 10px; font: inherit; }
-button { height: 32px; border: 1px solid var(--border); background: white; border-radius: 8px; padding: 0 12px; cursor: pointer; font: inherit; }
+input { flex: 1; height: 32px; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0 10px; font: inherit; }
+button { height: 32px; border: 1px solid var(--border); background: var(--color-surface); border-radius: var(--radius-md); padding: 0 12px; cursor: pointer; font: inherit; }
 main { flex: 1; overflow: auto; padding: 14px 16px; }
 .hint { color: var(--muted); margin: 0; }
 .mod-tree { display: flex; flex-direction: column; gap: 12px; max-width: 720px; }
-.mod-root, .mod-card, .mod-parent { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
-.mod-root { padding: 12px 14px; border: none; background: linear-gradient(135deg, var(--line), #4f7bd9); color: #fff; box-shadow: 0 2px 10px color-mix(in srgb, var(--line) 20%, transparent); }
+.mod-root, .mod-card, .mod-parent { border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--surface); }
+.mod-root { padding: 12px 14px; border: none; background: linear-gradient(135deg, var(--line), var(--color-primary-soft)); color: #fff; box-shadow: 0 2px 10px color-mix(in srgb, var(--line) 20%, transparent); }
 .mod-root .mod-label { color: #ffffffb0; }
 .mod-goal { display: block; font-size: 16px; }
 .mod-label { font-size: 11px; color: var(--muted); }
@@ -29,16 +29,16 @@ main { flex: 1; overflow: auto; padding: 14px 16px; }
 .mod-parent-name { display: block; margin-bottom: 6px; }
 .mod-summary { list-style: none; display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 10px 12px; }
 .mod-summary::-webkit-details-marker { display: none; }
-.mod-card { border-left: 4px solid #b7c0d4; box-shadow: 0 1px 5px color-mix(in srgb, var(--line) 8%, transparent); }
+.mod-card { border-left: 4px solid var(--color-idle); box-shadow: var(--shadow-sm); }
 .st-doing .mod-card { border-left-color: var(--line); }
-.st-review .mod-card { border-left-color: #c5922a; }
-.st-gap .mod-card { border-left-color: #c0392b; }
-.st-done .mod-card { border-left-color: #1f8a4c; }
-.mod-dot { width: 10px; height: 10px; border-radius: 50%; background: #b7c0d4; flex: none; }
+.st-review .mod-card { border-left-color: var(--color-warn); }
+.st-gap .mod-card { border-left-color: var(--color-danger); }
+.st-done .mod-card { border-left-color: var(--color-ok); }
+.mod-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--color-idle); flex: none; }
 .st-doing .mod-dot { background: var(--line); animation: mod-pulse 2.2s ease-in-out infinite; }
-.st-review .mod-dot { background: #c5922a; }
-.st-gap .mod-dot { background: #c0392b; }
-.st-done .mod-dot { background: #1f8a4c; }
+.st-review .mod-dot { background: var(--color-warn); }
+.st-gap .mod-dot { background: var(--color-danger); }
+.st-done .mod-dot { background: var(--color-ok); }
 @keyframes mod-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--line) 30%, transparent); } 50% { box-shadow: 0 0 0 5px transparent; } }
 @media (prefers-reduced-motion: reduce) { .st-doing .mod-dot { animation: none; } }
 .mod-body { padding: 0 12px 10px 30px; color: var(--muted); font-size: 12px; }
