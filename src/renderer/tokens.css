@@ -1,0 +1,99 @@
+/* ============================================================
+   AI 桌宠 · 全局设计令牌与视觉基座（唯一真相源）
+
+   四个窗口入口都必须最先链接本文件：
+     桌宠气泡 pet.html / 快捷面板 panel.html /
+     模块树页 moduletree.html / 转接菜单 transfer.html
+   即  <link rel="stylesheet" href="tokens.css">
+
+   规则：这里只放 CSS 变量与全局兜底基座，不放组件样式；
+   各窗口的组件样式一律引用本文件的变量，不再写死色值。
+   ============================================================ */
+:root {
+  color-scheme: light;
+
+  /* —— 配色 —— */
+  --color-primary: #203170;        /* 品牌藏蓝：描边、主按钮、进行中 */
+  --color-primary-soft: #4f7bd9;   /* 主色渐变搭档 */
+  --color-text: #536ba9;           /* 次级文字、标签 */
+  --color-hint: #9fb0d9;           /* 弱提示、树轨道 */
+  --color-ink: #24304a;            /* 正文 */
+  --color-muted: #6c7482;          /* 辅助说明 */
+  --color-idle: #b7c0d4;           /* 未开始的中性态 */
+  --color-border: #dce1ea;         /* 常规描边 */
+  --color-surface: #ffffff;        /* 卡片面 */
+  --color-page: #f2f5fa;           /* 页面底色 */
+  --color-hover: #eef2fa;          /* 悬停底色 */
+  --color-field: #f5f7fb;          /* 输入控件底色 */
+  --color-soft: color-mix(in srgb, var(--color-hint) 22%, white); /* 柔和底 */
+  /* 状态色（进行中沿用主色，不单设） */
+  --color-ok: #1f8a4c;             /* 完成 */
+  --color-warn: #c5922a;           /* 待验收、注意 */
+  --color-danger: #c0392b;         /* 阻塞、失败 */
+  --color-danger-strong: #d93d3a;  /* 错误数值、退出 */
+
+  /* 兼容别名：各窗口既有规则继续使用这些名字，值统一由上面的令牌供给 */
+  --line: var(--color-primary);
+  --text: var(--color-text);
+  --hint: var(--color-hint);
+  --soft: var(--color-soft);
+  --border: var(--color-border);
+  --muted: var(--color-muted);
+  --hover: var(--color-hover);
+  --page: var(--color-page);
+  --surface: var(--color-surface);
+  --card: var(--color-surface);
+  --ok: var(--color-ok);
+  --err: var(--color-danger);
+
+  /* —— 字体层级 —— */
+  --font-sans: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", system-ui, sans-serif;
+  --font-mono: Consolas, "Cascadia Mono", monospace;
+  --font-size-2xs: 10px;  /* 辅助小注 */
+  --font-size-xs: 11px;   /* 标签、次要行 */
+  --font-size-sm: 12px;   /* 气泡 / 面板 / 菜单基准 */
+  --font-size-md: 13px;   /* 模块树页基准 */
+  --font-size-lg: 16px;   /* 目标语 */
+
+  /* —— 间距（4px 步进） —— */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* —— 圆角 —— */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-pill: 999px;
+
+  /* —— 阴影 —— */
+  --shadow-sm: 0 1px 4px rgba(32, 49, 112, .08);
+  --shadow-md: 0 3px 10px rgba(23, 36, 59, .14);
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, .18);
+
+  /* —— 动效时长与缓动 —— */
+  --dur-fast: .12s;   /* 按压即时反馈 */
+  --dur-quick: .15s;  /* 悬停、小状态 */
+  --dur-base: .2s;    /* 气泡、弹层 */
+  --dur-slow: .3s;    /* 展开、位移 */
+  --ease-spring: cubic-bezier(.34, 1.56, .64, 1);  /* 弹出 */
+  --ease-out-soft: cubic-bezier(.22, 1, .36, 1);   /* 收拢滑入 */
+}
+
+/* —— 全局基座：只做无害兜底，不改变各窗口已有布局 —— */
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { font-family: var(--font-sans); }
+:focus-visible { outline: 2px solid var(--color-text); }
+/* 挂 .aipet-motion 的装饰性动画可在系统减动效时一键关闭 */
+@media (prefers-reduced-motion: reduce) {
+  .aipet-motion, .aipet-motion::before, .aipet-motion::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
