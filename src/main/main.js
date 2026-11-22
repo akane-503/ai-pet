@@ -172,6 +172,7 @@ let pendingSettle = null; // 等渲染层完成转身、上报新框后再落位
 let lastActivity = { active: null, at: 0, details: {} };
 let refreshTimer = null, activityTimer = null, attachTimer = null, animTimer = null;
 let lastModelsCheck = 0, lastRssCheck = 0, refreshing = false;
+let failRetryTimer = null; // 刷新失败时的补试：不等下一个整轮周期，尽快自愈
 let currentCharacter = null;
 let quitting = false;
 
@@ -473,6 +474,7 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
   try {
     const list = enabledProviders();
     const results = await Promise.all(list.map((p) => providers.fetchSnapshot(p, { wantModels })));
+    let failedCount = 0;
     for (let i = 0; i < list.length; i++) {
       const p = list[i]; const s = results[i];
       const prev = state.data.snapshots[p.id];
@@ -505,6 +507,7 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
         s.todayUsage = state.data.ledgers[p.id] ? state.data.ledgers[p.id].todayUsage : null;
         state.data.snapshots[p.id] = { ...s, models: undefined, announcements: (s.announcements || []).slice(0, 5), stale: false };
       } else {
+        if (!s.unconfigured) failedCount++;
         const changedSource = p.type === 'gemini' && typeof s.relay === 'boolean' && s.relay !== !!prev?.relay;
         if (prev && prev.ok && !changedSource) state.data.snapshots[p.id] = { ...prev, stale: true, error: s.error, lastTry: now };
         else state.data.snapshots[p.id] = { ...s, stale: false };
@@ -543,6 +546,13 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
       }
     }
     state.saveSoon();
+    // 有数据源失败时提前补试一轮（网络抖动/限流自愈），全部成功则取消挂起的补试
+    clearTimeout(failRetryTimer);
+    if (failedCount) {
+      const intervalMs = Math.max(60, Number(config.data.refresh.intervalSec) || 300) * 1000;
+      const wait = Math.min(intervalMs, Math.max(60000, Math.round(intervalMs / 3)));
+      failRetryTimer = setTimeout(() => { failRetryTimer = null; refreshAll({ force: false, reason: 'retry' }); }, wait);
+    }
   } catch (e) { log('refresh error', e); }
   refreshing = false;
   pushData();
@@ -550,6 +560,7 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
 
 function scheduleRefresh() {
   clearInterval(refreshTimer);
+  clearTimeout(failRetryTimer); // 周期重排时丢掉旧补试，由下一轮刷新结果重新决定
   const sec = Math.max(60, Number(config.data.refresh.intervalSec) || 300);
   refreshTimer = setInterval(() => refreshAll({ reason: 'timer' }), sec * 1000);
 }

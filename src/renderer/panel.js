@@ -368,7 +368,7 @@
     for (const p of (d.config.providers || []).filter((x) => x.enabled)) {
       const s = d.snapshots[p.id]; const led = d.ledgers[p.id];
       if (!s) { rows.push(`<div class="row"><span class="k">${esc(p.name)}</span><span class="v stale">…</span></div>`); continue; }
-      if (!s.ok && !s.stale) { rows.push(`<div class="row"><span class="k">${esc(p.name)}</span><span class="v${s.unconfigured ? ' stale' : ' err'}" title="${esc(s.error)}">${s.unconfigured ? '未配置' : esc((s.error || '失败').slice(0, 22))}</span></div>`); continue; }
+      if (!s.ok && !s.stale) { const ek = window.PetUsage.errorKind(s.error); rows.push(`<div class="row"><span class="k">${esc(p.name)}</span><span class="v${s.unconfigured ? ' stale' : ' err'}" title="${esc(s.error)}">${s.unconfigured ? '未配置' : esc(ek.label + ' · ' + String(s.error || '').slice(0, 16))}</span></div>`); continue; }
       if (window.PetUsage.isRelay(p, s)) {
         const metric = window.PetUsage.relayMetric(s, led);
         rows.push(`<div class="row"><span class="k">${esc(p.name)}</span><span class="v${s.stale ? ' stale' : ''}" title="${esc(metric.hint)}">${metric.label} ${fmtMoney(metric.value, metric.currency)}</span></div>`);

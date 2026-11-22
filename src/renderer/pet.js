@@ -195,16 +195,18 @@
     for (const p of ordered) {
       const s = data.snapshots[p.id]; if (!s) continue;
       const led = data.ledgers[p.id];
+      const ek = window.PetUsage.errorKind(s.error);
+      const staleText = s.stale ? `刷新失败（${ek.label}），沿用最近值` : null;
       if (!s.ok && !s.stale) {
         if (s.unconfigured) { out.push({ pid: p.id, lines: [{ t: shortName(p), s: 'A' }, { t: '未配置', s: 'S' }, { t: '设置里配好或关掉', s: 'C' }] }); continue; }
-        out.push({ pid: p.id, lines: [{ t: shortName(p), s: 'A' }, { t: '获取失败', s: 'S', c: '#e0433f' }, { t: (s.error || '').slice(0, 24), s: 'C' }] }); continue;
+        out.push({ pid: p.id, lines: [{ t: shortName(p), s: 'A' }, { t: ek.label, s: 'S', c: '#e0433f' }, { t: (s.error || '').slice(0, 24), s: 'C' }] }); continue;
       }
       if (window.PetUsage.isRelay(p, s)) {
         const metric = window.PetUsage.relayMetric(s, led), t = fmtMoney(metric.value, metric.currency);
-        out.push({ pid: p.id, lines: [{ t: shortName(p) + ' ' + metric.label, s: 'A', w: true }, { t, s: amountStyle(t), roll: Number.isFinite(metric.value) ? metric.value : undefined, cur: metric.currency }, { t: s.stale ? '刷新失败，沿用最近值' : metric.hint, s: 'C', w: true }] });
+        out.push({ pid: p.id, lines: [{ t: shortName(p) + ' ' + metric.label, s: 'A', w: true }, { t, s: amountStyle(t), roll: Number.isFinite(metric.value) ? metric.value : undefined, cur: metric.currency }, { t: staleText || metric.hint, s: 'C', w: true }] });
       } else if (s.balance !== null && s.balance !== undefined) {
         const t = fmtMoney(s.balance, s.currency);
-        out.push({ pid: p.id, lines: [{ t: shortName(p) + ' 余额', s: 'A' }, { t, s: amountStyle(t), roll: s.balance, cur: s.currency }, { t: s.stale ? '刷新失败，沿用最近值' : (led && Number.isFinite(led.todayUsage) ? '今日已用 ' + fmtMoney(led.todayUsage, s.currency) : ''), s: 'C' }] });
+        out.push({ pid: p.id, lines: [{ t: shortName(p) + ' 余额', s: 'A' }, { t, s: amountStyle(t), roll: s.balance, cur: s.currency }, { t: staleText || (led && Number.isFinite(led.todayUsage) ? '今日已用 ' + fmtMoney(led.todayUsage, s.currency) : ''), s: 'C' }] });
       } else if (s.windows && s.windows.length) {
         for (const w of s.windows) {
           const left = w.resetsAt ? fmtLeft(w.resetsAt - Date.now() / 1000) : '';
@@ -217,7 +219,7 @@
       if (Number.isFinite(s.granted) && s.granted > 0) out.push({ pid: p.id, lines: [{ t: shortName(p) + ' 赠送余额', s: 'A' }, { t: fmtMoney(s.granted, s.currency), s: 'P' }, { t: Number.isFinite(s.toppedUp) ? '充值余额 ' + fmtMoney(s.toppedUp, s.currency) : '', s: 'C' }] });
       if (!window.PetUsage.isRelay(p, s) && Number.isFinite(s.extra && s.extra.total) && !s.extra.unlimited) out.push({ pid: p.id, lines: [{ t: shortName(p) + ' 令牌额度', s: 'A' }, { t: fmtMoney(s.extra.total, s.currency), s: 'P' }, { t: Number.isFinite(s.extra.used) ? '累计已用 ' + fmtMoney(s.extra.used, s.currency) : '', s: 'C' }] });
       const updated = s.at;
-      if (s.stale || s.source === 'session-log') out.push({ pid: p.id, lines: [{ t: shortName(p) + ' 数据来源', s: 'A' }, { t: s.stale ? '刷新失败，沿用最近值' : '本地会话记录', s: 'S', w: true }, { t: updated ? new Date(updated).toLocaleTimeString() + ' 记录' : '时间未知', s: 'C' }] });
+      if (s.stale || s.source === 'session-log') out.push({ pid: p.id, lines: [{ t: shortName(p) + ' 数据来源', s: 'A' }, { t: staleText || '本地会话记录', s: 'S', w: true }, { t: updated ? new Date(updated).toLocaleTimeString() + ' 记录' : '时间未知', s: 'C' }] });
       // DeepSeek（DSH 模式）：额度后面紧跟峰谷时段页
       if (p.type === 'deepseek' && character === 'deepseek') { const pk = peakPage(); if (pk) out.push(pk); }
     }

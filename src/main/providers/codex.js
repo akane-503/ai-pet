@@ -37,6 +37,19 @@ function parseRateLimit(rl) {
   return ws;
 }
 
+// api 实时数据：窗口过了重置点说明额度已翻篇，按 0% 用量展示是事实。
+// session-log 是离线兜底：过期窗口代表「不知道」，清零展示会把失败伪装成满额度；
+// 过期窗口直接丢弃，全过期就整组不可用，让上层走失败/沿用最近值的路径。
+function applyWindowExpiry(windows, source, now = Date.now() / 1000) {
+  const out = [];
+  for (const w of windows || []) {
+    const expired = !!(w.resetsAt && w.resetsAt < now);
+    if (source === 'session-log') { if (!expired) out.push(w); continue; }
+    out.push(expired ? { ...w, usedPercent: 0, expired: true } : w);
+  }
+  return out;
+}
+
 // 从 session 日志（rollout-*.jsonl）中找最近的 rate_limits
 function fromSessionLogs(codexHome) {
   try {
@@ -147,16 +160,15 @@ async function fetchSnapshot(p) {
   }
   if (!s.ok) {
     const log = fromSessionLogs(home);
-    if (log) {
-      s.ok = true; s.windows = log.windows; s.credits = log.credits; s.source = 'session-log'; s.at = log.at;
+    const logWindows = log ? applyWindowExpiry(log.windows, 'session-log') : [];
+    if (logWindows.length) {
+      s.ok = true; s.windows = logWindows; s.credits = log.credits; s.source = 'session-log'; s.at = log.at;
       s.extra.apiError = apiErr; s.extra.logAt = log.at;
-    } else { s.error = apiErr || '无可用数据'; }
+    } else { s.error = (apiErr ? apiErr + '；' : '') + (log ? '本地会话日志已过期' : '无可用数据'); }
   }
-  // 已过重置时间的窗口视为归零
+  // 已过重置时间的实时窗口视为归零（离线日志的过期窗口在上面已被丢弃）
   const now = Date.now() / 1000;
-  for (const w of s.windows) {
-    if (w.resetsAt && w.resetsAt < now) { w.usedPercent = 0; w.expired = true; }
-  }
+  s.windows = applyWindowExpiry(s.windows, s.source, now);
   const prim = s.windows.find((w) => w.key === 'primary');
   s.fraction = prim ? Math.max(0, 1 - prim.usedPercent / 100) : null;
   s.lines = [];
@@ -169,4 +181,4 @@ async function fetchSnapshot(p) {
   return s;
 }
 
-module.exports = { fetchSnapshot, fromSessionLogs, readModelsCache, readCurrentModel };
+module.exports = { fetchSnapshot, fromSessionLogs, readModelsCache, readCurrentModel, applyWindowExpiry };

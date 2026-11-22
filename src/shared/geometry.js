@@ -1,8 +1,11 @@
 'use strict';
 (function (root) {
   function windowSize(scale) {
-    const base = Math.round(260 * Math.max(0.5, Math.min(2.4, Number(scale) || 1)));
-    const padding = Math.ceil(Math.max(12, base * 0.04));
+    // 125%/150% 等 DPI 下 DIP×比例会差 0.2~1.3 物理像素，气泡右侧按钮会被窗口边缘裁掉一条。
+    // base 向上取 4 的倍数、padding 保持偶数：width/height 在 100%~200% 的常见 DPI 下都落在整数物理像素上。
+    const raw = 260 * Math.max(0.5, Math.min(2.4, Number(scale) || 1));
+    const base = Math.ceil(raw / 4) * 4;
+    const padding = Math.ceil(Math.max(12, base * 0.04) / 2) * 2;
     return { base, padding, width: base + padding * 2, height: base + padding * 2 };
   }
   function clampPosition(rect, area) {

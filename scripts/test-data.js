@@ -3295,3 +3295,37 @@ test('upsert + prune handoff inbox collapses spam without touching other kinds',
   assert.ok(pruned.list.some((n) => n.kind === 'news'));
   assert.equal(pruned.list.filter((n) => n.kind === 'balance' || n.kind === 'news').length, 2);
 });
+
+// ---------- 额度状态五态：失败不得伪装成「已用 0%」 ----------
+const codexProvider = require('../src/main/providers/codex');
+const petUsage = require('../src/shared/usage');
+
+test('codex session-log fallback drops expired windows instead of showing 0% used', () => {
+  const now = 2000000000;
+  const fresh = { key: 'primary', label: '5小时', usedPercent: 42, resetsAt: now + 3600 };
+  const expired = { key: 'secondary', label: '7天', usedPercent: 88, resetsAt: now - 10 };
+  // 离线日志：过期窗口代表未知，直接丢弃，不能清零后当有效数据展示
+  const logKept = codexProvider.applyWindowExpiry([fresh, expired], 'session-log', now);
+  assert.deepEqual(logKept.map((w) => w.key), ['primary'], '未过期窗口保留');
+  assert.deepEqual(codexProvider.applyWindowExpiry([expired], 'session-log', now), [], '全过期整组不可用');
+  // 实时接口：过了重置点按额度翻篇归零展示，是事实而非误报
+  const apiKept = codexProvider.applyWindowExpiry([fresh, expired], 'api', now);
+  assert.equal(apiKept.length, 2);
+  assert.equal(apiKept[1].usedPercent, 0);
+  assert.equal(apiKept[1].expired, true);
+});
+
+test('quota error classification covers auth, rate, missing and network failures', () => {
+  assert.equal(petUsage.errorKind('用量接口 HTTP 401').kind, 'auth');
+  assert.equal(petUsage.errorKind('登录令牌已过期（等 Codex 自动刷新）').kind, 'auth');
+  assert.equal(petUsage.errorKind('429 too many requests').kind, 'rate');
+  assert.equal(petUsage.errorKind('接口返回无额度字段').kind, 'missing');
+  assert.equal(petUsage.errorKind('本地会话日志已过期').kind, 'missing');
+  assert.equal(petUsage.errorKind('net::ERR_CONNECTION_CLOSED').kind, 'network');
+  assert.equal(petUsage.errorKind('用量接口 HTTP 0').kind, 'network');
+  assert.equal(petUsage.errorKind('中转站：fetch failed').kind, 'network');
+  assert.equal(petUsage.errorKind('别的什么问题').kind, 'unknown');
+  for (const e of ['用量接口 HTTP 401', '429 too many requests', 'net::ERR_CONNECTION_CLOSED']) {
+    assert.ok(petUsage.errorKind(e).label, '每种失败都有人话标签');
+  }
+});

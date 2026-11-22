@@ -51,3 +51,14 @@ test('clamping keeps all four character edges inside the selected display withou
   assert.deepEqual(geometry.clampPosition({ x: -50, y: 1500, width: 200, height: 250 }, area), { x: -200, y: 1290 });
   assert.deepEqual(geometry.clampPosition({ x: -500, y: 600, width: 200, height: 250 }, area), { x: -500, y: 600 });
 });
+
+test('window size lands on whole physical pixels at common DPI factors', () => {
+  for (const scale of [0.7, 0.85, 1, 1.2, 1.25, 1.5, 1.8, 2.2]) {
+    const { width, height, base, padding } = geometry.windowSize(scale);
+    for (const dpi of [1, 1.25, 1.5, 2]) {
+      assert.equal(width * dpi, Math.round(width * dpi), `width ${width}@${dpi}x`);
+      assert.equal(height * dpi, Math.round(height * dpi), `height ${height}@${dpi}x`);
+    }
+    assert.equal((base + padding * 2) % 4, 0, 'width 为 4 的倍数，25% 步进 DPI 均为整数像素');
+  }
+});
