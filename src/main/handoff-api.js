@@ -122,6 +122,34 @@ function zcodeDb(dir) {
   for (const c of [path.join(dir, 'cli', 'db', 'db.sqlite'), path.join(dir, 'db', 'db.sqlite')]) { try { if (fs.existsSync(c)) return c; } catch (_) { /* */ } }
   return null;
 }
+// 重写后的桌面把「还在列表里的对话」放在 v2/tasks-index.sqlite。
+// session.time_deleted 不会跟着归档走，只扫 session 会把已归档对话当成还开着。
+function zcodeTaskRows(dir) {
+  const file = path.join(dir, 'v2', 'tasks-index.sqlite');
+  if (!fs.existsSync(file)) return null;
+  const { DatabaseSync } = require('node:sqlite');
+  let sqlite; try { sqlite = new DatabaseSync(file, { readOnly: true }); } catch (_) { return null; }
+  try {
+    try {
+      return sqlite.prepare('select task_id as id, title, workspace_path, root_path, updated_at from tasks where coalesce(deleted, 0) = 0 and coalesce(archived, 0) = 0 order by updated_at desc').all();
+    } catch (_) {
+      return sqlite.prepare('select task_id as id, title, workspace_path, updated_at from tasks where coalesce(deleted, 0) = 0 and coalesce(archived, 0) = 0 order by updated_at desc').all();
+    }
+  } catch (_) { return null; }
+  finally { try { sqlite.close(); } catch (_) { /* */ } }
+}
+function zcodeTaskDir(task, sessionDir) {
+  for (const c of [task && task.root_path, task && task.workspace_path, sessionDir]) {
+    const p = String(c || '').trim();
+    if (p && path.isAbsolute(p) && zcodeProject(p) !== '默认工作区') return p;
+  }
+  return String((task && task.workspace_path) || sessionDir || '');
+}
+function zcodePidAlive(pid) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try { process.kill(n, 0); return true; } catch (e) { return !!(e && e.code === 'EPERM'); }
+}
 function zcodeOpen(file) {
   const { DatabaseSync } = require('node:sqlite');
   const s = String(file).slice(ZCODE.length);
@@ -133,29 +161,77 @@ function zcodeSessions(dirs, n) {
   const out = [];
   for (const d of dirs) {
     const db = zcodeDb(d); if (!db) continue;
+    const tasks = zcodeTaskRows(d);
     let sqlite; try { sqlite = new DatabaseSync(db, { readOnly: true }); } catch (_) { continue; }
     try {
-      for (const r of sqlite.prepare("select id, title, directory, time_updated from session where time_deleted is null and (task_type is null or task_type = 'interactive') order by time_updated desc limit ?").all(n)) {
-        out.push({ p: `${ZCODE}${db}#${r.id}`, m: r.time_updated, size: 0, name: r.title || '', dir: r.directory || '' });
+      if (tasks) {
+        const session = sqlite.prepare('select title, directory, time_updated, time_deleted, task_type from session where id = ?');
+        for (const t of tasks) {
+          let s = null; try { s = session.get(t.id); } catch (_) { s = null; }
+          if (s && s.time_deleted) continue;
+          if (s && s.task_type && s.task_type !== 'interactive') continue;
+          out.push({ p: `${ZCODE}${db}#${t.id}`, m: Number(t.updated_at || (s && s.time_updated) || 0), size: 0, name: t.title || (s && s.title) || '', dir: zcodeTaskDir(t, s && s.directory) });
+        }
+      } else {
+        for (const r of sqlite.prepare("select id, title, directory, time_updated from session where time_deleted is null and (task_type is null or task_type = 'interactive') order by time_updated desc limit ?").all(n)) {
+          out.push({ p: `${ZCODE}${db}#${r.id}`, m: r.time_updated, size: 0, name: r.title || '', dir: r.directory || '' });
+        }
       }
     } catch (_) { /* 老版本没这些列 */ } finally { sqlite.close(); }
   }
   return out.sort((a, b) => b.m - a.m).slice(0, n);
 }
 
-// ZCode 没有「当前打开的会话」这种字段，但 input_history 的最后一条就是用户最近敲过字的会话，
-// 比 session.time_updated（后台压缩也会刷新）更接近「我正在看的那个」
+// 旧界面没有「当前打开的会话」，只能看 input_history 最后一条。
+// 重写后：session_runtime_presence 记下宿主进程还握着的会话；session_input 的 sendText 是 v4 发送账本。
+// 后台压缩仍会刷新 session.time_updated，所以没有活进程时才退回「最后一次真发出去的字」。
 function zcodeActiveId(dirs) {
   const { DatabaseSync } = require('node:sqlite');
   for (const d of dirs || []) {
     const db = zcodeDb(d); if (!db) continue;
+    const tasks = zcodeTaskRows(d);
+    const allow = tasks ? new Set(tasks.map((t) => t.id)) : null;
+    const visible = (id) => !!id && (!allow || allow.has(id));
     let sqlite; try { sqlite = new DatabaseSync(db, { readOnly: true }); } catch (_) { continue; }
     try {
-      const r = sqlite.prepare('select session_id from input_history order by time_created desc limit 1').get();
-      if (r && r.session_id) return r.session_id;
-    } catch (_) { /* 表不存在就算了 */ } finally { sqlite.close(); }
+      const open = zcodePresenceId(sqlite, visible) || zcodeLedgerId(sqlite, visible);
+      if (open) return open;
+    } catch (_) { /* 老版本没有这些表 */ } finally { sqlite.close(); }
   }
   return '';
+}
+function zcodePresenceId(sqlite, visible) {
+  let rows; try { rows = sqlite.prepare('select session_id, process_id from session_runtime_presence').all(); } catch (_) { return ''; }
+  let best = '', at = -1;
+  for (const r of rows) {
+    if (!visible(r.session_id) || !zcodePidAlive(r.process_id)) continue;
+    let updated = 0;
+    try { updated = Number((sqlite.prepare('select time_updated from session where id = ?').get(r.session_id) || {}).time_updated || 0); } catch (_) { updated = 0; }
+    if (updated >= at) { at = updated; best = r.session_id; }
+  }
+  return best;
+}
+function zcodeLedgerId(sqlite, visible) {
+  try {
+    const hit = sqlite.prepare("select session_id from session_input where kind = 'sendText' and status = 'promoted' order by time_updated desc limit 30").all().find((r) => visible(r.session_id));
+    if (hit) return hit.session_id;
+  } catch (_) { /* 0.15.2 之前没有 session_input */ }
+  try {
+    const hit = sqlite.prepare('select session_id, kind from input_history order by time_created desc limit 30').all()
+      .find((r) => visible(r.session_id) && (r.kind == null || r.kind === 'prompt' || r.kind === 'user'));
+    if (hit) return hit.session_id;
+  } catch (_) { /* 表不存在就算了 */ }
+  return '';
+}
+// 界面上看不见的提醒仍是 role=user，正文会占进 6 万字符摘要预算。
+// uiVisibility=hidden，或 kind 为这三种，整条消息丢掉（含它的 tool part）。
+// 可见的 user_prompt，以及没有 semantics 的旧记录，保留。
+const ZCODE_DIGEST_DROP_KINDS = new Set(['system_reminder', 'background_notification', 'todo_reminder']);
+function zcodeHiddenFromDigest(data) {
+  const sem = data && data.semantics;
+  if (!sem || typeof sem !== 'object') return false;
+  if (sem.uiVisibility === 'hidden') return true;
+  return ZCODE_DIGEST_DROP_KINDS.has(String(sem.kind || ''));
 }
 function zcodeText(file) {
   const id = String(file).slice(String(file).lastIndexOf('#') + 1);
@@ -170,7 +246,9 @@ function zcodeText(file) {
       byMsg.get(p.message_id).push(d);
     }
     for (const m of sqlite.prepare('select id, data from message where session_id = ? order by time_created, rowid').all(id)) {
-      let role = 'user'; try { role = JSON.parse(m.data).role || 'user'; } catch (_) { continue; }
+      let data; try { data = JSON.parse(m.data); } catch (_) { continue; }
+      if (zcodeHiddenFromDigest(data)) continue;
+      const role = data.role || 'user';
       const content = [];
       for (const p of byMsg.get(m.id) || []) {
         if (p.type === 'text' && p.text) content.push({ type: role === 'user' ? 'input_text' : 'output_text', text: p.text });
@@ -210,6 +288,26 @@ function parseCursorRef(file) {
 }
 function cursorComposer(q, id) {
   try { const r = q.prepare('select value from cursorDiskKV where key = ?').get('composerData:' + id); return r ? JSON.parse(String(r.value)) : null; } catch (_) { return null; }
+}
+// 新版 agent 把 fullConversationHeadersOnly 留空，按块写在 composerConvHeaders:<id>:<序号>。
+// 旧版索引非空时仍以它为准，避免一次交接把两种存储各读一遍。
+function cursorHeaders(q, id, data) {
+  const inline = data && Array.isArray(data.fullConversationHeadersOnly) ? data.fullConversationHeadersOnly : [];
+  if (inline.length || !q || !id) return inline;
+  try {
+    const rows = q.prepare('select key, value from cursorDiskKV where key like ?').all('composerConvHeaders:' + id + ':%');
+    rows.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    const out = []; const seen = new Set();
+    for (const row of rows) {
+      let chunk; try { chunk = JSON.parse(String(row.value)); } catch (_) { continue; }
+      if (!Array.isArray(chunk)) continue;
+      for (const h of chunk) {
+        if (!h || !h.bubbleId || seen.has(h.bubbleId)) continue;
+        seen.add(h.bubbleId); out.push(h);
+      }
+    }
+    return out;
+  } catch (_) { return inline; }
 }
 function cursorWorkspace(d) {
   const w = d && d.workspaceIdentifier; if (!w) return '';
@@ -251,7 +349,7 @@ function cursorSessions(dbPath, n = 8) {
     for (const r of rows) {
       const d = cursorComposer(q, r.composerId); if (!d) continue;
       const ws = cursorWorkspace(d);
-      const headers = Array.isArray(d.fullConversationHeadersOnly) ? d.fullConversationHeadersOnly : [];
+      const headers = cursorHeaders(q, r.composerId, d);
       out.push({
         id: r.composerId, ref: cursorRef(dbPath, r.composerId), name: String(d.name || '').trim(),
         project: ws ? path.basename(ws) : '', workspace: ws,
@@ -271,7 +369,7 @@ function cursorText(file) {
     const d = cursorComposer(q, id) || {};
     const bubbles = cursorBubbles(q, id);
     const lines = [{ type: 'ai-title', aiTitle: String(d.name || ''), cwd: cursorWorkspace(d) }];
-    for (const h of (Array.isArray(d.fullConversationHeadersOnly) ? d.fullConversationHeadersOnly : [])) {
+    for (const h of cursorHeaders(q, id, d)) {
       if (!h || !h.bubbleId) continue;
       const user = h.type === 1;
       const b = bubbles.get(h.bubbleId);
@@ -308,7 +406,7 @@ function watchCursorSent(dbPath, want) {
         for (const row of q.prepare("select key, value from cursorDiskKV where key like 'composerData:%'").all()) {
           let d; try { d = JSON.parse(String(row.value)); } catch (_) { continue; }
           const id = String(row.key).slice('composerData:'.length);
-          for (const h of d.fullConversationHeadersOnly || []) if (h && h.type === 1 && h.bubbleId) baseline.add(`${id}:${h.bubbleId}`);
+          for (const h of cursorHeaders(q, id, d)) if (h && h.type === 1 && h.bubbleId) baseline.add(`${id}:${h.bubbleId}`);
         }
         seen = baseline;
         stamp = nextStamp;
@@ -319,7 +417,7 @@ function watchCursorSent(dbPath, want) {
       // 只读新增用户消息；已有消息的编辑、排序和正文回填均不算本次发送。
       for (const s of cursorSessions(dbPath, 20)) {
         const d = cursorComposer(q, s.id);
-        for (const h of d?.fullConversationHeadersOnly || []) {
+        for (const h of cursorHeaders(q, s.id, d)) {
           if (!h || h.type !== 1 || !h.bubbleId) continue;
           const key = `${s.id}:${h.bubbleId}`;
           if (seen.has(key)) continue;
@@ -346,6 +444,8 @@ function watchCursorSent(dbPath, want) {
 // 用户常不开剪贴板而手敲 `$takeover <自己起的任务名>`：正文对不上原指令时，
 // 只要新消息以任意接手指令形式开头也算发出；聊天里「提到」$takeover 不算（必须开头）
 const ZCODE_TAKEOVER_CMD = /^\s*(?:[$/]takeover\b|use\s+takeover\s+skill\b|用\s*takeover\s*技能)/i;
+// 重写后 role=user 里大量是隐藏的 system_reminder / background_notification，不是人打的字。
+const ZCODE_HUMAN = "json_valid(m.data) and json_extract(m.data, '$.role') = 'user' and coalesce(json_extract(m.data, '$.synthetic'), 0) = 0 and (json_extract(m.data, '$.semantics.uiVisibility') is null or json_extract(m.data, '$.semantics.uiVisibility') = 'visible') and (json_extract(m.data, '$.semantics.kind') is null or json_extract(m.data, '$.semantics.kind') = 'user_prompt')";
 function watchZcodeSent(dirs, want) {
   const { DatabaseSync } = require('node:sqlite');
   let baseline = null;
@@ -355,10 +455,10 @@ function watchZcodeSent(dirs, want) {
       const dbFile = zcodeDb(d); if (!dbFile) continue;
       let sqlite; try { sqlite = new DatabaseSync(dbFile, { readOnly: true }); } catch (_) { continue; }
       try {
-        const row = sqlite.prepare("select coalesce(max(m.time_created), 0) t from message m, session s where m.session_id = s.id and s.time_deleted is null and json_valid(m.data) and json_extract(m.data, '$.role') = 'user'").get();
+        const row = sqlite.prepare(`select coalesce(max(m.time_created), 0) t from message m, session s where m.session_id = s.id and s.time_deleted is null and ${ZCODE_HUMAN}`).get();
         if (baseline === null) { baseline = row.t; continue; }
         if (row.t <= baseline) continue;
-        const fresh = sqlite.prepare("select p.data d from part p, message m, session s where p.message_id = m.id and p.session_id = s.id and m.session_id = s.id and s.time_deleted is null and json_valid(m.data) and json_extract(m.data, '$.role') = 'user' and m.time_created > ? order by m.time_created desc limit 20").all(baseline);
+        const fresh = sqlite.prepare(`select p.data d from part p, message m, session s where p.message_id = m.id and p.session_id = s.id and m.session_id = s.id and s.time_deleted is null and ${ZCODE_HUMAN} and m.time_created > ? order by m.time_created desc limit 20`).all(baseline);
         baseline = row.t;
         for (const r of fresh) {
           let o; try { o = JSON.parse(r.d); } catch (_) { continue; }
@@ -820,6 +920,7 @@ function git(root) {
   return { head: run('rev-parse', '--short', 'HEAD'), status: run('status', '--short'), stat: run('diff', '--stat') };
 }
 
+// 40–80 行摘要只在换工具时走这里。Router 内部派 Worker 不调用 summarize，仍是一行 takeover。
 const PROMPT = `你是交接整理员。根据下面的 AI 编程对话（可能截断），写一份当前任务短摘要，供另一个 AI 配合 Git 现场继续工作。
 只依据记录，不编造；正文通常 40–80 行、1500 中文字以内。不累计历史流水账，不粘贴完整对话、工具输出或全部用户原话。
 只保留仍适用的目标、验收标准、约束、用户纠正、关键决策与否决理由。必要的用户原话只选少量关键短引文，不截断会改变含义的约束。

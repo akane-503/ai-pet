@@ -193,6 +193,18 @@ function codexDraftUrl(spec, cwd, prompt = '') {
   if (!cwd || !path.isAbsolute(cwd)) return '';
   return 'codex://threads/new?path=' + encodeURIComponent(cwd) + (prompt ? '&prompt=' + encodeURIComponent(prompt) : '');
 }
+// Cursor 官方深链只预填、不发送。整条 URL 超过 10000 字符会被丢掉。
+// 正文里的 & 即使用 %26，当前版本也会在解码后再按 & 截断，这种指令改走剪贴板。
+const CURSOR_PROMPT_MAX = 10000;
+function isCursorApp(spec) {
+  return !!spec && spec.kind === 'app' && /^cursor\.exe$/i.test(path.basename(spec.target || ''));
+}
+function cursorPromptUrl(prompt) {
+  const text = String(prompt || '');
+  if (!text.trim() || text.includes('&')) return '';
+  const href = 'cursor://anysphere.cursor-deeplink/prompt?text=' + encodeURIComponent(text);
+  return href.length <= CURSOR_PROMPT_MAX ? href : '';
+}
 function supportsWorkspace(spec) {
   return !!spec && (spec.kind === 'cli' || spec.kind === 'wsl-cli' || !!codexDraftUrl(spec, HOME) || (spec.kind === 'app' && FOLDER_APPS.test(path.basename(spec.target || ''))));
 }
@@ -215,7 +227,9 @@ async function launch(characterId, userLaunch, { cwd = '', prompt = '', session 
   // 直接 ShowWindow/SetForegroundWindow 会绕过它，即使 HWND 到了前台也可能无法交互。
   const managedActivation = spec.kind === 'store' && CODEX_STORE_ID.test(spec.target || '');
   const running = managedActivation ? null : isRunning(spec);
-  if (running && !resume && !ws && (spec.kind === 'app' || spec.kind === 'store')) {
+  // Cursor 的全局深链不能指定项目，打开目录进程的 spawn 也不代表窗口已经切换。
+  const cursorUrl = !ws && isCursorApp(spec) ? cursorPromptUrl(prompt) : '';
+  if (running && !resume && !ws && !cursorUrl && (spec.kind === 'app' || spec.kind === 'store')) {
     if (running.window) {
       const focused = await focus(running.window.hwnd);
       return { ok: focused, message: focused ? `${spec.label} 已经开着啦` : `${spec.label} 已打开，但未能激活窗口，请点击它的任务栏图标`, already: true, route: 'activate-existing', hwnd: running.window.hwnd };
@@ -228,6 +242,13 @@ async function launch(characterId, userLaunch, { cwd = '', prompt = '', session 
         const exe = path.basename(spec.target).toLowerCase();
         const workspaceArg = exe === 'dsh desktop.exe' ? '--dsh-desktop-workspace=' + ws : exe === 'zcode.exe' ? '--open-workspace=' + ws : ws;
         const workspaceArgs = ws && exe !== 'dsh next.exe' ? [...(spec.args || []), workspaceArg] : (spec.args || []);
+        if (cursorUrl) {
+          if (running && running.window && !await focus(running.window.hwnd)) {
+            return { ok: false, message: '未能激活 Cursor 窗口，请打开目标窗口后粘贴接手指令' };
+          }
+          await shell.openExternal(cursorUrl);
+          return { ok: true, message: '已请求 Cursor 预填接手指令', workspaceRequested: false, draftPrepared: true };
+        }
         await run(spec.target, workspaceArgs, { cwd: path.dirname(spec.target) });
         return { ok: true, message: '正在打开 ' + spec.label, workspaceRequested: !!ws && exe !== 'dsh next.exe' };
       case 'store':
@@ -277,4 +298,4 @@ async function launch(characterId, userLaunch, { cwd = '', prompt = '', session 
   } catch (e) { return { ok: false, message: e.message }; }
 }
 
-module.exports = { launch, resolve, defaults, isRunning, agentSpec, discover, claudeSpec, claudeWinSpec, supportsWorkspace, codexDraftUrl, menuAvailable, localAvailable, FIND_PS };
+module.exports = { launch, resolve, defaults, isRunning, agentSpec, discover, claudeSpec, claudeWinSpec, supportsWorkspace, codexDraftUrl, cursorPromptUrl, menuAvailable, localAvailable, FIND_PS };

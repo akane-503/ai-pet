@@ -88,8 +88,9 @@ test('project panel resolves worktrees to their PM control checkout and identifi
   `);
   process.env.TEAM_PM_CLI = cli;
   const status = await readProjectStatus(tree);
-  assert.equal(status.root, fs.realpathSync(root));
-  assert.equal(status.currentRoot.replace(/\\/g, '/'), tree.replace(/\\/g, '/'));
+  // GitHub 的临时目录会给出 8.3 短名，realpath 的两种实现不一定返回同一串。
+  assert.equal(fs.realpathSync.native(status.root), fs.realpathSync.native(root));
+  assert.equal(fs.realpathSync.native(status.currentRoot), fs.realpathSync.native(tree));
   assert.equal(status.worktrees.length, 2);
   assert.equal(status.worktrees.find((item) => item.current).branch, 'feature');
   assert.equal(status.tickets[0].status, 'done');
@@ -415,6 +416,51 @@ test('B edition hides handoff and tool launch menus, and blocks handoff executio
   assert.match(labels, /刷新额度|设置/);
   vm.runInContext(source.slice(source.indexOf('async function runHandoff('), source.indexOf('function launchCurrent(')), ctx);
   await vm.runInContext('runHandoff()', ctx); // 没有任何交接依赖也应直接返回。
+});
+
+test('project progress panel and module progress menu stay side by side', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const ctx = vm.createContext({
+    QUOTA_ONLY: false,
+    config: { data: { appearance: { character: 'auto', scale: 1, sound: 'off', peakMode: 'default', bubbleOn: true, quipsOn: true, alwaysOnTop: true, snapScreen: true, snapWindows: false }, autostart: false } },
+    state: { data: { notifications: [] } },
+    allCharacters: () => [],
+    setAppearance: () => {},
+    launcher: { resolve: () => ({ label: 'Codex' }) },
+    currentCharacter: null,
+    resolveCharacter: () => 'codex',
+    launchCfg: () => ({}),
+    launchCurrent: () => {},
+    launchTargets: () => [],
+    openHandoffPicker: () => {},
+    refreshAll: () => {},
+    sendPet: () => {},
+    openSettings: () => {},
+    winsnap: { available: () => false },
+    setAutostart: () => {},
+    petWin: { isVisible: () => true },
+    setPetVisible: () => {},
+    openProjectPanel: () => {},
+    openModuleTree: () => {},
+    app: { quit: () => {} },
+    handoffJob: null,
+    lastHandoffJob: null,
+    handoffAction: () => {},
+  });
+  vm.runInContext(source.slice(source.indexOf('function buildMenuTemplate('), source.indexOf('function updateTrayMenu(')), ctx);
+  for (const menu of ['buildMenuTemplate()', 'petMenuTemplate()']) {
+    const labels = vm.runInContext(`${menu}.map(m => m.label || "")`, ctx);
+    assert.ok(labels.includes('项目进度…'), menu);
+    assert.ok(labels.includes('模块进度…'), menu);
+    assert.ok(labels.indexOf('项目进度…') < labels.indexOf('模块进度…'), menu);
+  }
+  const panel = fs.readFileSync(path.join(__dirname, '../src/renderer/panel.html'), 'utf8');
+  const panelJs = fs.readFileSync(path.join(__dirname, '../src/renderer/panel.js'), 'utf8');
+  assert.match(panel, /<summary>项目进度<\/summary>/);
+  assert.match(panelJs, /project-mode-map/);
+  assert.match(panelJs, /架构图/);
+  assert.equal(typeof require('../src/main/module-tree').buildModuleTree, 'function');
+  assert.equal(typeof require('../src/main/handoff-external').sponsorKind, 'function');
 });
 
 test('B onboarding only enables actual quota results and uses account credentials for relays', () => {
@@ -864,6 +910,44 @@ test('workspace tools reopen an existing app with the correct directory argument
     assert.equal((await impl.launch('fixture',{fixture:spec},{cwd})).already,true);assert.equal(calls.length,count);
   }
   assert.equal(focused,3);
+});
+
+test('Cursor opens the requested project without targeting an unverified chat, and prefills an activated window without a project', async () => {
+  const calls = []; let opened = '', focusSucceeds = true;
+  const impl = mockedModule('src/main/launcher.js', {
+    fs: { existsSync: () => true, statSync: () => ({ isDirectory: () => true }) },
+    electron: { shell: { openExternal: async (url) => { opened = url; } } },
+    './winsnap': { findWindow: () => ({ hwnd: 'cursor' }), activateWindow: async () => focusSucceeds },
+    child_process: { spawn: (cmd, args, opts) => { calls.push({ cmd, args, opts }); const child = new EventEmitter(); child.unref = () => {}; process.nextTick(() => child.emit('spawn')); return child; } },
+  });
+  const prompt = '用 takeover 技能 演示任务';
+  const cwd = 'D:\\01_Projects\\Active\\ai-pet';
+  const spec = { kind: 'app', target: 'D:\\Programs\\Cursor.exe', process: 'Cursor.exe', label: 'Cursor' };
+  assert.equal(impl.cursorPromptUrl(''), '');
+  assert.equal(impl.cursorPromptUrl('keep & literal'), '');
+  const url = impl.cursorPromptUrl(prompt);
+  assert.equal(new URL(url).protocol, 'cursor:');
+  assert.equal(new URL(url).searchParams.get('text'), prompt);
+  assert.equal(url.includes('autoSubmit'), false);
+  const result = await impl.launch('cursor', { cursor: spec }, { cwd, prompt });
+  assert.equal(result.draftPrepared, undefined);
+  assert.equal(result.workspaceRequested, true);
+  assert.equal(calls[0].args[0], cwd);
+  assert.equal(opened, '');
+  const plain = await impl.launch('cursor', { cursor: spec }, { prompt: '只预填' });
+  assert.equal(plain.draftPrepared, true);
+  assert.equal(plain.workspaceRequested, false);
+  assert.equal(calls.length, 1);
+  assert.equal(new URL(opened).searchParams.get('text'), '只预填');
+  opened = '';
+  focusSucceeds = false;
+  const unfocused = await impl.launch('cursor', { cursor: spec }, { prompt });
+  assert.equal(unfocused.ok, false);
+  assert.equal(opened, '');
+  const fallback = await impl.launch('cursor', { cursor: spec }, { cwd, prompt: 'keep & literal' });
+  assert.equal(fallback.draftPrepared, undefined);
+  assert.equal(opened, '');
+  assert.equal(calls.at(-1).args[0], cwd);
 });
 
 test('DSH prefill sends prompt through stdin and only accepts a verified structured response', async () => {
@@ -1342,12 +1426,54 @@ test('takeover prompt is just the skill call plus a task label, never a path', (
   const skill = fs.readFileSync(path.join(__dirname, '../skills/takeover/SKILL.md'), 'utf8');
   assert.match(skill, /只吸收.*新增/);
   assert.match(skill, /去重/);
+  assert.match(skill, /不要改走 `--from`/);
+  assert.match(skill, /40–80 行摘要只在换工具/);
+  const handoffSkill = fs.readFileSync(path.join(__dirname, '../skills/handoff/SKILL.md'), 'utf8');
+  assert.match(handoffSkill, /这份摘要只用于换工具/);
+  assert.match(handoffSkill, /不要写成 `--from`/);
   // 旧路径形式和无技能兜底仍然支持相对路径。
   assert.equal(shortPath('D:\\01_Projects\\Active\\ai-pet\\HANDOFF.md', 'D:\\01_Projects\\Active\\ai-pet'), 'HANDOFF.md');
   assert.equal(shortPath('D:\\p\\doc\\HANDOFF.md', 'D:\\p'), 'doc\\HANDOFF.md');
   assert.equal(shortPath('C:\\elsewhere\\HANDOFF.md', 'D:\\p'), 'C:\\elsewhere\\HANDOFF.md');
   assert.equal(shortPath('HANDOFF.md', 'D:\\p'), 'HANDOFF.md');
   assert.equal(shortPath('D:\\p\\HANDOFF.md', ''), 'D:\\p\\HANDOFF.md');
+});
+
+test('router handoff stays a one-line takeover and does not send --from', () => {
+  const { routerTakeoverPrompt } = require('../src/main/handoff');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-router-home-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-router-handoff-'));
+  try {
+    fs.mkdirSync(path.join(home, '.zcode', 'skills', 'takeover'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.zcode', 'skills', 'takeover', 'SKILL.md'), '# takeover');
+    const file = path.join(dir, 'HANDOFF-淘宝选型.md');
+    fs.writeFileSync(file, [
+      '# HANDOFF — 淘宝选型',
+      '<!-- ai-pet-handoff:' + JSON.stringify({ host: 'zcode', engageId: 'T-1', takeover: '$takeover 淘宝选型' }) + ' -->',
+      '',
+      '## 当前任务',
+      '一行卡，不是会话尾部。',
+    ].join('\n'));
+    assert.equal(routerTakeoverPrompt(file, { tool: 'zcode', home, from: 'zcode:C:/db.sqlite#sess', reader: 'C:/reader.js' }), '$takeover 淘宝选型');
+    const bad = path.join(dir, 'HANDOFF-坏指针.md');
+    fs.writeFileSync(bad, '# HANDOFF — 坏指针\n<!-- ai-pet-handoff:' + JSON.stringify({ takeover: '$takeover --from "zcode:C:/db.sqlite#sess"' }) + ' -->\n');
+    const line = routerTakeoverPrompt(bad, { tool: 'zcode', home, from: 'zcode:C:/db.sqlite#sess', reader: 'C:/session-reader.js', locateWorkspace: true });
+    assert.equal(line, '$takeover 坏指针');
+    assert.equal(line.includes('--from'), false);
+    assert.equal(line.includes('\n'), false);
+    const digest = path.join(dir, 'HANDOFF-换工具.md');
+    fs.writeFileSync(digest, '# HANDOFF — 换工具\n<!-- ai-pet-handoff:' + JSON.stringify({ takeover: '$takeover 换工具\n' + '摘要行\n'.repeat(40) }) + ' -->\n');
+    assert.equal(routerTakeoverPrompt(digest, { tool: 'zcode', home }), '$takeover 换工具');
+    const plain = path.join(dir, 'HANDOFF-没有标记.md');
+    fs.writeFileSync(plain, '# HANDOFF — 没有标记\n');
+    assert.equal(routerTakeoverPrompt(plain, { tool: 'zcode', home, from: 'zcode:C:/db.sqlite#sess' }), '$takeover 没有标记');
+    const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+    assert.match(main, /routerTakeoverPrompt\(latest\.file/);
+    assert.match(main, /routerTakeoverPrompt\(job\.file/);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('write prompt is just the skill command when the source tool has the handoff skill', () => {
@@ -1722,6 +1848,66 @@ test('API handoff reads ZCode sessions straight from its sqlite store', () => {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('ZCode digest drops UI-hidden reminders so they do not fill the 60000-character budget', () => {
+  const h = require('../src/main/handoff-api');
+  const { DatabaseSync } = require('node:sqlite');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zhide-'));
+  try {
+    const dbPath = path.join(dir, 'cli', 'db', 'db.sqlite');
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    const db = new DatabaseSync(dbPath);
+    db.exec('create table session (id text, title text, directory text, time_created integer, time_updated integer, task_type text, time_deleted integer)');
+    db.exec('create table message (id text, session_id text, time_created integer, data text)');
+    db.exec('create table part (id text, message_id text, session_id text, time_created integer, sequence integer, data text)');
+    const now = 1700000000000;
+    db.prepare('insert into session values (?,?,?,?,?,?,?)').run('sess_1', '修字幕', 'D:\\proj', now, now, 'interactive', null);
+    const msg = db.prepare('insert into message values (?,?,?,?)');
+    const part = db.prepare('insert into part values (?,?,?,?,?,?)');
+    const add = (id, t, data, text, extra) => {
+      msg.run(id, 'sess_1', t, JSON.stringify(data));
+      part.run('p-' + id, id, 'sess_1', t, 0, JSON.stringify({ type: 'text', text }));
+      if (extra) part.run('t-' + id, id, 'sess_1', t, 1, JSON.stringify(extra));
+    };
+    add('early', now, { role: 'user', semantics: { uiVisibility: 'visible', kind: 'user_prompt' } }, 'EARLY_VISIBLE_CONSTRAINT 不要改配色');
+    add('ai', now + 1, { role: 'assistant', semantics: { uiVisibility: 'visible', kind: 'assistant_response' } }, 'ASSISTANT_KEEP 按这个做', { type: 'tool', tool: 'shell', state: { input: { cmd: 'git status D:/proj' } } });
+    add('wording', now + 2, { role: 'user', semantics: { uiVisibility: 'visible', kind: 'user_prompt' } }, 'KEEP_WORDING 正文里出现 system_reminder 这个词也要留着');
+    add('hidden-user', now + 3, { role: 'user', semantics: { uiVisibility: 'hidden', kind: 'user_prompt' } }, 'DROP_HIDDEN_USER 这条虽然 kind 是 user_prompt 但界面隐藏');
+    add('todo-visible', now + 4, { role: 'user', semantics: { uiVisibility: 'visible', kind: 'todo_reminder' } }, 'DROP_TODO_REMINDER 可见性写成 visible 也丢掉');
+    add('sys-visible', now + 5, { role: 'user', semantics: { uiVisibility: 'visible', kind: 'system_reminder' } }, 'DROP_SYSTEM_REMINDER 界面标了 visible 也丢掉');
+    add('bg-visible', now + 6, { role: 'user', semantics: { kind: 'background_notification' } }, 'DROP_BACKGROUND_NOTIFICATION 没写 uiVisibility 也丢掉');
+    add('hidden-ai', now + 7, { role: 'assistant', semantics: { uiVisibility: 'hidden', kind: 'assistant_response' } }, 'DROP_HIDDEN_ASSISTANT', { type: 'tool', tool: 'shell', state: { input: { cmd: 'DROP_HIDDEN_TOOL echo secret' } } });
+    const kinds = ['system_reminder', 'background_notification', 'todo_reminder'];
+    for (let i = 0; i < 24; i++) {
+      const kind = kinds[i % 3];
+      add('pad' + i, now + 10 + i, { role: 'user', semantics: { uiVisibility: 'hidden', kind } }, 'DROP_PAD_' + kind + ' ' + '隐'.repeat(4000));
+    }
+    add('fork', now + 50, { role: 'user', semantics: { uiVisibility: 'hidden', kind: 'fork_notice' } }, 'DROP_UI_HIDDEN fork notice');
+    add('late', now + 60, { role: 'user', semantics: { uiVisibility: 'visible', kind: 'user_prompt' } }, 'LATE_VISIBLE_PROMPT 继续修字幕');
+    add('legacy', now + 61, { role: 'user' }, 'LEGACY_VISIBLE 没有 semantics 的旧用户消息');
+    db.close();
+    const raw = h.readTranscript('zcode:' + dbPath + '#sess_1');
+    const parsed = h.parseTranscript(raw, 'zcode');
+    assert.deepEqual(parsed.user, [
+      'EARLY_VISIBLE_CONSTRAINT 不要改配色',
+      'KEEP_WORDING 正文里出现 system_reminder 这个词也要留着',
+      'LATE_VISIBLE_PROMPT 继续修字幕',
+      'LEGACY_VISIBLE 没有 semantics 的旧用户消息',
+    ]);
+    const digest = h.buildDigest(parsed.items);
+    assert.match(digest, /EARLY_VISIBLE_CONSTRAINT/);
+    assert.match(digest, /KEEP_WORDING/);
+    assert.match(digest, /LATE_VISIBLE_PROMPT/);
+    assert.match(digest, /LEGACY_VISIBLE/);
+    assert.match(digest, /ASSISTANT_KEEP/);
+    assert.match(digest, /git status D:\/proj/);
+    for (const marker of ['DROP_HIDDEN_USER', 'DROP_TODO_REMINDER', 'DROP_SYSTEM_REMINDER', 'DROP_BACKGROUND_NOTIFICATION', 'DROP_HIDDEN_ASSISTANT', 'DROP_HIDDEN_TOOL', 'DROP_PAD_system_reminder', 'DROP_PAD_background_notification', 'DROP_PAD_todo_reminder', 'DROP_UI_HIDDEN']) {
+      assert.equal(digest.includes(marker), false, marker);
+      assert.equal(raw.includes(marker), false, marker + ' leaked into transcript');
+    }
+    assert.ok(digest.length < 20000, 'hidden reminders must not consume the 60000-character digest');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('API handoff falls back to the most mentioned folder when the session runs inside a tool workspace', () => {
   const h = require('../src/main/handoff-api');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cwd-'));
@@ -1895,6 +2081,56 @@ test('ZCode defaults to the session you last typed in, and marks it in the picke
     const list = h.recentSessions('zcode', [dir], 5);
     assert.equal(list.find((s) => s.current).name, '正在用的会话');
     assert.equal(list.filter((s) => s.current).length, 1);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('ZCode uses the live task index, and ignores archived chats and hidden user rows', () => {
+  const h = require('../src/main/handoff-api');
+  const { DatabaseSync } = require('node:sqlite');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zlive-'));
+  try {
+    const dbPath = path.join(dir, 'cli', 'db', 'db.sqlite'); fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    const taskPath = path.join(dir, 'v2', 'tasks-index.sqlite'); fs.mkdirSync(path.dirname(taskPath), { recursive: true });
+    const db = new DatabaseSync(dbPath);
+    db.exec('create table session (id text, title text, directory text, time_created integer, time_updated integer, task_type text, time_deleted integer)');
+    db.exec('create table message (id text, session_id text, time_created integer, data text)');
+    db.exec('create table part (id text, message_id text, session_id text, time_created integer, sequence integer, data text)');
+    db.exec('create table input_history (id text, project_id text, session_id text, text text, kind text, time_created integer, attachments text)');
+    db.exec('create table session_input (id text, session_id text, kind text, status text, time_updated integer)');
+    db.exec('create table session_runtime_presence (session_id text, owner_id text, process_id integer)');
+    const now = Date.now();
+    const add = (id, title, updated) => db.prepare('insert into session values (?,?,?,?,?,?,?)').run(id, title, 'D:\\proj', updated, updated, 'interactive', null);
+    add('sess_archived', '已归档', now);
+    add('sess_typed', '最后敲过字', now - 60000);
+    add('sess_open', '眼前这个', now - 300000);
+    db.prepare('insert into input_history values (?,?,?,?,?,?,?)').run('i1', 'proj', 'sess_archived', '归档里的字', 'prompt', now, null);
+    db.prepare('insert into input_history values (?,?,?,?,?,?,?)').run('i2', 'proj', 'sess_typed', '另一处的字', 'prompt', now - 60000, null);
+    db.prepare('insert into session_input values (?,?,?,?,?)').run('s1', 'sess_typed', 'sendText', 'promoted', now - 50000);
+    db.prepare('insert into session_runtime_presence values (?,?,?)').run('sess_open', `${process.pid}:test`, process.pid);
+    db.prepare('insert into message values (?,?,?,?)').run('m0', 'sess_open', now - 400000, JSON.stringify({ role: 'user' }));
+    db.prepare('insert into part values (?,?,?,?,?,?)').run('p0', 'm0', 'sess_open', now - 400000, 0, JSON.stringify({ type: 'text', text: '原来的话' }));
+    db.close();
+    const tasks = new DatabaseSync(taskPath);
+    tasks.exec('create table tasks (task_id text, title text, workspace_path text, root_path text, updated_at integer, archived integer, deleted integer)');
+    const task = tasks.prepare('insert into tasks values (?,?,?,?,?,?,?)');
+    task.run('sess_archived', '已归档', 'D:\\old', 'D:\\old', now, 1, 0);
+    task.run('sess_typed', '最后敲过字', 'D:\\other', 'D:\\other', now - 60000, 0, 0);
+    task.run('sess_open', '眼前这个', 'D:\\proj', 'D:\\proj', now - 300000, 0, 0);
+    tasks.close();
+    const picked = h.newestTranscript('zcode', [dir]);
+    assert.match(picked, /#sess_open$/, '活着的宿主进程握着的会话才是当前对话');
+    const list = h.recentSessions('zcode', [dir], 5);
+    assert.equal(list.some((s) => s.name === '已归档'), false, '归档对话不进列表');
+    assert.equal(list.find((s) => s.current).name, '眼前这个');
+    const poll = h.watchSent('zcode', [dir], '$takeover 打开模块树');
+    const live = new DatabaseSync(dbPath);
+    live.prepare('insert into message values (?,?,?,?)').run('m-hidden', 'sess_open', now + 1000, JSON.stringify({ role: 'user', synthetic: 1, semantics: { uiVisibility: 'hidden', kind: 'background_notification' } }));
+    live.prepare('insert into part values (?,?,?,?,?,?)').run('p-hidden', 'm-hidden', 'sess_open', now + 1000, 0, JSON.stringify({ type: 'text', text: '$takeover 打开模块树' }));
+    assert.equal(poll(), false, '隐藏的背景通知不是用户发出去的');
+    live.prepare('insert into message values (?,?,?,?)').run('m-user', 'sess_open', now + 2000, JSON.stringify({ role: 'user', semantics: { uiVisibility: 'visible', kind: 'user_prompt' } }));
+    live.prepare('insert into part values (?,?,?,?,?,?)').run('p-user', 'm-user', 'sess_open', now + 2000, 0, JSON.stringify({ type: 'text', text: '$takeover 打开模块树' }));
+    assert.equal(poll(), true);
+    live.close();
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -2164,6 +2400,59 @@ test('Cursor handoff reads the composer transcript, names the session and watche
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('Cursor handoff reads agent transcripts when the composer index is empty', () => {
+  const h = require('../src/main/handoff-api');
+  const { DatabaseSync } = require('node:sqlite');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cursor-agent-headers-'));
+  const dbPath = path.join(dir, 'state.vscdb');
+  const id = 'a2222222-2222-2222-2222-222222222222';
+  let db;
+  try {
+    db = new DatabaseSync(dbPath);
+    db.exec('create table ItemTable(key text, value text); create table cursorDiskKV(key text, value text); create table composerHeaders(composerId text, recency integer, isArchived integer, isSubagent integer)');
+    const put = (key, data) => db.prepare('insert or replace into cursorDiskKV values (?,?)').run(key, JSON.stringify(data));
+    put('composerData:' + id, {
+      name: '新版会话', createdAt: Date.now() - 1000, lastUpdatedAt: Date.now(),
+      workspaceIdentifier: { uri: { fsPath: 'D:\\proj\\ai-pet' } },
+      fullConversationHeadersOnly: [],
+    });
+    put('composerConvHeaders:' + id + ':000001', [
+      { bubbleId: 'a1', type: 2 },
+      { bubbleId: 'u2', type: 1 },
+    ]);
+    put('composerConvHeaders:' + id + ':000000', [
+      { bubbleId: 'u1', type: 1 },
+      { bubbleId: 'plan', type: 1 },
+    ]);
+    put('bubbleId:' + id + ':u1', { text: '先做来源读取' });
+    put('bubbleId:' + id + ':plan', { text: 'Implement the plan as specified, it is attached for your reference.' });
+    put('bubbleId:' + id + ':a1', { text: '索引已经补上。' });
+    put('bubbleId:' + id + ':u2', { text: '再预填到新对话' });
+    db.prepare('insert into ItemTable values (?,?)').run('cursor/glass.selectedAgent', id);
+    db.prepare('insert into composerHeaders values (?,?,?,?)').run(id, Date.now(), 0, 0);
+    db.close(); db = null;
+    const ref = h.newestTranscript('cursor', [dbPath], 'ai-pet - Cursor');
+    assert.match(ref, new RegExp('#' + id + '$'));
+    const parsed = h.parseTranscript(h.readTranscript(ref), 'cursor');
+    assert.deepEqual(parsed.user, ['先做来源读取', '再预填到新对话']);
+    assert.equal(parsed.cwd, 'D:\\proj\\ai-pet');
+    assert.ok(parsed.items.some((x) => x.role === 'ai' && x.t.includes('索引已经补上')));
+    const check = h.watchSent('cursor', [dbPath], '用 takeover 技能');
+    assert.equal(check(), false);
+    db = new DatabaseSync(dbPath);
+    const chunk = JSON.parse(db.prepare('select value from cursorDiskKV where key=?').get('composerConvHeaders:' + id + ':000001').value);
+    chunk.push({ bubbleId: 'sent', type: 1 });
+    db.prepare('update cursorDiskKV set value=? where key=?').run(JSON.stringify(chunk), 'composerConvHeaders:' + id + ':000001');
+    db.prepare('insert into cursorDiskKV values (?,?)').run('bubbleId:' + id + ':sent', JSON.stringify({ text: '用 takeover 技能 演示' }));
+    db.close(); db = null;
+    fs.utimesSync(dbPath, new Date(), new Date(Date.now() + 2000));
+    assert.equal(check(), true);
+  } finally {
+    if (db) db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('menuWindows enumerates only own-process Electron menu columns; null (no FFI) means "unknown", never an empty list', () => {
   const w = require('../src/main/winsnap');
   assert.equal(typeof w.menuWindows, 'function');
@@ -2378,9 +2667,27 @@ test('session reader bounds JSONL input and follows Cursor bubble order', () => 
     const dbFile=path.join(dir,'state.vscdb'),db=new DatabaseSync(dbFile);
     db.exec('create table cursorDiskKV(key text,value text)');
     const put=(k,v)=>db.prepare('insert into cursorDiskKV values(?,?)').run(k,JSON.stringify(v));
-    put('composerData:c1',{name:'cursor task',workspaceIdentifier:{uri:{fsPath:dir}},fullConversationHeadersOnly:[{bubbleId:'b1',type:1},{bubbleId:'b2',type:2}]});
-    put('bubbleId:c1:b2',{text:'done'}); put('bubbleId:c1:b1',{text:'do this'}); put('bubbleId:other:b1',{text:'private other session'}); db.close();
+    put('composerData:c1',{name:'cursor task',workspaceIdentifier:{uri:{fsPath:dir}},fullConversationHeadersOnly:[{bubbleId:'b1',type:1},{bubbleId:'damaged',type:2},{bubbleId:'b2',type:2}]});
+    db.prepare('insert into cursorDiskKV values(?,?)').run('bubbleId:c1:damaged','{"text":');
+    put('bubbleId:c1:b2',{text:'done'}); put('bubbleId:c1:b1',{text:'do this'}); put('bubbleId:other:b1',{text:'private other session'});
+    put('composerData:c2',{name:'agent',workspaceIdentifier:{uri:{fsPath:dir}},fullConversationHeadersOnly:[]});
+    put('composerConvHeaders:c2:000001',[{bubbleId:'late',type:2}]);
+    put('composerConvHeaders:c2:000000',[{bubbleId:'early',type:1}]);
+    put('bubbleId:c2:late',{text:'second'}); put('bubbleId:c2:early',{text:'first'});
+    const tailHeaders=[{bubbleId:'ask',type:1}];
+    for (let i=0;i<24;i++) tailHeaders.push({bubbleId:'tool'+i,type:2});
+    put('composerData:c3',{name:'tail',workspaceIdentifier:{uri:{fsPath:dir}},fullConversationHeadersOnly:tailHeaders});
+    put('bubbleId:c3:ask',{text:'keep the request'});
+    for (let i=0;i<24;i++) put('bubbleId:c3:tool'+i,{text:i<20?'':'note-'+i});
+    db.close();
     const c=readSession('cursor:'+dbFile+'#c1'); assert.equal(c.project,dir); assert.deepEqual(c.messages.map(m=>m.text),['do this','done']);
+    const agent=readSession('cursor:'+dbFile+'#c2');
+    assert.deepEqual(agent.messages.map(m=>m.role),['user','assistant']);
+    assert.deepEqual(agent.messages.map(m=>m.text),['first','second']);
+    const tail=readSession('cursor:'+dbFile+'#c3',{limit:4});
+    assert.equal(tail.messages[0].text,'keep the request');
+    assert.equal(tail.messages.at(-1).text,'note-23');
+    assert.equal(tail.truncated,true);
   } finally {fs.rmSync(dir,{recursive:true,force:true});}
 });
 

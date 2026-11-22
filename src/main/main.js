@@ -161,7 +161,7 @@ function characterImages() {
   return out;
 }
 
-let petWin = null, settingsWin = null, panelWin = null, tray = null, agentMapWin = null;
+let petWin = null, settingsWin = null, panelWin = null, tray = null, agentMapWin = null, moduleTreeWin = null;
 let petReady = false, pendingNotices = [];
 let boxReceived = false;
 let petBox = { x: 0, y: 0, w: 200, h: 240 };
@@ -409,6 +409,18 @@ function showPanelAt(h, w) {
   }, 16);
 }
 function closePanel() { if (panelTween) { clearInterval(panelTween); panelTween = null; } if (panelWin && !panelWin.isDestroyed()) panelWin.close(); panelWin = null; }
+function openProjectPanel() {
+  if (!petWin || petWin.isDestroyed()) return;
+  if (!petWin.isVisible()) setPetVisible(true);
+  if (panelWin && !panelWin.isDestroyed()) {
+    sendPanel('project:open');
+    panelWin.show();
+    panelWin.focus();
+    return;
+  }
+  togglePanel();
+  if (panelWin && !panelWin.isDestroyed()) panelWin.webContents.once('did-finish-load', () => sendPanel('project:open'));
+}
 
 // ---------- 通知 ----------
 function pushNotification(ev, providerId) {
@@ -662,6 +674,17 @@ function openAgentMap() {
   agentMapWin.webContents.on('before-input-event', (e, input) => { if (input.key === 'F12' && input.type === 'keyDown') agentMapWin.webContents.toggleDevTools(); });
 }
 
+function openModuleTree() {
+  if (moduleTreeWin && !moduleTreeWin.isDestroyed()) { if (moduleTreeWin.isMinimized()) moduleTreeWin.restore(); moduleTreeWin.show(); moduleTreeWin.focus(); return; }
+  moduleTreeWin = new BrowserWindow({
+    width: 760, height: 640, minWidth: 480, minHeight: 360, skipTaskbar: true, title: 'AI 桌宠 · 模块进度', icon: path.join(ASSETS, 'app.ico'), autoHideMenuBar: true, backgroundColor: '#f2f5fa',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false, spellcheck: false },
+  });
+  moduleTreeWin.setMenu(null);
+  moduleTreeWin.loadFile(path.join(ROOT, 'src', 'renderer', 'moduletree.html'));
+  moduleTreeWin.on('closed', () => { moduleTreeWin = null; });
+}
+
 // ---------- 吸附 ----------
 function physToDip(r) {
   const a = screen.screenToDipPoint({ x: r.left, y: r.top });
@@ -843,6 +866,8 @@ function buildMenuTemplate() {
     { label: '吸附到窗口', type: 'checkbox', checked: !!ap.snapWindows, enabled: winsnap.available(), click: (m) => setAppearance({ snapWindows: m.checked }) },
     { label: '开机自启', type: 'checkbox', checked: !!config.data.autostart, click: (m) => setAutostart(m.checked) },
     { type: 'separator' },
+    { label: '项目进度…', click: () => openProjectPanel() },
+    { label: '模块进度…', click: () => openModuleTree() },
     { label: '⚙️ 设置…', click: () => openSettings('tools') },
     { label: petWin && petWin.isVisible() ? '隐藏桌宠' : '显示桌宠', click: () => { if (petWin) setPetVisible(!petWin.isVisible()); } },
     { label: '退出', click: () => { quitting = true; app.quit(); } },
@@ -870,7 +895,7 @@ function petMenuTemplate() {
     ...(typeof currentHandoffSource === 'function' && currentHandoffSource() && all[2] ? [all[2]] : []),
     { type: 'separator' },
     ...all.slice(7, 9), // 摸头 / 消息
-    ...all.filter((m) => m.label === '⚙️ 设置…'),
+    ...all.filter((m) => m.label === '项目进度…' || m.label === '模块进度…' || m.label === '⚙️ 设置…'),
     { label: '隐藏桌宠（托盘图标可唤回）', click: () => setPetVisible(false) },
   ];
 }
@@ -1181,7 +1206,7 @@ function handoffAction({ action, id } = {}) {
     // 外部交接：复制路径 + takeover 提示，方便粘到目标工具
     if (job.external && job.file) {
       const tool = handoffExternal.toolForExternalHandoff(job.file);
-      clipboard.writeText(handoff.takeoverPrompt(job.file, { tool, home: os.homedir() }));
+      clipboard.writeText(handoff.routerTakeoverPrompt(job.file, { tool, home: os.homedir() }));
     } else clipboard.writeText(job.text);
   }
   if (action === 'mark-returned') {
@@ -1263,7 +1288,7 @@ function announceExternalHandoff(latest) {
   lastHandoffJob = {
     id: view.id,
     target: view.target,
-    text: handoff.takeoverPrompt(latest.file, { tool, home: os.homedir() }),
+    text: handoff.routerTakeoverPrompt(latest.file, { tool, home: os.homedir() }),
     file: latest.file,
     external: true,
     host: tool,
@@ -1387,7 +1412,7 @@ function watchReceived(job, targetId, spec) {
 async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnly = false, model = '' } = {}) {
   if (QUOTA_ONLY) return;
   if (handoffJob) { lastSaid = ''; pushHandoff(); return; }
-  // 只有终端能可靠地自动粘贴；桌面应用唤出后焦点常不在输入框，打开好工作区后由用户粘贴
+  // 终端能自动粘贴。Codex / Cursor 用官方深链预填，等人确认后才发送。其余桌面应用打开工作区后由用户粘贴。
   const cli = /cli$/.test(spec.kind);
   const job = handoffJob = { id: ++handoffSerial, target: spec.label, cli, direct, model: MODEL_ID_RE.test(model) ? model : '', workspace: launcher.supportsWorkspace(spec), cancelled: false, done: false, sent: false, text: src && !direct ? handoff.writePrompt(handoffSourceKey(src)) : '', note: '',
     title: direct ? `直接接手 → ${spec.label}` : summaryOnly ? `DS 总结后接手 → ${spec.label}` : `交接 → ${spec.label}`,
@@ -1589,7 +1614,7 @@ async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnl
           return;
         }
       }
-      jobStep(job, 2, 'ok'); jobStep(job, 3, 'ok', 'Ctrl+V 粘贴接手指令');
+      jobStep(job, 2, 'ok'); jobStep(job, 3, 'ok', job.prefilled && !desktopDraft.isDsh(spec) ? '请在确认框里发送' : 'Ctrl+V 粘贴接手指令');
       return;
     }
     // 等新开终端里的 Claude 起来（标题变成 Claude Code）
@@ -1735,7 +1760,8 @@ ipcMain.handle('project:workspace', (e) => {
   const fromPanel = panelWin && !panelWin.isDestroyed() && e.sender === panelWin.webContents;
   const fromSettings = settingsWin && !settingsWin.isDestroyed() && e.sender === settingsWin.webContents;
   const fromAgentMap = agentMapWin && !agentMapWin.isDestroyed() && e.sender === agentMapWin.webContents;
-  if (!fromPanel && !fromSettings && !fromAgentMap) throw new Error('仅项目面板、设置页或 Agent 架构窗口可定位工作区');
+  const fromModuleTree = moduleTreeWin && !moduleTreeWin.isDestroyed() && e.sender === moduleTreeWin.webContents;
+  if (!fromPanel && !fromSettings && !fromAgentMap && !fromModuleTree) throw new Error('仅项目窗口或设置页可定位工作区');
   if (QUOTA_ONLY) return { project: '' };
   try {
     return { project: workspaceForSource(currentHandoffSource())?.project || '' };
@@ -1855,6 +1881,11 @@ ipcMain.handle('news:check', async (e, cfg) => {
 });
 ipcMain.handle('pick-file', async () => { const r = await dialog.showOpenDialog({ properties: ['openFile', 'showHiddenFiles'] }); return r.canceled ? null : r.filePaths[0]; });
 ipcMain.handle('pick-directory', async () => { const r = await dialog.showOpenDialog({ properties: ['openDirectory'] }); return r.canceled ? null : r.filePaths[0]; });
+ipcMain.handle('module-tree:read', async (e, directory) => {
+  if (!moduleTreeWin || moduleTreeWin.isDestroyed() || e.sender !== moduleTreeWin.webContents) throw new Error('仅模块进度窗口可读取');
+  const { readModuleProgress } = require('./module-status');
+  return readModuleProgress(directory);
+});
 ipcMain.handle('pick-dir', async () => { const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'showHiddenFiles'] }); return r.canceled ? null : r.filePaths[0]; });
 ipcMain.handle('activity:now', () => { checkActivity(); return lastActivity; });
 

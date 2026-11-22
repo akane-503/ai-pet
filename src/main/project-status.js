@@ -1,10 +1,24 @@
 'use strict';
+const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 
 const exec = promisify(execFile);
+
+function canonical(p) {
+  try { return fsSync.realpathSync.native(p); }
+  catch { return path.resolve(p); }
+}
+function samePath(a, b) {
+  return !!a && !!b && path.relative(canonical(a), canonical(b)) === '';
+}
+function insidePath(parent, child) {
+  if (!parent || !child) return false;
+  const relative = path.relative(canonical(parent), canonical(child));
+  return relative === '' || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative));
+}
 
 function cliPath() {
   const configured = process.env.TEAM_PM_CLI;
@@ -36,8 +50,7 @@ async function projectLocation(directory) {
   } catch { /* An unversioned PM workspace can still expose project status. */ }
   let current = '';
   for (const tree of worktrees) {
-    const relative = path.relative(tree.path, selected);
-    tree.current = relative === '' || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative));
+    tree.current = insidePath(tree.path, selected);
     if (tree.current) current = tree.path;
   }
   let root = worktrees.length && current ? worktrees[0].path : selected;
@@ -57,7 +70,7 @@ function taskAssignment(task, worktrees) {
   const assignment = task.assignment;
   const worktree = task.dispatch?.worktree || assignment?.worktree || '';
   const branch = task.dispatch?.branch || assignment?.branch || '';
-  const registered = worktrees.find((tree) => worktree && path.relative(tree.path, worktree) === '');
+  const registered = worktrees.find((tree) => samePath(tree.path, worktree));
   if (!assignment && !task.dispatched && !task.sessionId && !task.sessionName) return null;
   return {
     workerId: assignment?.workerId || '',
@@ -87,8 +100,7 @@ async function describeWorktrees(location, tickets) {
     tree.head = head;
     tree.dirty = Math.max(status, 0);
     tree.dirtyUnknown = status < 0;
-    const task = tickets.find((ticket) => ticket.assignment?.worktree
-      && path.relative(ticket.assignment.worktree, tree.path) === '');
+    const task = tickets.find((ticket) => samePath(ticket.assignment?.worktree, tree.path));
     tree.task = task ? { id: task.id, title: task.title, status: task.status } : null;
   }));
   return location.worktrees;
@@ -128,16 +140,52 @@ async function readLegacyProject(location) {
   };
 }
 
-async function readProjectStatus(directory) {
+async function locateProject(directory) {
   if (typeof directory !== 'string' || !path.isAbsolute(directory)) {
     throw new Error('请输入项目的完整目录路径。');
   }
-  let location;
   try {
-    location = await projectLocation(directory);
+    return await projectLocation(directory);
   } catch {
     throw new Error('此目录没有可读取的 .team，请确认项目目录。');
   }
+}
+
+// Recent CLI versions return ticket summaries. Join their public fields with the
+// assignment on disk and the module's registered Git branch.
+async function projectTickets(root, tickets, status, worktrees) {
+  const file = path.join(root, '.team', 'tickets.json');
+  const info = await fs.stat(file).catch(() => null);
+  let stored = [];
+  if (info?.isFile() && info.size <= 8 * 1024 * 1024) {
+    const data = JSON.parse(await fs.readFile(file, 'utf8'));
+    if (Array.isArray(data.tickets)) stored = data.tickets;
+  }
+  const saved = new Map(stored.filter(Boolean).map((task) => [task.id, task]));
+  const modules = new Map((status.modules || []).map((mod) => [mod.ticketId, mod]));
+  return tickets.map((task) => {
+    const record = saved.get(task.id);
+    const combined = { ...record, ...task };
+    const branch = modules.get(task.id)?.branch;
+    const tree = branch && worktrees.find((item) => item.branch === branch);
+    const assignment = taskAssignment(combined, worktrees);
+    if (assignment && tree && !assignment.worktree) {
+      Object.assign(assignment, { worktree: tree.path, branch, worktreeRegistered: true });
+    }
+    const worker = assignment?.workerId;
+    const lease = worker && status.leases?.find((item) => item.ownerId === worker);
+    return {
+      id: task.id, title: task.title, status: task.status,
+      nodeId: combined.nodeId || worker || null,
+      assignment, evidence: taskEvidence(combined),
+      lease: lease ? { expiresAt: lease.expiresAt, active: Date.parse(lease.expiresAt) > Date.now() } : null,
+      summary: task.writeback?.conclusion || combined.reports?.at(-1)?.summary || '',
+    };
+  });
+}
+
+async function readProjectStatus(directory) {
+  const location = await locateProject(directory);
   const { root } = location;
   const legacy = await fs.stat(path.join(root, '.team', 'local', 'board.json')).catch(() => null);
   const current = await fs.stat(path.join(root, '.team', 'board.json')).catch(() => null);
@@ -163,7 +211,7 @@ async function readProjectStatus(directory) {
   try {
     status = await read(['status', '--json']);
     if (status.schemaVersion !== 1 || typeof status.repo?.root !== 'string'
-      || await fs.realpath(status.repo.root) !== root
+      || !samePath(status.repo.root, root)
       || !Array.isArray(status.personQueue) || !Array.isArray(status.engagements)) throw new Error();
     list = await read(['ticket', 'list']);
     if (!Array.isArray(list.tickets)) throw new Error();
@@ -174,12 +222,8 @@ async function readProjectStatus(directory) {
     ...location,
     name: status.charter?.title || status.repo.name || path.basename(root),
     org: (status.org || []).map(({ id, title, role, parentId, state, blocker, sessionLabel }) => ({ id, title, role, parentId, state, blocker: blocker || null, sessionLabel: sessionLabel || '' })),
-    tickets: list.tickets.map((task) => ({
-      id: task.id, title: task.title, status: task.status, nodeId: task.nodeId || null,
-      assignment: taskAssignment(task, location.worktrees),
-      evidence: taskEvidence(task),
-      summary: task.reports?.at(-1)?.summary || '',
-    })),
+    tickets: await projectTickets(root, list.tickets, status, location.worktrees),
+    moduleTree: Array.isArray(status.modules) ? require('./module-tree').buildModuleTree(status).root : null,
     attention: status.personQueue.map(({ id, kind, summary, waitingOn }) => ({ id, kind, summary, waitingOn })),
     engagements: status.engagements
       .filter(({ state }) => ['out', 'in_progress', 'delivered'].includes(state))
@@ -189,4 +233,4 @@ async function readProjectStatus(directory) {
   return view;
 }
 
-module.exports = { readProjectStatus };
+module.exports = { readProjectStatus, locateProject, samePath, cliPath, readLegacyProject };

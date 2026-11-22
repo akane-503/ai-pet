@@ -77,6 +77,22 @@ function workspaceHints(input) {
   };
   visit(input); return hints.slice(0,16);
 }
+function cursorHeaders(db, id, data) {
+  const inline = data && Array.isArray(data.fullConversationHeadersOnly) ? data.fullConversationHeadersOnly : [];
+  if (inline.length || !id) return inline;
+  const rows = db.prepare('select key, value from cursorDiskKV where key like ?').all('composerConvHeaders:' + id + ':%');
+  rows.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const out = []; const seen = new Set();
+  for (const row of rows) {
+    let chunk; try { chunk = JSON.parse(String(row.value)); } catch (_) { continue; }
+    if (!Array.isArray(chunk)) continue;
+    for (const h of chunk) {
+      if (!h || !h.bubbleId || seen.has(h.bubbleId)) continue;
+      seen.add(h.bubbleId); out.push(h);
+    }
+  }
+  return out;
+}
 function readSession(value, { limit = 18, maxBytes = MAX_BYTES } = {}) {
   const ref = parseRef(value);
   limit = Math.max(2, Math.min(60, Number(limit) || 18));
@@ -114,14 +130,28 @@ function readSession(value, { limit = 18, maxBytes = MAX_BYTES } = {}) {
         const uri=data.workspaceIdentifier?.uri||data.workspaceUri;
         result.project = data.workspaceIdentifier?.fsPath || (typeof uri==='string'?uri:uri?.fsPath||uri?.path) || data.workspacePath || '';
         if (result.project) result.indexed = true;
-        const headers = data.fullConversationHeadersOnly || [];
-        result.truncated = headers.length > limit;
-        const query = db.prepare('select substr(value,1,?) value from cursorDiskKV where key=?');
-        for (const h of headers.slice(-limit)) {
+        const headers = cursorHeaders(db, ref.id, data);
+        const query = db.prepare("select substr(coalesce(json_extract(value, '$.text'), ''), 1, ?) text from cursorDiskKV where key=? and json_valid(value)");
+        const textual = [];
+        for (const h of headers) {
+          if (!h || !h.bubbleId) continue;
           const bubble = query.get(maxBytes, `bubbleId:${ref.id}:${h.bubbleId}`);
-          let text = ''; try { text = bubble ? JSON.parse(bubble.value).text || '' : ''; } catch (_) { result.truncated = true; }
-          if (text) result.messages.push({ role: h.type === 1 ? 'user' : 'assistant', text });
+          const text = bubble && bubble.text ? String(bubble.text) : '';
+          if (text.length >= maxBytes) result.truncated = true;
+          if (text) textual.push({ role: h.type === 1 ? 'user' : 'assistant', text });
         }
+        // 尾部经常是没有正文的工具气泡。窗口里要留住最近一条用户原话，否则接手方看不到当前任务。
+        let window = textual.slice(-limit);
+        if (window.length < textual.length) result.truncated = true;
+        if (!window.some((m) => m.role === 'user')) {
+          for (let i = textual.length - window.length - 1; i >= 0; i--) {
+            if (textual[i].role !== 'user') continue;
+            window = [textual[i], ...window.slice(-(limit - 1))];
+            result.truncated = true;
+            break;
+          }
+        }
+        result.messages.push(...window);
       }
     } finally { db.close(); }
   } else {
