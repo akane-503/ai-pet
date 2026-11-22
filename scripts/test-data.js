@@ -449,7 +449,10 @@ test('project progress panel and module progress menu stay side by side', () => 
   });
   vm.runInContext(source.slice(source.indexOf('function buildMenuTemplate('), source.indexOf('function updateTrayMenu(')), ctx);
   for (const menu of ['buildMenuTemplate()', 'petMenuTemplate()']) {
-    const labels = vm.runInContext(`${menu}.map(m => m.label || "")`, ctx);
+    const items = vm.runInContext(menu, ctx);
+    const project = items.find((m) => m.label === '📊 项目');
+    assert.ok(project, menu + ' 有项目子菜单');
+    const labels = (project.submenu || []).map((m) => m.label || '');
     assert.ok(labels.includes('项目进度…'), menu);
     assert.ok(labels.includes('模块进度…'), menu);
     assert.ok(labels.indexOf('项目进度…') < labels.indexOf('模块进度…'), menu);
@@ -895,12 +898,14 @@ test('workspace tools reopen an existing app with the correct directory argument
     child_process:{spawn:(cmd,args,opts)=>{calls.push({cmd,args,opts});const child=new EventEmitter();child.unref=()=>{};process.nextTick(()=>child.emit('spawn'));return child;}},
   });
   const cwd='D:\\项目 with spaces & punctuation\\交接';
-  for(const [exe,arg] of [['ZCode.exe','--open-workspace='+cwd],['WorkBuddy.exe',cwd],['Cursor.exe',cwd],['Qoder IDE.exe',cwd],['DSH Desktop.exe','--dsh-desktop-workspace='+cwd]]) {
+  // ZCode 与官方右键命令一致：--open-workspace 和路径分两段传；其余编辑器直接收路径
+  for(const [exe,arg] of [['ZCode.exe',null],['WorkBuddy.exe',cwd],['Cursor.exe',cwd],['Qoder IDE.exe',cwd],['DSH Desktop.exe','--dsh-desktop-workspace='+cwd]]) {
+    const expected=arg===null?['--fixture','--open-workspace',cwd]:['--fixture',arg];
     const spec={kind:'app',target:'D:\\Programs\\'+exe,process:exe,label:exe,args:['--fixture']};
     assert.equal(impl.supportsWorkspace(spec),true);
     const r=await impl.launch('fixture',{fixture:spec},{cwd});
     assert.equal(r.ok,true);assert.equal(r.workspaceRequested,true);assert.equal(r.already,undefined);
-    assert.equal(JSON.stringify(calls.at(-1).args),JSON.stringify(['--fixture',arg]));assert.equal(calls.at(-1).opts.shell,undefined);
+    assert.equal(JSON.stringify(calls.at(-1).args),JSON.stringify(expected));assert.equal(calls.at(-1).opts.shell,undefined);
     const count=calls.length;
     assert.equal((await impl.launch('fixture',{fixture:spec},{cwd:'D:\\missing'})).ok,false);assert.equal(calls.length,count);
   }

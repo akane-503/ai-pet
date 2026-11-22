@@ -877,8 +877,11 @@ function buildMenuTemplate() {
     { label: '吸附到窗口', type: 'checkbox', checked: !!ap.snapWindows, enabled: winsnap.available(), click: (m) => setAppearance({ snapWindows: m.checked }) },
     { label: '开机自启', type: 'checkbox', checked: !!config.data.autostart, click: (m) => setAutostart(m.checked) },
     { type: 'separator' },
-    { label: '项目进度…', click: () => openProjectPanel() },
-    { label: '模块进度…', click: () => openModuleTree() },
+    // 项目相关入口收进一个子菜单：托盘和右键都只占一行，两个页面按固定顺序排列
+    { label: '📊 项目', submenu: [
+      { label: '项目进度…', click: () => openProjectPanel() },
+      { label: '模块进度…', click: () => openModuleTree() },
+    ] },
     { label: '⚙️ 设置…', click: () => openSettings('tools') },
     { label: petWin && petWin.isVisible() ? '隐藏桌宠' : '显示桌宠', click: () => { if (petWin) setPetVisible(!petWin.isVisible()); } },
     { label: '退出', click: () => { quitting = true; app.quit(); } },
@@ -906,7 +909,7 @@ function petMenuTemplate() {
     ...(typeof currentHandoffSource === 'function' && currentHandoffSource() && all[2] ? [all[2]] : []),
     { type: 'separator' },
     ...all.slice(7, 9), // 摸头 / 消息
-    ...all.filter((m) => m.label === '项目进度…' || m.label === '模块进度…' || m.label === '⚙️ 设置…'),
+    ...all.filter((m) => m.label === '📊 项目' || m.label === '⚙️ 设置…'),
     { label: '隐藏桌宠（托盘图标可唤回）', click: () => setPetVisible(false) },
   ];
 }

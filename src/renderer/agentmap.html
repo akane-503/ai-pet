@@ -30,11 +30,32 @@ main { flex: 1; min-height: 0; display: flex; padding: 14px 16px 12px; }
 .mm-graph { position: relative; flex: 1; min-height: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: auto; }
 .mm-graph svg { position: absolute; top: 0; left: 0; pointer-events: none; }
 .mm-graph svg path { fill: none; stroke: color-mix(in srgb, var(--text) 34%, white); stroke-width: 2.5; }
-.mm-node { position: absolute; width: 280px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 11px 14px; box-shadow: 0 2px 6px color-mix(in srgb, var(--line) 10%, transparent); cursor: default; }
-.mm-node.root { border-color: var(--line); background: var(--line); }
+.mm-graph svg path.lk-active { stroke: var(--text); stroke-width: 3; stroke-dasharray: 7 5; animation: mm-flow 1.1s linear infinite; }
+.mm-graph svg path.lk-blocked { stroke: color-mix(in srgb, var(--err) 55%, white); stroke-dasharray: 3 4; }
+.mm-graph svg path.lk-done { stroke: color-mix(in srgb, var(--ok) 45%, white); }
+.mm-graph svg path.lk-idle { stroke: color-mix(in srgb, var(--hint) 22%, white); }
+@keyframes mm-flow { to { stroke-dashoffset: -12; } }
+.mm-node { position: absolute; width: 280px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 11px 14px 11px 16px; box-shadow: 0 2px 6px color-mix(in srgb, var(--line) 10%, transparent); cursor: default; }
+.mm-node::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 4px; border-radius: 99px; background: transparent; }
+.mm-node.s-working::before { background: var(--text); }
+.mm-node.s-ready::before { background: #d9a521; }
+.mm-node.s-done::before { background: var(--ok); }
+.mm-node.s-blocked::before { background: var(--err); }
+.mm-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mm-avatar { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 15px; background: color-mix(in srgb, var(--hint) 14%, white); border: 2px solid var(--border); }
+.mm-node.s-working .mm-avatar { border-color: var(--text); animation: mm-breathe 2.4s ease-in-out infinite; }
+.mm-node.s-ready .mm-avatar { border-color: #d9a521; }
+.mm-node.s-done .mm-avatar { border-color: var(--ok); }
+.mm-node.s-blocked .mm-avatar { border-color: var(--err); }
+@keyframes mm-breathe { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--text) 25%, transparent); } 50% { box-shadow: 0 0 0 6px transparent; } }
+.mm-ring { flex: none; }
+.mm-ring text { font: 700 10px "Segoe UI", sans-serif; fill: #fff; }
+.mm-node.root .mm-title { flex: 1; min-width: 0; }
+.mm-node.root { border-color: var(--line); background: linear-gradient(135deg, var(--line), color-mix(in srgb, var(--line) 72%, #4f7bd9)); }
+@media (prefers-reduced-motion: reduce) { .mm-graph svg path, .mm-avatar { animation: none; } }
 .mm-node.root .mm-title { color: #fff; }
 .mm-node.root .mm-chip { background: #ffffff2e; color: #fff; }
-.mm-title { margin: 0; font-weight: 700; font-size: 14px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-title { margin: 0; font-weight: 700; font-size: 14px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .mm-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
 .mm-chip { font-size: 11px; line-height: 1.7; border-radius: 99px; padding: 0 8px; background: color-mix(in srgb, var(--hint) 14%, white); color: var(--muted); white-space: nowrap; }
 .mm-chip.role { background: color-mix(in srgb, var(--text) 12%, white); color: var(--text); }

@@ -487,9 +487,11 @@
   }
   for (const action of ['copy', 'cancel', 'close', 'return']) $('#handoff-' + action).addEventListener('click', (e) => {
     e.stopPropagation(); if (!handoffView) return;
+    // hideBubble 会把 handoffView 置空，id 必须先取好
+    const jobId = handoffView.id;
     if (action === 'close') hideBubble();
     const ipcAction = action === 'return' ? 'mark-returned' : action;
-    window.pet.send('handoff:action', { action: ipcAction, id: handoffView.id });
+    window.pet.send('handoff:action', { action: ipcAction, id: jobId });
     if (action === 'copy') { $('#handoff-copy').textContent = '已复制'; }
     if (action === 'return') { $('#handoff-return').hidden = true; $('#handoff-return').disabled = true; }
   });

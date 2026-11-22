@@ -12,13 +12,57 @@
   function mmChip(text, cls) { const s = document.createElement('span'); s.className = 'mm-chip' + (cls ? ' ' + cls : ''); s.textContent = text; return s; }
   function mmLine(parent, text, sub) { const p = document.createElement('p'); if (sub) p.className = 'mm-sub'; p.textContent = text; parent.append(p); }
 
+  // 节点聚合状态：阻塞 > 进行 > 待验收 > 完成 > 空闲，决定侧条颜色和连线路径样式
+  function nodeStateOf(tickets, data) {
+    if (data.blocker) return 'blocked';
+    const sts = tickets.map((t) => t.status);
+    if (sts.some((s) => ['blocked', 'failed'].includes(s))) return 'blocked';
+    if (sts.some((s) => ['working', 'assigned', 'waiting'].includes(s))) return 'working';
+    if (sts.some((s) => s === 'ready')) return 'ready';
+    if (sts.length && sts.every((s) => ['done', 'ended'].includes(s))) return 'done';
+    if (data.state === 'ready') return 'ready';
+    return 'idle';
+  }
+  const ROLE_AVATAR = { L1_pm: '👑', L2_workstream: '🧭', L3_executor: '⚡' };
+  const ROLE_TITLE = { L1_pm: '决策：拍板与验收', L2_workstream: '工作线：拆解与跟进', L3_executor: '执行：干活的人' };
+
+  // 根节点进度环：一圈看完成度，比横条更像「仪表」
+  function rootRing(stats) {
+    const size = 38, r = 15, c = 2 * Math.PI * r;
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'mm-ring'); svg.setAttribute('width', size); svg.setAttribute('height', size);
+    svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
+    const bg = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    bg.setAttribute('cx', size / 2); bg.setAttribute('cy', size / 2); bg.setAttribute('r', r);
+    bg.setAttribute('fill', 'none'); bg.setAttribute('stroke', '#ffffff3d'); bg.setAttribute('stroke-width', 4);
+    const fg = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    fg.setAttribute('cx', size / 2); fg.setAttribute('cy', size / 2); fg.setAttribute('r', r);
+    fg.setAttribute('fill', 'none'); fg.setAttribute('stroke', '#9fe8bb'); fg.setAttribute('stroke-width', 4);
+    fg.setAttribute('stroke-linecap', 'round');
+    fg.setAttribute('stroke-dasharray', `${Math.round(c * (stats.total ? stats.done / stats.total : 0))} ${Math.round(c)}`);
+    fg.setAttribute('transform', `rotate(-90 ${size / 2} ${size / 2})`);
+    const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    label.setAttribute('x', size / 2); label.setAttribute('y', size / 2 + 3.5); label.setAttribute('text-anchor', 'middle');
+    label.textContent = stats.total ? `${stats.done}/${stats.total}` : '—';
+    svg.append(bg, fg, label);
+    return svg;
+  }
+
   function agentsNodeEl(node, tickets, relayout) {
+    const state = nodeStateOf(tickets, node.data);
     const card = document.createElement('div');
-    card.className = 'mm-node' + (node.depth === 0 ? ' root' : '');
+    card.className = 'mm-node' + (node.depth === 0 ? ' root' : '') + ' s-' + state;
+    const head = document.createElement('div'); head.className = 'mm-head';
+    const avatar = document.createElement('span'); avatar.className = 'mm-avatar';
+    avatar.textContent = node.data.id === '__stray__' ? '📦' : (ROLE_AVATAR[node.data.role] || '🧩');
+    avatar.title = ROLE_TITLE[node.data.role] || '未标注角色';
+    head.append(avatar);
+    if (node.stats) head.append(rootRing(node.stats));
     const title = document.createElement('p'); title.className = 'mm-title';
     title.textContent = node.data.sessionLabel || node.data.title || node.data.id;
     title.title = node.data.title || '';
-    card.append(title);
+    head.append(title);
+    card.append(head);
     const chips = document.createElement('div'); chips.className = 'mm-chips';
     if (node.data.role) chips.append(mmChip(agentRoleLabels[node.data.role] || node.data.role, 'role'));
     if (node.data.blocker) chips.append(mmChip('阻塞', 'st-blocked'));
@@ -84,7 +128,12 @@
       data: { id: '__stray__', title: '未归属', role: '' }, parent: roots[0], children: [], depth: roots[0].depth + 1,
     } : null;
     if (holder) { roots[0].children.push(holder); all.push(holder); }
-    for (const n of all) n.el = agentsNodeEl(n, n === holder ? byNode.get('__stray__') : (byNode.get(n.data.id) || []), () => layout());
+    roots[0].stats = { done: tickets.filter((t) => ['done', 'ended'].includes(t.status)).length, total: tickets.length };
+    for (const n of all) {
+      const own = n === holder ? byNode.get('__stray__') : (byNode.get(n.data.id) || []);
+      n.state = nodeStateOf(own, n.data);
+      n.el = agentsNodeEl(n, own, () => layout());
+    }
     for (const n of all) graph.append(n.el);
 
     const NODE_W = 280, COL_GAP = 76, SIB_GAP = 18;
@@ -109,12 +158,25 @@
       graph.style.height = cursor + 'px';
       svg.setAttribute('width', x); svg.setAttribute('height', cursor);
       svg.replaceChildren();
+      // 箭头指向执行方向；有任务在跑的连线流动、完成的连线实线变绿
+      const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+      const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
+      marker.setAttribute('id', 'mm-arrow'); marker.setAttribute('viewBox', '0 0 8 8');
+      marker.setAttribute('refX', 6.5); marker.setAttribute('refY', 4); marker.setAttribute('markerWidth', 7); marker.setAttribute('markerHeight', 7);
+      marker.setAttribute('orient', 'auto-start-reverse');
+      const arrowPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      arrowPath.setAttribute('d', 'M0,0.8 L7,4 L0,7.2 z'); arrowPath.setAttribute('fill', '#8fa3c8');
+      marker.append(arrowPath); defs.append(marker); svg.append(defs);
       for (const n of all) {
         if (!n.parent || !n.parent.el) continue;
         const px = colX.get(n.parent.depth) + NODE_W, py = n.parent.cy;
-        const cx = colX.get(n.depth), cy = n.cy, mid = (px + cx) / 2;
+        const cx = colX.get(n.depth) - 3, cy = n.cy, mid = (px + cx) / 2;
         const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
         path.setAttribute('d', `M ${px} ${py} C ${mid} ${py}, ${mid} ${cy}, ${cx} ${cy}`);
+        path.setAttribute('marker-end', 'url(#mm-arrow)');
+        const st = n.state || 'idle';
+        path.setAttribute('class', st === 'working' || st === 'ready' ? 'lk-active'
+          : st === 'blocked' ? 'lk-blocked' : st === 'done' ? 'lk-done' : 'lk-idle');
         svg.append(path);
       }
     }
@@ -123,8 +185,9 @@
     wrap.append(graph);
     const legend = document.createElement('div'); legend.className = 'mm-legend';
     legend.append('图例 · ');
+    legend.append(mmChip('👑 决策', 'role'), mmChip('🧭 工作线', 'role'), mmChip('⚡ 执行', 'role'));
     legend.append(mmChip('进行中', 'st-working'), mmChip('待验收', 'st-ready'), mmChip('已完成', 'st-done'), mmChip('阻塞', 'st-blocked'));
-    legend.append(` · ${org.length || roots.length} 个节点 · ${tickets.length} 项任务 · 读取于 ${new Date().toLocaleTimeString()}`);
+    legend.append(` · 连线流动＝有任务在跑 · ${org.length || roots.length} 个节点 · ${tickets.length} 项任务 · 读取于 ${new Date().toLocaleTimeString()}`);
     wrap.append(legend);
     return wrap;
   }

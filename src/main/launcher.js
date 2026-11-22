@@ -240,8 +240,11 @@ async function launch(characterId, userLaunch, { cwd = '', prompt = '', session 
       case 'app':
         if (!exists(spec.target)) { if (spec.fallbackUrl) { await shell.openExternal(spec.fallbackUrl); return { ok: true, message: '本地没装，打开网页版' }; } return { ok: false, message: '找不到 ' + spec.target }; }
         const exe = path.basename(spec.target).toLowerCase();
-        const workspaceArg = exe === 'dsh desktop.exe' ? '--dsh-desktop-workspace=' + ws : exe === 'zcode.exe' ? '--open-workspace=' + ws : ws;
-        const workspaceArgs = ws && exe !== 'dsh next.exe' ? [...(spec.args || []), workspaceArg] : (spec.args || []);
+        // ZCode 注册的「在 ZCode 中打开」用的是 --open-workspace "路径" 两段式；跟官方形式保持一致，别用 = 拼接。
+        const workspaceArgs = !ws || exe === 'dsh next.exe' ? [...(spec.args || [])]
+          : exe === 'dsh desktop.exe' ? [...(spec.args || []), '--dsh-desktop-workspace=' + ws]
+            : exe === 'zcode.exe' ? [...(spec.args || []), '--open-workspace', ws]
+              : [...(spec.args || []), ws];
         if (cursorUrl) {
           if (running && running.window && !await focus(running.window.hwnd)) {
             return { ok: false, message: '未能激活 Cursor 窗口，请打开目标窗口后粘贴接手指令' };
