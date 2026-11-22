@@ -3334,3 +3334,50 @@ test('quota error classification covers auth, rate, missing and network failures
     assert.ok(petUsage.errorKind(e).label, '每种失败都有人话标签');
   }
 });
+
+// ---------- Codex 活跃会话识别：当前项目 > UI 打开过 > 全局最新 ----------
+test('codex active thread prefers current project, then UI-opened, over newest automation noise', () => {
+  const h = require('../src/main/handoff-api');
+  let DatabaseSync; try { ({ DatabaseSync } = require('node:sqlite')); } catch (_) { return; }
+  const B = String.fromCharCode(92); // 反斜杠不走字面量转义，防止补丁/脚本写回时被吃掉一层
+  const longPath = (p) => B + B + '?' + B + p; // 模拟 state_5.sqlite 里的 \\?\ 前缀
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cxact-'));
+  for (const n of ['auto', 'ui', 'proj']) fs.writeFileSync(path.join(dir, n + '.jsonl'), '');
+  const rootOld = ['E:', 'school', '大挑'].join(B);            // 磁盘上已不存在（改名前）
+  const rootNew = ['E:', 'school', '标准化大挑'].join(B);       // local-projects 里的现名
+  const state = {
+    'electron-renderer-content-owner': 'ow1',
+    'electron-owner-value:active-workspace-roots:ow1': [rootOld],
+    'electron-persisted-atom-state': { 'thread-tab-routes-v1:t-ui': { routes: [] } },
+    'local-projects': { p1: { id: 'p1', rootPaths: [rootNew] } },
+    'thread-project-assignments': { 't-proj': { projectId: 'p1' } },
+  };
+  const writeState = (mutate) => {
+    mutate(state);
+    fs.writeFileSync(path.join(dir, '.codex-global-state.json'), JSON.stringify(state));
+    fs.utimesSync(path.join(dir, '.codex-global-state.json'), new Date(), new Date(Date.now() + Math.random()));
+  };
+  writeState(() => {});
+  const db = new DatabaseSync(path.join(dir, 'state_5.sqlite'));
+  db.exec('create table threads (id text, rollout_path text, name text, title text, archived int, updated_at_ms int, cwd text)');
+  const ins = db.prepare('insert into threads values (?,?,?,?,?,?,?)');
+  ins.run('t-auto', path.join(dir, 'auto.jsonl'), 'auto', 'auto', 0, 300, longPath(['D:', 'other'].join(B)));
+  ins.run('t-ui', path.join(dir, 'ui.jsonl'), 'ui', 'ui', 0, 200, longPath(['D:', 'other2'].join(B)));
+  ins.run('t-proj', path.join(dir, 'proj.jsonl'), 'proj', 'proj', 0, 100, longPath([rootNew, 'sub'].join(B)));
+  db.close();
+  // 项目根在磁盘上不存在（已改名），Codex 里仍开着——不能被 existsSync 拒掉
+  assert.equal(h.codexActiveRoot(dir), rootOld);
+  // 1) 当前项目（改名亲缘 rootPath + 归属表）压过更新的自动化线程和 UI 线程
+  assert.equal(h.newestTranscript('codex', [dir]), path.join(dir, 'proj.jsonl'));
+  // 2) 没有项目线程时，UI 打开过的压过更新的自动化噪音
+  const db2 = new DatabaseSync(path.join(dir, 'state_5.sqlite'));
+  db2.exec("delete from threads where id = 't-proj'");
+  db2.close();
+  writeState((s) => { s['thread-project-assignments'] = {}; });
+  assert.equal(h.newestTranscript('codex', [dir]), path.join(dir, 'ui.jsonl'));
+  // 3) 两者都无 → 全局最新兜底
+  writeState((s) => { delete s['electron-persisted-atom-state']['thread-tab-routes-v1:t-ui']; });
+  assert.equal(h.newestTranscript('codex', [dir]), path.join(dir, 'auto.jsonl'));
+});
+
+// ---------- Codex 活跃会话识别：当前项目 > UI 打开过 > 全局最新 ----------

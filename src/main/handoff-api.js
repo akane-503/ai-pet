@@ -42,33 +42,94 @@ function aiTitle(file) {
 // Codex 会话索引在 state_5.sqlite 的 threads 表（rollout_path 指向完整 jsonl）。
 // 只按 updated_at_ms 取最新会挑错：换项目/换线程是纯 UI 操作，不写这个时间；
 // 另一个项目里刚跑完一轮的线程会一直是「最新」，哪怕你眼前开的是别的对话。
-// 桌面版把当前打开的项目记在 .codex-global-state.json 的 active-workspace-roots，用它先限定项目。
+// 桌面版把当前打开的项目记在 .codex-global-state.json：新版在
+// electron-owner-value:active-workspace-roots:<渲染owner>（electron-renderer-content-owner 指向当前窗口），
+// 旧版在顶层 active-workspace-roots。
+// 线程的 cwd 是运行目录，不等于项目根：项目根改过名（大挑↔标准化大挑）或线程在子目录跑过时都对不上，
+// 所以再用 local-projects 的 rootPaths + thread-project-assignments 的线程归属把「当前项目」的候选凑齐。
 const codexRootCache = new Map();
 const cleanFsPath = (s) => String(s || '').replace(/^\\\\\?\\/, '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+// 同一文件夹改名的痕迹：父目录相同且名字互含（标准化大挑 ↔ 大挑）
+function relatedRoots(a, b) {
+  const x = cleanFsPath(a), y = cleanFsPath(b);
+  if (!x || !y || x === y) return x && x === y;
+  const px = path.dirname(x), py = path.dirname(y);
+  const bx = path.basename(x), by = path.basename(y);
+  return px === py && (bx.includes(by) || by.includes(bx));
+}
 function codexActiveRoot(dir) {
   const file = path.join(dir, '.codex-global-state.json');
   let at = 0; try { at = fs.statSync(file).mtimeMs; } catch (_) { return ''; }
-  const hit = codexRootCache.get(file); if (hit && hit.at === at) return hit.root;
+  const hit = codexRootCache.get(file); if (hit && hit.at === at) return hit.ctx.root;
+  const ctx = codexProjectContext(file);
+  codexRootCache.set(file, { at, ctx });
+  return ctx.root;
+}
+// 返回 {root, roots[], ids[], uiIds}：root=当前项目根；roots=当前项目（含改名亲缘）的所有根路径；
+// ids=项目归属表里的线程；uiIds=在桌面 UI 里打开过的线程（thread-tab-routes 有痕迹）。
+// 自动化跑出来的会话（后台 worker）从不进 UI，却常常霸着 updated_at 最新——用户眼前开的对话反而排不上。
+function codexProjectContext(file) {
+  const out = { root: '', roots: [], ids: new Set(), uiIds: new Set() };
+  let j = null;
+  try { j = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return out; }
+  const atom = j['electron-persisted-atom-state'] || {};
+  for (const k of Object.keys(atom)) {
+    if (k.startsWith('thread-tab-routes-v1:')) out.uiIds.add(k.slice('thread-tab-routes-v1:'.length));
+  }
+  // 项目目录可能已被移动/改名甚至删除，Codex 里还开着——不能拿 fs.existsSync 当守卫，
+  // 否则唯一正确的「当前项目」会被拒掉，退回全局最新线程（正是认错会话的根因）。
+  const pick = (arr) => (Array.isArray(arr) ? arr.map(String).find((p) => path.isAbsolute(p) && p.trim()) || '' : '');
   let root = '';
-  try {
-    const j = JSON.parse(fs.readFileSync(file, 'utf8'));
-    root = (Array.isArray(j['active-workspace-roots']) ? j['active-workspace-roots'] : []).map(String)
-      .find((p) => path.isAbsolute(p) && fs.existsSync(p)) || '';
-  } catch (_) { /* 状态文件读不到就退回按时间取 */ }
-  codexRootCache.set(file, { at, root });
-  return root;
+  const owner = String(j['electron-renderer-content-owner'] || '');
+  if (owner) root = pick(j['electron-owner-value:active-workspace-roots:' + owner]);
+  if (!root) {
+    for (const k of Object.keys(j)) {
+      if (!/^electron-owner-value:active-workspace-roots:/.test(k)) continue;
+      root = pick(j[k]); if (root) break;
+    }
+  }
+  if (!root) root = pick(j['active-workspace-roots']); // 旧版顶层键
+  out.root = root;
+  if (!root) return out;
+  out.roots.push(root);
+  const projects = j['local-projects'] || {};
+  const assign = j['thread-project-assignments'] || {};
+  for (const p of Object.values(projects)) {
+    const paths = Array.isArray(p && p.rootPaths) ? p.rootPaths.map(String) : [];
+    if (!paths.some((rp) => relatedRoots(rp, root))) continue;
+    out.roots.push(...paths);
+    if (p.id) {
+      for (const [tid, a] of Object.entries(assign)) {
+        if (a && a.projectId === p.id) out.ids.add(tid);
+      }
+    }
+  }
+  return out;
 }
 function codexThread(dir, activeRoot = '') {
   const { DatabaseSync } = require('node:sqlite');
+  const file = path.join(dir, '.codex-global-state.json');
+  let ctx = null;
+  try {
+    const at = fs.statSync(file).mtimeMs;
+    const hit = codexRootCache.get(file);
+    if (hit && hit.at === at) ctx = hit.ctx;
+  } catch (_) { /* 状态文件不在就用调用方给的 root */ }
+  if (!ctx) ctx = { root: String(activeRoot || ''), roots: [String(activeRoot || '')].filter(Boolean), ids: new Set() };
   const db = new DatabaseSync(path.join(dir, 'state_5.sqlite'), { readOnly: true });
   try {
     // select *：老版本库里可能没有 cwd 列，少了它也要能按时间挑，不能整条查询失败
     const rows = db.prepare('select * from threads where archived = 0 order by updated_at_ms desc limit 60').all();
     if (!rows.length) return null;
     const row = (r) => ({ p: r.rollout_path, name: r.name, title: r.title });
-    const root = cleanFsPath(activeRoot);
-    const hit = root && rows.find((r) => { const c = cleanFsPath(r.cwd); return c === root || c.startsWith(root + '\\'); });
-    return row(hit || rows[0]);
+    const roots = [...new Set(ctx.roots.map(cleanFsPath).filter(Boolean))];
+    const underRoot = (c) => roots.some((root) => c === root || c.startsWith(root + '\\'));
+    // 挑选优先级：当前项目的线程 > 在 UI 里打开过的线程 > 全局最新。
+    // 最后一层是兜底：UI 痕迹和项目归属都读不到时，至少不比旧逻辑差。
+    const hitRow = (roots.length && rows.find((r) => underRoot(cleanFsPath(r.cwd)) || ctx.ids.has(r.id)))
+      || rows.find((r) => ctx.uiIds && ctx.uiIds.has(r.id))
+      || rows[0];
+    return row(hitRow);
   } finally { db.close(); }
 }
 
@@ -1092,4 +1153,4 @@ function sessionPointer(kind, dirs, winTitle, session) {
   }
 }
 
-module.exports = { KINDS, sessionName, newestTranscript, readTranscript, watchSent, threadLabel, freshText, pickFile, recentSessions, zcodeProject, digestFor, pruneOldHandoffs, commonDir, dominantDir, parseTranscript, pathsIn, projectRoot, buildDigest, compose, summarize, run, sessionPointer, sessionWorkspace, referenceKey:require('./session-reader').referenceKey };
+module.exports = { KINDS, sessionName, newestTranscript, readTranscript, watchSent, threadLabel, freshText, pickFile, recentSessions, zcodeProject, codexActiveRoot, codexThread, digestFor, pruneOldHandoffs, commonDir, dominantDir, parseTranscript, pathsIn, projectRoot, buildDigest, compose, summarize, run, sessionPointer, sessionWorkspace, referenceKey:require('./session-reader').referenceKey };
