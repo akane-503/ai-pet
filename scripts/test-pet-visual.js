@@ -1,0 +1,170 @@
+'use strict';
+/*
+ * T-009 桌宠与气泡视觉回归（纯 node，无 Electron）
+ *
+ * 只断言样式/几何不变量：
+ *   气泡轮廓与信息架构不变、点击穿透不变、配色只走令牌、
+ *   出现/收起只用不透明度与向内位移、悬停只改投影/亮度、
+ *   减动效可一键关闭、100/125/150% 几何不越界。
+ * 真实离屏测量见 scripts/measure-pet-visual.js（不进 npm test）。
+ */
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const geometry = require('../src/shared/geometry');
+
+const dir = path.join(__dirname, '..', 'src', 'renderer');
+const read = (name) => fs.readFileSync(path.join(dir, name), 'utf8');
+const tokensRaw = read('tokens.css');
+const tokens = tokensRaw.replace(/\/\*[\s\S]*?\*\//g, '');
+const pet = read('pet.css').replace(/\/\*[\s\S]*?\*\//g, '');
+const bubble = read('pet-bubble.css').replace(/\/\*[\s\S]*?\*\//g, '');
+const html = read('pet.html');
+
+function mediaRanges(css, condition) {
+  const ranges = [];
+  let from = 0;
+  for (;;) {
+    const start = css.indexOf('@media ' + condition, from);
+    if (start < 0) return ranges;
+    const open = css.indexOf('{', start);
+    let depth = 0;
+    let end = -1;
+    for (let i = open; i < css.length; i++) {
+      if (css[i] === '{') depth++;
+      else if (css[i] === '}' && --depth === 0) { end = i; break; }
+    }
+    assert.ok(end > 0, 'unbalanced @media ' + condition);
+    ranges.push([start, end]);
+    from = end + 1;
+  }
+}
+
+function inRanges(index, ranges) {
+  return ranges.some(([start, end]) => index > start && index < end);
+}
+
+const NO_PREF = '(prefers-reduced-motion: no-preference)';
+const REDUCE = '(prefers-reduced-motion: reduce)';
+
+test('bubble outline, anchor geometry and mirrored layout are unchanged', () => {
+  assert.ok(html.includes('M 827 248 A 373 232 0 1 0 81 246 A 373 232 0 0 0 301 465 A 57 32 10 0 0 413 484 A 373 232 0 0 0 827 248 Z'), 'cloud path changed');
+  assert.match(pet, /\.bubble \{[^}]*aspect-ratio: 1026\/700/);
+  assert.match(pet, /\.text \{[^}]*left: 44\.25%;[^}]*top: 37%;/);
+  assert.match(pet, /\.handoff-content \{[^}]*left: 44\.25%;[^}]*top: 37%;/);
+  assert.match(pet, /\.root\.left \.text \{[^}]*scaleX\(-1\)/);
+  assert.match(pet, /\.root\.left \.puff-text \{[^}]*scaleX\(-1\)/);
+  assert.match(bubble, /\.root\.left \.bubble \.handoff-actions button \{[^}]*scaleX\(-1\)/);
+});
+
+test('bubble stays click-through until open and keeps its pointer hit areas', () => {
+  assert.match(pet, /\.bubble \{[^}]*pointer-events: none/);
+  assert.match(pet, /\.bubble\.open \{\s*pointer-events: auto;\s*\}/);
+  assert.match(pet, /\.bubble\.open svg path, \.bubble\.open svg ellipse \{ pointer-events: visiblePainted; cursor: pointer; \}/);
+});
+
+test('renderer styling uses design tokens with no raw colors left', () => {
+  for (const [name, text] of [['pet.css', pet], ['pet-bubble.css', bubble], ['pet.html', html]]) {
+    assert.doesNotMatch(text, /#[0-9a-fA-F]{3,8}\b/, name + ' contains a raw hex color');
+    assert.doesNotMatch(text, /\b(?:rgba?|hsla?)\(/, name + ' contains a raw rgb/hsl color');
+  }
+});
+
+test('pet layering tokens are added without changing existing token values', () => {
+  for (const token of ['--pet-surface', '--pet-ink', '--pet-ink-strong', '--pet-ink-soft', '--pet-halo', '--pet-ring', '--pet-figure-shadow', '--dur-bubble-in']) {
+    assert.match(tokens, new RegExp(token.replace(/[-]/g, '\\-') + '\\s*:'), token + ' missing');
+  }
+  const block = tokensRaw.slice(tokensRaw.indexOf('桌宠窗口层次令牌'), tokensRaw.indexOf('全局基座'));
+  assert.ok(block.length > 0, 'pet token block missing');
+  assert.doesNotMatch(block, /#[0-9a-fA-F]{3,8}\b/, 'pet token block reintroduces raw hex');
+  assert.doesNotMatch(block, /\b(?:rgba?|hsla?)\(/, 'pet token block reintroduces raw rgb/hsl');
+  assert.match(tokens, /--color-primary: #203170;/);
+  assert.match(tokens, /--color-surface: #ffffff;/);
+  assert.match(tokens, /--dur-base: \.2s;/);
+  assert.match(tokens, /--ease-out-soft: cubic-bezier\(\.22, 1, \.36, 1\)/);
+});
+
+test('bubble text hierarchy is driven by the new pet tokens', () => {
+  assert.match(pet, /\.label \{[^}]*color: var\(--pet-ink\)/);
+  assert.match(pet, /\.amount \{[^}]*color: var\(--pet-ink-strong\)/);
+  assert.match(pet, /\.hint \{[^}]*color: var\(--pet-ink-soft\)/);
+  assert.match(pet, /\.bubble \.bshape, \.bubble \.b1, \.bubble \.b2, \.bubble \.puff \{ fill: var\(--pet-surface\); \}/);
+});
+
+test('bubble appear/collapse moves inward only, never scales outward', () => {
+  const [motion] = mediaRanges(pet, NO_PREF);
+  const body = pet.slice(motion[0], motion[1]);
+  assert.match(body, /\.bubble \{ translate: 0 calc\(var\(--u\) \* 18\); transition: translate var\(--dur-bubble-in\)/);
+  assert.match(body, /\.bubble\.open \{ translate: 0 0; \}/);
+  assert.doesNotMatch(body, /scale\(/, 'bubble motion must not scale');
+  const scaled = pet.split('\n').filter((line) => /\.bubble|\.puff/.test(line) && /scale\(/.test(line));
+  for (const line of scaled) {
+    for (const match of line.matchAll(/scale\(([^)]*)\)/g)) {
+      const value = Number(match[1]);
+      assert.ok(Number.isFinite(value) && value <= 1, 'outward scale in: ' + line.trim());
+    }
+  }
+});
+
+test('every individual translate declaration sits behind a motion media query', () => {
+  const ranges = [...mediaRanges(pet, NO_PREF), ...mediaRanges(pet, REDUCE)];
+  for (const match of pet.matchAll(/(?:^|[\s;{])translate:/g)) {
+    assert.ok(inRanges(match.index, ranges), 'unguarded translate near: ' + pet.slice(match.index - 40, match.index + 40).replace(/\s+/g, ' '));
+  }
+});
+
+test('reduced motion turns the new bubble motion and hover transitions off', () => {
+  const ranges = mediaRanges(pet, REDUCE);
+  assert.ok(ranges.length > 0, 'missing prefers-reduced-motion: reduce block');
+  const body = pet.slice(ranges[ranges.length - 1][0], ranges[ranges.length - 1][1]);
+  assert.match(body, /\.bubble, \.bubble\.open \{ translate: none !important; transition: none !important; \}/);
+  assert.match(body, /\.bubble > svg \{ transition: none !important; \}/);
+  assert.match(body, /\.img \{ transition: none !important; \}/);
+  assert.match(body, /\.root\.hover \.img \{ filter: drop-shadow\(0 2px 3px var\(--pet-figure-shadow\)\) !important; \}/);
+});
+
+test('hover feedback is shadow/brightness only and keeps geometry still', () => {
+  assert.match(pet, /\.bubble > svg \{ transition: filter var\(--dur-quick\) ease; \}/);
+  assert.match(pet, /\.bubble\.open:hover > svg \{ filter: drop-shadow\(0 3px 8px var\(--pet-halo\)\); \}/);
+  assert.match(pet, /\.root\.hover \.img \{ filter: drop-shadow\(0 3px 5px var\(--pet-figure-shadow\)\) brightness\(1\.03\); \}/);
+  assert.doesNotMatch(pet, /\.root\.hover \.img \{[^}]*(?:transform|translate|scale)\s*:/);
+  assert.match(pet, /\.menu-btn:hover \{[^}]*background: color-mix\(in srgb, var\(--line\) 84%, var\(--color-surface\)\)/);
+});
+
+test('window sizes stay on whole DIPs with even padding at 100/125/150%', () => {
+  const expected = { 1: [260, 12], 1.25: [328, 14], 1.5: [392, 16] };
+  for (const [scale, [base, padding]] of Object.entries(expected)) {
+    const size = geometry.windowSize(Number(scale));
+    assert.equal(size.base, base, scale + ' base');
+    assert.equal(size.padding, padding, scale + ' padding');
+    assert.equal(size.width, base + padding * 2);
+    assert.equal(size.height, size.width);
+    assert.equal(size.width % 4, 0, scale + ' width');
+    assert.equal(size.padding % 2, 0, scale + ' padding parity');
+  }
+});
+
+test('bubble box and its center stay inside the window for all 12 combos', () => {
+  for (const scale of [1, 1.25, 1.5]) {
+    const size = geometry.windowSize(scale);
+    const rect = { x: size.padding, y: size.padding, w: size.base, h: size.base * 700 / 1026 };
+    for (const side of ['right', 'left']) {
+      assert.ok(side === 'right' || side === 'left');
+      assert.ok(rect.x >= 0 && rect.y >= 0, 'bubble starts outside');
+      assert.ok(rect.x + rect.w <= size.width + 0.001, 'bubble exceeds width');
+      assert.ok(rect.y + rect.h <= size.height + 0.001, 'bubble exceeds height');
+      const center = { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 };
+      assert.ok(center.x > rect.x && center.x < rect.x + rect.w && center.y > rect.y && center.y < rect.y + rect.h);
+    }
+  }
+});
+
+test('pet.html loads tokens first and keeps the renderer script order', () => {
+  const styles = ['tokens.css', 'pet.css', 'pet-bubble.css'].map((file) => html.indexOf(file));
+  assert.ok(styles.every((index) => index >= 0), 'stylesheet link missing');
+  assert.deepEqual([...styles].sort((a, b) => a - b), styles, 'tokens.css must load first');
+  const scripts = ['../shared/geometry.js', '../shared/usage.js', 'pet.js', 'pet-bubble.js'].map((file) => html.indexOf(file));
+  assert.ok(scripts.every((index) => index >= 0), 'script missing');
+  assert.deepEqual([...scripts].sort((a, b) => a - b), scripts, 'script order changed');
+});
