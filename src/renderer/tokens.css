@@ -85,6 +85,24 @@
   --ease-out-soft: cubic-bezier(.22, 1, .36, 1);   /* 收拢滑入 */
 }
 
+/* ============================================================
+   桌宠窗口层次令牌（T-009）：只新增令牌，不改上方既有令牌值
+
+   桌宠渲染页会按角色覆盖 --line / --text / --hint。下面这组把它们
+   整理成「面 / 主数值 / 正文 / 弱提示 / 光晕」五层，供 pet.css 与
+   pet-bubble.css 引用，避免再写裸色值；新动效时长也统一走令牌。
+   ============================================================ */
+:root {
+  --pet-surface: var(--color-surface);                                  /* 气泡面 */
+  --pet-ink: var(--text);                                               /* 正文 */
+  --pet-ink-strong: color-mix(in srgb, var(--text) 74%, var(--line));   /* 主数值，比正文深一档 */
+  --pet-ink-soft: var(--hint);                                          /* 弱提示 */
+  --pet-halo: color-mix(in srgb, var(--line) 14%, transparent);         /* 气泡悬停光晕 */
+  --pet-ring: color-mix(in srgb, var(--line) 42%, var(--color-surface));/* 焦点环 */
+  --pet-figure-shadow: color-mix(in srgb, var(--color-ink) 26%, transparent); /* 立绘投影 */
+  --dur-bubble-in: var(--dur-base);   /* 气泡出现 / 收起 */
+}
+
 /* —— 全局基座：只做无害兜底，不改变各窗口已有布局 —— */
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
