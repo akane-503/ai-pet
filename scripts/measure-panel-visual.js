@@ -279,6 +279,7 @@ const PROBE = `(() => {
     const elements = [...document.querySelectorAll(selector)];
     if (!elements.length) return { selector, count: 0, min: null, fail: 0 };
     let min = Infinity, fail = 0, sample = null;
+    const details = [];
     for (const el of elements) {
       const fg = toRGBA(getComputedStyle(el).color);
       const gradientTokens = ['--panel-grad-to', '--color-primary-soft'];
@@ -291,10 +292,11 @@ const PROBE = `(() => {
       let best = Infinity;
       for (const bg of bgs) best = Math.min(best, ratio(over(fg, bg), bg));
       if (best < 4.5) fail++;
+      details.push({ cls: el.className + '', ratio: round(best) });
       if (!sample) sample = { color: getComputedStyle(el).color, background: bgTokens ? 'token' : getComputedStyle(el).backgroundColor, effective: effectiveBg(el).map((n) => Math.round(n)), ratio: round(best), element: el.className || el.tagName };
       min = Math.min(min, best);
     }
-    return { selector, count: elements.length, min: round(min), fail, sample };
+    return { selector, count: elements.length, min: round(min), fail, sample, details };
   }
   function collect(config) {
     const controls = [];
@@ -368,11 +370,12 @@ const PANEL_CONTRAST = [
   ['.gt-node .gt-node-name', null],
   ['.gt-task .pm-chip', null],
   ['.pm-chip.st-ready', null],
-  ['.pm-chip.st-blocked', null],
+  ['.pm-ag .pm-chip.st-blocked', null],
   ['.pm-brief', null],
   ['.pm-ag .pm-node-row b', null],
   ['.gt-root .gt-name', 'gradient'],
   ['.pm-root-card b', 'gradient'],
+  ['.pm-root-card .pm-chip', 'gradient'],
   ['.pm-viewtabs button.on', null],
   ['.gt-task > button', null],
 ];
@@ -452,8 +455,18 @@ async function measure(win, config, label, shotName) {
   const result = await flush(win, `window.__probe.collect(${JSON.stringify(config)})`);
   if (shotName) {
     try {
+      // 截图前强制减动效，让入场动画的最终态（否则离屏窗口里停在 opacity:0）出现在图里。
+      win.setOpacity(0);
+      win.showInactive();
+      await wait(120);
+      const dbg = win.webContents.debugger;
+      if (!dbg.isAttached()) dbg.attach('1.3');
+      await dbg.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+      win.webContents.invalidate();
+      await wait(320);
       const image = await win.webContents.capturePage();
       fs.writeFileSync(path.join(SHOTS, shotName + '.png'), image.toPNG());
+      dbg.detach();
     } catch (error) {
       result.shotError = String(error && error.message || error);
     }
