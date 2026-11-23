@@ -42,6 +42,12 @@
     if (tree?.total) {
       rootCard.append(el(doc, 'span', 'mod-label', [tree.statusLabel === '状态未知' ? '' : tree.statusLabel,
         '已完成 ' + tree.completed + '/' + tree.total].filter(Boolean).join(' · ')));
+      const track = el(doc, 'span', 'mod-progress');
+      track.setAttribute('aria-hidden', 'true');
+      const fill = el(doc, 'i', 'mod-progress-fill');
+      fill.style.setProperty('--mod-progress', Math.round(tree.completed / tree.total * 100) + '%');
+      track.append(fill);
+      rootCard.append(track);
     }
     wrap.append(rootCard);
     const children = tree && Array.isArray(tree.children) ? tree.children : [];

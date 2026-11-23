@@ -293,7 +293,7 @@
       const current = items[0];
       const stateWord = node.data.blocker ? '卡住了' : current ? (statusLabels[current.status] || current.status) : '';
       const st = current ? tone(current.status) : 'blocked';
-      const detail = document.createElement('details'); detail.className = 'pm-ag st-' + st;
+      const detail = document.createElement('details'); detail.className = 'pm-ag st-' + st + (items.length || node.data.blocker ? '' : ' pm-empty');
       const summary = document.createElement('summary');
       const row = document.createElement('span'); row.className = 'pm-node-row';
       const dot = document.createElement('span'); dot.className = 'pm-dot' + (st === 'working' ? ' pulse' : '') + (st === 'blocked' ? ' alert' : '');

@@ -300,20 +300,16 @@ const PROBE = `(() => {
   }
   function collect(config) {
     const controls = [];
+    const seenEl = new Set();
     for (const selector of config.controls || []) {
       for (const el of document.querySelectorAll(selector)) {
-        if (!visible(el)) continue;
+        if (!visible(el) || seenEl.has(el)) continue;
+        seenEl.add(el);
         const h = hit(el);
         controls.push({ selector, name: el.id || el.className || el.textContent.trim().slice(0, 14), hit: h.kind, hitTag: h.tag });
       }
     }
-    const seen = new Set();
-    const unique = controls.filter((c) => {
-      const key = c.name + '|' + c.hit;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+    const unique = controls;
     const cards = [];
     for (const selector of config.cards || []) {
       for (const el of document.querySelectorAll(selector)) {
@@ -451,8 +447,28 @@ async function lastPanelSize(win, width) {
   })()`);
 }
 
+async function stablePanelSize(win, width) {
+  let last = null, stable = 0;
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    const hit = await lastPanelSize(win, width);
+    if (hit) {
+      if (last && hit.h === last.h && hit.w === last.w) stable++;
+      else stable = 0;
+      if (stable >= 3) return hit;
+      last = hit;
+    }
+    await wait(120);
+  }
+  return last;
+}
+
 async function measure(win, config, label, shotName) {
   const result = await flush(win, `window.__probe.collect(${JSON.stringify(config)})`);
+  if (shotName && config.shotScript) {
+    await flush(win, config.shotScript);
+    await wait(180);
+  }
   if (shotName) {
     try {
       // 截图前强制减动效，让入场动画的最终态（否则离屏窗口里停在 opacity:0）出现在图里。
@@ -486,7 +502,7 @@ async function measurePanel(zoom, state) {
   await open(win, 'panel.html', zoom);
   await flush(win, `window.__harness.emit('data', ${JSON.stringify(PANEL_DATA)}); true`);
   await wait(260);
-  const base = await lastPanelSize(win, 296);
+  const base = await stablePanelSize(win, 296);
   if (!base) throw new Error('panel did not report its size');
   win.setContentSize(296, Math.ceil(base.h * zoom));
   await wait(220);
@@ -495,7 +511,7 @@ async function measurePanel(zoom, state) {
   if (state === 'quota') {
     measured = await measure(win, {
       controls: PANEL_CONTROLS_QUOTA, cards: PANEL_CARDS, contrast: PANEL_CONTRAST,
-    }, `panel-quota ${Math.round(zoom * 100)}%`, zoom === 1 ? 'panel-quota' : null);
+    }, `panel-quota ${Math.round(zoom * 100)}%`, zoom === 1 || zoom === 1.5 ? 'panel-quota' + (zoom === 1 ? '' : '-150') : null);
   } else {
     win.setContentSize(560, Math.ceil(560 * zoom));
     await wait(160);
@@ -507,7 +523,7 @@ async function measurePanel(zoom, state) {
       await poll(win, 'document.querySelector(".pm-map-wrap") ? true : null');
     }
     await wait(320);
-    const size = await lastPanelSize(win, 560);
+    const size = await stablePanelSize(win, 560);
     if (!size) throw new Error('panel wide size missing');
     win.setContentSize(560, Math.ceil(size.h * zoom));
     await wait(260);
@@ -517,7 +533,10 @@ async function measurePanel(zoom, state) {
       contrast: state === 'map'
         ? PANEL_CONTRAST.filter(([selector]) => !selector.includes('.gt-task'))
         : PANEL_CONTRAST,
-    }, `panel-${state} ${Math.round(zoom * 100)}%`, zoom === 1 ? 'panel-' + state : null);
+      shotScript: state === 'map'
+        ? '(() => { const d = [...document.querySelectorAll(".pm-ag")].find((el) => el.querySelector(".task-meta")); if (d) d.open = true; return true; })()'
+        : '(() => { const d = document.querySelector(".gt-task"); if (d) d.open = true; return true; })()',
+    }, `panel-${state} ${Math.round(zoom * 100)}%`, zoom === 1 || zoom === 1.5 ? 'panel-' + state + (zoom === 1 ? '' : '-150') : null);
   }
   win.destroy();
   return measured;
@@ -530,7 +549,8 @@ async function measureModuleTree(zoom) {
   await wait(240);
   const result = await measure(win, {
     controls: MODULE_CONTROLS, cards: MODULE_CARDS, contrast: MODULE_CONTRAST,
-  }, `moduletree ${Math.round(zoom * 100)}%`, zoom === 1 ? 'moduletree' : null);
+    shotScript: '(() => { const d = document.querySelector(".mod-card"); if (d) d.open = true; return true; })()',
+  }, `moduletree ${Math.round(zoom * 100)}%`, zoom === 1 || zoom === 1.5 ? 'moduletree' + (zoom === 1 ? '' : '-150') : null);
   win.destroy();
   return result;
 }
@@ -550,7 +570,8 @@ async function measureAgentMap(zoom) {
   await wait(260);
   const result = await measure(win, {
     controls: AGENTMAP_CONTROLS, cards: AGENTMAP_CARDS, contrast: AGENTMAP_CONTRAST, allowScrollX: true,
-  }, `agentmap ${Math.round(zoom * 100)}%`, zoom === 1 ? 'agentmap' : null);
+    shotScript: '(() => { const n = [...document.querySelectorAll(".mm-node")].find((el) => el.querySelector(".mm-detail")); if (n) n.click(); return true; })()',
+  }, `agentmap ${Math.round(zoom * 100)}%`, zoom === 1 || zoom === 1.5 ? 'agentmap' + (zoom === 1 ? '' : '-150') : null);
   win.destroy();
   return result;
 }

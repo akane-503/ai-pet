@@ -11,8 +11,8 @@ html, body { margin: 0; background: transparent; font-family: var(--font-sans); 
 
 /* —— 额度状态卡：有效 / 过期 / 缺字段 / 失效 / 限流 / 网络失败各有层次 —— */
 .info { display: grid; gap: 1px; margin: 0 0 var(--space-3); padding: var(--space-1); border: 1px solid var(--panel-line); border-radius: var(--radius-lg); background: linear-gradient(180deg, var(--panel-tint), color-mix(in srgb, var(--panel-tint) 55%, var(--color-surface))); overflow: hidden; }
-.info .row { position: relative; display: flex; justify-content: space-between; align-items: baseline; gap: 6px; min-width: 0; margin: 0; padding: 4px 6px 4px 16px; border-radius: var(--radius-sm); }
-.info .row::before { content: ''; position: absolute; left: 5px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--panel-ink-faint); }
+.info .row { position: relative; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; column-gap: 6px; row-gap: 1px; min-width: 0; margin: 0; padding: 4px 6px 4px 16px; border-radius: var(--radius-sm); }
+.info .row::before { content: ''; position: absolute; left: 5px; top: 8px; width: 6px; height: 6px; border-radius: 50%; background: var(--panel-ink-faint); }
 .info .row.q-ok::before { background: var(--color-ok); }
 .info .row.q-hot::before, .info .row.q-rate::before { background: var(--color-warn); }
 .info .row.q-stale::before { background: transparent; border: 1px dashed var(--panel-ink-faint); }
@@ -25,11 +25,11 @@ html, body { margin: 0; background: transparent; font-family: var(--font-sans); 
 .info .row.q-stale { background: color-mix(in srgb, var(--panel-idle-soft) 55%, transparent); }
 .info .row.q-missing { background: var(--panel-idle-soft); }
 .info .row.q-missing .v.err { color: var(--panel-ink-soft); font-weight: 500; }
-.info .k { color: var(--panel-accent-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.info .v { color: var(--panel-ink-strong); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 0; display: flex; align-items: baseline; gap: 4px; }
-.info .v .k { flex: 0 1 auto; min-width: 0; color: var(--panel-ink-soft); font-weight: 500; }
+.info .k { color: var(--panel-accent-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; min-width: 84px; }
+.info .v { color: var(--panel-ink-strong); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 0; max-width: 100%; margin-left: auto; display: flex; align-items: baseline; gap: 4px; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; text-align: right; }
+.info .v .k { flex: 0 1 auto; min-width: 0; color: var(--panel-ink-soft); font-weight: 500; white-space: normal; overflow-wrap: anywhere; }
 .info .v.stale { color: var(--panel-ink-faint); font-weight: 500; }
-.info .v.err { color: var(--panel-danger-ink); font-weight: 600; display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.info .v.err { color: var(--panel-danger-ink); font-weight: 600; display: block; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .info .v.hot { color: var(--panel-hot-ink); }
 /* 送额度待领取 / 额度卡住：整行可点，暖色但文字保持可读 */
 .info .row.claim { cursor: pointer; background: var(--panel-claim-soft); border: 1px solid color-mix(in srgb, var(--color-warn) 24%, transparent); }
@@ -184,6 +184,9 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
 .pm-ag.st-blocked { border-left-color: var(--color-danger); border-color: color-mix(in srgb, var(--color-danger) 38%, var(--color-surface)); }
 .pm-ag.st-ready { border-left-color: var(--color-warn); }
 .pm-ag.st-done { border-left-color: var(--color-ok); opacity: .9; }
+/* 没有任何任务的骨架节点不冒充「阻塞」：只留中性边与灰点 */
+.pm-ag.pm-empty { border-color: var(--panel-line); border-left-color: var(--panel-line-strong); }
+.pm-ag.pm-empty .pm-dot { background: var(--panel-idle-ink); box-shadow: 0 0 0 3px var(--panel-idle-soft); }
 .pm-ag[open] { border-color: var(--panel-line-strong); box-shadow: var(--panel-shadow-lift); background: linear-gradient(180deg, var(--color-surface), color-mix(in srgb, var(--panel-tint) 42%, var(--color-surface))); }
 .pm-ag summary { list-style: none; display: flex; cursor: pointer; padding: 1px 4px; margin: -1px -4px; border-radius: var(--radius-xs); transition: background-color var(--dur-panel); }
 .pm-ag summary::-webkit-details-marker { display: none; }
