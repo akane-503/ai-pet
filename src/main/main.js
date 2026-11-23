@@ -65,10 +65,14 @@ try {
   }
   if (fixed) config.save();
 } catch (_) { /* 配置还没成形就不迁移 */ }
-// Kimi 桌面版接入：旧配置没有 kimi 数据源，补默认项；本机已有 Kimi Work 数据就直接启用
+// Kimi 桌面版接入：旧配置没有 kimi 数据源，补默认项；本机已有 Kimi Work 数据就直接启用。
+// 补种门控与托盘角色菜单同口径（launcher.menuAvailable）：工具本机不存在就不补种——
+// 卸载后删掉的源重启不复活，面板额度列表也不多出无效行；显式配置的条目（含手动停用）不受影响。
+// （启动期直接用 config.data.launch：CHARACTERS 还没初始化，launchCfg() 此处会踩 TDZ；
+//   对内置角色两者等价，resolve 只读自己的那个键。）
 try {
   const ps = config.data.providers || [];
-  if (!ps.some((p) => p && p.type === 'kimi')) {
+  if (!ps.some((p) => p && p.type === 'kimi') && launcher.menuAvailable(launcher.resolve('kimi', config.data.launch))) {
     const d = defaultConfig().providers.find((p) => p.type === 'kimi');
     const dir = d.agentDir || require('./providers/kimi').AGENT_DIR;
     d.enabled = fs.existsSync(dir);
@@ -330,11 +334,12 @@ function sendSettings(ch, payload) { if (settingsWin && !settingsWin.isDestroyed
 function sendPanel(ch, payload) { if (panelWin && !panelWin.isDestroyed()) panelWin.webContents.send(ch, payload); }
 function publicConfig() { return config.data; }
 function pushData() {
+  const menuChars = menuCharacters(); // 面板「角色」下拉同口径清单；隐藏选中的安全回退在这里先行生效
   const character = resolveCharacter();
   if (character !== currentCharacter) { currentCharacter = character; updateTrayMenu(); }
   const payload = {
     snapshots: state.data.snapshots, ledgers: state.data.ledgers, config: publicConfig(), activity: lastActivity, character, quotaOnly: QUOTA_ONLY,
-    characters: allCharacters(), characterImages: characterImages(), notifications: state.data.notifications.slice(0, 50), maxBalanceSeen: state.data.maxBalanceSeen,
+    characters: allCharacters(), availableCharacters: menuChars, characterImages: characterImages(), notifications: state.data.notifications.slice(0, 50), maxBalanceSeen: state.data.maxBalanceSeen,
     giftClaims: (state.data.giftClaims || []).filter((c) => !c.claimed && !c.resolved),
     snapAvailable: winsnap.available(), refreshing, launchLabel: (launcher.resolve(character, launchCfg()) || {}).label || null,
     colors: (allCharacters().find((c) => c.id === character) || CHARACTERS[0]).colors, why: whyCharacter(), activeProviders: activeProviderIds(),
@@ -852,11 +857,8 @@ function buildMenuTemplate() {
   const unread = state.data.notifications.filter((n) => !n.read).length;
   // 角色子菜单跟随工具真实存在性（判定口径与 launchTargets 的 menuAvailable 一致）：
   // 没装/没接入的内置角色不再出现，用户自加的动态角色保持现状不参与过滤；「自动」永远在列。
-  const chars = availableCharacters();
-  // 手动指定的角色被隐藏时安全回退：菜单勾选与实际角色一起回到「自动」，只改这一个字段，不丢其他配置
-  if (ap.character && ap.character !== 'auto' && !chars.some((c) => c.id === ap.character)) {
-    ap.character = 'auto'; config.saveSoon(); pushData();
-  }
+  // 清单与「隐藏选中安全回退」由 menuCharacters 统一提供，快捷面板「角色」下拉共用同一口径。
+  const chars = menuCharacters();
   const charItems = [{ label: '自动（跟随当前 agent）', type: 'radio', checked: ap.character === 'auto', click: () => setAppearance({ character: 'auto' }) },
     ...chars.map((c) => ({ label: c.name, type: 'radio', checked: ap.character === c.id, click: () => setAppearance({ character: c.id }) }))];
   // 菜单只挂当前真实存在的工具入口：当前角色的入口和「打开其他/转接」都过同一个 menuAvailable
@@ -913,6 +915,17 @@ function availableCharacters() {
   return list;
 }
 let charCache = null;
+// 托盘「🎭 角色」子菜单与快捷面板「角色」下拉共用同一份清单与安全回退：
+// 手动指定的角色被隐藏时回退到「自动」，只改这一个字段，不丢其他配置；
+// pushData 在解析当前角色前先走这里，保证托盘、面板和实际角色一致回落。
+function menuCharacters() {
+  const chars = availableCharacters();
+  const ap = config.data.appearance;
+  if (ap.character && ap.character !== 'auto' && !chars.some((c) => c.id === ap.character)) {
+    ap.character = 'auto'; config.saveSoon(); pushData();
+  }
+  return chars;
+}
 // 宠物右键只放快捷动作；外观 / 开关在右上角面板，完整列表留给托盘
 function petMenuTemplate() {
   const all = buildMenuTemplate();

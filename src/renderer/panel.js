@@ -471,7 +471,10 @@
       }
     }
     $('#info').innerHTML = rows.join('') || '<div class="row"><span class="k">还没有启用的数据源</span></div>';
-    const sel = $('[data-cfg=character]'); sel.innerHTML = '<option value="auto">自动（跟随 agent）</option>' + (d.characters || []).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join(''); sel.value = ap.character || 'auto';
+    // 「角色」下拉与托盘「🎭 角色」子菜单同口径：按主进程推送的 availableCharacters（menuCharacters 过滤）渲染，
+    // auto 永远在列；选中的角色被隐藏时下拉安全回落到「自动」（配置回退由主进程统一完成）。
+    const availChars = d.availableCharacters || d.characters || [];
+    const sel = $('[data-cfg=character]'); sel.innerHTML = '<option value="auto">自动（跟随 agent）</option>' + availChars.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join(''); sel.value = (!ap.character || ap.character === 'auto' || availChars.some((c) => c.id === ap.character)) ? (ap.character || 'auto') : 'auto';
     $('[data-cfg=scale]').value = ap.scale; $('#scale-val').textContent = Math.round(ap.scale * 100) + '%';
     $('[data-cfg=sound]').value = ap.sound; $('[data-cfg=volume]').value = ap.volume; $('[data-cfg=peakMode]').value = ap.peakMode;
     for (const k of ['bubbleOn', 'quipsOn', 'snapWindows', 'alwaysOnTop']) $(`[data-cfg=${k}]`).checked = !!ap[k];

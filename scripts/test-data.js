@@ -2295,6 +2295,120 @@ test('character submenu follows tool availability: absent characters vanish, aut
   assert.deepEqual(picks, ['grok'], '存在角色点击行为在册');
 });
 
+test('kimi quota source reseeding follows tool availability: deleted source stays deleted, present tool seeds, explicit entries untouched', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const slice = source.slice(source.indexOf('// Kimi 桌面版接入'), source.indexOf('// 安装器把填的 DeepSeek Key'));
+  const DATA_DIR = 'D:\\fixture\\kimi-agent';
+  const saves = [];
+  const mk = ({ providers = [], available = false, dataDirExists = false }) => vm.createContext({
+    config: { data: { providers, launch: {} }, save: () => saves.push(1) },
+    defaultConfig: () => ({ providers: [{ type: 'kimi', enabled: false, agentDir: '' }] }),
+    fs: { existsSync: (p) => !!dataDirExists && p === DATA_DIR },
+    require: (p) => (String(p).includes('kimi') ? { AGENT_DIR: DATA_DIR } : {}),
+    // 存在性判定与托盘角色菜单同一口径：menuAvailable 说没装就是没装
+    launcher: { resolve: (id) => ({ id }), menuAvailable: (spec) => !!available && spec.id === 'kimi' },
+  });
+  // 工具未安装（如已卸载 Kimi 桌面版）：缺源不补种，删掉的源重启不复活，也不写盘
+  let ctx = mk({ available: false });
+  vm.runInContext(slice, ctx);
+  assert.deepEqual(ctx.config.data.providers, [], '工具不存在时不补种 kimi 数据源（删源重启不复活）');
+  assert.deepEqual(saves, [], '不补种就不写配置');
+  // 工具存在 + 本机有 Kimi Work 数据：正常补种并启用
+  ctx = mk({ available: true, dataDirExists: true });
+  vm.runInContext(slice, ctx);
+  assert.deepEqual(ctx.config.data.providers, [{ type: 'kimi', enabled: true, agentDir: '' }], '工具存在且本机有数据时补种并启用');
+  assert.deepEqual(saves, [1], '补种后保存一次配置');
+  // 工具存在但还没有本机数据：补种为停用（面板额度列表只渲染 enabled 源，不出现该行）
+  ctx = mk({ available: true, dataDirExists: false });
+  vm.runInContext(slice, ctx);
+  assert.deepEqual(ctx.config.data.providers, [{ type: 'kimi', enabled: false, agentDir: '' }], '工具存在但无本机数据时补种为停用');
+  // 显式配置不受影响：已有 kimi 条目（含手动停用）原样保留，不做存在性改动
+  ctx = mk({ providers: [{ type: 'kimi', enabled: false, apiKey: 'keep' }], available: false });
+  vm.runInContext(slice, ctx);
+  assert.deepEqual(ctx.config.data.providers, [{ type: 'kimi', enabled: false, apiKey: 'keep' }], '显式配置的条目不被补种逻辑改动');
+});
+
+test('pushData carries the tray-caliber character list and falls back before resolving the current character', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const order = [];
+  const sent = [];
+  const ctx = vm.createContext({
+    menuCharacters: () => { order.push('menuCharacters'); return [{ id: 'grok', name: 'Grok 娘 · xAI' }]; },
+    resolveCharacter: () => { order.push('resolveCharacter'); return 'grok'; },
+    currentCharacter: null,
+    updateTrayMenu: () => {},
+    state: { data: { snapshots: {}, ledgers: {}, notifications: [], maxBalanceSeen: {}, giftClaims: [] } },
+    publicConfig: () => ({ appearance: {} }),
+    lastActivity: null,
+    QUOTA_ONLY: false,
+    allCharacters: () => [{ id: 'kimi', name: 'Kimi 娘 · 月之暗面' }, { id: 'grok', name: 'Grok 娘 · xAI' }],
+    characterImages: () => ({}),
+    sendPet: (ch, p) => sent.push(['pet', ch, p]),
+    sendSettings: () => {},
+    sendPanel: () => {},
+    winsnap: { available: () => false },
+    refreshing: false,
+    launcher: { resolve: () => ({ label: 'Codex' }) },
+    launchCfg: () => ({}),
+    whyCharacter: () => '',
+    activeProviderIds: () => [],
+  });
+  vm.runInContext(source.slice(source.indexOf('function pushData('), source.indexOf('function panelPlace(')), ctx);
+  vm.runInContext('pushData()', ctx);
+  assert.deepEqual(order, ['menuCharacters', 'resolveCharacter'], '先做同口径回退再解析当前角色，托盘/面板/实际角色一致');
+  const payload = sent.find(([w, ch]) => w === 'pet' && ch === 'data')[2];
+  assert.deepEqual(payload.availableCharacters, [{ id: 'grok', name: 'Grok 娘 · xAI' }], 'payload 携带托盘同口径清单供面板下拉使用');
+  assert.deepEqual(payload.characters, [{ id: 'kimi', name: 'Kimi 娘 · 月之暗面' }, { id: 'grok', name: 'Grok 娘 · xAI' }], '全量清单照旧携带，设置页等其他消费者不受影响');
+});
+
+test('panel character dropdown shares the tray caliber: absent characters vanish, auto stays, hidden selection falls back', () => {
+  const nodes = new Map();
+  function element() {
+    return { value: '', innerHTML: '', textContent: '', hidden: false, checked: false, title: '', style: {}, scrollWidth: 0, clientWidth: 10, scrollHeight: 300, children: [], listeners: {}, classList: { toggle() {} },
+      addEventListener(name, cb) { this.listeners[name] = cb; }, append(child) { this.children.push(child); }, replaceChildren() { this.children = []; }, setAttribute() {} };
+  }
+  const query = (selector) => { if (!nodes.has(selector)) nodes.set(selector, element()); return nodes.get(selector); };
+  let dataHandler = null;
+  const ctx = vm.createContext({
+    document: {
+      querySelector: query,
+      documentElement: { style: { setProperty() {} } },
+      createElement: element, createElementNS: (_ns, _tag) => element(),
+      addEventListener() {},
+    },
+    getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    localStorage: { getItem: () => '', setItem() {} },
+    requestAnimationFrame: (cb) => cb(),
+    window: {
+      pet: { invoke: async () => ({}), on(ch, cb) { if (ch === 'data') dataHandler = cb; }, send() {} },
+      addEventListener() {},
+    },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/renderer/panel.js'), 'utf8'), ctx);
+  assert.ok(dataHandler, 'panel.js registers a data handler');
+  // 全量 characters 里还有 Kimi 娘，但同口径 availableCharacters 已把它过滤掉；disabled 的 kimi 数据源也不占额度行
+  const payload = (apCharacter) => ({
+    colors: ['#111111', '#222222', '#333333'],
+    character: 'grok', why: '',
+    giftClaims: [],
+    config: { appearance: { character: apCharacter, scale: 1, sound: 'off', volume: 0.5, peakMode: 'default', bubbleOn: true, quipsOn: true, snapWindows: true, alwaysOnTop: true }, providers: [{ id: 'kimi-row', type: 'kimi', name: 'Kimi', enabled: false }] },
+    snapshots: {}, ledgers: {},
+    availableCharacters: [{ id: 'grok', name: 'Grok 娘 · xAI' }, { id: 'trae', name: 'Trae' }],
+    characters: [{ id: 'kimi', name: 'Kimi 娘 · 月之暗面' }, { id: 'grok', name: 'Grok 娘 · xAI' }, { id: 'trae', name: 'Trae' }],
+    quotaOnly: false,
+  });
+  dataHandler(payload('kimi'));
+  const sel = query('[data-cfg=character]');
+  assert.match(sel.innerHTML, /<option value="auto">自动（跟随 agent）<\/option>/, 'auto 永远在列');
+  assert.match(sel.innerHTML, /Grok 娘 · xAI/);
+  assert.match(sel.innerHTML, /Trae/);
+  assert.doesNotMatch(sel.innerHTML, /Kimi 娘/, '未安装工具的角色不进下拉（与托盘子菜单同口径）');
+  assert.equal(sel.value, 'auto', '选中的角色被隐藏时下拉安全回落到「自动」');
+  assert.doesNotMatch(query('#info').innerHTML, /Kimi/, '停用/未种的数据源不占面板额度行');
+  dataHandler(payload('grok'));
+  assert.equal(sel.value, 'grok', '还在的角色保持选中，不被回退');
+});
+
 test('sessions started by a takeover prompt are named by its task label, not the whole command', () => {
   const { sessionName } = require('../src/main/handoff-api');
   // 现在的指令只有「技能命令 + 任务名」，任务名就是会话名
