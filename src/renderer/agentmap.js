@@ -34,10 +34,10 @@
     svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
     const bg = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
     bg.setAttribute('cx', size / 2); bg.setAttribute('cy', size / 2); bg.setAttribute('r', r);
-    bg.setAttribute('fill', 'none'); bg.setAttribute('stroke', '#ffffff3d'); bg.setAttribute('stroke-width', 4);
+    bg.setAttribute('fill', 'none'); bg.setAttribute('class', 'mm-ring-track'); bg.setAttribute('stroke-width', 4);
     const fg = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
     fg.setAttribute('cx', size / 2); fg.setAttribute('cy', size / 2); fg.setAttribute('r', r);
-    fg.setAttribute('fill', 'none'); fg.setAttribute('stroke', '#9fe8bb'); fg.setAttribute('stroke-width', 4);
+    fg.setAttribute('fill', 'none'); fg.setAttribute('class', 'mm-ring-fill'); fg.setAttribute('stroke-width', 4);
     fg.setAttribute('stroke-linecap', 'round');
     fg.setAttribute('stroke-dasharray', `${Math.round(c * (stats.total ? stats.done / stats.total : 0))} ${Math.round(c)}`);
     fg.setAttribute('transform', `rotate(-90 ${size / 2} ${size / 2})`);
@@ -165,7 +165,7 @@
       marker.setAttribute('refX', 6.5); marker.setAttribute('refY', 4); marker.setAttribute('markerWidth', 7); marker.setAttribute('markerHeight', 7);
       marker.setAttribute('orient', 'auto-start-reverse');
       const arrowPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      arrowPath.setAttribute('d', 'M0,0.8 L7,4 L0,7.2 z'); arrowPath.setAttribute('fill', '#8fa3c8');
+      arrowPath.setAttribute('d', 'M0,0.8 L7,4 L0,7.2 z'); arrowPath.setAttribute('class', 'mm-arrow-head');
       marker.append(arrowPath); defs.append(marker); svg.append(defs);
       for (const n of all) {
         if (!n.parent || !n.parent.el) continue;

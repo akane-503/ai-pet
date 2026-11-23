@@ -7,43 +7,68 @@
 <link rel="stylesheet" href="tokens.css">
 <style>
 * { box-sizing: border-box; }
-body { margin: 0; height: 100vh; display: flex; flex-direction: column; font-family: var(--font-sans); font-size: var(--font-size-md); color: var(--color-ink); background: var(--page); }
-header { display: flex; gap: 8px; align-items: center; padding: 10px 14px; background: var(--surface); border-bottom: 1px solid var(--border); }
-header b { color: var(--line); white-space: nowrap; }
-input { flex: 1; height: 32px; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0 10px; font: inherit; }
-button { height: 32px; border: 1px solid var(--border); background: var(--color-surface); border-radius: var(--radius-md); padding: 0 12px; cursor: pointer; font: inherit; }
-main { flex: 1; overflow: auto; padding: 14px 16px; }
-.hint { color: var(--muted); margin: 0; }
-.mod-tree { display: flex; flex-direction: column; gap: 12px; max-width: 720px; }
-.mod-root, .mod-card, .mod-parent { border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--surface); }
-.mod-root { padding: 12px 14px; border: none; background: linear-gradient(135deg, var(--line), var(--color-primary-soft)); color: #fff; box-shadow: 0 2px 10px color-mix(in srgb, var(--line) 20%, transparent); }
-.mod-root .mod-label { color: #ffffffb0; }
-.mod-goal { display: block; font-size: 16px; }
-.mod-label { font-size: 11px; color: var(--muted); }
-/* 图形树轨道：缩进 + 竖轨 + 肘形连线，与面板任务树同一套视觉语言 */
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; font-family: var(--font-sans); font-size: var(--font-size-md); color: var(--panel-ink); background: linear-gradient(180deg, color-mix(in srgb, var(--color-page) 86%, var(--color-surface)), var(--color-page)); }
+header { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; padding: 10px 14px; background: color-mix(in srgb, var(--color-surface) 94%, var(--color-page)); border-bottom: 1px solid var(--panel-line); flex: none; }
+header b { color: var(--line); white-space: nowrap; font-size: var(--font-size-md); letter-spacing: .02em; }
+header b::before { content: ''; display: inline-block; width: 4px; height: 14px; margin-right: 7px; border-radius: 2px; background: linear-gradient(180deg, var(--line), var(--color-primary-soft)); vertical-align: -2px; }
+input { flex: 1 1 200px; min-width: 0; height: 32px; border: 1px solid var(--panel-line-strong); border-radius: var(--radius-md); padding: 0 10px; font: inherit; font-size: var(--font-size-sm); color: var(--panel-ink); background: var(--color-field); transition: border-color var(--dur-panel), box-shadow var(--dur-panel); }
+input:hover { border-color: var(--color-text); }
+input:focus-visible, button:focus-visible, .mod-summary:focus-visible { outline: 2px solid var(--color-text); outline-offset: 1px; box-shadow: 0 0 0 3px var(--panel-focus); }
+button { height: 32px; border: 1px solid var(--panel-line-strong); background: var(--color-surface); color: var(--panel-accent-ink); border-radius: var(--radius-md); padding: 0 12px; cursor: pointer; font: inherit; font-size: var(--font-size-sm); white-space: nowrap; transition: background-color var(--dur-panel), border-color var(--dur-panel), color var(--dur-panel), box-shadow var(--dur-panel); }
+button:hover { background: var(--panel-tint); border-color: var(--color-text); color: var(--panel-ink); box-shadow: var(--panel-shadow); }
+button:active { background: var(--panel-tint-strong); }
+#read { background: var(--line); border-color: var(--line); color: var(--color-surface); font-weight: 700; }
+#read:hover { color: var(--color-surface); background: color-mix(in srgb, var(--line) 88%, var(--color-ink)); box-shadow: var(--panel-shadow); }
+main { flex: 1; overflow: auto; padding: var(--space-4); scrollbar-width: thin; scrollbar-color: var(--panel-line-strong) transparent; }
+.hint { color: var(--panel-ink-soft); margin: 0 0 var(--space-2); font-size: var(--font-size-sm); }
+#source { min-height: 1.4em; }
+.mod-tree { display: flex; flex-direction: column; gap: var(--space-3); max-width: 720px; margin-inline: auto; }
+.mod-root, .mod-card, .mod-parent { border: 1px solid var(--panel-line); border-radius: var(--radius-lg); background: var(--color-surface); }
+.mod-root { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 12px 14px; border: none; background: linear-gradient(135deg, var(--line), var(--panel-grad-to)); color: var(--color-surface); box-shadow: var(--panel-shadow), inset 0 1px 0 var(--panel-sheen); }
+.mod-root .mod-label { color: color-mix(in srgb, var(--color-surface) 88%, transparent); }
+.mod-goal { flex: 1 1 240px; min-width: 0; font-size: var(--font-size-lg); line-height: 1.35; }
+.mod-progress { flex: 1 0 100%; height: 5px; border-radius: var(--radius-pill); background: var(--panel-track); overflow: hidden; }
+.mod-progress-fill { display: block; height: 100%; width: var(--mod-progress, 0%); border-radius: inherit; background: var(--panel-fill); transition: width var(--dur-slow) var(--ease-out-soft); }
+.mod-label { font-size: var(--font-size-xs); color: var(--panel-ink-soft); }
+/* 图形树轨道：圆角肘形连线 + 竖轨，与快捷面板任务树同一套视觉语言 */
 .mod-list { list-style: none; margin: 0; padding: 0 0 0 16px; position: relative; }
-.mod-list::before { content: ''; position: absolute; left: 6px; top: -8px; bottom: 18px; width: 2px; border-radius: 2px; background: color-mix(in srgb, var(--hint) 34%, transparent); }
+.mod-list::before { content: ''; position: absolute; left: 6px; top: -8px; bottom: 18px; width: 2px; border-radius: 2px; background: linear-gradient(180deg, var(--panel-rail), color-mix(in srgb, var(--panel-rail) 30%, transparent)); }
 .mod-list > li { position: relative; margin: 8px 0 0 12px; }
-.mod-list > li::before { content: ''; position: absolute; left: -12px; top: 17px; width: 12px; height: 2px; background: color-mix(in srgb, var(--hint) 34%, transparent); }
-.mod-parent { padding: 8px 10px; }
-.mod-parent-name { display: block; margin-bottom: 6px; }
-.mod-summary { list-style: none; display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 10px 12px; }
+.mod-list > li::before { content: ''; position: absolute; left: -12px; top: -6px; width: 12px; height: 25px; border-left: 2px solid var(--panel-rail); border-bottom: 2px solid var(--panel-rail); border-bottom-left-radius: 8px; }
+.mod-parent { padding: 8px 10px 10px; background: color-mix(in srgb, var(--color-surface) 92%, var(--panel-tint)); box-shadow: var(--panel-shadow); }
+.mod-parent-name { display: block; margin: 2px 0 4px 2px; color: var(--panel-ink); padding-left: 7px; border-left: 3px solid var(--color-text); font-size: var(--font-size-sm); }
+.mod-summary { list-style: none; display: flex; align-items: center; gap: var(--space-2); cursor: pointer; padding: 10px 12px; border-radius: var(--radius-lg); transition: background-color var(--dur-panel); }
 .mod-summary::-webkit-details-marker { display: none; }
-.mod-card { border-left: 4px solid var(--color-idle); box-shadow: var(--shadow-sm); }
-.st-doing .mod-card { border-left-color: var(--line); }
+.mod-summary:hover { background: var(--panel-tint); }
+.mod-card { border-left: 3px solid var(--panel-idle-ink); box-shadow: var(--panel-shadow); transition: border-color var(--dur-panel), box-shadow var(--dur-panel), background-color var(--dur-panel); }
+.mod-card:hover { border-color: var(--panel-line-strong); box-shadow: var(--panel-shadow-lift); }
+.mod-card[open] { border-color: var(--panel-line-strong); box-shadow: var(--panel-shadow-lift); background: linear-gradient(180deg, var(--color-surface), color-mix(in srgb, var(--panel-tint) 38%, var(--color-surface))); }
+.st-doing .mod-card { border-left-color: var(--color-text); }
 .st-review .mod-card { border-left-color: var(--color-warn); }
 .st-gap .mod-card { border-left-color: var(--color-danger); }
 .st-done .mod-card { border-left-color: var(--color-ok); }
-.mod-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--color-idle); flex: none; }
-.st-doing .mod-dot { background: var(--line); animation: mod-pulse 2.2s ease-in-out infinite; }
-.st-review .mod-dot { background: var(--color-warn); }
-.st-gap .mod-dot { background: var(--color-danger); }
-.st-done .mod-dot { background: var(--color-ok); }
-@keyframes mod-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--line) 30%, transparent); } 50% { box-shadow: 0 0 0 5px transparent; } }
-@media (prefers-reduced-motion: reduce) { .st-doing .mod-dot { animation: none; } }
-.mod-body { padding: 0 12px 10px 30px; color: var(--muted); font-size: 12px; }
+.mod-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--panel-idle-ink); box-shadow: 0 0 0 3px var(--panel-idle-soft); flex: none; }
+.st-doing .mod-dot { background: var(--color-text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-text) 16%, transparent); animation: mod-pulse 2.2s ease-in-out infinite; }
+.st-review .mod-dot { background: var(--color-warn); box-shadow: 0 0 0 3px var(--panel-warn-soft); }
+.st-gap .mod-dot { background: var(--color-danger); box-shadow: 0 0 0 3px var(--panel-danger-soft); }
+.st-done .mod-dot { background: var(--color-ok); box-shadow: 0 0 0 3px var(--panel-ok-soft); }
+@keyframes mod-pulse { 0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-text) 16%, transparent), 0 0 0 3px transparent; } 50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-text) 16%, transparent), 0 0 0 6px transparent; } }
+.mod-name { flex: 1 1 auto; min-width: 0; color: var(--panel-ink); font-size: var(--font-size-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mod-card .mod-label { flex: none; border-radius: var(--radius-pill); padding: 1px 8px; background: var(--panel-idle-soft); color: var(--panel-idle-ink); }
+.st-doing .mod-label { background: color-mix(in srgb, var(--line) 12%, var(--color-surface)); color: var(--panel-accent-ink); }
+.st-review .mod-label { background: var(--panel-warn-soft); color: var(--panel-warn-ink); }
+.st-gap .mod-label { background: var(--panel-danger-soft); color: var(--panel-danger-ink); }
+.st-done .mod-label { background: var(--panel-ok-soft); color: var(--panel-ok-ink); }
+.mod-body { padding: 0 12px 10px 30px; color: var(--panel-ink-soft); font-size: var(--font-size-sm); }
 .mod-body p { margin: 3px 0; overflow-wrap: anywhere; }
-.mod-empty { margin: 0; color: var(--muted); }
+.mod-body p:first-child { color: var(--panel-accent-ink); }
+.st-gap .mod-body p:last-child { color: var(--panel-danger-ink); }
+.mod-card::details-content { block-size: 0; overflow: hidden; transition: block-size var(--dur-slow) var(--ease-out-soft), content-visibility var(--dur-slow) allow-discrete; }
+.mod-card[open]::details-content { block-size: auto; }
+.mod-empty { margin: 0; color: var(--panel-ink-soft); }
+@media (prefers-reduced-motion: reduce) {
+  body, body * { animation: none !important; transition: none !important; }
+}
 </style>
 </head>
 <body>

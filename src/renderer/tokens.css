@@ -103,6 +103,54 @@
   --dur-bubble-in: var(--dur-base);   /* 气泡出现 / 收起 */
 }
 
+/* ============================================================
+   快捷面板 / 模块树 / Agent 架构层次令牌（T-008）：只新增令牌，
+   不改上方既有令牌值。全部由 --line / --text / --hint 与状态色派生，
+   面板与树页只引用这组名字，不再出现裸色值。
+   ============================================================ */
+:root {
+  /* 面与线 */
+  --panel-surface: color-mix(in srgb, var(--color-surface) 97%, transparent);   /* 面板面 */
+  --panel-field: var(--color-field);                                            /* 输入控件面 */
+  --panel-tint: color-mix(in srgb, var(--color-hint) 14%, var(--color-surface));/* 浅底 */
+  --panel-tint-strong: color-mix(in srgb, var(--color-hint) 24%, var(--color-surface));
+  --panel-line: var(--color-border);                                            /* 常规描边 */
+  --panel-line-strong: color-mix(in srgb, var(--color-hint) 58%, var(--color-border));
+  --panel-rail: color-mix(in srgb, var(--color-hint) 34%, transparent);         /* 树竖轨 */
+  --panel-grad-to: color-mix(in srgb, var(--line) 84%, var(--color-primary-soft)); /* 根卡片渐变浅端 */
+  --panel-sheen: color-mix(in srgb, var(--color-surface) 16%, transparent);     /* 深底上的玻璃片 */
+  --panel-sheen-strong: color-mix(in srgb, var(--color-surface) 28%, transparent);
+  --panel-track: color-mix(in srgb, var(--color-surface) 28%, transparent);     /* 深底进度轨道 */
+  --panel-fill: color-mix(in srgb, var(--color-ok) 55%, var(--color-surface));  /* 深底进度填充 */
+
+  /* 文字层级（在浅底上都能过 4.5:1） */
+  --panel-ink: var(--color-ink);
+  --panel-ink-strong: color-mix(in srgb, var(--color-ink) 84%, var(--color-primary));
+  --panel-ink-soft: color-mix(in srgb, var(--color-muted) 82%, var(--color-ink));
+  --panel-ink-faint: color-mix(in srgb, var(--color-muted) 70%, var(--color-ink));
+  --panel-accent-ink: color-mix(in srgb, var(--color-text) 74%, var(--color-ink));
+
+  /* 状态浅底与文字 */
+  --panel-ok-soft: color-mix(in srgb, var(--color-ok) 12%, var(--color-surface));
+  --panel-ok-ink: color-mix(in srgb, var(--color-ok) 76%, var(--color-ink));
+  --panel-warn-soft: color-mix(in srgb, var(--color-warn) 16%, var(--color-surface));
+  --panel-warn-ink: color-mix(in srgb, var(--color-warn) 46%, var(--color-ink));
+  --panel-danger-soft: color-mix(in srgb, var(--color-danger) 12%, var(--color-surface));
+  --panel-danger-ink: color-mix(in srgb, var(--color-danger) 88%, var(--color-ink));
+  --panel-idle-soft: color-mix(in srgb, var(--color-idle) 28%, var(--color-surface));
+  --panel-idle-ink: color-mix(in srgb, var(--color-muted) 76%, var(--color-ink));
+  --panel-claim-soft: color-mix(in srgb, var(--color-warn) 18%, var(--color-surface));
+  --panel-claim-ink: var(--panel-warn-ink);
+  --panel-hot-ink: var(--panel-danger-ink);
+
+  /* 阴影、焦点与动效 */
+  --panel-shadow: var(--shadow-sm);
+  --panel-shadow-lift: var(--shadow-md);
+  --panel-focus: color-mix(in srgb, var(--color-text) 24%, transparent);
+  --dur-panel: var(--dur-quick);
+  --dur-panel-in: var(--dur-base);
+}
+
 /* —— 全局基座：只做无害兜底，不改变各窗口已有布局 —— */
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
