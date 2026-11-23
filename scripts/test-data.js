@@ -429,7 +429,7 @@ test('project progress panel and module progress menu stay side by side', () => 
     state: { data: { notifications: [] } },
     allCharacters: () => [],
     setAppearance: () => {},
-    launcher: { resolve: () => ({ label: 'Codex' }) },
+    launcher: { resolve: () => ({ label: 'Codex' }), menuAvailable: () => true },
     currentCharacter: null,
     resolveCharacter: () => 'codex',
     launchCfg: () => ({}),
@@ -2145,20 +2145,94 @@ test('ZCode uses the live task index, and ignores archived chats and hidden user
 test('pet right-click drops the redundant launch item: double-click already opens the tool', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const ctx = vm.createContext({ QUOTA_ONLY: false,
-    buildMenuTemplate: () => [...Array.from({ length: 9 }, (_, i) => ({ label: `ordinary ${i}` })), { label: '⚙️ 设置…' }],
+    buildMenuTemplate: () => [{ id: 'launch-current', label: '🚀 打开 Codex' }, { id: 'launch-others', label: '🚀 打开其他…' }, { id: 'handoff', label: '🔁 转接到其他工具…' }, { id: 'headpat', label: '✋ 摸摸头' }, { id: 'notifications', label: '📨 消息记录' }, { label: '📊 项目', submenu: [] }, { label: '⚙️ 设置…' }],
     handoffJob: null, lastHandoffJob: null, petWin: null,
     handoffAction: () => {}, sendPet: () => {}, launchCurrent: () => {},
   });
   vm.runInContext(source.slice(source.indexOf('function petMenuTemplate()'), source.indexOf('function updateTrayMenu()')), ctx);
   const menu = vm.runInContext('petMenuTemplate()', ctx);
-  assert.equal(menu.some((m) => m.label === 'ordinary 0'), false, '「打开当前工具」不该出现在右键菜单里');
-  assert.ok(menu.some((m) => m.label === 'ordinary 1'), '打开其他…要留着');
-  assert.equal(menu.some((m) => m.label === 'ordinary 2'), false, '没有正在用的工具时，不把转接一直挂在右键里');
+  assert.equal(menu.some((m) => m.id === 'launch-current'), false, '「打开当前工具」不该出现在右键菜单里');
+  assert.ok(menu.some((m) => m.id === 'launch-others'), '打开其他…要留着');
+  assert.equal(menu.some((m) => m.id === 'handoff'), false, '没有正在用的工具时，不把转接一直挂在右键里');
+  assert.ok(menu.some((m) => m.label === '✋ 摸摸头') && menu.some((m) => m.label === '📨 消息记录'), '快捷动作要按 id 挑，不随托盘行数增减漂移');
   assert.ok(menu.some((m) => m.label === '⚙️ 设置…'), '右键要能直接进设置');
   ctx.currentHandoffSource = () => ({ title: 'live' });
   const withSource = vm.runInContext('petMenuTemplate()', ctx);
-  assert.ok(withSource.some((m) => m.label === 'ordinary 2'), '认得出前台工具时才挂转接');
+  assert.ok(withSource.some((m) => m.id === 'handoff'), '认得出前台工具时才挂转接');
 });
+
+test('tray and right-click menus only list tools that exist locally, three dead rows disappear when none installed', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const launches = [], cmds = [], pickers = [], opened = [];
+  let currentAvailable = true;
+  const targets = [{ id: 'codex', spec: { label: 'GPT / Codex 桌面版' } }, { id: 'claude', spec: { label: 'Claude Code' } }];
+  const mk = () => vm.createContext({
+    QUOTA_ONLY: false,
+    config: { data: { appearance: { character: 'auto', scale: 1, sound: 'off', peakMode: 'default', bubbleOn: true, quipsOn: true, alwaysOnTop: true, snapScreen: true, snapWindows: false }, autostart: false } },
+    state: { data: { notifications: [] } },
+    allCharacters: () => [],
+    setAppearance: () => {},
+    launcher: { resolve: () => ({ label: 'Codex' }), menuAvailable: () => currentAvailable },
+    currentCharacter: null,
+    resolveCharacter: () => 'codex',
+    launchCfg: () => ({}),
+    launchCurrent: () => launches.push('current'),
+    launchFor: (id, spec) => launches.push(id),
+    launchTargets: () => (currentAvailable ? targets : []),
+    openHandoffPicker: () => pickers.push(1),
+    refreshAll: () => {},
+    sendPet: (ch, p) => cmds.push(p && p.name),
+    openSettings: (tab) => opened.push(tab || ''),
+    winsnap: { available: () => false },
+    setAutostart: () => {},
+    petWin: { isVisible: () => true },
+    setPetVisible: () => {},
+    openProjectPanel: () => {},
+    openModuleTree: () => {},
+    app: { quit: () => {} },
+    handoffJob: null,
+    lastHandoffJob: null,
+    handoffAction: () => {},
+    currentHandoffSource: () => null,
+  });
+  const ctx = mk();
+  currentAvailable = false;
+  vm.runInContext(source.slice(source.indexOf('function buildMenuTemplate('), source.indexOf('function updateTrayMenu(')), ctx);
+  const trayAbsent = vm.runInContext('buildMenuTemplate()', ctx);
+  const petAbsent = vm.runInContext('petMenuTemplate()', ctx);
+  const rows = (m) => m.filter((x) => x.type !== 'separator').length;
+  assert.equal(trayAbsent.some((m) => String(m.label || '').startsWith('🚀 打开')), false, '当前工具未安装时不挂「打开」入口');
+  assert.equal(trayAbsent.some((m) => m.label === '🚀 打开其他…'), false, '没有可确认入口时不留空的「打开其他」子菜单');
+  assert.equal(trayAbsent.some((m) => m.label === '🔁 转接到其他工具…'), false, '没有可转接的工具时不挂「转接」入口');
+  assert.equal(petAbsent.some((m) => String(m.label || '').startsWith('🚀') || m.label === '🔁 转接到其他工具…'), false, '右键同样不出现死入口');
+  // 改前：三个入口无条件占行，托盘顶层 26 行（22 功能项 + 4 分隔线）；改后本机没有工具时 23 行（19 功能项）。
+  assert.equal(trayAbsent.length, 23, '工具全缺失时托盘顶层行数（改前同场景为 26）');
+  assert.equal(rows(trayAbsent), 19, '工具全缺失时托盘功能项数（改前同场景为 22）');
+  assert.equal(petAbsent.length, 6, '工具全缺失时右键 6 行（改前同场景为 7：空的「打开其他」占一行）');
+
+  currentAvailable = true;
+  const trayPresent = vm.runInContext('buildMenuTemplate()', ctx);
+  assert.equal(trayPresent.length - trayAbsent.length, 3, '装了工具后托盘多出的正是 打开当前/打开其他/转接 三行');
+  const current = trayPresent.find((m) => m.label === '🚀 打开 Codex');
+  assert.ok(current, '当前角色的入口带工具名');
+  current.click(); assert.deepEqual(launches, ['current'], '「打开当前工具」点击仍走 launchCurrent');
+  const others = trayPresent.find((m) => m.label === '🚀 打开其他…');
+  assert.deepEqual(others.submenu.map((m) => m.label), ['GPT / Codex 桌面版', 'Claude Code'], '「打开其他」子菜单逐个列出本机存在的工具');
+  others.submenu[1].click(); assert.deepEqual(launches, ['current', 'claude'], '子菜单点击启动对应工具');
+  const handoff = trayPresent.find((m) => m.label === '🔁 转接到其他工具…');
+  handoff.click(); assert.equal(pickers.length, 1, '「转接」点击仍打开转接面板');
+  const trayHeadpat = trayPresent.find((m) => m.id === 'headpat');
+  trayHeadpat.click(); assert.deepEqual(cmds, ['headpat'], '保留入口点击行为在册：摸摸头');
+  const trayMsg = trayPresent.find((m) => m.id === 'notifications');
+  assert.match(trayMsg.label, /📨 消息记录/);
+  trayMsg.click(); assert.deepEqual(opened, ['notifications'], '保留入口点击行为在册：消息记录进设置的通知页');
+  assert.equal(rows(trayPresent), 22, '工具齐全时托盘功能项数（改前改后一致）');
+
+  const petPresent = vm.runInContext('petMenuTemplate()', ctx);
+  assert.ok(petPresent.some((m) => m.id === 'launch-others'), '右键保留「打开其他」');
+  assert.equal(petPresent.some((m) => m.id === 'handoff'), false, '右键的「转接」仍要前台有工具才出现');
+});
+
 test('sessions started by a takeover prompt are named by its task label, not the whole command', () => {
   const { sessionName } = require('../src/main/handoff-api');
   // 现在的指令只有「技能命令 + 任务名」，任务名就是会话名

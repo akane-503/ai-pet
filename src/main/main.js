@@ -852,18 +852,27 @@ function buildMenuTemplate() {
   const unread = state.data.notifications.filter((n) => !n.read).length;
   const charItems = [{ label: '自动（跟随当前 agent）', type: 'radio', checked: ap.character === 'auto', click: () => setAppearance({ character: 'auto' }) },
     ...allCharacters().map((c) => ({ label: c.name, type: 'radio', checked: ap.character === c.id, click: () => setAppearance({ character: c.id }) }))];
+  // 菜单只挂当前真实存在的工具入口：当前角色的入口和「打开其他/转接」都过同一个 menuAvailable
+  // （与 launchTargets 同一判定）。没装/没接入的工具不占菜单行，免得点进去只剩「打不开...」。
+  // id 供右键菜单按语义挑选条目，别依赖数组下标（下面的行会随工具存在性增减）。
+  const toolItems = [];
+  if (!QUOTA_ONLY) {
+    const spec = launcher.resolve(currentCharacter || resolveCharacter(), launchCfg());
+    if (launcher.menuAvailable(spec)) toolItems.push({ id: 'launch-current', label: `🚀 打开 ${spec.label || '对应工具'}`, click: () => launchCurrent() });
+    const targets = launchTargets();
+    if (targets.length) {
+      toolItems.push({ id: 'launch-others', label: '🚀 打开其他…', submenu: targets.map((t) => ({ label: t.spec.label, click: () => launchFor(t.id, t.spec) })) });
+      toolItems.push({ id: 'handoff', label: '🔁 转接到其他工具…', click: () => openHandoffPicker() });
+    }
+  }
   return [
-    ...(!QUOTA_ONLY ? [
-      { label: `🚀 打开 ${(launcher.resolve(currentCharacter || resolveCharacter(), launchCfg()) || {}).label || '对应工具'}`, click: () => launchCurrent() },
-      { label: '🚀 打开其他…', submenu: launchTargets().map((t) => ({ label: t.spec.label, click: () => launchFor(t.id, t.spec) })) },
-      { label: '🔁 转接到其他工具…', click: () => openHandoffPicker() },
-    ] : []),
+    ...toolItems,
     { type: 'separator' },
     { label: '🔄 刷新额度', click: () => refreshAll({ force: true, reason: 'menu' }) },
     { label: '💬 显示气泡', click: () => sendPet('cmd', { name: 'bubble' }) },
     { label: '🎲 随便说句话', click: () => sendPet('cmd', { name: 'random' }) },
-    { label: '✋ 摸摸头', click: () => sendPet('cmd', { name: 'headpat' }) },
-    { label: `📨 消息记录${unread ? `（${unread} 条未读）` : ''}`, click: () => openSettings('notifications') },
+    { id: 'headpat', label: '✋ 摸摸头', click: () => sendPet('cmd', { name: 'headpat' }) },
+    { id: 'notifications', label: `📨 消息记录${unread ? `（${unread} 条未读）` : ''}`, click: () => openSettings('notifications') },
     { type: 'separator' },
     { label: '🎭 角色', submenu: charItems },
     { label: '📐 大小', submenu: [0.7, 0.85, 1, 1.2, 1.5, 1.8, 2.2].map((s) => ({ label: `${Math.round(s * 100)}%`, type: 'radio', checked: Math.abs(ap.scale - s) < 0.01, click: () => setAppearance({ scale: s }) })) },
@@ -893,6 +902,8 @@ function petMenuTemplate() {
   if (QUOTA_ONLY) return all;
   const job = handoffJob;
   const parked = !job && lastHandoffJob && lastHandoffJob.canMarkReturned && !lastHandoffJob.returned && !lastHandoffJob.closed ? lastHandoffJob : null;
+  const pick = (id) => all.find((m) => m.id === id);
+  const launchOthers = pick('launch-others'), handoffEntry = pick('handoff');
   return [
     ...(job && job.text ? [
       { label: '📋 复制交接指令', click: () => handoffAction({ action: 'copy', id: job.id }) },
@@ -905,10 +916,10 @@ function petMenuTemplate() {
       { label: '✅ 已交回', click: () => handoffAction({ action: 'mark-returned', id: parked.id }) },
       { type: 'separator' },
     ] : []),
-    ...(all[1] ? [all[1]] : []),
-    ...(typeof currentHandoffSource === 'function' && currentHandoffSource() && all[2] ? [all[2]] : []),
+    ...(launchOthers ? [launchOthers] : []),
+    ...(typeof currentHandoffSource === 'function' && currentHandoffSource() && handoffEntry ? [handoffEntry] : []),
     { type: 'separator' },
-    ...all.slice(7, 9), // 摸头 / 消息
+    ...['headpat', 'notifications'].map(pick).filter(Boolean), // 摸头 / 消息
     ...all.filter((m) => m.label === '📊 项目' || m.label === '⚙️ 设置…'),
     { label: '隐藏桌宠（托盘图标可唤回）', click: () => setPetVisible(false) },
   ];
