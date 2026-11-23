@@ -850,8 +850,15 @@ function startAttachLoop() {
 function buildMenuTemplate() {
   const ap = config.data.appearance;
   const unread = state.data.notifications.filter((n) => !n.read).length;
+  // 角色子菜单跟随工具真实存在性（判定口径与 launchTargets 的 menuAvailable 一致）：
+  // 没装/没接入的内置角色不再出现，用户自加的动态角色保持现状不参与过滤；「自动」永远在列。
+  const chars = availableCharacters();
+  // 手动指定的角色被隐藏时安全回退：菜单勾选与实际角色一起回到「自动」，只改这一个字段，不丢其他配置
+  if (ap.character && ap.character !== 'auto' && !chars.some((c) => c.id === ap.character)) {
+    ap.character = 'auto'; config.saveSoon(); pushData();
+  }
   const charItems = [{ label: '自动（跟随当前 agent）', type: 'radio', checked: ap.character === 'auto', click: () => setAppearance({ character: 'auto' }) },
-    ...allCharacters().map((c) => ({ label: c.name, type: 'radio', checked: ap.character === c.id, click: () => setAppearance({ character: c.id }) }))];
+    ...chars.map((c) => ({ label: c.name, type: 'radio', checked: ap.character === c.id, click: () => setAppearance({ character: c.id }) }))];
   // 菜单只挂当前真实存在的工具入口：当前角色的入口和「打开其他/转接」都过同一个 menuAvailable
   // （与 launchTargets 同一判定）。没装/没接入的工具不占菜单行，免得点进去只剩「打不开...」。
   // id 供右键菜单按语义挑选条目，别依赖数组下标（下面的行会随工具存在性增减）。
@@ -896,6 +903,16 @@ function buildMenuTemplate() {
     { label: '退出', click: () => { quitting = true; app.quit(); } },
   ];
 }
+// 内置角色按 menuAvailable 过滤（同 launchTargets 的判定与 30s 缓存口径，tools:refresh 时失效），
+// 用户自加的动态角色原样保留——存在性以设置页的启动入口为准，未配置启动的动态角色不凭空隐藏。
+function availableCharacters() {
+  const cfgKey = JSON.stringify(launchCfg());
+  if (charCache && charCache.cfgKey === cfgKey && Date.now() - charCache.at < 30000) return charCache.list;
+  const list = [...CHARACTERS.filter((c) => launcher.menuAvailable(launcher.resolve(c.id, launchCfg()))), ...agents()];
+  charCache = { cfgKey, at: Date.now(), list };
+  return list;
+}
+let charCache = null;
 // 宠物右键只放快捷动作；外观 / 开关在右上角面板，完整列表留给托盘
 function petMenuTemplate() {
   const all = buildMenuTemplate();
@@ -1805,7 +1822,7 @@ ipcMain.handle('environment:scan', async (e, draft) => {
   const next = draft && typeof draft === 'object' ? deepMerge(config.data, draft) : config.data;
   const definitions = require('./tool-registry').definitions(next);
   await launcher.discover(definitions.map(t => t.agent || t.preset).filter(Boolean), { force: true });
-  launchCache = null;
+  launchCache = null; charCache = null;
   const specs = { ...launcher.defaults(), ...Object.fromEntries(definitions.filter(t=>t.agent||t.preset).map(t=>[t.id,launcher.agentSpec(t.agent||t.preset)])) };
   for (const [id, override] of Object.entries(next.launch || {})) if (override?.kind) specs[id] = launcher.resolve(id, next.launch);
   return require('./tool-registry').inspect(next, specs, { available: launcher.localAvailable, modelInfo: (id,a)=>agentModel.info(id,a), cursorInfo:()=>cursorModel.info((next.providers||[]).find(p=>p.type==='cursor')?.dbPath) });
@@ -1833,7 +1850,7 @@ ipcMain.handle('takeover:inspect', (e, ref) => {
 // 「帮我找」：等一次本机扫描结束后按内置规则定位工具；用户填了自定义入口时不覆盖，只返回检测结果
 ipcMain.handle('launch:find', async (e, id) => {
   await launcher.discover(agents(), { force: true });
-  launchCache = null;
+  launchCache = null; charCache = null;
   const a = agents().find((x) => x.id === id);
   const spec = launcher.resolve(id, {}) || (a ? launcher.agentSpec(a) : null);
   return spec && (spec.target || spec.command) ? spec : null;

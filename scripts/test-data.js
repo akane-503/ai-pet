@@ -412,6 +412,7 @@ test('B edition hides handoff and tool launch menus, and blocks handoff executio
   const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const ctx = vm.createContext({ QUOTA_ONLY: true, config: { data: { appearance: {} } },
     state: { data: { notifications: [] } }, allCharacters: () => [], winsnap: { available: () => false }, petWin: null,
+    CHARACTERS: [], agents: () => [], launchCfg: () => ({}), launcher: { resolve: () => null, menuAvailable: () => false },
   });
   vm.runInContext(source.slice(source.indexOf('function buildMenuTemplate('), source.indexOf('function updateTrayMenu(')), ctx);
   const labels = vm.runInContext('petMenuTemplate().map(m => m.label || "").join("|")', ctx);
@@ -430,6 +431,7 @@ test('project progress panel and module progress menu stay side by side', () => 
     allCharacters: () => [],
     setAppearance: () => {},
     launcher: { resolve: () => ({ label: 'Codex' }), menuAvailable: () => true },
+    CHARACTERS: [], agents: () => [],
     currentCharacter: null,
     resolveCharacter: () => 'codex',
     launchCfg: () => ({}),
@@ -2173,6 +2175,7 @@ test('tray and right-click menus only list tools that exist locally, three dead 
     allCharacters: () => [],
     setAppearance: () => {},
     launcher: { resolve: () => ({ label: 'Codex' }), menuAvailable: () => currentAvailable },
+    CHARACTERS: [], agents: () => [],
     currentCharacter: null,
     resolveCharacter: () => 'codex',
     launchCfg: () => ({}),
@@ -2231,6 +2234,65 @@ test('tray and right-click menus only list tools that exist locally, three dead 
   const petPresent = vm.runInContext('petMenuTemplate()', ctx);
   assert.ok(petPresent.some((m) => m.id === 'launch-others'), '右键保留「打开其他」');
   assert.equal(petPresent.some((m) => m.id === 'handoff'), false, '右键的「转接」仍要前台有工具才出现');
+});
+
+test('character submenu follows tool availability: absent characters vanish, auto stays, hidden selection falls back safely', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const saves = [], pushes = [], picks = [];
+  const mk = (character) => vm.createContext({
+    QUOTA_ONLY: false,
+    config: { data: { appearance: { character, scale: 1, sound: 'off', peakMode: 'default', bubbleOn: true, quipsOn: true, alwaysOnTop: true, snapScreen: true, snapWindows: false }, autostart: false }, saveSoon: () => saves.push(character) },
+    state: { data: { notifications: [] } },
+    allCharacters: () => [],
+    setAppearance: (patch) => picks.push(patch.character),
+    // kimi/seed 的启动目标已卸载（menuAvailable false），grok 还在；动态角色不参与存在性过滤
+    CHARACTERS: [{ id: 'kimi', name: 'Kimi 娘 · 月之暗面' }, { id: 'seed', name: '豆包（经典）' }, { id: 'grok', name: 'Grok 娘 · xAI' }],
+    agents: () => [{ id: 'trae', name: 'Trae' }],
+    launcher: { resolve: (id) => ({ id }), menuAvailable: (spec) => spec.id !== 'kimi' && spec.id !== 'seed' },
+    launchCfg: () => ({}),
+    pushData: () => pushes.push(1),
+    currentCharacter: null,
+    resolveCharacter: () => 'grok',
+    launchCurrent: () => {},
+    launchTargets: () => [],
+    openHandoffPicker: () => {},
+    refreshAll: () => {},
+    sendPet: () => {},
+    openSettings: () => {},
+    winsnap: { available: () => false },
+    setAutostart: () => {},
+    petWin: { isVisible: () => true },
+    setPetVisible: () => {},
+    openProjectPanel: () => {},
+    openModuleTree: () => {},
+    app: { quit: () => {} },
+    handoffJob: null,
+    lastHandoffJob: null,
+    handoffAction: () => {},
+  });
+  const slice = source.slice(source.indexOf('function buildMenuTemplate('), source.indexOf('function updateTrayMenu('));
+  const charMenu = (ctx) => Array.from(vm.runInContext('buildMenuTemplate().find(m => m.label === "🎭 角色").submenu.map(m => ({ label: m.label, checked: m.checked }))', ctx)); // Array.from 拷出宿主数组，跨 realm 的 deepStrictEqual 才成立
+  // 选中角色被隐藏：菜单不再出现 Kimi 娘/豆包，自动与存在角色保留，动态角色保持现状
+  const ctx = mk('kimi');
+  vm.runInContext(slice, ctx);
+  const rows = charMenu(ctx);
+  assert.deepEqual(rows.map((r) => r.label), ['自动（跟随当前 agent）', 'Grok 娘 · xAI', 'Trae'], '角色子菜单按存在性过滤，auto 永远在列，动态角色不参与过滤');
+  // 隐藏选中安全回退：勾选和配置一起回到 auto，只改 character 一个字段，不丢其他配置
+  assert.equal(rows[0].checked, true, '回退后勾选落在「自动」上');
+  assert.equal(ctx.config.data.appearance.character, 'auto', '配置里的隐藏选中回退为 auto');
+  assert.deepEqual(ctx.config.data.appearance, { character: 'auto', scale: 1, sound: 'off', peakMode: 'default', bubbleOn: true, quipsOn: true, alwaysOnTop: true, snapScreen: true, snapWindows: false }, '其他外观字段原样保留');
+  assert.deepEqual(saves, ['kimi'], '回退只发生一次且保存');
+  assert.equal(pushes.length, 1, '回退后推送一次数据让角色立即生效');
+  // 选中的角色还在：不回退，勾选落在该角色上，点击仍走 setAppearance
+  const ctx2 = mk('grok');
+  vm.runInContext(slice, ctx2);
+  const rows2 = charMenu(ctx2);
+  assert.equal(rows2[0].checked, false);
+  assert.equal(rows2.find((r) => r.label === 'Grok 娘 · xAI').checked, true, '存在角色保留且正常勾选');
+  assert.equal(ctx2.config.data.appearance.character, 'grok', '选中的角色存在时不改配置');
+  assert.deepEqual(saves, ['kimi'], '存在选中不触发保存');
+  vm.runInContext('buildMenuTemplate().find(m => m.label === "🎭 角色").submenu.find(m => m.label === "Grok 娘 · xAI").click()', ctx2);
+  assert.deepEqual(picks, ['grok'], '存在角色点击行为在册');
 });
 
 test('sessions started by a takeover prompt are named by its task label, not the whole command', () => {
