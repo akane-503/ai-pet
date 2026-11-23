@@ -4,6 +4,7 @@
   const fmtMoney = (v, cur) => (v === null || v === undefined || !Number.isFinite(v)) ? '—' : (cur === 'USD' ? '$' : cur === 'CNY' ? '¥' : '') + (Math.abs(v) >= 1000 ? v.toFixed(0) : v.toFixed(2));
   const fmtLeft = (sec) => { if (!Number.isFinite(sec)) return ''; const s = Math.max(0, sec); const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60); return d ? `${d}天${h}h` : h ? `${h}h${m}m` : `${m}m`; };
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const tokenColor = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const projectView = $('#project-view');
   const projectRoot = $('#project-root');
   const projectRefresh = $('#project-refresh');
@@ -75,10 +76,10 @@
       svg.setAttribute('width', size); svg.setAttribute('height', size); svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
       const bg = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
       bg.setAttribute('cx', size / 2); bg.setAttribute('cy', size / 2); bg.setAttribute('r', r);
-      bg.setAttribute('fill', 'none'); bg.setAttribute('stroke', '#ffffff42'); bg.setAttribute('stroke-width', 3.5);
+      bg.setAttribute('fill', 'none'); bg.setAttribute('class', 'gt-ring-track'); bg.setAttribute('stroke-width', 3.5);
       const fg = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
       fg.setAttribute('cx', size / 2); fg.setAttribute('cy', size / 2); fg.setAttribute('r', r);
-      fg.setAttribute('fill', 'none'); fg.setAttribute('stroke', '#9fe8bb'); fg.setAttribute('stroke-width', 3.5);
+      fg.setAttribute('fill', 'none'); fg.setAttribute('class', 'gt-ring-fill'); fg.setAttribute('stroke-width', 3.5);
       fg.setAttribute('stroke-linecap', 'round');
       fg.setAttribute('stroke-dasharray', `${Math.round(c * (total ? done / total : 0))} ${Math.round(c)}`);
       fg.setAttribute('transform', `rotate(-90 ${size / 2} ${size / 2})`);
@@ -439,7 +440,7 @@
   });
   function render(d) {
     const ap = d.config.appearance; const rows = [];
-    const pal = d.colors || ['#203170', '#536ba9', '#9fb0d9'];
+    const pal = d.colors || ['--color-primary', '--color-text', '--color-hint'].map(tokenColor);
     document.documentElement.style.setProperty('--line', pal[0]); document.documentElement.style.setProperty('--text', pal[1]); document.documentElement.style.setProperty('--hint', pal[2]);
     const cur = (d.characters || []).find((c) => c.id === d.character);
     $('#why').textContent = (cur ? cur.name : (d.character || '')) + (d.why ? ' · ' + d.why : '');
@@ -450,22 +451,23 @@
       const val = stuck
         ? (c.resetsAt ? fmtLeft(c.resetsAt - nowSec) + '后重置' : '点击知道了')
         : (Number.isFinite(c.remaining) ? '剩 ' + c.remaining.toLocaleString() + ' · ' : '') + (c.resetsAt ? fmtLeft(c.resetsAt - nowSec) + '后过期' : '点击领取');
-      rows.push(`<div class="row claim" data-claim="${esc(c.key)}" title="点一下标记已读，停止提醒"><span class="k">${stuck ? '💡' : '🎁'} ${esc(c.providerName)} ${stuck ? esc(c.label) + '用完了' : '待领取'}</span><span class="v">${val}</span></div>`);
+      rows.push(`<div class="row claim ${stuck ? 'claim-stuck' : 'claim-gift'}" data-claim="${esc(c.key)}" title="点一下标记已读，停止提醒"><span class="k">${stuck ? '💡' : '🎁'} ${esc(c.providerName)} ${stuck ? esc(c.label) + '用完了' : '待领取'}</span><span class="v">${val}</span></div>`);
     }
     for (const p of (d.config.providers || []).filter((x) => x.enabled)) {
       const s = d.snapshots[p.id]; const led = d.ledgers[p.id];
-      if (!s) { rows.push(`<div class="row"><span class="k">${esc(p.name)}</span><span class="v stale">…</span></div>`); continue; }
-      if (!s.ok && !s.stale) { const ek = window.PetUsage.errorKind(s.error); rows.push(`<div class="row"><span class="k">${esc(p.name)}</span><span class="v${s.unconfigured ? ' stale' : ' err'}" title="${esc(s.error)}">${s.unconfigured ? '未配置' : esc(ek.label + ' · ' + String(s.error || '').slice(0, 16))}</span></div>`); continue; }
+      if (!s) { rows.push(`<div class="row q-loading"><span class="k">${esc(p.name)}</span><span class="v stale">…</span></div>`); continue; }
+      if (!s.ok && !s.stale) { const ek = window.PetUsage.errorKind(s.error); const stateClass = s.unconfigured ? 'q-missing' : 'q-' + ek.kind; rows.push(`<div class="row ${stateClass}"><span class="k">${esc(p.name)}</span><span class="v${s.unconfigured ? ' stale' : ' err'}" title="${esc(s.error)}">${s.unconfigured ? '未配置' : esc(ek.label + ' · ' + String(s.error || '').slice(0, 16))}</span></div>`); continue; }
       if (window.PetUsage.isRelay(p, s)) {
         const metric = window.PetUsage.relayMetric(s, led);
-        rows.push(`<div class="row"><span class="k">${esc(p.name)}</span><span class="v${s.stale ? ' stale' : ''}" title="${esc(metric.hint)}">${metric.label} ${fmtMoney(metric.value, metric.currency)}</span></div>`);
+        rows.push(`<div class="row ${s.stale ? 'q-stale' : 'q-ok'}"><span class="k">${esc(p.name)}</span><span class="v${s.stale ? ' stale' : ''}" title="${esc(metric.hint)}">${metric.label} ${fmtMoney(metric.value, metric.currency)}</span></div>`);
       }
-      else if (s.balance !== null && s.balance !== undefined) rows.push(`<div class="row"><span class="k">${esc(p.name)}</span><span class="v${s.stale ? ' stale' : ''}">${fmtMoney(s.balance, s.currency)}${led && led.todayUsage ? ` <span class="k">今 -${fmtMoney(led.todayUsage, s.currency)}</span>` : ''}</span></div>`);
+      else if (s.balance !== null && s.balance !== undefined) rows.push(`<div class="row ${s.stale ? 'q-stale' : 'q-ok'}"><span class="k">${esc(p.name)}</span><span class="v${s.stale ? ' stale' : ''}">${fmtMoney(s.balance, s.currency)}${led && led.todayUsage ? ` <span class="k">今 -${fmtMoney(led.todayUsage, s.currency)}</span>` : ''}</span></div>`);
       else for (const w of s.windows || []) {
         const rem = Number.isFinite(w.remaining) ? `剩 ${w.remaining.toLocaleString()} · ` : '';
         const reset = w.resetsAt ? `${fmtLeft(w.resetsAt - nowSec)}后重置` : '';
         const tip = [Number.isFinite(w.remaining) ? `剩余 ${w.remaining.toLocaleString()}` : '', w.resetsAt ? `重置/过期 ${new Date(w.resetsAt * 1000).toLocaleString()}` : ''].filter(Boolean).join(' · ');
-        rows.push(`<div class="row"><span class="k">${esc(p.name)} ${esc(w.label)}</span><span class="v${s.stale ? ' stale' : ''}" style="${w.usedPercent >= (Number(p.warnPercent) || 90) ? 'color:#e0433f' : ''}"${tip ? ` title="${esc(tip)}"` : ''}>${Math.round(w.usedPercent)}% <span class="k">${rem}${reset}</span></span></div>`);
+        const hot = w.usedPercent >= (Number(p.warnPercent) || 90);
+        rows.push(`<div class="row ${s.stale ? 'q-stale' : hot ? 'q-hot' : 'q-ok'}"><span class="k">${esc(p.name)} ${esc(w.label)}</span><span class="v${s.stale ? ' stale' : ''}${hot ? ' hot' : ''}"${tip ? ` title="${esc(tip)}"` : ''}>${Math.round(w.usedPercent)}% <span class="k">${rem}${reset}</span></span></div>`);
       }
     }
     $('#info').innerHTML = rows.join('') || '<div class="row"><span class="k">还没有启用的数据源</span></div>';
