@@ -3489,6 +3489,7 @@ test('external handoff notifies only sponsor moments and dedupes the same engage
     assert.match(gateView.detail, /转接 · 请确认计划/);
     assert.match(gateView.detail, /选 A 还是 B？/);
     assert.equal(gateView.target, '转接');
+    assert.equal(gateView.canCopy, false, 'sponsor-gate 是通知，不复制接手提示词');
     assert.equal(gateView.canMarkReturned, true);
     const gateNote = notificationFromLatest({ file: gate, at: 3 }, () => '确认计划');
     assert.equal(gateNote.title, '要你处理');
@@ -3503,11 +3504,14 @@ test('external handoff notifies only sponsor moments and dedupes the same engage
     const readyView = viewFromLatest({ file: ready, at: 6 }, () => '可验收');
     assert.equal(readyView.heading, '转接 · 请验收这份交付物');
     assert.match(readyView.detail, /转接 · 请验收这份交付物/);
+    assert.equal(readyView.canCopy, false, 'deliverable-ready 是通知，不复制接手提示词');
+    assert.equal(readyView.canMarkReturned, true);
     assert.equal(notificationFromLatest({ file: ready, at: 6 }, () => '可验收').title, '交付物可验收');
 
     const retView = viewFromLatest({ file: ret, at: 8 }, () => 'return E-TH');
     assert.equal(retView.heading, '外包已交回');
     assert.equal(retView.detail, '转接 · E-TH 已交回');
+    assert.equal(retView.canCopy, false, 'returned 是通知，不复制接手提示词');
     assert.equal(retView.canMarkReturned, false);
     assert.equal(notificationFromLatest({ file: ret, at: 8 }, () => 'return E-TH').body, '转接 · E-TH 已交回');
 
@@ -3516,6 +3520,51 @@ test('external handoff notifies only sponsor moments and dedupes the same engage
     const openView = viewFromLatest({ file: unspecified, at: 10 }, () => '待定');
     assert.equal(openView.heading, '面板 · 请确认计划，或回答 ask-sponsor');
     assert.equal(plain.sponsorKind, 'sponsor-gate');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('sponsor handoff bubbles: no copy instruction, side actions only for real buttons', () => {
+  const { viewFromLatest, returnedView } = require('../src/main/handoff-external');
+  const { actionsVisible } = require('../src/shared/handoff-view');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-sponsor-bubble-'));
+  const write = (name, meta) => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, `# HANDOFF — ${name}\n<!-- ai-pet-handoff:${JSON.stringify({ host: 'codex', ...meta })} -->\n`, 'utf8');
+    return file;
+  };
+  try {
+    const ready = write('HANDOFF-E-SB-ready.md', { kind: 'deliverable-ready', engageId: 'E-SB', module: '面板' });
+    const gate = write('HANDOFF-E-SB-gate.md', { kind: 'sponsor-gate', engageId: 'E-SB', gate: 'plan', module: '面板' });
+    const ret = write('HANDOFF-E-SB-return.md', { kind: 'returned', returned: true, engageId: 'E-SB', module: '面板' });
+    const gateNoEngage = write('HANDOFF-E-SB-gate-open.md', { kind: 'sponsor-gate', engageId: '', module: '面板' });
+    const plain = write('HANDOFF-E-SB-plain.md', { engageId: 'E-SB' });
+
+    for (const [label, file] of [['deliverable-ready', ready], ['sponsor-gate', gate], ['returned', ret]]) {
+      const v = viewFromLatest({ file, at: 1 }, () => 'E-SB');
+      assert.equal(v.canCopy, false, `${label}: sponsor 时刻不提供复制接手提示词`);
+    }
+    assert.equal(actionsVisible(viewFromLatest({ file: ready, at: 1 }, () => 'E-SB')), true, '可「已交回」时侧边仍露');
+    assert.equal(actionsVisible(viewFromLatest({ file: gate, at: 1 }, () => 'E-SB')), true, '可「已交回」时侧边仍露');
+    assert.equal(actionsVisible(viewFromLatest({ file: ret, at: 1 }, () => 'E-SB')), false, 'returned 纯通知不露侧边');
+    assert.equal(actionsVisible(viewFromLatest({ file: gateNoEngage, at: 1 }, () => 'E-SB')), false, '无可点动作的 sponsor 通知不露侧边');
+
+    const plainView = viewFromLatest({ file: plain, at: 1 }, () => 'E-SB');
+    assert.equal(plainView.sponsorKind, '');
+    assert.equal(plainView.canCopy, true, '普通外部交接仍可复制提示词');
+    assert.equal(actionsVisible(plainView), true);
+
+    // 交回回执（main.js mark-returned 使用同一个视图）：不留复制按钮
+    const receipt = returnedView({ job: { id: 'ext-9', engageId: 'E-SB', project: 'D:\\p' }, receipt: { handoffFile: 'D:\\ret.md', returnedMarker: 'D:\\RETURNED.md' }, repoRoot: 'D:\\p' });
+    assert.equal(receipt.canCopy, false);
+    assert.equal(receipt.canMarkReturned, false);
+    assert.equal(receipt.returned, true);
+    assert.equal(actionsVisible(receipt), false);
+
+    // 进行中交接：即使还没有可复制的文字，也因为有取消/收起而要露侧边
+    assert.equal(actionsVisible({ done: false, canCopy: false, canMarkReturned: false }), true);
+    assert.equal(actionsVisible(null), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

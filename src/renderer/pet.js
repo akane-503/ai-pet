@@ -280,7 +280,11 @@
     setTimeout(drainNotices, 400);
   }
   function bubbleClick() {
-    if (handoffView) return;
+    if (handoffView) {
+      // 纯通知交接（已结束且侧边没有可点按钮）：点气泡本身即可收起
+      if (handoffView.done && !window.PetHandoffView.actionsVisible(handoffView)) hideBubble();
+      return;
+    }
     if (bubbleMode === 'notice') {
       // 送额度提醒：点一下就算已领取，停止重复提醒
       if (activeNotice && activeNotice.claimKey) { window.pet.send('gift:claim', activeNotice.claimKey); hideBubble(); return; }
@@ -461,8 +465,9 @@
     clearTimeout(bubbleTimer); clearTimeout(gifTimer); gifTimer = null;
     gif.style.display = 'none'; gif.removeAttribute('src');
     bubble.classList.remove('notice', 'compact'); bubble.classList.add('handoff', 'open');
-    // 默认靠右键菜单操作；仅外包可「已交回」时露出气泡按钮，避免挤占云朵气泡。
-    bubble.classList.toggle('handoff-actions-on', !!(view.canCopy || view.canMarkReturned || !view.done));
+    // 默认靠右键菜单操作；仅真有可点动作（复制 / 已交回 / 进行中）时才露侧边按钮，
+    // 纯通知不挂复制指令气泡，避免挤占云朵气泡。
+    bubble.classList.toggle('handoff-actions-on', window.PetHandoffView.actionsVisible(view));
     bubbleMode = 'status'; handoffContent.hidden = false;
     puffText.textContent = '';
     puffText.title = '';
