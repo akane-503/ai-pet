@@ -1284,30 +1284,7 @@ function handoffAction({ action, id } = {}) {
       job.canMarkReturned = false;
       job.returned = true;
       job.target = '已交回';
-      const view = {
-        id: job.id,
-        target: '已交回',
-        heading: '已写交回回执',
-        detail: receipt.returnedMarker
-          ? `${job.engageId} · 发包方 status 将收标记`
-          : `${job.engageId} · 仅 IPC；缺仓库根时请手工 engage returned`,
-        project: job.project || '',
-        step: 4,
-        steps: ['ok', 'ok', 'ok', 'ok'],
-        done: true,
-        cancelled: false,
-        failed: false,
-        manualSource: false,
-        canCopy: true,
-        autoCloseMs: 12000,
-        external: true,
-        file: receipt.handoffFile,
-        host: job.host || '',
-        engageId: job.engageId,
-        returned: true,
-        canMarkReturned: false,
-        repoRoot,
-      };
+      const view = handoffExternal.returnedView({ job, receipt, repoRoot });
       lastSaid = JSON.stringify(view);
       setPetVisible(true);
       sendPet('handoff', view);
