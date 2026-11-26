@@ -3682,4 +3682,145 @@ test('codex active thread prefers current project, then UI-opened, over newest a
   assert.equal(h.newestTranscript('codex', [dir]), path.join(dir, 'auto.jsonl'));
 });
 
+// ---------- 项目进度跟随真实在用工具（T-015） ----------
+test('project progress follows the tool with the newest real user input', (t) => {
+  const h = require('../src/main/handoff-api');
+  const projectTarget = require('../src/main/project-target');
+  const { DatabaseSync } = require('node:sqlite');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-project-live-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const now = Date.now();
+  const oldProject = path.join(root, 'old-project'); fs.mkdirSync(oldProject, { recursive: true });
+  const liveProject = path.join(root, 'ai-pet-live'); fs.mkdirSync(path.join(liveProject, '.team'), { recursive: true });
+  // Codex：11-20 之后再没发过字，但窗口还开着——updated_at_ms 停在旧日期
+  const codexHome = path.join(root, 'codex'); fs.mkdirSync(path.join(codexHome, 'sessions'), { recursive: true });
+  const rollout = path.join(codexHome, 'sessions', 'rollout-2026-11-20T10-00-00-x.jsonl');
+  fs.writeFileSync(rollout, [
+    JSON.stringify({ type: 'session_meta', payload: { cwd: oldProject } }),
+    JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '旧任务' }] } }),
+  ].join('\n') + '\n');
+  const cdb = new DatabaseSync(path.join(codexHome, 'state_5.sqlite'));
+  cdb.exec('create table threads (rollout_path text, name text, title text, archived int, updated_at_ms int, cwd text)');
+  cdb.prepare('insert into threads values (?,?,?,?,?,?)').run(rollout, '旧会话', '旧会话', 0, now - 7 * 86400e3, oldProject);
+  cdb.close();
+  // ZCode：最后真的发过字的是 ai-pet
+  const zcodeHome = path.join(root, 'zcode');
+  const zcodeDbPath = path.join(zcodeHome, 'cli', 'db', 'db.sqlite'); fs.mkdirSync(path.dirname(zcodeDbPath), { recursive: true });
+  const zdb = new DatabaseSync(zcodeDbPath);
+  zdb.exec('create table session (id text, title text, directory text, time_created integer, time_updated integer, task_type text, time_deleted integer)');
+  zdb.exec('create table session_input (id text, session_id text, kind text, status text, time_updated integer)');
+  zdb.prepare('insert into session values (?,?,?,?,?,?,?)').run('sess_live', '做 ai-pet', liveProject, now - 6 * 3600e3, now - 2 * 60e3, 'interactive', null);
+  zdb.prepare('insert into session_input values (?,?,?,?,?)').run('in1', 'sess_live', 'sendText', 'promoted', now - 60e3);
+  zdb.close();
+  const codexCandidates = h.projectSessions('codex', [codexHome], 3);
+  const zcodeCandidates = h.projectSessions('zcode', [zcodeHome], 3);
+  assert.equal(codexCandidates[0].project, oldProject, 'Codex 候选仍带着 11-20 的旧项目');
+  assert.equal(zcodeCandidates[0].project, liveProject, 'ZCode 候选是最后真发过字的 ai-pet');
+  const picked = projectTarget.resolveProject([...codexCandidates, ...zcodeCandidates], { now });
+  assert.equal(picked.project.project, liveProject, '两个候选时选最近真实输入的 ZCode');
+  assert.equal(picked.project.kind, 'zcode');
+  // 只有陈旧会话：不能把旧项目当成当前项目（空 + stale 供面板提示）
+  const staleOnly = projectTarget.resolveProject(codexCandidates, { now });
+  assert.equal(staleOnly.project, null);
+  assert.equal(staleOnly.skipped, null);
+  assert.equal(staleOnly.stale.project, oldProject);
+});
+
+test('ZCode project progress trusts the send ledger over live presence and drops drafts', (t) => {
+  const h = require('../src/main/handoff-api');
+  const { DatabaseSync } = require('node:sqlite');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-zcode-ledger-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const now = Date.now();
+  const realProject = path.join(root, 'ai-pet'); fs.mkdirSync(realProject, { recursive: true });
+  const zcodeHome = path.join(root, 'zcode');
+  const draft = path.join(zcodeHome, 'workspace', 'draft-abc'); fs.mkdirSync(draft, { recursive: true });
+  const dbPath = path.join(zcodeHome, 'cli', 'db', 'db.sqlite'); fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  const db = new DatabaseSync(dbPath);
+  db.exec('create table session (id text, title text, directory text, time_created integer, time_updated integer, task_type text, time_deleted integer)');
+  db.exec('create table session_input (id text, session_id text, kind text, status text, time_updated integer)');
+  db.exec('create table session_runtime_presence (session_id text, owner_id text, process_id integer)');
+  const session = db.prepare('insert into session values (?,?,?,?,?,?,?)');
+  session.run('sess_presence', '僵尸活着', realProject, now - 7200e3, now - 30e3, 'interactive', null);
+  session.run('sess_ledger', '最后发送', realProject, now - 9000e3, now - 10 * 60e3, 'interactive', null);
+  session.run('sess_draft', '草稿会话', draft, now - 60e3, now - 5e3, 'interactive', null);
+  const input = db.prepare('insert into session_input values (?,?,?,?,?)');
+  input.run('l1', 'sess_ledger', 'sendText', 'promoted', now - 4 * 60e3);
+  input.run('l2', 'sess_draft', 'sendText', 'promoted', now - 10e3);
+  db.prepare('insert into session_runtime_presence values (?,?,?)').run('sess_presence', `${process.pid}:test`, process.pid);
+  db.close();
+  const list = h.projectSessions('zcode', [zcodeHome], 3);
+  assert.match(list[0].ref, /#sess_ledger$/, '有账本时选最后发送的会话，而不是 pid 还活着的僵尸会话');
+  assert.equal(list[0].project, realProject);
+  assert.equal(list.some((s) => s.project === draft), false, 'draft 工作区不能当项目');
+  // 只剩 draft 账本：宁可返回空，也不能把草稿目录当项目
+  const db2 = new DatabaseSync(dbPath);
+  db2.prepare("delete from session_input where session_id = 'sess_ledger'").run();
+  db2.prepare("delete from session_runtime_presence where session_id = 'sess_presence'").run();
+  db2.close();
+  const onlyDraft = h.projectSessions('zcode', [zcodeHome], 3);
+  assert.deepEqual(onlyDraft, [], 'draft 目录被过滤后不再退回后台刷新时间');
+});
+
+test('project progress keeps the last valid .team project when the active workspace is not PM', (t) => {
+  const { resolveProject, MAX_AGE_MS } = require('../src/main/project-target');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-project-team-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const valid = path.join(root, 'ai-pet'); fs.mkdirSync(path.join(valid, '.team'), { recursive: true });
+  const plain = path.join(root, '微机'); fs.mkdirSync(plain, { recursive: true });
+  const now = Date.now();
+  // 最新的工作区没有 .team：退回稍旧但有效的 PM 项目，不把面板顶成报错
+  const olderValid = resolveProject([
+    { kind: 'zcode', project: plain, at: now },
+    { kind: 'codex', project: valid, at: now - 3600e3 },
+  ], { now });
+  assert.equal(olderValid.project.project, valid);
+  // 只有非 PM 工作区：不切换，带出 skipped 给面板提示
+  const onlyPlain = resolveProject([{ kind: 'zcode', project: plain, at: now }], { now });
+  assert.equal(onlyPlain.project, null);
+  assert.equal(onlyPlain.skipped.project, plain);
+  // 超过新鲜度阈值（24h）的旧项目不能抢占
+  assert.equal(MAX_AGE_MS, 24 * 3600e3);
+  const stale = resolveProject([{ kind: 'codex', project: valid, at: now - MAX_AGE_MS - 60e3 }], { now });
+  assert.equal(stale.project, null);
+  assert.equal(stale.stale.project, valid);
+});
+
+test('project:workspace picks the freshest tool input instead of the last handoff window', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-project-wire-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const live = path.join(root, 'live'); fs.mkdirSync(path.join(live, '.team'), { recursive: true });
+  const old = path.join(root, 'old'); fs.mkdirSync(old, { recursive: true });
+  const now = Date.now();
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const start = source.indexOf('const PROJECT_SOURCE_KINDS');
+  const end = source.indexOf('let transferDialog = null;');
+  assert.ok(start > 0 && end > start, '项目进度解析器应独立于交接来源');
+  const ctx = vm.createContext({
+    lastAgentWin: { hwnd: 'codex-window', title: 'Codex', tool: 'codex', character: 'codex' },
+    winsnap: { titledWindows: () => [{ hwnd: 'zcode-window', title: 'ZCode', processName: 'ZCode.exe' }] },
+    activity: { routeForWindow: (w) => (w.title === 'ZCode' ? 'zcode' : 'codex') },
+    config: { data: { activity: {}, providers: [] } },
+    agents: () => [],
+    handoffApi: {
+      KINDS: { codex: 'codex', zcode: 'zcode' },
+      projectSessions: (kind) => kind === 'zcode'
+        ? [{ ref: 'z1', project: live, at: now - 60e3, title: 'live' }]
+        : [{ ref: 'c1', project: old, at: now - 7 * 86400e3, title: 'old' }],
+    },
+    projectTarget: require('../src/main/project-target'),
+    transcriptDirs: () => ['fixture'],
+  });
+  vm.runInContext(source.slice(start, end), ctx);
+  const picked = vm.runInContext('currentProjectWorkspace()', ctx);
+  assert.equal(picked.project, live, '最后前台的是 Codex，但最近真发过字的是 ZCode');
+  assert.equal(picked.source, 'zcode');
+  // 只有陈旧来源：返回空和 stale 提示，调用方保留上次有效目录
+  ctx.winsnap.titledWindows = () => [];
+  ctx.handoffApi.projectSessions = () => [{ ref: 'c1', project: old, at: now - 7 * 86400e3, title: 'old' }];
+  const stale = vm.runInContext('currentProjectWorkspace()', ctx);
+  assert.equal(stale.project, '');
+  assert.equal(stale.stale.project, old);
+});
+
 // ---------- Codex 活跃会话识别：当前项目 > UI 打开过 > 全局最新 ----------

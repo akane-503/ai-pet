@@ -17,6 +17,7 @@ const handoff = require('./handoff');
 const handoffReturn = require('./handoff-return');
 const handoffEstimate = require('./handoff-estimate');
 const handoffApi = require('./handoff-api');
+const projectTarget = require('./project-target');
 const handoffExternal = require('./handoff-external');
 const cursorModel = require('./cursor-model');
 const agentModel = require('./agent-model');
@@ -1058,6 +1059,42 @@ function workspaceForSource(source, session) {
   if(!project&&remembered){try{if(fs.statSync(remembered.project).isDirectory())project=remembered.project;}catch(_){}}
   return {kind,pointer,project:project||''};
 }
+// 项目进度跟随「最近真实用户输入」：前台工具窗口仍是强信号，但它的会话必须有近期输入才可采用；
+// 同时开着的其它工具也参与比较，闲置数天的旧会话（如 11-20 的 Codex）不能把面板钉在旧项目上。
+const PROJECT_SOURCE_KINDS = new Set(['claude', 'codex', 'zcode', 'cursor', 'workbuddy']);
+function projectSourceCandidates() {
+  const list = [], seen = new Set();
+  const add = (src) => {
+    if (!src) return;
+    const kind = src.tool === 'cursor' ? 'cursor' : handoffApi.KINDS[src.tool || src.character];
+    if (!kind || !PROJECT_SOURCE_KINDS.has(kind) || seen.has(kind)) return;
+    seen.add(kind); list.push({ kind, src });
+  };
+  // 最后在前台的来源窗口：即使刚关掉，只要真敲过字仍可代表当前项目
+  add(lastAgentWin);
+  // 其它还开着的工具窗口（只取有可读会话的工具；deepseek 路由既可能是 DSH 也可能是接了 DS 的 Claude，跳过）
+  try {
+    for (const w of winsnap.titledWindows()) {
+      const route = activity.routeForWindow(w, config.data.activity, config.data.providers, agents());
+      add({ hwnd: w.hwnd, title: w.title, tool: route, character: route });
+    }
+  } catch (_) { /* 窗口枚举失败时只用 lastAgentWin */ }
+  return list;
+}
+function currentProjectWorkspace() {
+  const now = Date.now();
+  const candidates = [];
+  for (const { kind, src } of projectSourceCandidates()) {
+    let list = [];
+    try { list = handoffApi.projectSessions(kind, transcriptDirs(kind), 3); } catch (_) { list = []; }
+    for (const hit of list) candidates.push({ kind, project: hit.project, at: hit.at, title: hit.title || src.title || '' });
+  }
+  const result = projectTarget.resolveProject(candidates, { now });
+  if (result.project) return { project: result.project.project, source: result.project.kind, title: result.project.title, at: result.project.at };
+  if (result.skipped) return { project: '', reason: 'no-team', skipped: { project: result.skipped.project, source: result.skipped.kind, title: result.skipped.title } };
+  if (result.stale) return { project: '', reason: 'stale', stale: { project: result.stale.project, source: result.stale.kind, at: result.stale.at } };
+  return { project: '', reason: 'none' };
+}
 let transferDialog = null;
 const TRANSFER_MAX_H = 440;
 function placeTransferMenu(height) {
@@ -1796,9 +1833,10 @@ ipcMain.handle('project:workspace', (e) => {
   if (!fromPanel && !fromSettings && !fromAgentMap && !fromModuleTree) throw new Error('仅项目窗口或设置页可定位工作区');
   if (QUOTA_ONLY) return { project: '' };
   try {
-    return { project: workspaceForSource(currentHandoffSource())?.project || '' };
+    // 只影响「项目进度读哪个项目」：转接仍用 currentHandoffSource/lastAgentWin。
+    return currentProjectWorkspace();
   } catch {
-    return { project: '' };
+    return { project: '', reason: 'error' };
   }
 });
 ipcMain.on('cmd:pet', (e, c) => sendPet('cmd', c));
