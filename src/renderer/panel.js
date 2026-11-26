@@ -12,6 +12,7 @@
   const projectSource = $('#project-source');
   const projectResults = $('#project-results');
   const projectKey = 'aipet.projectRoot';
+  const baseName = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop();
   let projectSelection = 0;
   let projectOrigin = '手选目录';
   let projectMode = 'tree'; // tree = 任务树（默认）| map = Agent 架构图
@@ -410,8 +411,15 @@
       const current = await window.pet.invoke('project:workspace');
       if (selection !== projectSelection || !projectView.open) return;
       if (typeof current?.project === 'string' && current.project) {
+        // 主进程只返回目录里真有 .team 的项目；否则不切换，保留上次有效目录。
         projectRoot.value = current.project;
-        projectOrigin = '自动识别当前项目';
+        projectOrigin = '自动识别当前项目' + (current.source ? ' · ' + current.source : '');
+      } else if (current?.skipped?.project) {
+        projectOrigin = '当前工具工作区「' + baseName(current.skipped.project) + '」不是 PM 项目（没有 .team），保留上次目录';
+      } else if (current?.stale?.project) {
+        const mins = Math.max(0, Math.round((Date.now() - Number(current.stale.at || 0)) / 60000));
+        const age = mins >= 1440 ? Math.round(mins / 1440) + ' 天' : mins >= 60 ? Math.round(mins / 60) + ' 小时' : Math.max(1, mins) + ' 分钟';
+        projectOrigin = '当前工具工作区「' + baseName(current.stale.project) + '」已 ' + age + '没有新输入，保留上次目录';
       } else projectOrigin = '未识别到当前项目，保留原目录';
     } catch {
       if (selection !== projectSelection || !projectView.open) return;

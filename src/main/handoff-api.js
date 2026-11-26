@@ -133,6 +133,57 @@ function codexThread(dir, activeRoot = '') {
   } finally { db.close(); }
 }
 
+// 项目进度：Codex 的 threads.updated_at_ms 只在真正跑过回合时更新，切换线程/打开旧对话不会刷新它。
+// 这正是「最后一次真实用户输入」的可靠代理；rollout 文件 mtime 会被重新打开刷成今天，不能用来判断。
+// 旧版库没有 updated_at_ms 时退回 updated_at（秒）。
+function codexProjectSessions(dirs, n = 3) {
+  const { DatabaseSync } = require('node:sqlite');
+  const out = [];
+  for (const d of dirs || []) {
+    let db; try { db = new DatabaseSync(path.join(d, 'state_5.sqlite'), { readOnly: true }); } catch (_) { continue; }
+    try {
+      let rows = [];
+      try { rows = db.prepare('select rollout_path, name, title, updated_at_ms from threads where archived = 0 order by updated_at_ms desc limit 40').all(); }
+      catch (_) {
+        try { rows = db.prepare('select rollout_path, name, title, updated_at from threads where archived = 0 order by updated_at desc limit 40').all().map((r) => ({ ...r, updated_at_ms: Number(r.updated_at) * 1000 })); }
+        catch (_) { rows = []; }
+      }
+      for (const r of rows) {
+        const ref = String(r.rollout_path || '').replace(/^\\\\\?\\/, '');
+        const at = Number(r.updated_at_ms) || 0;
+        if (!ref || !at || !fs.existsSync(ref)) continue;
+        let project = '';
+        try { project = sessionWorkspace(require('./session-reader').readSession(ref)) || ''; } catch (_) { project = ''; }
+        if (!project || !looksLikeProjectDir(project, dirs)) continue;
+        out.push({ kind: 'codex', ref, project, at, title: r.name || r.title || '' });
+      }
+    } finally { try { db.close(); } catch (_) { /* */ } }
+  }
+  return out.sort((a, b) => b.at - a.at).slice(0, n);
+}
+
+// 项目进度：各工具最近一次「用户真的发过字」的会话 → {ref, project, at, title}，按输入时间倒序。
+// 与交接用的 newestTranscript 分开：后者要跟随窗口/上次发送语义，这里只回答「哪个项目最近还在用」。
+function projectSessions(kind, dirs, n = 3) {
+  if (kind === 'zcode') return zcodeProjectSessions(dirs, n);
+  if (kind === 'codex') return codexProjectSessions(dirs, n);
+  if (kind === 'cursor') {
+    return cursorSessions(cursorDb(dirs), Math.max(3, n)).map((s) => ({ kind, ref: s.ref, project: s.workspace || '', at: Number(s.at) || 0, title: s.name || '' }))
+      .filter((s) => s.at && s.project && looksLikeProjectDir(s.project, dirs))
+      .sort((a, b) => b.at - a.at).slice(0, n);
+  }
+  const out = [];
+  for (const f of recentTranscripts(kind, dirs, Math.max(3, n))) {
+    const at = Number(f.m) || 0;
+    if (!at) continue;
+    let project = '';
+    try { project = sessionWorkspace(require('./session-reader').readSession(f.p)) || ''; } catch (_) { project = ''; }
+    if (!project || !looksLikeProjectDir(project, dirs)) continue;
+    out.push({ kind, ref: f.p, project, at, title: f.name || '' });
+  }
+  return out.sort((a, b) => b.at - a.at).slice(0, n);
+}
+
 // 来源窗口刚在前台，取最近写过的会话；同时开着几个时，用窗口标题对上会话标题
 function newestTranscript(kind, dirs, winTitle = '') {
   // Cursor：窗口标题能对上项目就用那个 composer，否则用当前选中的，最后才取最近更新的
@@ -283,6 +334,114 @@ function zcodeLedgerId(sqlite, visible) {
     if (hit) return hit.session_id;
   } catch (_) { /* 表不存在就算了 */ }
   return '';
+}
+
+// —— 项目进度专用：只认「用户最近真的发过字」的会话 ——
+// 交接仍用上面的 newestTranscript/zcodeActiveId（保持原语义）；项目进度不能被后台压缩、
+// 切换 UI 或残留进程刷新的时间骗走，所以单独走发送账本 + 项目目录过滤。
+function zcodeUserInputTimes(sqlite) {
+  const out = new Map();
+  const bump = (id, t) => { if (id && Number(t) > (out.get(id) || 0)) out.set(id, Number(t)); };
+  let send = null;
+  try {
+    send = sqlite.prepare("select session_id, time_updated from session_input where kind = 'sendText' and status = 'promoted' order by time_updated desc limit 200").all();
+  } catch (_) { send = null; /* 0.15.2 之前没有 session_input */ }
+  if (send && send.length) {
+    for (const r of send) bump(r.session_id, r.time_updated);
+    return out;
+  }
+  // 没有 v4 发送账本时才退回旧输入历史，避免旧表里后台写入的条目压过真实发送
+  try {
+    for (const r of sqlite.prepare('select session_id, kind, time_created from input_history order by time_created desc limit 200').all()) {
+      if (r.kind == null || r.kind === 'prompt' || r.kind === 'user') bump(r.session_id, r.time_created);
+    }
+  } catch (_) { /* 老版本没有 input_history */ }
+  return out;
+}
+function zcodePresenceTimes(sqlite, getSession) {
+  let rows; try { rows = sqlite.prepare('select session_id, process_id from session_runtime_presence').all(); } catch (_) { return new Map(); }
+  const out = new Map();
+  for (const r of rows) {
+    if (!r.session_id || !zcodePidAlive(r.process_id)) continue;
+    const s = getSession(r.session_id);
+    const t = Number(s && s.time_updated) || 0;
+    if (t > (out.get(r.session_id) || 0)) out.set(r.session_id, t);
+  }
+  return out;
+}
+// 工具自己的目录（~/.zcode、草稿工作区、家目录/盘符根）不是项目；必须真实存在。
+function looksLikeProjectDir(dir, homes = []) {
+  const p = String(dir || '').trim();
+  if (!p || !path.isAbsolute(p)) return false;
+  let abs;
+  try { abs = path.resolve(p); if (!fs.statSync(abs).isDirectory()) return false; } catch (_) { return false; }
+  if (abs === path.parse(abs).root || abs === path.resolve(os.homedir())) return false;
+  if (internalPath(abs)) return false;
+  const lower = abs.toLowerCase();
+  for (const h of homes || []) {
+    const home = path.resolve(String(h || ''));
+    if (home === path.parse(home).root) continue;
+    if (lower === home.toLowerCase() || lower.startsWith(home.toLowerCase() + path.sep)) return false;
+  }
+  return true;
+}
+function zcodeProjectDir(task, sessionDir, homes) {
+  for (const c of [task && task.root_path, task && task.workspace_path, sessionDir]) {
+    const p = String(c || '').trim();
+    if (p && looksLikeProjectDir(p, homes)) return p;
+  }
+  return '';
+}
+// 账本优先：有发送账本的会话才代表当前项目；presence 只在完全没有账本时兜底，且同分时用它断平。
+// 这样 ZCode 里那些 pid 还活着、但很久没发过字的僵尸会话不会抢走项目进度。
+function zcodeProjectSessions(dirs, n = 3) {
+  const { DatabaseSync } = require('node:sqlite');
+  const groups = { ledger: [], presence: [], session: [] };
+  for (const d of dirs || []) {
+    const db = zcodeDb(d); if (!db) continue;
+    const tasks = zcodeTaskRows(d);
+    let sqlite; try { sqlite = new DatabaseSync(db, { readOnly: true }); } catch (_) { continue; }
+    try {
+      const allow = tasks ? new Set(tasks.map((t) => t.id)) : null;
+      const visible = (id) => !!id && (!allow || allow.has(id));
+      const tasksById = tasks ? new Map(tasks.map((t) => [t.id, t])) : null;
+      let sessionStmt = null;
+      try { sessionStmt = sqlite.prepare('select title, directory, time_updated, time_deleted, task_type from session where id = ?'); }
+      catch (_) { try { sessionStmt = sqlite.prepare('select title, directory, time_updated from session where id = ?'); } catch (_) { sessionStmt = null; } }
+      const getSession = (id) => { try { return sessionStmt ? sessionStmt.get(id) || null : null; } catch (_) { return null; } };
+      const ledger = zcodeUserInputTimes(sqlite);
+      const presence = zcodePresenceTimes(sqlite, getSession);
+      const push = (via) => (id) => {
+        if (!visible(id)) return;
+        const s = getSession(id);
+        if (!s || s.time_deleted) return;
+        if (s.task_type && s.task_type !== 'interactive') return;
+        const task = tasksById ? tasksById.get(id) : null;
+        const project = zcodeProjectDir(task, s.directory, dirs);
+        if (!project) return;
+        const at = via === 'ledger' ? (ledger.get(id) || 0) : via === 'presence' ? (presence.get(id) || 0) : 0;
+        if (!at) return;
+        groups[via].push({ kind: 'zcode', ref: `${ZCODE}${db}#${id}`, project, at, title: (task && task.title) || s.title || '', live: presence.has(id) });
+      };
+      for (const id of ledger.keys()) push('ledger')(id);
+      for (const id of presence.keys()) push('presence')(id);
+      // 老版本既没有发送账本也没有进程表：退回会话最后更新时间，至少不会按文件 mtime 认错项目
+      if (!ledger.size && !presence.size) {
+        let rows = [];
+        try { rows = sqlite.prepare("select id, title, directory, time_updated from session where time_deleted is null and (task_type is null or task_type = 'interactive') order by time_updated desc limit ?").all(n * 4); }
+        catch (_) { try { rows = sqlite.prepare('select id, title, directory, time_updated from session order by time_updated desc limit ?').all(n * 4); } catch (_) { rows = []; } }
+        for (const r of rows) {
+          if (!visible(r.id)) continue;
+          const project = zcodeProjectDir(null, r.directory, dirs);
+          const at = Number(r.time_updated) || 0;
+          if (project && at) groups.session.push({ kind: 'zcode', ref: `${ZCODE}${db}#${r.id}`, project, at, title: r.title || '', live: false });
+        }
+      }
+    } catch (_) { /* 老版本没有这些列 */ } finally { sqlite.close(); }
+  }
+  if (groups.ledger.length) return groups.ledger.sort((a, b) => b.at - a.at || Number(b.live) - Number(a.live)).slice(0, n);
+  if (groups.presence.length) return groups.presence.sort((a, b) => b.at - a.at).slice(0, n);
+  return groups.session.sort((a, b) => b.at - a.at).slice(0, n);
 }
 // 界面上看不见的提醒仍是 role=user，正文会占进 6 万字符摘要预算。
 // uiVisibility=hidden，或 kind 为这三种，整条消息丢掉（含它的 tool part）。
@@ -1153,4 +1312,4 @@ function sessionPointer(kind, dirs, winTitle, session) {
   }
 }
 
-module.exports = { KINDS, sessionName, newestTranscript, readTranscript, watchSent, threadLabel, freshText, pickFile, recentSessions, zcodeProject, codexActiveRoot, codexThread, digestFor, pruneOldHandoffs, commonDir, dominantDir, parseTranscript, pathsIn, projectRoot, buildDigest, compose, summarize, run, sessionPointer, sessionWorkspace, referenceKey:require('./session-reader').referenceKey };
+module.exports = { KINDS, sessionName, newestTranscript, readTranscript, watchSent, threadLabel, freshText, pickFile, recentSessions, zcodeProject, codexActiveRoot, codexThread, projectSessions, looksLikeProjectDir, digestFor, pruneOldHandoffs, commonDir, dominantDir, parseTranscript, pathsIn, projectRoot, buildDigest, compose, summarize, run, sessionPointer, sessionWorkspace, referenceKey:require('./session-reader').referenceKey };
