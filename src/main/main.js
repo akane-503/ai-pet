@@ -6,6 +6,7 @@ const os = require('os');
 const { JsonStore, defaultConfig, defaultState, deepMerge, AGENT_PRESETS } = require('./config');
 const providers = require('./providers');
 const notifyEngine = require('./notify');
+const usageRate = require('./usage-rate').createUsageRateTracker();
 const gifts = require('./gifts');
 const activity = require('./activity');
 const importers = require('./importers');
@@ -341,6 +342,7 @@ function pushData() {
   const payload = {
     snapshots: state.data.snapshots, ledgers: state.data.ledgers, config: publicConfig(), activity: lastActivity, character, quotaOnly: QUOTA_ONLY,
     characters: allCharacters(), availableCharacters: menuChars, characterImages: characterImages(), notifications: state.data.notifications.slice(0, 50), maxBalanceSeen: state.data.maxBalanceSeen,
+    usageRates: usageRate.rates(enabledProviders(), config.data.refresh.intervalSec),
     giftClaims: (state.data.giftClaims || []).filter((c) => !c.claimed && !c.resolved),
     snapAvailable: winsnap.available(), refreshing, launchLabel: (launcher.resolve(character, launchCfg()) || {}).label || null,
     colors: (allCharacters().find((c) => c.id === character) || CHARACTERS[0]).colors, why: whyCharacter(), activeProviders: activeProviderIds(),
@@ -484,6 +486,7 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
     for (let i = 0; i < list.length; i++) {
       const p = list[i]; const s = results[i];
       const prev = state.data.snapshots[p.id];
+      usageRate.sample(p, s, config.data.refresh.intervalSec);
       if (s.ok) {
         // 余额类：记账 + 体型基准
         if (s.balance === null && Number.isFinite(s.usedTotal)) {

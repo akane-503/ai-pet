@@ -262,9 +262,41 @@
     bubble.classList.add('open');
     armBubbleTimer();
   }
+  let rateTimer = null;
+  let shownRate = null;
+  let dismissedRate = null;
+  function syncUsageBubble() {
+    clearTimeout(rateTimer);
+    const provider = providerForCharacter(character);
+    const rate = data.config?.appearance?.bubbleOn && provider && data.usageRates?.[provider.id];
+    if (!rate || rate.expiresAt <= Date.now()) {
+      if (bubbleMode === 'usage-rate') hideBubble();
+      shownRate = null;
+      return;
+    }
+    if (dismissedRate?.providerId === provider.id && dismissedRate.at === rate.lastConsumptionAt) return;
+    if (pressing || dragging || noticeQueue.length || handoffView
+      || (bubbleMode && bubbleMode !== 'usage-rate')) return;
+    const value = rate.perHour.toLocaleString('zh-CN', { maximumSignificantDigits: 3 });
+    const unit = rate.currency === 'CNY' ? '¥' : rate.currency === 'USD' ? '$' : '';
+    const title = [shortName(provider), rate.label, '消耗速度'].filter(Boolean).join(' ');
+    const speed = rate.kind === 'window' ? value + ' 个百分点/小时'
+      : unit + value + (rate.currency && !unit ? ' ' + rate.currency : '') + '/小时';
+    const span = rate.elapsedMs < 60000 ? Math.round(rate.elapsedMs / 1000) + ' 秒'
+      : Math.round(rate.elapsedMs / 60000) + ' 分钟';
+    const current = JSON.stringify([title, speed, span]);
+    if (bubbleMode !== 'usage-rate' || shownRate !== current) {
+      bubble.classList.remove('notice', 'compact');
+      setLines([{ t: title, s: 'A', w: true }, { t: speed, s: 'S', w: true }, { t: '近 ' + span + '的平均速度', s: 'C' }]);
+      bubbleMode = 'usage-rate';
+      bubble.classList.add('open');
+      shownRate = current;
+    }
+    rateTimer = setTimeout(syncUsageBubble, rate.expiresAt - Date.now());
+  }
   function armBubbleTimer() {
     clearTimeout(bubbleTimer);
-    if (gifTimer) return;
+    if (gifTimer || bubbleMode === 'usage-rate') return;
     if (readingBubble) return;
     const ap = data.config.appearance;
     bubbleTimer = setTimeout(hideBubble, bubbleMode === 'notice' ? 15000 : (Number(ap.bubbleSeconds) || 5) * 1000);
@@ -306,7 +338,14 @@
     root.classList.add('hop'); setTimeout(() => root.classList.remove('hop'), 520);
     armBubbleTimer();
   }
-  function drainNotices() { if (noticeQueue.length && !bubble.classList.contains('open')) showNotice(noticeQueue.shift()); }
+  function drainNotices() {
+    if (dragging) return;
+    if (noticeQueue.length && (!bubble.classList.contains('open') || bubbleMode === 'usage-rate')) {
+      showNotice(noticeQueue.shift());
+    } else {
+      syncUsageBubble();
+    }
+  }
 
   // ---------- 鼠标穿透 ----------
   let ignoring = null, pressing = false, rpress = false, dragging = false, start = null, pressAt = 0;
@@ -375,10 +414,10 @@
     if (e.target.hasPointerCapture && e.target.hasPointerCapture(e.pointerId)) e.target.releasePointerCapture(e.pointerId);
     body.classList.remove('pressed'); root.classList.add('idle');
     const held = Date.now() - pressAt; setTimeout(() => playSound('release'), held < 350 ? Math.max(0, 250 - held) : 0);
-    if (dragging) { dragging = false; window.pet.send('drag:end'); return; }
-    if (e.type === 'pointercancel') return;
+    if (dragging) { dragging = false; window.pet.send('drag:end'); drainNotices(); return; }
+    if (e.type === 'pointercancel') { drainNotices(); return; }
     if (bubbleMode === 'notice') return;
-    if (bubble.classList.contains('open')) hideBubble(); else {
+    if (bubble.classList.contains('open') && bubbleMode !== 'usage-rate') hideBubble(); else {
       showBubble();
       clearTimeout(refreshClickTimer);
       refreshClickTimer = setTimeout(() => { refreshClickTimer = null; window.pet.send('refresh'); }, 600);
@@ -398,7 +437,17 @@
     window.pet.send('mouse:ignore', true);
     window.pet.send('launch');
   } });
-  document.addEventListener('contextmenu', (e) => { e.preventDefault(); if (handoffView && e.target.closest('#bubble')) { window.pet.send('context-menu', menuAnchor()); return; } if (e.target.closest('#bubble') && bubble.classList.contains('open')) hideBubble(); });
+  document.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    if (!e.target.closest('#bubble') || !bubble.classList.contains('open')) return;
+    if (handoffView) { window.pet.send('context-menu', menuAnchor()); return; }
+    if (bubbleMode === 'usage-rate') {
+      const provider = providerForCharacter(character);
+      const rate = provider && data.usageRates?.[provider.id];
+      if (rate) dismissedRate = { providerId: provider.id, at: rate.lastConsumptionAt };
+    }
+    hideBubble();
+  });
   menuBtn.addEventListener('click', (e) => { e.stopPropagation(); window.pet.send('panel:toggle'); });
 
   function playSound(kind) {
@@ -421,9 +470,11 @@
     document.documentElement.style.setProperty('--pad', size.padding + 'px');
     root.classList.add('idle');
     applyCharacter(d.character); applyColors(); applyMood();
+    if (prevCharacter !== character) dismissedRate = null;
     if (!ap.bubbleOn && bubble.classList.contains('open')) hideBubble();
     else if (bubbleMode === 'info') { const keep = prevCharacter === character ? pageIdx : 0; pages = buildPages(); pageIdx = Math.min(keep, pages.length - 1); renderPage(false); }
     if (bubble.classList.contains('compact')) fitCompact();
+    syncUsageBubble();
     setTimeout(reportBox, 80);
   });
   window.pet.on('notify', (n) => { if (n.id && seenNotices.has(n.id)) return; if (n.id) seenNotices.add(n.id); noticeQueue.push(n); drainNotices(); });
