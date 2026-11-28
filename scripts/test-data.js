@@ -614,6 +614,7 @@ test('Gemini refresh does not keep relay amounts after switching to official aut
   const ctx = vm.createContext({ QUOTA_ONLY: false,
     refreshing: false, lastModelsCheck: Date.now(), pushData: () => {}, Date,
     config: { data: { refresh: {}, notify: {} } }, state,
+    usageRate: require('../src/main/usage-rate').createUsageRateTracker(),
     enabledProviders: () => [{ id: 'gemini', type: 'gemini' }],
     providers: { fetchSnapshot: async () => result }, log: () => {},
   });
@@ -2339,6 +2340,9 @@ test('pushData carries the tray-caliber character list and falls back before res
     updateTrayMenu: () => {},
     state: { data: { snapshots: {}, ledgers: {}, notifications: [], maxBalanceSeen: {}, giftClaims: [] } },
     publicConfig: () => ({ appearance: {} }),
+    config: { data: { refresh: {} } },
+    enabledProviders: () => [],
+    usageRate: require('../src/main/usage-rate').createUsageRateTracker(),
     lastActivity: null,
     QUOTA_ONLY: false,
     allCharacters: () => [{ id: 'kimi', name: 'Kimi 娘 · 月之暗面' }, { id: 'grok', name: 'Grok 娘 · xAI' }],
@@ -3860,3 +3864,61 @@ test('project:workspace picks the freshest tool input instead of the last handof
 });
 
 // ---------- Codex 活跃会话识别：当前项目 > UI 打开过 > 全局最新 ----------
+
+test('usage rate prefers cumulative spend, follows actual sample time and expires after inactivity', () => {
+  const { createUsageRateTracker } = require('../src/main/usage-rate');
+  const tracker = createUsageRateTracker();
+  const provider = { id: 'relay' };
+  const minute = 60000;
+  const start = 100 * minute;
+  const sample = (minutes, usedTotal, balance) => {
+    const at = start + minutes * minute;
+    tracker.sample(provider, { ok: true, at, usedTotal, balance, currency: 'CNY' }, 300, at);
+  };
+  const read = (minutes) => tracker.rates([provider], 300, start + minutes * minute).relay;
+  sample(0, 10, 20);
+  assert.equal(read(0), undefined);
+  sample(5, 12, 19);
+  assert.equal(read(5).perHour, 24);
+  sample(10, 12, 119);
+  assert.equal(read(10).perHour, 12);
+  assert.equal(read(10).elapsedMs, 10 * minute);
+  assert.equal(read(19).expiresAt, start + 20 * minute);
+  assert.equal(read(20), undefined);
+  sample(21, 1, 130);
+  assert.equal(read(21), undefined);
+});
+
+test('usage rate clears balance or window baselines after top-ups, errors, account changes and resets', () => {
+  const { createUsageRateTracker } = require('../src/main/usage-rate');
+  const tracker = createUsageRateTracker();
+  const provider = { id: 'plan', account: 'original' };
+  const start = 10_000_000;
+  const read = (at, p = provider) => tracker.rates([p], 300, at).plan;
+  const balance = (at, value) => tracker.sample(provider, { ok: true, at, balance: value, currency: 'USD' }, 300, at);
+  balance(start, 5);
+  balance(start + 60000, 4);
+  assert.equal(read(start + 60000).perHour, 60);
+  assert.equal(read(start + 60000, { ...provider, account: 'new' }), undefined);
+  balance(start + 120000, 9);
+  assert.equal(read(start + 120000), undefined);
+  balance(start + 180000, 8);
+  assert.equal(read(start + 180000).perHour, 60);
+  tracker.sample(provider, { ok: false }, 300, start + 240000);
+  assert.equal(read(start + 240000), undefined);
+  balance(start + 300000, 5);
+  assert.equal(read(start + 300000), undefined);
+
+  const windows = (at, daily, weekly, dailyReset) => tracker.sample(provider, {
+    ok: true, at, windows: [
+      { key: 'secondary', label: 'Weekly', usedPercent: weekly, resetsAt: 30000 },
+      { key: 'primary', label: 'Daily', usedPercent: daily, resetsAt: dailyReset },
+    ],
+  }, 300, at);
+  windows(start + 360000, 20, 10, 15000);
+  windows(start + 420000, 21, 11, 15002);
+  assert.equal(read(start + 420000).label, 'Daily');
+  assert.equal(read(start + 420000).perHour, 60);
+  windows(start + 480000, 22, 12, 25000);
+  assert.equal(read(start + 480000).label, 'Weekly');
+});
