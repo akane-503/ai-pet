@@ -249,6 +249,15 @@
       lastBalance[key] = target;
     }
   }
+  function refreshInfoPages(reset = false) {
+    const next = buildPages();
+    const changed = next.length !== pages.length || next.some((page, i) =>
+      page.pid !== pages[i].pid || page.lines[0]?.t !== pages[i].lines[0]?.t);
+    if (reset || changed) pageIdx = 0;
+    pages = next;
+    renderPage(false);
+  }
+
   function showBubble({ random = false, headpat = false } = {}) {
     const ap = data.config.appearance; if (!ap.bubbleOn) return;
     if (handoffView && !handoffView.done) { renderHandoff(handoffView); return; }
@@ -472,7 +481,7 @@
     applyCharacter(d.character); applyColors(); applyMood();
     if (prevCharacter !== character) dismissedRate = null;
     if (!ap.bubbleOn && bubble.classList.contains('open')) hideBubble();
-    else if (bubbleMode === 'info') { const keep = prevCharacter === character ? pageIdx : 0; pages = buildPages(); pageIdx = Math.min(keep, pages.length - 1); renderPage(false); }
+    else if (bubbleMode === 'info') refreshInfoPages(prevCharacter !== character);
     if (bubble.classList.contains('compact')) fitCompact();
     syncUsageBubble();
     setTimeout(reportBox, 80);
@@ -480,7 +489,7 @@
   window.pet.on('notify', (n) => { if (n.id && seenNotices.has(n.id)) return; if (n.id) seenNotices.add(n.id); noticeQueue.push(n); drainNotices(); });
   bubble.addEventListener('pointerenter', () => { readingBubble = true; if (bubbleMode !== 'status') clearTimeout(bubbleTimer); });
   bubble.addEventListener('pointerleave', () => { readingBubble = false; if (bubbleMode !== 'status' && bubble.classList.contains('open')) armBubbleTimer(); });
-  setInterval(() => { if (bubbleMode === 'info') { pages = buildPages(); pageIdx = Math.min(pageIdx, pages.length - 1); renderPage(false); } }, 30000);
+  setInterval(() => { if (bubbleMode === 'info') refreshInfoPages(); }, 30000);
   textBox.addEventListener('click', () => { if (bubbleMode === 'notice') bubbleClick(); });
   window.pet.on('snap', (s) => setFlip(!!s.flip));
   // compact：交接进度。第一行进左上角小云朵，其余两行进大气泡

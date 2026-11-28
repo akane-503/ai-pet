@@ -2355,6 +2355,70 @@ test('Codex activity requires a recent rollout with an unfinished turn', (t) => 
   assert.equal(codexTurnActive(home, Date.now() + 16 * 60000), false);
 });
 
+test('Claude quota comes before concurrent ZCode, and changed page order resets the open bubble', () => {
+  const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const pet = fs.readFileSync(path.join(__dirname, '../src/renderer/pet.js'), 'utf8');
+  const providers = [
+    { id: 'cursor', type: 'cursor', character: 'claude', enabled: true },
+    { id: 'zhipu', name: 'ZCode', type: 'zhipu', enabled: true },
+    { id: 'claude-0011', name: '0011 Claude', type: 'custom', character: 'claude', enabled: true },
+  ];
+  const ctx = vm.createContext({
+    enabledProviders: () => providers, mascotOf: (id) => id,
+    foreground: { tool: 'claude' }, currentCharacter: 'claude', character: 'claude',
+    lastActivity: { details: { zcode: Date.now() } },
+    data: { config: { providers }, ledgers: {}, snapshots: {
+      'claude-0011': { ok: true, balance: 27, currency: 'USD' },
+      zhipu: { ok: true, windows: [{ label: '5h', usedPercent: 40 }] },
+    } },
+    window: { PetUsage: require('../src/shared/usage') },
+    fmtMoney: (v) => '$' + v.toFixed(2), fmtLeft: () => '',
+    renderPage: () => {}, pages: [], pageIdx: 0,
+  });
+  vm.runInContext(main.slice(main.indexOf('function activeProviderIds('), main.indexOf('// ---------- 台词生成')), ctx);
+  vm.runInContext(pet.slice(pet.indexOf('  function providerForCharacter('), pet.indexOf('  // ---------- 角色')), ctx);
+  vm.runInContext(pet.slice(pet.indexOf('  function amountStyle('), pet.indexOf('  function randomLines(')), ctx);
+  vm.runInContext(pet.slice(pet.indexOf('  function refreshInfoPages('), pet.indexOf('  function showBubble(')), ctx);
+  ctx.data.activeProviders = vm.runInContext('activeProviderIds()', ctx);
+  assert.deepEqual(Array.from(ctx.data.activeProviders), ['claude-0011', 'zhipu']);
+  vm.runInContext('refreshInfoPages()', ctx);
+  assert.equal(ctx.pages[0].lines[1].t, '$27.00');
+  assert.equal(ctx.pages[1].lines[1].t, '已用 40%');
+  ctx.pageIdx = 1;
+  vm.runInContext('refreshInfoPages()', ctx);
+  assert.equal(ctx.pageIdx, 1);
+  ctx.data.activeProviders = ['zhipu', 'claude-0011'];
+  vm.runInContext('refreshInfoPages()', ctx);
+  assert.equal(ctx.pageIdx, 0);
+  ctx.foreground.tool = 'cursor';
+  assert.deepEqual(Array.from(vm.runInContext('activeProviderIds()', ctx)), ['cursor', 'claude-0011', 'zhipu']);
+});
+
+test('foreground model label changes publish data even when the mascot stays the same', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const sent = [];
+  let model = 'model-v2';
+  const ctx = vm.createContext({
+    foreground: { tool: 'claude', label: 'Claude Code · model-v1' }, currentCharacter: 'claude',
+    winsnap: { foregroundWindow: () => ({ hwnd: 'claude' }), titledWindows: () => [] },
+    updatePetFullscreenVisibility: () => {}, ownHwnd: () => 'pet',
+    activity: { routeForWindow: () => 'claude' }, mascotOf: () => 'claude',
+    agents: () => [{ id: 'claude', name: 'Claude Code' }], config: { data: {} },
+    agentModel: { info: () => ({ ok: true, model }) },
+    lastAgentWin: null, recent: {}, knownAgentWins: null,
+    resolveCharacter: () => 'claude', pushData: () => sent.push(1),
+    log: (_tag, error) => { throw new Error(error); },
+  });
+  vm.runInContext(source.slice(source.indexOf('function checkWindows('), source.indexOf('// ---------- 渲染进程通信')), ctx);
+  vm.runInContext('checkWindows(); checkWindows()', ctx);
+  assert.equal(ctx.foreground.label, 'Claude Code · model-v2');
+  assert.equal(sent.length, 1);
+  model = 'model-v3';
+  vm.runInContext('checkWindows()', ctx);
+  assert.equal(ctx.foreground.label, 'Claude Code · model-v3');
+  assert.equal(sent.length, 2);
+});
+
 test('pushData carries the tray-caliber character list and falls back before resolving the current character', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const order = [];

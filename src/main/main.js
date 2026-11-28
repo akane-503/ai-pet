@@ -230,14 +230,19 @@ function providerById(id) { return (config.data.providers || []).find((p) => p.i
 
 function characterSelection() { return activity.selectCharacter({ appearance: config.data.appearance, foreground, recent, activity: lastActivity, charOf: mascotOf }); }
 function resolveCharacter() { return characterSelection().character; }
-// 正在消耗额度的数据源：最近窗口期内活跃的 agent → provider（最近的在前），再加当前角色对应的
+// 当前角色的额度在前，再按最近活跃顺序附上其他角色的额度。
 function activeProviderIds() {
   const now = Date.now(); const windowMs = 90000;
   const det = Object.entries((lastActivity && lastActivity.details) || {}).filter(([, t]) => now - t < windowMs).sort((a, b) => b[1] - a[1]);
   const ps = enabledProviders(); const out = [];
   const add = (p) => { if (p && !out.includes(p.id)) out.push(p.id); };
-  const forChar = (c) => { if (c === 'deepseek') ps.filter((p) => p.type === 'deepseek').forEach(add); else if (c === 'codex') ps.filter((p) => p.type === 'codex').forEach(add); else if (c === 'zcode') ps.filter((p) => p.type === 'zhipu').forEach(add); else if (c === 'claude') ps.filter((p) => p.type === 'claude-oauth' || p.type === 'newapi' || p.type === 'openai').forEach(add); else if (c === 'gemini') ps.filter((p) => p.type === 'gemini').forEach(add); else ps.filter((p) => p.character === c).forEach(add); };
-  // 当前角色对应的排最前，然后是最近打开的，再是窗口期内活跃的
+  const typesFor = { deepseek: ['deepseek'], codex: ['codex'], claude: ['claude-oauth', 'newapi', 'openai'], zcode: ['zhipu'], gemini: ['gemini'] };
+  const forChar = (c) => {
+    if (!c) return;
+    const types = typesFor[c];
+    if (types) ps.filter((p) => types.includes(p.type)).forEach(add);
+    ps.filter((p) => p.character === c && (!types || p.type === 'custom')).forEach(add);
+  };
   // Cursor 的额度属于 Cursor 本身，不跟模型娘绑定：正在用它就把它排最前
   if (foreground && foreground.tool === 'cursor') ps.filter((p) => p.type === 'cursor').forEach(add);
   const cur = currentCharacter || resolveCharacter();
@@ -305,6 +310,7 @@ function updatePetFullscreenVisibility(fg) {
 // 每秒看前台窗口，进程身份不受会话标题变化影响。
 function checkWindows() {
   try {
+    const previousForeground = foreground;
     const fg = winsnap.foregroundWindow();
     updatePetFullscreenVisibility(fg);
     const fgc = activity.routeForWindow(fg, config.data.activity, config.data.providers, agents());
@@ -328,7 +334,7 @@ function checkWindows() {
     }
     knownAgentWins = agentWins;
     const ch = resolveCharacter();
-    if (ch !== currentCharacter) pushData();
+    if (ch !== currentCharacter || foreground.tool !== previousForeground.tool || foreground.label !== previousForeground.label) pushData();
   } catch (e) { log('checkWindows error', e.message); }
 }
 
