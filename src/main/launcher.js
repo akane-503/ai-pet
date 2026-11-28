@@ -223,9 +223,11 @@ async function launch(characterId, userLaunch, { cwd = '', prompt = '', session 
   const nativeDirectory = configured && !(spec.kind === 'wsl-cli' && !/^(?:[a-z]:[\\/]|\\\\)/i.test(configured));
   if (nativeDirectory && supportsWorkspace(spec) && !workspaceDirectory(configured)) return { ok: false, message: '工作目录不存在或不是文件夹，请在设置中重新选择' };
   const ws = nativeDirectory && supportsWorkspace(spec) ? configured : '';
-  // Codex 的恢复入口还会处理主窗口/快捷窗口生命周期和渲染焦点。
+  const exe = spec.kind === 'app' ? path.basename(spec.target || '').toLowerCase() : '';
+  const zcodeActivation = exe === 'zcode.exe' && !ws;
+  // Codex 的系统入口和 ZCode 的单实例启动会由应用自己恢复、显示并聚焦窗口。
   // 直接 ShowWindow/SetForegroundWindow 会绕过它，即使 HWND 到了前台也可能无法交互。
-  const managedActivation = spec.kind === 'store' && CODEX_STORE_ID.test(spec.target || '');
+  const managedActivation = zcodeActivation || (spec.kind === 'store' && CODEX_STORE_ID.test(spec.target || ''));
   const running = managedActivation ? null : isRunning(spec);
   // Cursor 的全局深链不能指定项目，打开目录进程的 spawn 也不代表窗口已经切换。
   const cursorUrl = !ws && isCursorApp(spec) ? cursorPromptUrl(prompt) : '';
@@ -239,7 +241,6 @@ async function launch(characterId, userLaunch, { cwd = '', prompt = '', session 
     switch (spec.kind) {
       case 'app':
         if (!exists(spec.target)) { if (spec.fallbackUrl) { await shell.openExternal(spec.fallbackUrl); return { ok: true, message: '本地没装，打开网页版' }; } return { ok: false, message: '找不到 ' + spec.target }; }
-        const exe = path.basename(spec.target).toLowerCase();
         // ZCode 注册的「在 ZCode 中打开」用的是 --open-workspace "路径" 两段式；跟官方形式保持一致，别用 = 拼接。
         const workspaceArgs = !ws || exe === 'dsh next.exe' ? [...(spec.args || [])]
           : exe === 'dsh desktop.exe' ? [...(spec.args || []), '--dsh-desktop-workspace=' + ws]
@@ -253,6 +254,7 @@ async function launch(characterId, userLaunch, { cwd = '', prompt = '', session 
           return { ok: true, message: '已请求 Cursor 预填接手指令', workspaceRequested: false, draftPrepared: true };
         }
         await run(spec.target, workspaceArgs, { cwd: path.dirname(spec.target) });
+        if (zcodeActivation) return { ok: true, message: '已请求应用打开 ' + spec.label, route: 'app-activation' };
         return { ok: true, message: '正在打开 ' + spec.label, workspaceRequested: !!ws && exe !== 'dsh next.exe' };
       case 'store':
         if (resume && characterId === 'codex' && CODEX_STORE_ID.test(spec.target || '')) {

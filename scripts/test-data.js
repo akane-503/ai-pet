@@ -3213,6 +3213,42 @@ test('existing Codex windows use app lifecycle activation rather than manipulati
   failed=true;const failure=await impl.launch('codex',{});assert.equal(failure.ok,false);assert.match(failure.message,/activation failed/);
 });
 
+test('ZCode desktop launch delegates existing-window focus to its single-instance entry', async () => {
+  const calls = [];
+  let scans = 0, fail = false;
+  const target = path.resolve('Program Files', 'ZCode', 'ZCode.exe');
+  const impl = mockedModule('src/main/launcher.js', {
+    fs: { existsSync: () => true },
+    electron: { shell: {} },
+    './winsnap': {
+      findWindow: () => { scans++; return { hwnd: 'existing-zcode' }; },
+      activateWindow: () => { throw Error('must use ZCode application lifecycle'); },
+    },
+    child_process: {
+      spawn: (command, args, opts) => {
+        calls.push({ command, args, opts });
+        const child = new EventEmitter();
+        child.unref = () => {};
+        process.nextTick(() => child.emit(fail ? 'error' : 'spawn', fail ? new Error('activation failed') : undefined));
+        return child;
+      },
+    },
+  });
+  const config = { zcode: { kind: 'app', label: 'ZCode', target, args: ['--fixture'] } };
+  const result = await impl.launch('zcode', config);
+  assert.equal(result.ok, true);
+  assert.equal(result.route, 'app-activation');
+  assert.equal(result.already, undefined);
+  assert.equal(scans, 0);
+  assert.equal(calls[0].command, target);
+  assert.deepEqual(Array.from(calls[0].args), ['--fixture']);
+  assert.equal(calls[0].opts.cwd, path.dirname(target));
+  fail = true;
+  const failure = await impl.launch('zcode', config);
+  assert.equal(failure.ok, false);
+  assert.match(failure.message, /activation failed/);
+});
+
 test('transfer menu reserves room for its tallest page so later pages are not clipped', () => {
   const { beside, fit, targets } = require('../src/shared/transfer-flow');
   const area = { x: 0, y: 0, width: 1920, height: 1032 }, pet = { x: 1700, y: 850, width: 150, height: 180 };
