@@ -280,8 +280,8 @@
     const value = rate.perHour.toLocaleString('zh-CN', { maximumSignificantDigits: 3 });
     const unit = rate.currency === 'CNY' ? '¥' : rate.currency === 'USD' ? '$' : '';
     const title = [shortName(provider), rate.label, '消耗速度'].filter(Boolean).join(' ');
-    const speed = rate.kind === 'window' ? value + ' 个百分点/小时'
-      : unit + value + (rate.currency && !unit ? ' ' + rate.currency : '') + '/小时';
+    const speed = rate.kind === 'window' ? value + '%/h'
+      : unit + value + (rate.currency && !unit ? ' ' + rate.currency : '') + '/h';
     const span = rate.elapsedMs < 60000 ? Math.round(rate.elapsedMs / 1000) + ' 秒'
       : Math.round(rate.elapsedMs / 60000) + ' 分钟';
     const current = JSON.stringify([title, speed, span]);

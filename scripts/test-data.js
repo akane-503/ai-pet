@@ -2329,6 +2329,32 @@ test('kimi quota source reseeding follows tool availability: deleted source stay
   assert.deepEqual(ctx.config.data.providers, [{ type: 'kimi', enabled: false, apiKey: 'keep' }], '显式配置的条目不被补种逻辑改动');
 });
 
+test('Codex activity requires a recent rollout with an unfinished turn', (t) => {
+  const { codexTurnActive } = require('../src/main/usage-rate');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-codex-turn-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const dir = path.join(home, 'sessions', '2026', '11', '29');
+  fs.mkdirSync(dir, { recursive: true });
+  const first = path.join(dir, 'rollout-first.jsonl');
+  const second = path.join(dir, 'rollout-second.jsonl');
+  const append = (file, type) => fs.appendFileSync(file, JSON.stringify({ type: 'event_msg', payload: { type } }) + '\n');
+  append(first, 'token_count');
+  assert.equal(codexTurnActive(home), false);
+  append(first, 'task_started');
+  append(first, 'token_count');
+  assert.equal(codexTurnActive(home), true);
+  append(first, 'task_complete');
+  append(first, 'token_count');
+  assert.equal(codexTurnActive(home), false);
+  append(first, 'task_started');
+  append(second, 'task_started');
+  append(second, 'turn_aborted');
+  assert.equal(codexTurnActive(home), true);
+  fs.appendFileSync(first, '{"partial":');
+  assert.equal(codexTurnActive(home), true);
+  assert.equal(codexTurnActive(home, Date.now() + 16 * 60000), false);
+});
+
 test('pushData carries the tray-caliber character list and falls back before resolving the current character', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const order = [];
@@ -2341,8 +2367,9 @@ test('pushData carries the tray-caliber character list and falls back before res
     state: { data: { snapshots: {}, ledgers: {}, notifications: [], maxBalanceSeen: {}, giftClaims: [] } },
     publicConfig: () => ({ appearance: {} }),
     config: { data: { refresh: {} } },
-    enabledProviders: () => [],
-    usageRate: require('../src/main/usage-rate').createUsageRateTracker(),
+    enabledProviders: () => [{ id: 'codex', type: 'codex' }, { id: 'relay', type: 'newapi' }],
+    usageRate: { rates: (sources) => Object.fromEntries(sources.map(({ id }) => [id, { perHour: 2 }])) },
+    codexWorking: false,
     lastActivity: null,
     QUOTA_ONLY: false,
     allCharacters: () => [{ id: 'kimi', name: 'Kimi 娘 · 月之暗面' }, { id: 'grok', name: 'Grok 娘 · xAI' }],
@@ -2363,6 +2390,10 @@ test('pushData carries the tray-caliber character list and falls back before res
   const payload = sent.find(([w, ch]) => w === 'pet' && ch === 'data')[2];
   assert.deepEqual(payload.availableCharacters, [{ id: 'grok', name: 'Grok 娘 · xAI' }], 'payload 携带托盘同口径清单供面板下拉使用');
   assert.deepEqual(payload.characters, [{ id: 'kimi', name: 'Kimi 娘 · 月之暗面' }, { id: 'grok', name: 'Grok 娘 · xAI' }], '全量清单照旧携带，设置页等其他消费者不受影响');
+  assert.deepEqual(payload.usageRates, { relay: { perHour: 2 } });
+  ctx.codexWorking = true;
+  vm.runInContext('pushData()', ctx);
+  assert.deepEqual(sent.at(-1)[2].usageRates, { codex: { perHour: 2 }, relay: { perHour: 2 } });
 });
 
 test('panel character dropdown shares the tray caliber: absent characters vanish, auto stays, hidden selection falls back', () => {

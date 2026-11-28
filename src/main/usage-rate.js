@@ -1,6 +1,61 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
+
 const HOUR = 3600000;
+const CODEX_LOG_IDLE_MS = 15 * 60000;
+const CODEX_LOG_TAIL_BYTES = 1024 * 1024;
+
+function codexTurnActive(codexHome, now = Date.now()) {
+  const sessionRoot = path.join(codexHome, 'sessions');
+  const cutoff = now - CODEX_LOG_IDLE_MS;
+  const datedDirs = (dir, pattern, count) => {
+    try { return fs.readdirSync(dir).filter((name) => pattern.test(name)).sort().slice(-count); }
+    catch (_) { return []; }
+  };
+  for (const year of datedDirs(sessionRoot, /^\d{4}$/, 2)) {
+    const yearDir = path.join(sessionRoot, year);
+    for (const month of datedDirs(yearDir, /^\d{2}$/, 2)) {
+      const monthDir = path.join(yearDir, month);
+      for (const day of datedDirs(monthDir, /^\d{2}$/, 2)) {
+        const dayDir = path.join(monthDir, day);
+        for (const file of datedDirs(dayDir, /^rollout-.+\.jsonl$/, Infinity)) {
+          if (hasOpenCodexTurn(path.join(dayDir, file), cutoff)) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function hasOpenCodexTurn(file, cutoff) {
+  let fd;
+  try {
+    const stat = fs.statSync(file);
+    if (stat.mtimeMs < cutoff) return false;
+    const tail = Buffer.alloc(Math.min(stat.size, CODEX_LOG_TAIL_BYTES));
+    const start = stat.size - tail.length;
+    fd = fs.openSync(file, 'r');
+    const bytes = fs.readSync(fd, tail, 0, tail.length, start);
+    const lines = tail.toString('utf8', 0, bytes).split('\n');
+    for (let i = lines.length - 1; i >= (start ? 1 : 0); i--) {
+      const line = lines[i];
+      if (!/(?:"task_started"|"task_complete"|"turn_aborted")/.test(line)) continue;
+      let event;
+      try { event = JSON.parse(line); } catch (_) { continue; }
+      if (event.type !== 'event_msg') continue;
+      const kind = event.payload?.type;
+      if (kind === 'task_started') return true;
+      if (kind === 'task_complete' || kind === 'turn_aborted') return false;
+    }
+  } catch (_) {
+    // Rollout files can move or rotate while Codex is running.
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+  return false;
+}
 
 function observationMs(intervalSec) {
   return Math.max(15 * 60000, 3 * Math.max(60, Number(intervalSec) || 300) * 1000);
@@ -85,4 +140,4 @@ function createUsageRateTracker() {
   return { sample, rates };
 }
 
-module.exports = { createUsageRateTracker };
+module.exports = { codexTurnActive, createUsageRateTracker };

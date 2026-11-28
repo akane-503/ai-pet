@@ -6,7 +6,8 @@ const os = require('os');
 const { JsonStore, defaultConfig, defaultState, deepMerge, AGENT_PRESETS } = require('./config');
 const providers = require('./providers');
 const notifyEngine = require('./notify');
-const usageRate = require('./usage-rate').createUsageRateTracker();
+const { codexTurnActive, createUsageRateTracker } = require('./usage-rate');
+const usageRate = createUsageRateTracker();
 const gifts = require('./gifts');
 const activity = require('./activity');
 const importers = require('./importers');
@@ -176,6 +177,7 @@ let attach = null; // { hwnd, dx, dy, mode }
 let flipped = false; // 当前是否贴左镜像
 let pendingSettle = null; // 等渲染层完成转身、上报新框后再落位
 let lastActivity = { active: null, at: 0, details: {} };
+let codexWorking = false;
 let refreshTimer = null, activityTimer = null, attachTimer = null, animTimer = null;
 let lastModelsCheck = 0, lastRssCheck = 0, refreshing = false;
 let failRetryTimer = null; // 刷新失败时的补试：不等下一个整轮周期，尽快自愈
@@ -339,10 +341,15 @@ function pushData() {
   const menuChars = menuCharacters(); // 面板「角色」下拉同口径清单；隐藏选中的安全回退在这里先行生效
   const character = resolveCharacter();
   if (character !== currentCharacter) { currentCharacter = character; updateTrayMenu(); }
+  const sources = enabledProviders();
+  const usageRates = usageRate.rates(sources, config.data.refresh.intervalSec);
+  for (const source of sources) {
+    if (source.type === 'codex' && !codexWorking) delete usageRates[source.id];
+  }
   const payload = {
     snapshots: state.data.snapshots, ledgers: state.data.ledgers, config: publicConfig(), activity: lastActivity, character, quotaOnly: QUOTA_ONLY,
     characters: allCharacters(), availableCharacters: menuChars, characterImages: characterImages(), notifications: state.data.notifications.slice(0, 50), maxBalanceSeen: state.data.maxBalanceSeen,
-    usageRates: usageRate.rates(enabledProviders(), config.data.refresh.intervalSec),
+    usageRates,
     giftClaims: (state.data.giftClaims || []).filter((c) => !c.claimed && !c.resolved),
     snapAvailable: winsnap.available(), refreshing, launchLabel: (launcher.resolve(character, launchCfg()) || {}).label || null,
     colors: (allCharacters().find((c) => c.id === character) || CHARACTERS[0]).colors, why: whyCharacter(), activeProviders: activeProviderIds(),
@@ -578,10 +585,13 @@ function checkActivity() {
   try {
     const a = activity.detect(config.data.activity, config.data.providers || [], agents());
     const changed = a.active !== lastActivity.active;
+    const nextCodexWorking = enabledProviders().some((p) => p.type === 'codex') && codexTurnActive(codexHome());
+    const codexWorkingChanged = codexWorking !== nextCodexWorking;
+    codexWorking = nextCodexWorking;
     lastActivity = a;
     if (a.active) { state.data.lastActive = a.active; state.data.lastActiveAt = a.at; }
     if (changed) log('activity ->', a.active);
-    if (changed || resolveCharacter() !== currentCharacter) pushData();
+    if (changed || codexWorkingChanged || resolveCharacter() !== currentCharacter) pushData();
   } catch (e) { log('activity error', e.message); }
 }
 
