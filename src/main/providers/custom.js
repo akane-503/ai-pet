@@ -12,6 +12,7 @@ function parse(p, d) {
 }
 
 async function fetchSnapshot(p) {
+  if (p.adapter === 'codeswitch0011') return require('./codeswitch0011').fetchSnapshot(p);
   const { request } = require('../http');
   const s = base(p);
   if (!/^https?:\/\//.test(p.baseUrl || '')) { s.error = '请填写接口地址'; return s; }

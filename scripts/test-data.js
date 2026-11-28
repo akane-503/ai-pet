@@ -3953,3 +3953,67 @@ test('usage rate clears balance or window baselines after top-ups, errors, accou
   windows(start + 480000, 22, 12, 25000);
   assert.equal(read(start + 480000).label, 'Weekly');
 });
+
+test('0011 quota reads the current desktop login and combines eligible dollar amounts', async (t) => {
+  const { fetchSnapshot } = require('../src/main/providers/codeswitch0011');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-0011-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const config = path.join(home, '.code-switch');
+  fs.mkdirSync(config);
+  const authFile = path.join(config, 'auth.json');
+  const provider = { id: 'claude-0011', type: 'custom', name: '0011', baseUrl: 'https://example.com' };
+
+  const missing = await fetchSnapshot(provider, { home, fetch: () => assert.fail('unexpected request') });
+  assert.match(missing.error, /请先登录/);
+
+  const data = {
+    total_amount: '35',
+    total_used_amount: '10',
+    total_daily_limit_amount: '20',
+    today_used_amount: '8',
+    recharge_available_amount: '3',
+    total_available: 999999,
+    subscription_expired_at: new Date(Date.now() + 60000).toISOString(),
+  };
+  let token;
+  const fetch = async (url, options) => {
+    assert.equal(url, 'https://api.wildai.net/aicoding0011/xapi/orders/total_tokens');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.headers.accesstoken, token);
+    assert.equal(options.headers.clienttype, '1');
+    return { ok: true, json: async () => ({ code: 0, data }) };
+  };
+  token = 'first-fixture-login';
+  fs.writeFileSync(authFile, JSON.stringify({ user_info: { token } }));
+  const funded = await fetchSnapshot(provider, { home, fetch });
+  assert.equal(funded.ok, true);
+  assert.equal(funded.currency, 'USD');
+  assert.equal(funded.balance, 15);
+
+  token = 'updated-fixture-login';
+  fs.writeFileSync(authFile, JSON.stringify({ user_info: { token } }));
+  data.recharge_available_amount = '0';
+  const subscription = await fetchSnapshot(provider, { home, fetch });
+  assert.equal(subscription.balance, 12);
+  assert.equal(subscription.usedTotal, 10);
+
+  data.subscription_expired_at = '2000-01-01T00:00:00Z';
+  data.recharge_available_amount = '3';
+  const expired = await fetchSnapshot(provider, { home, fetch });
+  assert.equal(expired.balance, 3);
+  assert.equal(expired.usedTotal, undefined);
+
+  const unauthenticated = await fetchSnapshot(provider, {
+    home,
+    fetch: async () => ({ ok: false, status: 401 }),
+  });
+  assert.equal(unauthenticated.ok, false);
+  assert.match(unauthenticated.error, /登录已过期/);
+
+  const failed = await fetchSnapshot(provider, {
+    home,
+    fetch: async () => { throw new Error(token); },
+  });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.error, '0011 额度查询失败');
+});
