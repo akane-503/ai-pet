@@ -685,6 +685,12 @@ test('launch menu labels stay tool-style: old character-name labels fall back to
   assert.equal(gemini.label, 'Gemini 网页');
   const custom = impl.resolve('grok', { grok: { kind: 'app', label: '我的 Grok', target: 'E:\\x\\Grok Bot.exe' } });
   assert.equal(custom.label, '我的 Grok');
+  const codex = impl.resolve('codex', {});
+  assert.equal(codex.label, 'Codex');
+  for (const label of ['GPT / Codex 桌面版', 'Codex 桌面版', '龙娘 · GPT / Codex']) {
+    assert.deepEqual(impl.resolve('codex', { codex: { kind: 'store', label } }), codex);
+  }
+  assert.equal(impl.resolve('codex', { codex: { kind: 'store', label: '我的 Codex 桌面版' } }).label, '我的 Codex 桌面版');
 });
 
 test('WorkBuddy session model maps to the vendor character; tier names stay honest and fall back', (t) => {
@@ -2170,7 +2176,7 @@ test('tray and right-click menus only list tools that exist locally, three dead 
   const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const launches = [], cmds = [], pickers = [], opened = [];
   let currentAvailable = true;
-  const targets = [{ id: 'codex', spec: { label: 'GPT / Codex 桌面版' } }, { id: 'claude', spec: { label: 'Claude Code' } }];
+  const targets = [{ id: 'codex', spec: { label: 'Codex' } }, { id: 'claude', spec: { label: 'Claude Code' } }];
   const mk = () => vm.createContext({
     QUOTA_ONLY: false,
     config: { data: { appearance: { character: 'auto', scale: 1, sound: 'off', peakMode: 'default', bubbleOn: true, quipsOn: true, alwaysOnTop: true, snapScreen: true, snapWindows: false }, autostart: false } },
@@ -2223,7 +2229,7 @@ test('tray and right-click menus only list tools that exist locally, three dead 
   assert.ok(current, '当前角色的入口带工具名');
   current.click(); assert.deepEqual(launches, ['current'], '「打开当前工具」点击仍走 launchCurrent');
   const others = trayPresent.find((m) => m.label === '🚀 打开其他…');
-  assert.deepEqual(others.submenu.map((m) => m.label), ['GPT / Codex 桌面版', 'Claude Code'], '「打开其他」子菜单逐个列出本机存在的工具');
+  assert.deepEqual(others.submenu.map((m) => m.label), ['Codex', 'Claude Code'], '「打开其他」子菜单逐个列出本机存在的工具');
   others.submenu[1].click(); assert.deepEqual(launches, ['current', 'claude'], '子菜单点击启动对应工具');
   const handoff = trayPresent.find((m) => m.label === '🔁 转接到其他工具…');
   handoff.click(); assert.equal(pickers.length, 1, '「转接」点击仍打开转接面板');

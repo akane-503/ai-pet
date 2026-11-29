@@ -54,7 +54,7 @@ const FOLDER_APPS = /^(code|cursor|windsurf|kiro|trae( cn)?|qoder( ide)?|codebud
 function defaults() {
   return {
     ...Object.fromEntries(Object.entries(APPS).map(([id, a]) => [id, agentSpec(a)])),
-    codex: { kind: 'store', label: 'GPT / Codex 桌面版', target: 'OpenAI.Codex_2p2nqsd0c76g0!App', match: '^(Codex|ChatGPT)(\\b|$)', process: 'ChatGPT.exe', fallbackUrl: 'https://chatgpt.com/codex' },
+    codex: { kind: 'store', label: 'Codex', target: 'OpenAI.Codex_2p2nqsd0c76g0!App', match: '^(Codex|ChatGPT)(\\b|$)', process: 'ChatGPT.exe', fallbackUrl: 'https://chatgpt.com/codex' },
     claude: claudeSpec(require('./activity').detectClaudeDirs({})),
     gemini: geminiSpec(),
   };
@@ -167,6 +167,7 @@ function resolve(characterId, userLaunch) {
       if (!u.script) spec.script = null;
       if (!u.fallbackUrl) spec.fallbackUrl = null;
     }
+    if (characterId === 'codex' && ['GPT / Codex 桌面版', 'Codex 桌面版'].includes(spec.label)) spec.label = d.label;
     return spec;
   }
   return d || null;

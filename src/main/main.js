@@ -104,7 +104,7 @@ QUOTA_ONLY = config.data.features.handoff === false;
 // colors: [描边/主色, 正文, 提示]
 const CHARACTERS = [
   { id: 'deepseek', name: '鲸鱼娘 · DeepSeek', keys: ['deepseek'], colors: ['#203170', '#536ba9', '#7b8cb3'] },
-  { id: 'codex', name: '龙娘 · GPT / Codex', keys: ['codex', 'openai', 'gpt'], colors: ['#66547d', '#89739f', '#a294b4'] },
+  { id: 'codex', name: '龙娘 · Codex', keys: ['codex', 'openai', 'gpt'], colors: ['#66547d', '#89739f', '#a294b4'] },
   { id: 'claude', name: 'Claude 娘', keys: ['claude', 'anthropic'], colors: ['#8a3d12', '#bc602f', '#b88a72'] },
   { id: 'zcode', name: 'Zcode 黑狐娘 · 智谱 GLM', keys: ['glm', 'zhipu', 'zcode'], colors: ['#363343', '#5a556a', '#8f899c'] },
   { id: 'gemini', name: '哈基米 · Gemini', keys: ['gemini'], colors: ['#6656ac', '#8670c6', '#a494bc'] },
