@@ -10,6 +10,267 @@ const exec = promisify(execFile);
 
 const { locateProject, samePath, cliPath, readLegacyProject } = require('./project-status');
 
+/** 宿主 → 桌宠角色（与 project-team-pm 的 HOST_CHARACTER 同口径）。 */
+const HOST_CHARACTER = Object.freeze({
+  codex: 'codex',
+  cursor: 'grok',
+  zcode: 'zcode',
+  dsh: 'deepseek',
+  deepseek: 'deepseek',
+  claude: 'claude',
+  gemini: 'gemini',
+  kimi: 'kimi',
+});
+
+const HOST_LABELS = Object.freeze({
+  codex: 'Codex',
+  cursor: 'Cursor',
+  zcode: 'Zcode',
+  dsh: 'DSH（DeepSeek）',
+  deepseek: 'DeepSeek',
+  claude: 'Claude Code',
+  gemini: 'Gemini',
+  kimi: 'Kimi',
+});
+
+const STAGE_LABELS = Object.freeze({
+  queued: '排队中',
+  open: '待办',
+  assigned: '进行中',
+  working: '进行中',
+  'in-progress': '进行中',
+  waiting: '暂等',
+  blocked: '卡住了',
+  failed: '失败了',
+  review: '待验收',
+  ready: '待验收',
+  'for-review': '待验收',
+  done: '完成',
+  ended: '已结束',
+  canceled: '已取消',
+  cancelled: '已取消',
+});
+
+const DONE_STAGES = new Set(['done', 'ended', 'canceled', 'cancelled']);
+const ACTIVE_STAGES = new Set(['in-progress', 'working', 'assigned']);
+const HOST_STATE_LABELS = Object.freeze({
+  ok: '额度充足',
+  low: '额度偏低',
+  exhausted: '额度用尽',
+  unknown: '额度未知',
+});
+const TONE_ORDER = Object.freeze({ stuck: 0, active: 1, idle: 2, review: 3, off: 4 });
+
+function oneLine(value, max) {
+  const text = String(value ?? '')
+    .replace(/\u001b\[[0-9;]*m/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!text) return '';
+  return text.length > max ? text.slice(0, max - 1) + '…' : text;
+}
+
+/** 看板优先显示中文进展；只有英文日志时退回下一步候选，避免一屏英文。 */
+function preferChinese(...values) {
+  for (const value of values) {
+    const text = oneLine(value, 120);
+    if (text && /[\u4e00-\u9fff]/.test(text)) return text;
+  }
+  return '';
+}
+
+function hostCharacter(host) {
+  return HOST_CHARACTER[host] || 'claude';
+}
+
+function hostLabel(host, hostConfig, labels) {
+  const configured = hostConfig && hostConfig.hosts && hostConfig.hosts[host];
+  const fromStatus = labels && labels.get(host);
+  return oneLine(fromStatus || (configured && configured.label) || HOST_LABELS[host] || host || '未知工具', 32);
+}
+
+function stageClass(stage) {
+  if (stage === 'for-review' || stage === 'review' || stage === 'ready') return 'review';
+  if (stage === 'blocked' || stage === 'failed') return 'stuck';
+  if (stage === 'queued' || stage === 'open') return 'queued';
+  if (stage === 'waiting') return 'waiting';
+  if (stage === 'done') return 'done';
+  return 'doing';
+}
+
+function ago(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '一段时间';
+  if (seconds < 60) return '不到 1 分钟';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return minutes + ' 分钟';
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return hours + ' 小时';
+  return Math.round(hours / 24) + ' 天';
+}
+
+/** 心跳只给一句人话：活跃、空闲多久、可能卡住或已经停了。 */
+function heartbeatOf(stage, run) {
+  if (stage === 'for-review' || stage === 'review' || stage === 'ready') return { tone: 'review', text: '等待验收' };
+  if (stage === 'blocked') return { tone: 'stuck', text: '卡住了' };
+  if (stage === 'failed') return { tone: 'stuck', text: '执行失败' };
+  if (stage === 'waiting') return { tone: 'idle', text: '暂等中' };
+  if (!run) return { tone: 'off', text: '还没有运行记录' };
+  if (!run.running) return { tone: 'off', text: '已经停了' };
+  if (run.stale || (run.idleSec !== null && run.idleSec > 300)) {
+    return { tone: 'stuck', text: '可能卡住 · ' + ago(run.idleSec) + '没动静' };
+  }
+  if (run.idleSec !== null && run.idleSec > 60) {
+    return { tone: 'idle', text: '空闲 ' + ago(run.idleSec) };
+  }
+  return { tone: 'active', text: '活跃 · 刚刚有进展' };
+}
+
+function sanitizeRun(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    log: typeof raw.log === 'string' ? raw.log : '',
+    cwd: typeof raw.cwd === 'string' ? raw.cwd : '',
+    running: !!raw.running,
+    idleSec: Number.isFinite(raw.idleSec) ? raw.idleSec : null,
+    stale: !!raw.stale,
+    changedFiles: Number.isFinite(raw.changedFiles) ? raw.changedFiles : null,
+    lastLine: oneLine(raw.lastLine, 160),
+    tokensUsed: Number.isFinite(raw.tokensUsed) ? raw.tokensUsed : null,
+  };
+}
+
+function workerView(raw, hostConfig, labels) {
+  const stage = oneLine(raw.stage, 24).toLowerCase();
+  const host = oneLine(raw.host, 24);
+  const run = sanitizeRun(raw.run);
+  const history = (Array.isArray(raw.hostHistory) ? raw.hostHistory : [])
+    .filter((item) => typeof item === 'string' && item)
+    .map((item) => ({ host: item, character: hostCharacter(item), label: hostLabel(item, hostConfig, labels) }));
+  const progress = preferChinese(raw.conclusion, raw.reason, run && run.lastLine, raw.gap)
+    || '还没有新的进展回写。';
+  return {
+    title: oneLine(raw.title, 80) || '未命名工单',
+    stage,
+    stageLabel: STAGE_LABELS[stage] || '进行中',
+    stageClass: stageClass(stage),
+    host,
+    hostLabel: hostLabel(host, hostConfig, labels),
+    character: oneLine(raw.character, 24) || hostCharacter(host),
+    history,
+    rerouted: !!raw.rerouted || history.length > 1,
+    progress,
+    gap: preferChinese(raw.gap),
+    heartbeat: heartbeatOf(stage, run),
+    run,
+  };
+}
+
+function hostCosts(workers, hostConfig) {
+  const costs = new Map();
+  if (!hostConfig || !hostConfig.hosts) return costs;
+  for (const worker of workers) {
+    if (!worker || typeof worker !== 'object') continue;
+    const host = oneLine(worker.host, 24);
+    const tokens = worker.run && Number.isFinite(worker.run.tokensUsed) ? worker.run.tokensUsed : 0;
+    if (!host || !tokens) continue;
+    const model = hostConfig.hosts[host] && hostConfig.hosts[host].model;
+    if (!model) continue;
+    const price = Number(model.outPrice) || 0;
+    const currency = model.currency || 'CNY';
+    const fx = Number(hostConfig.fx && hostConfig.fx[currency]) || (currency === 'USD' ? 7.2 : 1);
+    costs.set(host, (costs.get(host) || 0) + tokens / 1e6 * price * fx);
+  }
+  for (const [host, value] of costs) costs.set(host, Math.round(value * 100) / 100);
+  return costs;
+}
+
+function hostView(raw, hostConfig, costs) {
+  const host = oneLine(raw.host, 24);
+  const state = HOST_STATE_LABELS[raw.state] ? raw.state : 'unknown';
+  const headroom = Number.isFinite(raw.headroom) ? Math.max(0, Math.min(1, raw.headroom)) : 0.5;
+  const cost = costs.has(host) ? costs.get(host) : null;
+  return {
+    host,
+    label: oneLine(raw.label, 40) || hostLabel(host, hostConfig),
+    character: oneLine(raw.character, 24) || hostCharacter(host),
+    state,
+    stateLabel: HOST_STATE_LABELS[state],
+    headroom,
+    percent: Math.round(headroom * 100),
+    note: oneLine(raw.note, 120) || '额度状态未知',
+    free: !!raw.free,
+    model: oneLine(raw.model, 40),
+    costCny: cost,
+  };
+}
+
+function compareWorkers(a, b) {
+  const order = (TONE_ORDER[a.heartbeat.tone] ?? 9) - (TONE_ORDER[b.heartbeat.tone] ?? 9);
+  return order || a.title.localeCompare(b.title, 'zh-CN');
+}
+
+/**
+ * 把 team status --json 的 workers[] / hosts[] 变成协作看板可直接渲染的人话数据。
+ * 不返回 ticketId、日志正文或任何旧版 org/report 字段。
+ */
+function buildTeamboard(status, options = {}) {
+  const source = status && typeof status === 'object' ? status : {};
+  const tree = buildModuleTree(source);
+  let total = tree.root.total || 0;
+  let done = tree.root.completed || 0;
+  if (!total && source.ticketSummary && Number.isFinite(source.ticketSummary.total)) {
+    const counts = source.ticketSummary.counts || {};
+    total = Math.max(0, source.ticketSummary.total - (counts.canceled || 0) - (counts.ended || 0));
+    done = counts.done || 0;
+  }
+  const hostConfig = options.hostConfig || null;
+  const rawWorkers = Array.isArray(source.workers) ? source.workers : [];
+  const rawHosts = Array.isArray(source.hosts) ? source.hosts : [];
+  const labels = new Map(rawHosts
+    .filter((host) => host && typeof host === 'object' && typeof host.host === 'string')
+    .map((host) => [host.host, host.label]));
+  const costs = hostCosts(rawWorkers, hostConfig);
+  const workers = rawWorkers
+    .filter((worker) => worker && typeof worker === 'object')
+    .map((worker) => workerView(worker, hostConfig, labels))
+    .filter((worker) => !DONE_STAGES.has(worker.stage))
+    .sort(compareWorkers);
+  const activeWorkers = workers.filter((worker) => ACTIVE_STAGES.has(worker.stage) && worker.run && worker.run.running).length;
+  const remaining = Math.max(0, total - done);
+  const estimatedMinutes = remaining > 0 && activeWorkers > 0
+    ? Math.ceil(remaining / activeWorkers) * 15
+    : null;
+  const hosts = rawHosts
+    .filter((host) => host && typeof host === 'object')
+    .map((host) => hostView(host, hostConfig, costs));
+  return {
+    goal: tree.goal,
+    progress: {
+      done,
+      total,
+      remaining,
+      activeWorkers,
+      estimatedMinutes,
+      percent: total ? Math.round(done / total * 100) : 0,
+    },
+    workers,
+    hosts,
+    generatedAt: typeof source.generatedAt === 'string' ? source.generatedAt : '',
+  };
+}
+
+async function readHostConfig(root) {
+  const file = path.join(root, '.team', 'hosts.json');
+  const info = await fs.stat(file).catch(() => null);
+  if (!info?.isFile() || info.size > 512 * 1024) return null;
+  try {
+    const data = JSON.parse(await fs.readFile(file, 'utf8'));
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 async function runStatus(root) {
   const cli = cliPath();
   if (!cli || !(await fs.stat(cli).catch(() => null))?.isFile()) {
@@ -18,14 +279,14 @@ async function runStatus(root) {
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
   delete env.NODE_OPTIONS;
   const { stdout } = await exec(process.execPath, [cli, 'status', '--json'], {
-    cwd: root, env, encoding: 'utf8', timeout: 8000, maxBuffer: 2 * 1024 * 1024, windowsHide: true,
+    cwd: root, env, encoding: 'utf8', timeout: 20000, maxBuffer: 4 * 1024 * 1024, windowsHide: true,
   });
   return JSON.parse(stdout);
 }
 
 /**
- * Reads `team status --json` and returns only the project goal and module tree.
- * Org nodes, tickets and worker reports are dropped.
+ * Reads `team status --json` and returns the project goal, module tree and a
+ * user-facing collaboration board (workers, heartbeat, quota and cost).
  */
 async function readModuleProgress(directory, options = {}) {
   const location = await locateProject(directory);
@@ -42,7 +303,8 @@ async function readModuleProgress(directory, options = {}) {
       parentGoal: task.nodeId.replace(/^module:/, ''), gap: task.summary,
     }));
     const tree = buildModuleTree({ name: project.name, modules });
-    return { name: project.name, goal: tree.goal, modules: tree.modules, moduleTree: tree.root };
+    const teamboard = buildTeamboard({ name: project.name, charter: { goal: tree.goal }, modules });
+    return { name: project.name, goal: tree.goal, modules: tree.modules, moduleTree: tree.root, teamboard };
   }
   const status = await (options.run || runStatus)(root);
   if (!status || status.schemaVersion !== 1 || typeof status.repo?.root !== 'string'
@@ -50,7 +312,14 @@ async function readModuleProgress(directory, options = {}) {
     throw new Error('无法读取项目状态，请确认目录使用 team 控制面后重试。');
   }
   const tree = buildModuleTree(status);
-  return { name: status.repo.name || path.basename(root), goal: tree.goal, modules: tree.modules, moduleTree: tree.root };
+  const hostConfig = await readHostConfig(root);
+  return {
+    name: status.repo.name || path.basename(root),
+    goal: tree.goal,
+    modules: tree.modules,
+    moduleTree: tree.root,
+    teamboard: buildTeamboard(status, { hostConfig }),
+  };
 }
 
-module.exports = { readModuleProgress };
+module.exports = { readModuleProgress, buildTeamboard };
