@@ -2,34 +2,70 @@
 (function () {
   const $ = (selector) => document.querySelector(selector);
   const key = 'aipet.moduleRoot';
+  const REFRESH_MS = 15000;
 
   let selection = 0;
   let manual = false;
+  let reading = false;
+  let timer = null;
+
+  function setStatus(text, isError) {
+    const node = $('#source');
+    node.textContent = text || '';
+    node.classList.toggle('is-error', !!isError);
+  }
+
+  function emptyState(title, hint) {
+    const box = document.createElement('div');
+    box.className = 'tb-empty';
+    const name = document.createElement('b');
+    name.className = 'tb-empty-title';
+    name.textContent = title;
+    const note = document.createElement('p');
+    note.className = 'tb-empty-hint';
+    note.textContent = hint;
+    box.append(name, note);
+    return box;
+  }
+
+  async function openTarget(kind, target) {
+    if (!target) return;
+    setStatus(kind === 'log' ? '正在打开日志…' : '正在打开工作树…');
+    try {
+      await window.pet.invoke('module-tree:open', { kind, target });
+      setStatus(kind === 'log' ? '已打开日志。' : '已打开工作树目录。');
+    } catch (error) {
+      setStatus('打不开：' + (error && error.message ? error.message : error), true);
+    }
+  }
+
   async function read() {
+    if (reading) return;
     const request = ++selection;
     const root = $('#root').value.trim();
     const host = $('#view');
     if (!root) {
-      host.replaceChildren();
-      const hint = document.createElement('p');
-      hint.className = 'hint';
-      hint.textContent = '填项目目录后读取。';
-      host.append(hint);
+      host.replaceChildren(emptyState('还没有选择项目', '选择项目目录后，这里会显示谁在干活、做到哪、额度还剩多少。'));
       return;
     }
-    host.textContent = '正在读取控制面…';
+    reading = true;
+    setStatus('正在读取协作进度…');
     try {
       const view = await window.pet.invoke('module-tree:read', root);
       if (request !== selection) return;
-      try { localStorage.setItem(key, root); } catch { /* the tree still renders */ }
-      host.replaceChildren(window.renderModuleTree(view, document));
+      try { localStorage.setItem(key, root); } catch { /* the board still renders */ }
+      host.replaceChildren(window.renderTeamBoard(view, document, { onOpen: openTarget }));
+      setStatus('刚刚更新 · 每 15 秒自动刷新');
     } catch (error) {
       if (request !== selection) return;
-      host.textContent = '读取失败：' + error.message;
+      host.replaceChildren(emptyState('暂时读不到协作进度', (error && error.message) || '请确认项目目录和控制面可用，或稍后刷新。'));
+      setStatus('读取失败', true);
+    } finally {
+      reading = false;
     }
   }
 
-  $('#root').addEventListener('input', () => { manual = true; selection++; $('#source').textContent = '手选目录'; });
+  $('#root').addEventListener('input', () => { manual = true; selection++; setStatus('手选目录'); });
   $('#read').addEventListener('click', read);
   $('#root').addEventListener('keydown', (event) => { if (event.key === 'Enter') read(); });
   $('#pick').addEventListener('click', async () => {
@@ -52,5 +88,7 @@
     await read();
   }
   window.addEventListener('focus', followWorkspace);
+  timer = setInterval(() => { if (!document.hidden) void read(); }, REFRESH_MS);
+  window.addEventListener('beforeunload', () => { if (timer) clearInterval(timer); });
   void followWorkspace();
 })();

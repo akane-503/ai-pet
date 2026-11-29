@@ -220,6 +220,18 @@ test('module tree keeps its renderer contract and adds only a progress bar', () 
   assert.match(moduleCss, /\.mod-list > li::before/);
 });
 
+test('collaboration board keeps its human-facing contract', () => {
+  assert.match(moduleView, /renderTeamBoard/);
+  assert.match(moduleView, /tb-heart-/);
+  assert.match(moduleView, /tb-avatar/);
+  assert.match(moduleView, /AI 额度与花费/);
+  assert.match(moduleJs, /15000/);
+  assert.match(moduleJs, /module-tree:open/);
+  assert.match(moduleCss, /\.tb-card \{/);
+  assert.match(moduleCss, /\.tb-qbar-fill \{/);
+  assert.match(moduleHtml, /协作看板/);
+});
+
 test('agent map keeps state aggregation and link semantics', () => {
   assert.match(agentJs, /function nodeStateOf/);
   assert.match(agentJs, /return 'blocked'/);

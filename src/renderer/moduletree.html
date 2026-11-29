@@ -2,8 +2,8 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
-<title>AI 桌宠 · 模块进度</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; script-src 'self'">
+<title>AI 桌宠 · 协作看板</title>
 <link rel="stylesheet" href="tokens.css">
 <style>
 * { box-sizing: border-box; }
@@ -66,6 +66,94 @@ main { flex: 1; overflow: auto; padding: var(--space-4); scrollbar-width: thin; 
 .mod-card::details-content { block-size: 0; overflow: hidden; transition: block-size var(--dur-slow) var(--ease-out-soft), content-visibility var(--dur-slow) allow-discrete; }
 .mod-card[open]::details-content { block-size: auto; }
 .mod-empty { margin: 0; color: var(--panel-ink-soft); }
+/* ---------- 协作看板 ---------- */
+.tb-board { display: flex; flex-direction: column; gap: var(--space-3); max-width: 720px; margin-inline: auto; }
+.tb-hero { padding: 14px 16px; border-radius: var(--radius-lg); background: linear-gradient(135deg, var(--line), var(--panel-grad-to)); color: var(--color-surface); box-shadow: var(--panel-shadow), inset 0 1px 0 var(--panel-sheen); }
+.tb-hero-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.tb-kicker, .tb-count { font-size: var(--font-size-xs); color: color-mix(in srgb, var(--color-surface) 84%, transparent); }
+.tb-kicker { letter-spacing: .08em; }
+.tb-goal { margin: 4px 0 2px; font-size: var(--font-size-lg); line-height: 1.35; }
+.tb-meta { margin: 0; font-size: var(--font-size-sm); color: color-mix(in srgb, var(--color-surface) 88%, transparent); }
+.tb-bar { height: 5px; margin-top: 10px; border-radius: var(--radius-pill); background: var(--panel-track); overflow: hidden; }
+.tb-bar-fill { display: block; height: 100%; width: var(--tb-fill, 0%); border-radius: inherit; background: var(--panel-fill); transition: width var(--dur-slow) var(--ease-out-soft); }
+.tb-h2 { margin: 0 0 var(--space-2); font-size: var(--font-size-sm); font-weight: 700; color: var(--panel-ink-soft); }
+.tb-list { display: flex; flex-direction: column; gap: var(--space-2); }
+.tb-card { border: 1px solid var(--panel-line); border-left: 3px solid var(--panel-idle-ink); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--panel-shadow); cursor: pointer; transition: border-color var(--dur-panel), box-shadow var(--dur-panel), background-color var(--dur-panel); }
+.tb-card:hover, .tb-card:focus-visible { box-shadow: var(--panel-shadow-lift); background: linear-gradient(180deg, var(--color-surface), color-mix(in srgb, var(--panel-tint) 42%, var(--color-surface))); }
+.tb-card:focus-visible { outline: 2px solid var(--color-text); outline-offset: 1px; }
+.tb-tone-active { border-left-color: var(--color-ok); }
+.tb-tone-idle { border-left-color: var(--color-warn); }
+.tb-tone-stuck { border-left-color: var(--color-danger); }
+.tb-tone-review { border-left-color: var(--color-warn); }
+.tb-tone-off { border-left-color: var(--panel-idle-ink); }
+.tb-card-head { display: flex; gap: 10px; padding: 10px 12px; }
+.tb-card-main { flex: 1 1 auto; min-width: 0; }
+.tb-card-line { display: flex; align-items: center; gap: var(--space-2); }
+.tb-title { flex: 1 1 auto; min-width: 0; color: var(--panel-ink); font-size: var(--font-size-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-stage { flex: none; padding: 1px 8px; border-radius: var(--radius-pill); background: var(--panel-idle-soft); color: var(--panel-idle-ink); font-size: var(--font-size-xs); }
+.tb-stage-doing { background: color-mix(in srgb, var(--line) 12%, var(--color-surface)); color: var(--panel-accent-ink); }
+.tb-stage-review { background: var(--panel-warn-soft); color: var(--panel-warn-ink); }
+.tb-stage-stuck { background: var(--panel-danger-soft); color: var(--panel-danger-ink); }
+.tb-stage-queued, .tb-stage-waiting { background: var(--panel-idle-soft); color: var(--panel-idle-ink); }
+.tb-stage-done { background: var(--panel-ok-soft); color: var(--panel-ok-ink); }
+.tb-bubble { margin: 4px 0 0; padding: 6px 9px; border-radius: var(--radius-md); background: var(--panel-tint); color: var(--panel-accent-ink); font-size: var(--font-size-sm); line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: 5px; }
+.tb-detail { color: var(--panel-ink-faint); font-size: var(--font-size-xs); }
+.tb-gap { margin: 5px 0 0; color: var(--panel-danger-ink); font-size: var(--font-size-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-heart { display: inline-flex; align-items: center; gap: 5px; color: var(--panel-ink-soft); font-size: var(--font-size-xs); }
+.tb-heart-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--panel-idle-ink); flex: none; }
+.tb-heart-active { color: var(--panel-ok-ink); }
+.tb-heart-active .tb-heart-dot { background: var(--color-ok); animation: tb-pulse 1.8s ease-in-out infinite; }
+.tb-heart-idle { color: var(--panel-warn-ink); }
+.tb-heart-idle .tb-heart-dot { background: var(--color-warn); }
+.tb-heart-stuck { color: var(--panel-danger-ink); }
+.tb-heart-stuck .tb-heart-dot { background: var(--color-danger); }
+.tb-heart-review { color: var(--panel-warn-ink); }
+.tb-heart-review .tb-heart-dot { background: var(--color-warn); }
+.tb-heart-off .tb-heart-dot { background: var(--panel-idle-ink); }
+.tb-relay { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; color: var(--panel-ink-soft); font-size: var(--font-size-xs); }
+.tb-relay-label { margin-right: 2px; color: var(--panel-ink-faint); }
+.tb-relay-line { display: inline-flex; align-items: center; gap: 4px; }
+.tb-relay-arrow { color: var(--panel-ink-faint); }
+.tb-relay-name { color: var(--panel-accent-ink); }
+.tb-actions { display: flex; gap: 6px; margin-top: 7px; }
+.tb-action { height: 24px; padding: 0 8px; border-radius: var(--radius-sm); font-size: var(--font-size-xs); }
+.tb-avatar { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: 50%; overflow: hidden; background: var(--panel-tint); color: var(--panel-ink-soft); }
+.tb-avatar img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.tb-avatar-fallback { font-style: normal; font-weight: 700; font-size: var(--font-size-sm); }
+.tb-avatar-lg { width: 44px; height: 44px; background: var(--color-soft); }
+.tb-avatar-sm { width: 26px; height: 26px; }
+.tb-avatar-xs { width: 18px; height: 18px; }
+.tb-avatar-xs .tb-avatar-fallback { font-size: var(--font-size-2xs); }
+.tb-quota { padding: var(--space-3); border: 1px solid var(--panel-line); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--panel-shadow); }
+.tb-host { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px dashed var(--panel-line); }
+.tb-host:first-of-type { border-top: none; padding-top: 0; }
+.tb-host:last-of-type { padding-bottom: 0; }
+.tb-host-main { flex: 1 1 auto; min-width: 0; }
+.tb-host-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tb-host-name { color: var(--panel-ink); font-size: var(--font-size-sm); }
+.tb-host-model { color: var(--panel-ink-faint); font-family: var(--font-mono); font-size: var(--font-size-2xs); }
+.tb-host-cost { margin-left: auto; color: var(--panel-accent-ink); font-size: var(--font-size-xs); }
+.tb-qbar { height: 5px; margin: 5px 0 3px; border-radius: var(--radius-pill); background: var(--panel-idle-soft); overflow: hidden; }
+.tb-qbar-fill { display: block; height: 100%; width: var(--tb-q, 0%); border-radius: inherit; background: var(--color-ok); transition: width var(--dur-slow) var(--ease-out-soft); }
+.tb-q-low .tb-qbar-fill { background: var(--color-warn); }
+.tb-q-exhausted .tb-qbar-fill { background: var(--color-danger); }
+.tb-q-unknown .tb-qbar-fill { background: var(--panel-idle-ink); }
+.tb-host-note { margin: 0; color: var(--panel-ink-soft); font-size: var(--font-size-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-qstate { flex: none; color: var(--panel-ink-soft); font-size: var(--font-size-xs); }
+.tb-q-low .tb-qstate { color: var(--panel-warn-ink); }
+.tb-q-exhausted .tb-qstate { color: var(--panel-danger-ink); }
+.tb-empty { padding: 22px 16px; border: 1px dashed var(--panel-line-strong); border-radius: var(--radius-lg); background: var(--panel-surface); text-align: center; }
+.tb-empty-title { display: block; color: var(--panel-ink); font-size: var(--font-size-md); }
+.tb-empty-hint { margin: 6px 0 0; color: var(--panel-ink-soft); font-size: var(--font-size-sm); line-height: 1.5; }
+.tb-modules { border: 1px solid var(--panel-line); border-radius: var(--radius-lg); background: var(--color-surface); overflow: hidden; }
+.tb-modules-summary { display: flex; align-items: center; gap: var(--space-2); padding: 10px 12px; list-style: none; cursor: pointer; }
+.tb-modules-summary::-webkit-details-marker { display: none; }
+.tb-modules-title { color: var(--panel-ink); font-size: var(--font-size-sm); font-weight: 700; }
+.tb-modules-hint { color: var(--panel-ink-faint); font-size: var(--font-size-xs); }
+.tb-modules-body { padding: 0 12px 12px; }
+#source.is-error { color: var(--panel-danger-ink); }
+@keyframes tb-pulse { 0%, 100% { box-shadow: 0 0 0 0 var(--panel-ok-soft); } 50% { box-shadow: 0 0 0 4px var(--panel-ok-soft); } }
 @media (prefers-reduced-motion: reduce) {
   body, body * { animation: none !important; transition: none !important; }
 }
@@ -73,14 +161,14 @@ main { flex: 1; overflow: auto; padding: var(--space-4); scrollbar-width: thin; 
 </head>
 <body>
 <header>
-  <b>模块进度</b>
+  <b>协作看板</b>
   <input id="root" type="text" placeholder="项目目录的完整路径">
   <button id="pick">选择目录</button>
-  <button id="read">读取</button>
+  <button id="read">刷新</button>
 </header>
 <main>
   <p id="source" class="hint" role="status"></p>
-  <div id="view"><p class="hint">根是项目目标，下面是模块。颜色是状态，点开看到交付物路径和一行缺口。</p></div>
+  <div id="view"><p class="hint">选一个项目，就能看到 AI 在做什么、做到哪、额度还剩多少。</p></div>
 </main>
 <script src="module-tree-view.js"></script>
 <script src="moduletree.js"></script>

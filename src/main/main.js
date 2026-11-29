@@ -2029,6 +2029,20 @@ ipcMain.handle('module-tree:read', async (e, directory) => {
   const { readModuleProgress } = require('./module-status');
   return readModuleProgress(directory);
 });
+ipcMain.handle('module-tree:open', async (e, request) => {
+  if (!moduleTreeWin || moduleTreeWin.isDestroyed() || e.sender !== moduleTreeWin.webContents) throw new Error('仅协作看板窗口可打开路径');
+  const kind = request && request.kind;
+  const target = request && request.target;
+  if (kind !== 'log' && kind !== 'dir') throw new Error('只能打开日志或工作树目录');
+  if (typeof target !== 'string' || !path.isAbsolute(target)) throw new Error('路径无效');
+  const info = await fs.promises.stat(target).catch(() => null);
+  if (!info) throw new Error(kind === 'log' ? '日志文件不存在' : '工作树目录不存在');
+  if (kind === 'log' && !info.isFile()) throw new Error('日志文件不存在');
+  if (kind === 'dir' && !info.isDirectory()) throw new Error('工作树目录不存在');
+  const message = await shell.openPath(target);
+  if (message) throw new Error(message);
+  return true;
+});
 ipcMain.handle('pick-dir', async () => { const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'showHiddenFiles'] }); return r.canceled ? null : r.filePaths[0]; });
 ipcMain.handle('activity:now', () => { checkActivity(); return lastActivity; });
 
