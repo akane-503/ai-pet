@@ -461,21 +461,30 @@
         : (Number.isFinite(c.remaining) ? '剩 ' + c.remaining.toLocaleString() + ' · ' : '') + (c.resetsAt ? fmtLeft(c.resetsAt - nowSec) + '后过期' : '点击领取');
       rows.push(`<div class="row claim ${stuck ? 'claim-stuck' : 'claim-gift'}" data-claim="${esc(c.key)}" title="点一下标记已读，停止提醒"><span class="k">${stuck ? '💡' : '🎁'} ${esc(c.providerName)} ${stuck ? esc(c.label) + '用完了' : '待领取'}</span><span class="v">${val}</span></div>`);
     }
+    if (d.quotaRoute?.mode === 'direct') {
+      rows.push('<div class="row q-missing"><span class="k">Gemini CLI · API Key 直连</span><span class="v stale">额度不可查询</span></div>');
+    }
     for (const p of (d.config.providers || []).filter((x) => d.quotaProviderIds ? d.quotaProviderIds.includes(x.id) : x.enabled)) {
       const s = d.snapshots[p.id]; const led = d.ledgers[p.id];
       if (!s) { rows.push(`<div class="row q-loading"><span class="k">${esc(p.name)}</span><span class="v stale">…</span></div>`); continue; }
+      if (p.type === 'gemini' && s.source === 'api-key') {
+        rows.push(`<div class="row q-missing"><span class="k">${esc(p.name)} · API Key 直连</span><span class="v stale">额度不可查询</span></div>`);
+        continue;
+      }
       if (!s.ok && !s.stale) { const ek = window.PetUsage.errorKind(s.error); const stateClass = s.unconfigured ? 'q-missing' : 'q-' + ek.kind; rows.push(`<div class="row ${stateClass}"><span class="k">${esc(p.name)}</span><span class="v${s.unconfigured ? ' stale' : ' err'}" title="${esc(s.error)}">${s.unconfigured ? '未配置' : esc(ek.label + ' · ' + String(s.error || '').slice(0, 16))}</span></div>`); continue; }
-      if (window.PetUsage.isRelay(p, s)) {
+      const geminiOfficial = p.type === 'gemini' && !s.relay && s.windows?.length;
+      if (!geminiOfficial && window.PetUsage.isRelay(p, s)) {
         const metric = window.PetUsage.relayMetric(s, led);
         rows.push(`<div class="row ${s.stale ? 'q-stale' : 'q-ok'}"><span class="k">${esc(p.name)}</span><span class="v${s.stale ? ' stale' : ''}" title="${esc(metric.hint)}">${metric.label} ${fmtMoney(metric.value, metric.currency)}</span></div>`);
       }
       else if (s.balance !== null && s.balance !== undefined) rows.push(`<div class="row ${s.stale ? 'q-stale' : 'q-ok'}"><span class="k">${esc(p.name)}</span><span class="v${s.stale ? ' stale' : ''}">${fmtMoney(s.balance, s.currency)}${led && led.todayUsage ? ` <span class="k">今 -${fmtMoney(led.todayUsage, s.currency)}</span>` : ''}</span></div>`);
-      else for (const w of s.windows || []) {
+      else for (const w of (geminiOfficial && s.geminiModelWindows?.length ? s.geminiModelWindows : s.windows) || []) {
         const rem = Number.isFinite(w.remaining) ? `剩 ${w.remaining.toLocaleString()} · ` : '';
         const reset = w.resetsAt ? `${fmtLeft(w.resetsAt - nowSec)}后重置` : '';
         const tip = [Number.isFinite(w.remaining) ? `剩余 ${w.remaining.toLocaleString()}` : '', w.resetsAt ? `重置/过期 ${new Date(w.resetsAt * 1000).toLocaleString()}` : ''].filter(Boolean).join(' · ');
         const hot = w.usedPercent >= (Number(p.warnPercent) || 90);
-        rows.push(`<div class="row ${s.stale ? 'q-stale' : hot ? 'q-hot' : 'q-ok'}"><span class="k">${esc(p.name)} ${esc(w.label)}</span><span class="v${s.stale ? ' stale' : ''}${hot ? ' hot' : ''}"${tip ? ` title="${esc(tip)}"` : ''}>${Math.round(w.usedPercent)}% <span class="k">${rem}${reset}</span></span></div>`);
+        const percent = geminiOfficial ? `剩 ${Math.round(100 - w.usedPercent)}%` : `${Math.round(w.usedPercent)}%`;
+        rows.push(`<div class="row ${s.stale ? 'q-stale' : hot ? 'q-hot' : 'q-ok'}"><span class="k">${esc(p.name)} ${esc(w.label)}</span><span class="v${s.stale ? ' stale' : ''}${hot ? ' hot' : ''}"${tip ? ` title="${esc(tip)}"` : ''}>${percent} <span class="k">${rem}${reset}</span></span></div>`);
       }
     }
     $('#info').innerHTML = rows.join('') || '<div class="row"><span class="k">还没有启用的数据源</span></div>';

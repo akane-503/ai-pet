@@ -235,11 +235,15 @@ function syncQuotaRoutes() {
   const next = detectQuotaRoutes(config.data);
   if (JSON.stringify(next) === JSON.stringify(quotaRoutes)) return false;
   const priorIds = new Set(enabledProviders().map((p) => p.id));
+  const geminiOfficialChanged = (next.gemini?.mode === 'official') !== (quotaRoutes.gemini?.mode === 'official');
   quotaRoutes = next;
   const activeIds = new Set(enabledProviders().map((p) => p.id));
   quotaRouteRevision++;
   for (const provider of config.data.providers || []) {
-    if (!provider || priorIds.has(provider.id) === activeIds.has(provider.id)) continue;
+    if (!provider) continue;
+    const hasChanged = priorIds.has(provider.id) !== activeIds.has(provider.id)
+      || (geminiOfficialChanged && provider.type === 'gemini' && (!provider.auth || provider.auth === 'auto'));
+    if (!hasChanged) continue;
     quotaProviderRevisions.set(provider.id, quotaRouteRevision);
     delete state.data.snapshots[provider.id];
     usageRate.sample(provider, { ok: false }, config.data.refresh.intervalSec);
@@ -248,11 +252,14 @@ function syncQuotaRoutes() {
 }
 
 function focusedQuotaRoute(character) {
+  const focus = foreground.character === character ? foreground
+    : recent.character === character && Date.now() - recent.at < 10000 ? recent : null;
+  if (focus?.quotaDisplay) return { tool: 'gemini', mode: 'external', label: focus.quotaDisplay };
   if (foreground.character === character && foreground.quotaBrowser) return null;
-  const tool = foreground.character === character && foreground.quotaTool
-    || (recent.character === character && Date.now() - recent.at < 10000 && recent.quotaTool)
-    || character;
-  return quotaRoutes[tool] ? { tool, ...quotaRoutes[tool] } : null;
+  const tool = focus?.quotaTool || character;
+  const route = quotaRoutes[tool];
+  if (tool === 'gemini') return { tool, ...route, label: 'Gemini CLI' };
+  return route ? { tool, ...route } : null;
 }
 function providerById(id) { return (config.data.providers || []).find((p) => p.id === id); }
 
@@ -275,14 +282,16 @@ function activeProviderIds() {
   if (foreground && foreground.tool === 'cursor') ps.filter((p) => p.type === 'cursor').forEach(add);
   const cur = currentCharacter || resolveCharacter();
   const focused = focusedQuotaRoute(cur);
+  if (focused?.mode === 'external' || focused?.mode === 'direct') return [];
   if (focused?.mode === 'matched') add(ps.find((p) => p.id === focused.id));
-  else if (focused?.mode === 'official') ps.filter((p) => providerTool(p) === focused.tool).forEach(add);
+  else if (focused?.mode === 'official') ps.filter((p) => providerTool(p) === focused.tool
+    && !(focused.tool === 'gemini' && p.auth === 'relay')).forEach(add);
   else if (focused?.mode !== 'unmatched') forChar(cur);
   for (const [tool] of det) {
     const route = quotaRoutes[tool];
     if (route?.mode === 'matched') add(ps.find((p) => p.id === route.id));
     else if (route?.mode === 'official') ps.filter((p) => providerTool(p) === tool).forEach(add);
-    else if (route?.mode !== 'unmatched') forChar(mascotOf(tool));
+    else if (route?.mode !== 'unmatched' && route?.mode !== 'direct') forChar(mascotOf(tool));
   }
   return out;
 }
@@ -349,24 +358,33 @@ function checkWindows() {
     const previousForeground = foreground;
     const fg = winsnap.foregroundWindow();
     updatePetFullscreenVisibility(fg);
-    const fgc = activity.routeForWindow(fg, config.data.activity, config.data.providers, agents());
+    const fgc = displayRouteForWindow(fg, previousForeground);
     if (fgc && fg.hwnd !== ownHwnd()) {
       const mascot = mascotOf(fgc);
-      const info = fgc === 'cursor' ? cursorInfo() : agentModel.info(fgc, agents().find(a => a.id === fgc) || {});
-      const toolName = fgc === 'cursor' ? 'Cursor' : (agents().find((a) => a.id === fgc) || {}).name || fgc;
-      const label = info && info.ok && (info.model || info.label) ? `${toolName} · ${info.label || info.model}` : null;
       const quotaBrowser = activity.isBrowserWindow(fg);
+      const geminiDesktop = fgc === 'gemini' && /^gemini\.exe$/i.test(fg.processName || '');
+      const quotaDisplay = fgc === 'gemini' && quotaBrowser
+        ? /\b(?:NotebookLM|NoteLLM)\b/i.test(fg.title || '') ? 'NotebookLM 网页' : 'Gemini 网页'
+        : geminiDesktop ? 'Gemini 桌面版' : null;
+      const ownLabel = quotaDisplay || (fgc === 'gemini' ? 'Gemini CLI' : null);
+      const agent = agents().find(a => a.id === fgc);
+      const info = ownLabel ? null : fgc === 'cursor' ? cursorInfo() : agentModel.info(fgc, agent || {});
+      const toolName = fgc === 'cursor' ? 'Cursor' : agent?.name || fgc;
+      const label = ownLabel || (info && info.ok && (info.model || info.label) ? `${toolName} · ${info.label || info.model}` : null);
       const nativeTool = activity.characterForWindow(fg, agents());
-      const quotaTool = quotaBrowser ? null : ['claude', 'codex'].includes(nativeTool) ? nativeTool : fgc;
-      foreground = { character: mascot, at: Date.now(), tool: fgc, label, quotaBrowser, quotaTool };
+      const quotaTool = quotaBrowser || geminiDesktop ? null : ['claude', 'codex'].includes(nativeTool) ? nativeTool : fgc;
+      foreground = { hwnd: fg.hwnd, character: mascot, at: Date.now(), tool: fgc, label, quotaBrowser, quotaTool, quotaDisplay };
       lastAgentWin = { hwnd: fg.hwnd, title: fg.title, tool: fgc, character: fgc, mascot };
-      recent = { character: mascot, at: Date.now(), reason: 'focus', label, quotaTool };
+      recent = { character: mascot, at: Date.now(), reason: 'focus', label, quotaTool, quotaDisplay };
     } else if (fg && fg.hwnd !== ownHwnd() && activity.isBrowserWindow(fg)) {
       foreground = { character: null, at: Date.now(), browsing: true };
     } else foreground = { character: null, at: 0 };
     const wins = winsnap.titledWindows();
     const agentWins = new Map();
-    for (const w of wins) { const c = activity.routeForWindow(w, config.data.activity, config.data.providers, agents()); if (c && !w.iconic) agentWins.set(w.hwnd, mascotOf(c)); }
+    for (const w of wins) {
+      const c = displayRouteForWindow(w, foreground);
+      if (c && !w.iconic) agentWins.set(w.hwnd, mascotOf(c));
+    }
     if (knownAgentWins && !foreground.character && !foreground.browsing) {
       // 前台已经是某个工具或浏览器时，后台窗口的标题变化不能把角色抢走。
       for (const [h, c] of agentWins) if (knownAgentWins.get(h) !== c) { recent = { character: c, at: Date.now(), reason: 'launch' }; log('agent window appeared ->', c); break; }
@@ -376,6 +394,19 @@ function checkWindows() {
     if (ch !== currentCharacter || foreground.tool !== previousForeground.tool || foreground.label !== previousForeground.label
       || foreground.quotaTool !== previousForeground.quotaTool) pushData();
   } catch (e) { log('checkWindows error', e.message); }
+}
+
+function displayRouteForWindow(win, previous = {}) {
+  const terminal = /^(windowsterminal|openconsole|conhost|mintty|wezterm-gui)\.exe$/i.test(win?.processName || '')
+    || /CASCADIA|ConsoleWindowClass|mintty/i.test(win?.cls || '');
+  if (terminal) {
+    const title = String(win.title || '').trim();
+    // Gemini CLI 默认动态标题只有状态图标和目录。任务摘要只在刚确认过的同一终端沿用。
+    if (/^Gemini CLI(?:\s|$)/i.test(title)
+      || /^(?:◇ {2}Ready|✋ {2}Action Required|[⏲✦] {2}Working…) \(.+\)$/.test(title)
+      || (previous.quotaTool === 'gemini' && previous.hwnd === win.hwnd && /^✦ {2}\S/.test(title))) return 'gemini';
+  }
+  return activity.routeForWindow(win, config.data.activity, config.data.providers, agents());
 }
 
 // ---------- 渲染进程通信 ----------
@@ -578,7 +609,8 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
         state.data.snapshots[p.id] = { ...s, models: undefined, announcements: (s.announcements || []).slice(0, 5), stale: false };
       } else {
         if (!s.unconfigured) failedCount++;
-        const changedSource = p.type === 'gemini' && typeof s.relay === 'boolean' && s.relay !== !!prev?.relay;
+        const changedSource = p.type === 'gemini' && (
+          (typeof s.relay === 'boolean' && s.relay !== !!prev?.relay) || s.source === 'api-key');
         if (prev && prev.ok && !changedSource) state.data.snapshots[p.id] = { ...prev, stale: true, error: s.error, lastTry: now };
         else state.data.snapshots[p.id] = { ...s, stale: false };
         if (!prev || prev.error !== s.error) log('provider failed', p.id, s.error); // 同一错误每轮刷新只记一次

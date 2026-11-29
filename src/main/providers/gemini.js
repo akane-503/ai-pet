@@ -48,7 +48,7 @@ async function fetchSnapshot(p, ctx) {
   const s = base(p);
   const det = detect(p);
   // auth: auto（有中转站地址就走中转站）| relay | oauth
-  const explicitOfficial = p.auth === 'oauth';
+  const explicitOfficial = p.auth === 'oauth' || (p.auth !== 'relay' && det.authType === 'oauth-personal');
   let relayBase = '';
   if (!explicitOfficial) {
     const candidate = p.auth === 'relay' ? (p.baseUrl || det.baseUrl) : (det.baseUrl || p.baseUrl);
@@ -58,6 +58,11 @@ async function fetchSnapshot(p, ctx) {
   s.relay = !!relayBase;
   s.source = relayBase ? 'relay' : 'oauth';
   if (relayBase) return relay(p, s, relayBase, det, ctx);
+  if (!explicitOfficial && det.authType === 'gemini-api-key') {
+    s.source = 'api-key';
+    s.error = 'Gemini 走的是 API Key 直连，查不到剩余额度';
+    return s;
+  }
   return official(p, s, det);
 }
 
@@ -93,6 +98,7 @@ async function official(p, s, det) {
   const token = cred && (cred.access_token || cred.accessToken);
   if (!token) {
     const direct = !!(p.apiKey || det.apiKey);
+    if (direct && p.auth !== 'oauth' && det.authType !== 'oauth-personal') s.source = 'api-key';
     s.error = p.auth === 'oauth' || det.authType === 'oauth-personal'
       ? '没找到 Gemini CLI 登录凭据（~/.gemini/oauth_creds.json），先用 gemini 登录一次'
       : direct
@@ -119,19 +125,23 @@ async function official(p, s, det) {
   if (!q.ok || !q.data) { s.error = `Gemini 额度接口 HTTP ${q.status}`; return s; }
   const buckets = Array.isArray(q.data.buckets) ? q.data.buckets : [];
   const groups = new Map();
+  const modelWindows = [];
   for (const b of buckets) {
     const frac = num(pick(b, ['remainingFraction', 'remaining_fraction']), null);
     if (frac === null || frac < 0) continue;
     const id = String(pick(b, ['modelId', 'model_id'], ''));
     const key = /pro/i.test(id) ? 'pro' : /flash|lite/i.test(id) ? 'flash' : 'other';
+    const reset = toEpochSec(pick(b, ['resetTime', 'reset_time']));
+    modelWindows.push({ label: id || LABELS[key], group: key, usedPercent: Math.max(0, Math.min(100, (1 - frac) * 100)), resetsAt: reset });
     const prev = groups.get(key);
-    if (!prev || frac < prev.frac) groups.set(key, { frac, reset: toEpochSec(pick(b, ['resetTime', 'reset_time'])), model: id });
+    if (!prev || frac < prev.frac) groups.set(key, { frac, reset });
   }
   for (const key of ['pro', 'flash', 'other']) {
     const g = groups.get(key); if (!g) continue;
     s.windows.push({ key, label: LABELS[key], usedPercent: Math.max(0, Math.min(100, (1 - g.frac) * 100)), resetsAt: g.reset, windowMinutes: 1440 });
   }
   if (!s.windows.length) { s.error = 'Gemini 额度接口没有返回可用模型'; return s; }
+  s.geminiModelWindows = modelWindows;
   s.ok = true;
   s.kind = 'window';
   s.plan = tierLabel(tier) || null;

@@ -10,6 +10,7 @@ const RELAY_TYPES = ['newapi', 'openai', 'custom', 'gemini'];
 const MANUAL = { mode: 'manual' };
 const OFFICIAL = { mode: 'official' };
 const UNMATCHED = { mode: 'unmatched' };
+const DIRECT = { mode: 'direct' };
 
 function readText(file) {
   try { return fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); }
@@ -102,6 +103,10 @@ function readGemini(activity, providers, home, env) {
   const baseUrl = env.GOOGLE_GEMINI_BASE_URL || env.GEMINI_BASE_URL
     || values.GOOGLE_GEMINI_BASE_URL || values.GEMINI_BASE_URL;
   const key = env.GEMINI_API_KEY || env.GOOGLE_API_KEY || values.GEMINI_API_KEY || values.GOOGLE_API_KEY;
+  const auth = readJson(path.join(dir, 'settings.json'))?.security?.auth?.selectedType;
+  if (auth === 'oauth-personal') return OFFICIAL;
+  if ((!baseUrl || urlFor(baseUrl)?.hostname === 'generativelanguage.googleapis.com')
+    && (auth === 'gemini-api-key' || (!auth && key))) return DIRECT;
   if (!baseUrl) return MANUAL;
   if (urlFor(baseUrl)?.origin === 'https://generativelanguage.googleapis.com') return OFFICIAL;
   return { baseUrl, key };
@@ -162,6 +167,7 @@ function matchRoute(route, providers, home) {
   }
   if (local) return UNMATCHED;
   const matching = providers.filter((p) => p && RELAY_TYPES.includes(p.type) && p.adapter !== 'codeswitch0011'
+    && !(p.type === 'gemini' && p.auth === 'oauth')
     && urlFor(p.baseUrl)?.origin === url.origin && (!route.key || route.key === p.apiKey));
   return matching.length === 1 ? { mode: 'matched', id: matching[0].id } : UNMATCHED;
 }
@@ -202,7 +208,8 @@ function effectiveQuotaProviders(providers, routes) {
     const tool = providerTool(provider);
     const route = tool && routes[tool];
     if (!route || route.mode === 'manual') return [provider];
-    if (route.mode === 'official' && provider.type === NATIVE_TYPES[tool]) return [provider];
+    if (route.mode === 'official' && provider.type === NATIVE_TYPES[tool]
+      && !(tool === 'gemini' && provider.auth === 'relay')) return [provider];
     return [];
   });
 }

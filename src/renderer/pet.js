@@ -56,9 +56,12 @@
 
   function providerForCharacter(ch) {
     const cfgP = quotaProviders();
-    if (ch === character && data.quotaRoute?.mode === 'unmatched') return null;
+    if (ch === character && ['unmatched', 'external', 'direct'].includes(data.quotaRoute?.mode)) return null;
     if (ch === character && data.quotaRoute?.mode === 'matched') {
       return cfgP.find((p) => p.id === data.quotaRoute.id && data.snapshots[p.id]) || null;
+    }
+    if (ch === character && data.quotaRoute?.tool === 'gemini' && data.quotaRoute.mode === 'official') {
+      return cfgP.find((p) => p.type === 'gemini' && p.auth !== 'relay' && data.snapshots[p.id] && !data.snapshots[p.id].relay) || null;
     }
     const typesFor = { deepseek: ['deepseek'], codex: ['codex'], claude: ['claude-oauth', 'newapi', 'openai'], zcode: ['zhipu'], gemini: ['gemini'] };
     for (const t of typesFor[ch] || []) { const p = cfgP.find((x) => x.type === t && data.snapshots[x.id]); if (p) return p; }
@@ -194,17 +197,46 @@
   }
   function amountStyle(t) { return t.length > 9 ? 'S' : t.length > 6 ? 'P' : 'B'; }
   function shortName(p) { const n = String(p.name || '').replace(/\s*\/.*$/, '').replace(/^中转站\s*/, '').replace(/^https?:\/\//, '').trim(); return n.length > 13 ? n.slice(0, 12) + '…' : n; }
+  function quotaHostname(provider) {
+    try {
+      const url = new URL(provider.baseUrl);
+      return ['http:', 'https:'].includes(url.protocol) ? url.hostname : '';
+    } catch (_) { return ''; }
+  }
+
+  function geminiQuotaLines(s, warnPercent, staleText) {
+    const models = s.geminiModelWindows || [];
+    const names = { pro: 'Pro', flash: 'Flash', other: '其他' };
+    const groups = s.windows.map((w) => {
+      const values = models.filter((m) => m.group === w.key).map((m) => Math.round(100 - m.usedPercent));
+      const low = values.length ? Math.min(...values) : Math.round(100 - w.usedPercent);
+      const high = values.length ? Math.max(...values) : low;
+      return `${names[w.key] || w.label} ${low}${low === high ? '' : '–' + high}%`;
+    });
+    return [
+      { t: `剩余 ${groups.join(' · ')}`, s: 'S', w: true, c: s.windows.some((w) => w.usedPercent >= warnPercent) ? '#e0433f' : '' },
+      { t: staleText || (models.length ? '模型明细与重置时间见面板' : '各组最低剩余'), s: 'C', w: true },
+    ];
+  }
 
   function buildPages() {
     const out = [];
     const cfgP = quotaProviders();
+    const route = data.quotaRoute;
+    if (route?.mode === 'external') return [{ lines: [{ t: route.label, s: 'S' }] }];
+    if (route?.mode === 'direct') return [{ lines: [{ t: route.label, s: 'A' }, { t: '额度不可查询', s: 'S' }, { t: 'API Key 直连', s: 'C' }] }];
     const ids = Array.isArray(data.activeProviders) && data.activeProviders.length ? data.activeProviders : [];
     let ordered = ids.map((id) => cfgP.find((p) => p.id === id)).filter(Boolean);
+    const toolTitle = route?.label;
+    const nativeGemini = toolTitle && route.tool === 'gemini' && route.mode !== 'matched' && route.mode !== 'unmatched';
+    const currentSource = nativeGemini ? cfgP.find((p) => p.type === 'gemini' && (route.mode !== 'official' || p.auth !== 'relay')) : null;
     if (ordered[0]?.type !== 'cursor') {
-      if (data.quotaRoute?.mode === 'unmatched') {
-        out.push({ lines: [{ t: '当前工具', s: 'A' }, { t: '当前中转站暂无额度', s: 'S', w: true }, { t: '可在设置添加该站额度来源', s: 'C', w: true }] });
-      } else if (data.quotaRoute?.id && !data.snapshots[data.quotaRoute.id]) {
-        out.push({ pid: data.quotaRoute.id, lines: [{ t: '当前工具', s: 'A' }, { t: '正在读取额度', s: 'S' }] });
+      if (route?.mode === 'unmatched') {
+        out.push({ lines: [{ t: toolTitle || '当前工具', s: 'A' }, { t: '当前中转站暂无额度', s: 'S', w: true }, { t: '可在设置添加该站额度来源', s: 'C', w: true }] });
+      } else if ((route?.id || currentSource) && !data.snapshots[route?.id || currentSource.id]) {
+        out.push({ pid: route?.id || currentSource.id, lines: [{ t: toolTitle || '当前工具', s: 'A' }, { t: '正在读取额度', s: 'S' }] });
+      } else if (nativeGemini && !currentSource) {
+        out.push({ lines: [{ t: toolTitle, s: 'A' }, { t: '尚未配置额度', s: 'S' }, { t: '可在设置添加 Gemini CLI', s: 'C' }] });
       }
     }
     if (!ordered.length) { const cur = providerForCharacter(character); if (cur) ordered = [cur]; }
@@ -213,9 +245,28 @@
       const led = data.ledgers[p.id];
       const ek = window.PetUsage.errorKind(s.error);
       const staleText = s.stale ? `刷新失败（${ek.label}），沿用最近值` : null;
+      const current = toolTitle && (p.id === route?.id || p.id === currentSource?.id);
+      const name = current ? toolTitle : shortName(p);
+      if (p.type === 'gemini' && s.source === 'api-key') {
+        out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, { t: '额度不可查询', s: 'S' }, { t: 'API Key 直连', s: 'C' }] });
+        continue;
+      }
       if (!s.ok && !s.stale) {
-        if (s.unconfigured) { out.push({ pid: p.id, lines: [{ t: shortName(p), s: 'A' }, { t: '未配置', s: 'S' }, { t: '设置里配好或关掉', s: 'C' }] }); continue; }
-        out.push({ pid: p.id, lines: [{ t: shortName(p), s: 'A' }, { t: ek.label, s: 'S', c: '#e0433f' }, { t: (s.error || '').slice(0, 24), s: 'C' }] }); continue;
+        if (s.unconfigured) { out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, { t: '未配置', s: 'S' }, { t: '设置里配好或关掉', s: 'C' }] }); continue; }
+        out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, { t: ek.label, s: 'S', c: '#e0433f' }, { t: (s.error || '').slice(0, 24), s: 'C' }] }); continue;
+      }
+      if (p.type === 'gemini' && !s.relay && s.windows?.length) {
+        out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, ...geminiQuotaLines(s, Number(p.warnPercent) || 90, staleText)] });
+        continue;
+      }
+      if (current && (route.mode === 'matched' || window.PetUsage.isRelay(p, s))) {
+        const metric = window.PetUsage.relayMetric(s, led);
+        const total = !Number.isFinite(metric.value) && Number.isFinite(s.usedTotal);
+        const value = total ? s.usedTotal : metric.value;
+        const t = Number.isFinite(value) ? fmtMoney(value, metric.currency) : '余额不可查询';
+        const hint = [total ? '累计已用' : Number.isFinite(value) ? metric.hint : '', quotaHostname(p), staleText].filter(Boolean).join(' · ');
+        out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, { t, s: Number.isFinite(value) ? amountStyle(t) : 'S', roll: Number.isFinite(value) ? value : undefined, cur: metric.currency }, { t: hint || metric.hint, s: 'C', w: true }] });
+        continue;
       }
       if (window.PetUsage.isRelay(p, s)) {
         const metric = window.PetUsage.relayMetric(s, led), t = fmtMoney(metric.value, metric.currency);
@@ -304,7 +355,7 @@
       || (bubbleMode && bubbleMode !== 'usage-rate')) return;
     const value = rate.perHour.toLocaleString('zh-CN', { maximumSignificantDigits: 3 });
     const unit = rate.currency === 'CNY' ? '¥' : rate.currency === 'USD' ? '$' : '';
-    const title = [shortName(provider), rate.label, '消耗速度'].filter(Boolean).join(' ');
+    const title = [data.quotaRoute?.label || shortName(provider), rate.label, '消耗速度'].filter(Boolean).join(' ');
     const speed = rate.kind === 'window' ? value + '%/h'
       : unit + value + (rate.currency && !unit ? ' ' + rate.currency : '') + '/h';
     const span = rate.elapsedMs < 60000 ? Math.round(rate.elapsedMs / 1000) + ' 秒'

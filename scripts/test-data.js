@@ -573,6 +573,30 @@ test('Gemini OAuth maps remaining fraction to per-group usage and keeps the lowe
   assert.equal(r.windows[0].resetsAt, Date.parse('2026-10-22T00:00:00Z') / 1000);
   assert.equal(r.fraction, 0.25);
   assert.match(r.lines[0], /Gemini Pro/);
+  assert.deepEqual(Array.from(r.geminiModelWindows, (w) => [w.label, w.group, Math.round(w.usedPercent)]), [
+    ['gemini-3-pro', 'pro', 75],
+    ['gemini-3-flash', 'flash', 10],
+    ['gemini-3-pro-preview', 'pro', 50],
+  ]);
+});
+
+test('Gemini local OAuth selection takes precedence over an old relay in .env', async () => {
+  const calls = [];
+  const { normBase } = require('../src/main/providers/newapi');
+  const impl = mockedModule('src/main/providers/gemini.js', {
+    fs: { readFileSync: () => 'GOOGLE_GEMINI_BASE_URL=https://old-relay.example' },
+    './util': { ...require('../src/main/providers/util'), readJson: (file) => file.endsWith('settings.json')
+      ? { security: { auth: { selectedType: 'oauth-personal' } } } : { access_token: 'fixture' } },
+    './newapi': { normBase, fetchSnapshot: () => assert.fail('the old relay must be ignored') },
+    '../http': { request: async (url) => {
+      calls.push(url);
+      return response({ buckets: [{ modelId: 'gemini-3-flash', remainingFraction: 0.8 }] });
+    } },
+  });
+  const snapshot = await impl.fetchSnapshot({ auth: 'auto' });
+  assert.equal(snapshot.source, 'oauth');
+  assert.equal(snapshot.ok, true);
+  assert.ok(calls.some((url) => url.endsWith(':retrieveUserQuota')));
 });
 
 test('Gemini expired OAuth token asks for a CLI login instead of guessing quota', async () => {
@@ -601,6 +625,7 @@ test('Gemini API-key direct states its own limitation, not a false setup claim',
   const impl = mockedModule('src/main/providers/gemini.js', { '../http': httpMock(async () => response({})), './util': { ...require('../src/main/providers/util'), readJson: () => null } });
   const r = await impl.fetchSnapshot({ apiKey: 'fixture', geminiDir: path.join(os.tmpdir(), 'aipet-test-missing-gemini') });
   assert.equal(r.ok, false);
+  assert.equal(r.source, 'api-key');
   assert.match(r.error, /API Key 直连/);
   assert.match(r.error, /查不到剩余额度/);
   assert.notEqual(r.unconfigured, true, '填了 Key 但查不到额度是真实限制，不该标成未配置');
@@ -2425,6 +2450,14 @@ test('quota routes follow active providers rather than the mascot or provider ca
   notion('https://api.anthropic.com');
   assert.equal(get().claude.mode, 'official');
   assert.deepEqual(ids(), ['legacy', '0011', 'official', 'zcode', 'standalone']);
+
+  write('.gemini/settings.json', { security: { auth: { selectedType: 'gemini-api-key' } } });
+  assert.deepEqual(get().gemini, { mode: 'matched', id: 'legacy' });
+  write('.gemini/.env', 'GOOGLE_GEMINI_BASE_URL=https://generativelanguage.googleapis.com\nGEMINI_API_KEY=fixture');
+  assert.deepEqual(get().gemini, { mode: 'direct' });
+  write('.gemini/settings.json', { security: { auth: { selectedType: 'oauth-personal' } } });
+  assert.deepEqual(get().gemini, { mode: 'official' });
+  assert.deepEqual(get().pi, { mode: 'matched', id: 'legacy' });
 });
 
 test('a quota source change discards an in-flight result and fetches the replacement', async () => {
@@ -2555,6 +2588,77 @@ test('foreground model label changes publish data even when the mascot stays the
   assert.equal(vm.runInContext('focusedQuotaRoute("deepseek").id', ctx), '0011');
 });
 
+test('Gemini desktop, browser and CLI retain separate quota displays when the mascot stays the same', () => {
+  const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const pet = fs.readFileSync(path.join(__dirname, '../src/renderer/pet.js'), 'utf8');
+  const providers = [
+    { id: 'route', type: 'newapi', name: 'Account alias', baseUrl: 'https://relay.example/v1?test=hidden', enabled: true },
+    { id: 'gemini', type: 'gemini', name: 'Google OAuth', enabled: true },
+  ];
+  const cli = { hwnd: 'terminal', processName: 'WindowsTerminal.exe', title: '◇  Ready (fixture)' };
+  const browser = { hwnd: 'browse', processName: 'chrome.exe', title: 'Dialog - Gemini - Google Chrome' };
+  let win = cli;
+  const updates = [];
+  const ctx = vm.createContext({
+    URL, foreground: {}, recent: {}, currentCharacter: 'gemini', character: 'gemini',
+    knownAgentWins: null, lastAgentWin: null, lastActivity: { details: { gemini: Date.now() } },
+    winsnap: { foregroundWindow: () => win, titledWindows: () => [cli, browser] },
+    updatePetFullscreenVisibility: () => {}, ownHwnd: () => 'pet',
+    activity: require('../src/main/activity'), mascotOf: () => 'gemini', agentModel: { info: () => null },
+    agents: () => [], config: { data: { activity: {}, providers } },
+    enabledProviders: () => providers,
+    providerTool: require('../src/main/quota-route').providerTool,
+    quotaRoutes: { gemini: { mode: 'matched', id: 'route' }, pi: { mode: 'matched', id: 'route' } },
+    resolveCharacter: () => 'gemini', pushData: () => updates.push(true),
+    log: (_tag, error) => { throw new Error(error); },
+    data: { config: { providers }, snapshots: { route: { ok: true, balance: 12.3 } }, ledgers: {} },
+    window: { PetUsage: require('../src/shared/usage') }, fmtMoney: (n) => '$' + n.toFixed(2),
+  });
+  vm.runInContext(main.slice(main.indexOf('function focusedQuotaRoute('), main.indexOf('function providerById(')), ctx);
+  vm.runInContext(main.slice(main.indexOf('function activeProviderIds('), main.indexOf('// ---------- 台词生成')), ctx);
+  vm.runInContext(main.slice(main.indexOf('function checkWindows('), main.indexOf('// ---------- 渲染进程通信')), ctx);
+  vm.runInContext(pet.slice(pet.indexOf('  function quotaProviders('), pet.indexOf('  // ---------- 角色')), ctx);
+  vm.runInContext(pet.slice(pet.indexOf('  function amountStyle('), pet.indexOf('  function randomLines(')), ctx);
+  const visible = () => JSON.parse(vm.runInContext(`JSON.stringify((() => {
+    data.quotaRoute = focusedQuotaRoute(character);
+    data.activeProviders = activeProviderIds();
+    return buildPages().map((p) => p.lines.map((l) => l.t));
+  })())`, ctx));
+
+  vm.runInContext('checkWindows()', ctx);
+  assert.equal(ctx.foreground.label, 'Gemini CLI');
+  assert.deepEqual(visible(), [['Gemini CLI', '$12.30', '账户余额 · relay.example']]);
+  ctx.data.snapshots.route.balance = null;
+  ctx.data.snapshots.route.usedTotal = 7;
+  assert.deepEqual(visible(), [['Gemini CLI', '$7.00', '累计已用 · relay.example']]);
+  assert.equal(vm.runInContext("displayRouteForWindow({ processName: 'NOTEPAD.EXE', title: '◇  Ready (fixture)' })", ctx), null);
+  assert.equal(vm.runInContext("displayRouteForWindow({ processName: 'WindowsTerminal.exe', title: '✦  Untracked (fixture)' })", ctx), null);
+  win = { ...cli, title: '✦  Working on the test (fixture)' };
+  vm.runInContext('checkWindows()', ctx);
+  assert.equal(ctx.foreground.label, 'Gemini CLI');
+  assert.equal(updates.length, 1);
+
+  win = browser;
+  vm.runInContext('checkWindows()', ctx);
+  assert.equal(updates.length, 2);
+  assert.deepEqual(visible(), [['Gemini 网页']]);
+  assert.equal(vm.runInContext('providerForCharacter(character)', ctx), null);
+  win = { hwnd: 'app', processName: 'Gemini.exe', title: 'Gemini' };
+  vm.runInContext('checkWindows()', ctx);
+  assert.deepEqual(visible(), [['Gemini 桌面版']]);
+  win = cli;
+  vm.runInContext('checkWindows()', ctx);
+  assert.equal(updates.length, 4);
+
+  ctx.quotaRoutes.gemini = { mode: 'official' };
+  ctx.data.snapshots.gemini = { ok: true, windows: [{ key: 'pro', usedPercent: 75 }, { key: 'flash', usedPercent: 10 }], geminiModelWindows: [
+    { group: 'pro', usedPercent: 75 }, { group: 'pro', usedPercent: 50 }, { group: 'flash', usedPercent: 10 },
+  ] };
+  assert.deepEqual(visible(), [['Gemini CLI', '剩余 Pro 25–50% · Flash 90%', '模型明细与重置时间见面板']]);
+  ctx.quotaRoutes.gemini = { mode: 'direct' };
+  assert.deepEqual(visible(), [['Gemini CLI', '额度不可查询', 'API Key 直连']]);
+});
+
 test('pushData carries the tray-caliber character list and falls back before resolving the current character', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const order = [];
@@ -2619,6 +2723,7 @@ test('panel character dropdown shares the tray caliber: absent characters vanish
     requestAnimationFrame: (cb) => cb(),
     window: {
       pet: { invoke: async () => ({}), on(ch, cb) { if (ch === 'data') dataHandler = cb; }, send() {} },
+      PetUsage: require('../src/shared/usage'),
       addEventListener() {},
     },
   });
@@ -2645,6 +2750,17 @@ test('panel character dropdown shares the tray caliber: absent characters vanish
   assert.doesNotMatch(query('#info').innerHTML, /Kimi/, '停用/未种的数据源不占面板额度行');
   dataHandler(payload('grok'));
   assert.equal(sel.value, 'grok', '还在的角色保持选中，不被回退');
+  const gemini = payload('grok');
+  gemini.config.providers.push({ id: 'gemini', type: 'gemini', name: 'Gemini CLI', enabled: true, auth: 'auto', baseUrl: 'https://old-relay.example' });
+  gemini.snapshots.gemini = { ok: true, relay: false, windows: [{ key: 'pro', label: 'Pro 模型', usedPercent: 75 }], geminiModelWindows: [
+    { label: 'gemini-3-pro', group: 'pro', usedPercent: 75 },
+    { label: 'gemini-3-pro-preview', group: 'pro', usedPercent: 50, resetsAt: Date.now() / 1000 + 3600 },
+  ] };
+  dataHandler(gemini);
+  const quotaHtml = query('#info').innerHTML;
+  assert.match(quotaHtml, /gemini-3-pro<\/span>.*剩 25%/);
+  assert.match(quotaHtml, /gemini-3-pro-preview<\/span>.*剩 50%.*后重置/);
+  assert.doesNotMatch(quotaHtml, /Pro 模型/);
 });
 
 test('sessions started by a takeover prompt are named by its task label, not the whole command', () => {
