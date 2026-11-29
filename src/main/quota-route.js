@@ -1,0 +1,210 @@
+'use strict';
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const SWITCH_ORIGIN = 'https://aicoding.2233.ai';
+const NATIVE_TYPES = { claude: 'claude-oauth', codex: 'codex', gemini: 'gemini', zcode: 'zhipu' };
+const RELAY_TYPES = ['newapi', 'openai', 'custom', 'gemini'];
+const MANUAL = { mode: 'manual' };
+const OFFICIAL = { mode: 'official' };
+const UNMATCHED = { mode: 'unmatched' };
+
+function readText(file) {
+  try { return fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); }
+  catch (err) { return err.code === 'ENOENT' ? undefined : null; }
+}
+
+function readJson(file) {
+  const text = readText(file);
+  if (text == null) return text;
+  try {
+    const value = JSON.parse(text);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch (_) { return null; }
+}
+
+function urlFor(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  try {
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url : null;
+  } catch (_) { return null; }
+}
+
+function readClaude(activity, home, env) {
+  const files = [
+    activity.claudeSettingsPath,
+    activity.claudeDir && path.join(activity.claudeDir, 'settings.json'),
+    env.CLAUDE_CONFIG_DIR && path.join(env.CLAUDE_CONFIG_DIR, 'settings.json'),
+    path.join(home, '.claude', 'settings.json'),
+  ].filter(Boolean);
+  for (const file of new Set(files)) {
+    const settings = readJson(file);
+    if (settings === undefined) continue;
+    if (!settings) return UNMATCHED;
+    const selected = settings.env || {};
+    const baseUrl = selected.ANTHROPIC_BASE_URL ?? env.ANTHROPIC_BASE_URL;
+    if (!baseUrl || urlFor(baseUrl)?.origin === 'https://api.anthropic.com') return OFFICIAL;
+    return { baseUrl, key: selected.ANTHROPIC_AUTH_TOKEN || selected.ANTHROPIC_API_KEY
+      || env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY, dir: path.dirname(file), switchFile: 'claude-code.json' };
+  }
+  return env.ANTHROPIC_BASE_URL
+    ? { baseUrl: env.ANTHROPIC_BASE_URL, key: env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY }
+    : MANUAL;
+}
+
+function tomlSections(text) {
+  const sections = new Map([['', Object.create(null)]]);
+  let section = sections.get('');
+  for (const line of text.split(/\r?\n/)) {
+    const header = /^\s*\[\s*([^\]]+)\s*\]\s*(?:#.*)?$/.exec(line);
+    if (header) {
+      const key = header[1].trim().replace(/["']/g, '');
+      section = Object.create(null);
+      sections.set(key, section);
+      continue;
+    }
+    const value = /^\s*([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')\s*(?:#.*)?$/.exec(line);
+    if (value) section[value[1]] = value[2] ?? value[3];
+  }
+  return sections;
+}
+
+function readCodex(activity, providers, home, env) {
+  const dir = providers.find((p) => p?.type === 'codex' && p.codexHome)?.codexHome
+    || env.CODEX_HOME || activity.codexDir || path.join(home, '.codex');
+  const text = readText(path.join(dir, 'config.toml'));
+  if (text === null) return UNMATCHED;
+  const manifest = tomlSections(text || '');
+  const root = manifest.get('');
+  const profile = root.profile ? manifest.get('profiles.' + root.profile) : null;
+  const id = profile?.model_provider || root.model_provider || 'openai';
+  const selected = manifest.get('model_providers.' + id);
+  const baseUrl = selected?.base_url || (id === 'openai' && env.OPENAI_BASE_URL);
+  if (!baseUrl) return id === 'openai' ? (text === undefined ? MANUAL : OFFICIAL) : UNMATCHED;
+  if (urlFor(baseUrl)?.origin === 'https://api.openai.com') return OFFICIAL;
+  const key = selected?.env_key ? env[selected.env_key] : selected?.experimental_bearer_token;
+  return { baseUrl, key, dir, switchFile: 'codex.json' };
+}
+
+function readGemini(activity, providers, home, env) {
+  const saved = providers.find((p) => p?.type === 'gemini' && (p.geminiDir || p.envPath));
+  const dir = saved?.geminiDir || activity.geminiDir || path.join(home, '.gemini');
+  const text = readText(saved?.envPath || path.join(dir, '.env'));
+  if (text === null) return UNMATCHED;
+  const values = Object.create(null);
+  for (const line of (text || '').split(/\r?\n/)) {
+    const match = /^\s*(?:export\s+)?(\w+)\s*=\s*(.*?)\s*$/.exec(line);
+    if (match) values[match[1]] = match[2].replace(/^(['"])(.*)\1$/, '$2');
+  }
+  const baseUrl = env.GOOGLE_GEMINI_BASE_URL || env.GEMINI_BASE_URL
+    || values.GOOGLE_GEMINI_BASE_URL || values.GEMINI_BASE_URL;
+  const key = env.GEMINI_API_KEY || env.GOOGLE_API_KEY || values.GEMINI_API_KEY || values.GOOGLE_API_KEY;
+  if (!baseUrl) return MANUAL;
+  if (urlFor(baseUrl)?.origin === 'https://generativelanguage.googleapis.com') return OFFICIAL;
+  return { baseUrl, key };
+}
+
+function field(data, selector) {
+  return String(selector || '').split('.').filter(Boolean).reduce((value, name) =>
+    value && Object.hasOwn(value, name) ? value[name] : undefined, data);
+}
+
+function readConfiguredRoute(adapter) {
+  const { file, baseUrlPath, apiKeyPath } = adapter || {};
+  if (!file || typeof file !== 'string' || typeof baseUrlPath !== 'string' || !baseUrlPath) return MANUAL;
+  const config = readJson(file);
+  if (!config) return config === undefined ? MANUAL : UNMATCHED;
+  const baseUrl = field(config, baseUrlPath);
+  return baseUrl ? { baseUrl, key: apiKeyPath && field(config, apiKeyPath) } : UNMATCHED;
+}
+
+function readOpenCode(home, env) {
+  const file = env.OPENCODE_CONFIG || path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'opencode', 'opencode.json');
+  const config = readJson(file);
+  if (!config) return config === undefined ? MANUAL : UNMATCHED;
+  const id = typeof config.model === 'string' && config.model.split('/')[0];
+  const options = id && config.provider?.[id]?.options;
+  if (!options?.baseURL) return MANUAL;
+  return { baseUrl: options.baseURL, key: options.apiKey };
+}
+
+function readPi(home, env) {
+  const dir = env.PI_CODING_AGENT_DIR || path.join(home, '.pi', 'agent');
+  const settings = readJson(path.join(dir, 'settings.json'));
+  if (!settings) return settings === undefined ? MANUAL : UNMATCHED;
+  if (typeof settings.defaultProvider !== 'string' || !settings.defaultProvider) return MANUAL;
+  const selected = readJson(path.join(dir, 'models.json'))?.providers?.[settings.defaultProvider];
+  if (!selected?.baseUrl) return MANUAL;
+  return { baseUrl: selected.baseUrl, key: env[selected.apiKey] || selected.apiKey };
+}
+
+function verifiedSwitchProxy(route, url, home) {
+  if (!(route.dir && route.switchFile && url.port === '18100')) return false;
+  const marker = readJson(path.join(route.dir, 'cc-studio.proxy.marker.json'));
+  const providers = readJson(path.join(home, '.code-switch', route.switchFile))?.providers;
+  const enabled = Array.isArray(providers) ? providers.filter((p) => p?.enabled === true) : [];
+  return marker?.hosting_state === 'active_proxy' && marker?.transaction_state === 'committed'
+    && urlFor(marker.relay_base_url)?.origin === url.origin && enabled.length === 1
+    && urlFor(enabled[0].apiUrl)?.origin === SWITCH_ORIGIN;
+}
+
+function matchRoute(route, providers, home) {
+  if (route.mode) return route;
+  const url = urlFor(route.baseUrl);
+  if (!url) return UNMATCHED;
+  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  if (url.origin === SWITCH_ORIGIN || (local && verifiedSwitchProxy(route, url, home))) {
+    const matching = providers.filter((p) => p?.adapter === 'codeswitch0011');
+    return matching.length === 1 ? { mode: 'matched', id: matching[0].id } : UNMATCHED;
+  }
+  if (local) return UNMATCHED;
+  const matching = providers.filter((p) => p && RELAY_TYPES.includes(p.type) && p.adapter !== 'codeswitch0011'
+    && urlFor(p.baseUrl)?.origin === url.origin && (!route.key || route.key === p.apiKey));
+  return matching.length === 1 ? { mode: 'matched', id: matching[0].id } : UNMATCHED;
+}
+
+function detectQuotaRoutes(config, { home = os.homedir(), env = process.env } = {}) {
+  const activity = config.activity || {};
+  const providers = config.providers || [];
+  const adapters = Object.create(null);
+  for (const agent of config.agents || []) {
+    if (agent?.id && agent.quotaRoute) adapters[agent.id] = readConfiguredRoute(agent.quotaRoute);
+  }
+  const routes = {
+    claude: readClaude(activity, home, env),
+    codex: readCodex(activity, providers, home, env),
+    gemini: readGemini(activity, providers, home, env),
+    zcode: env.ZCODE_BASE_URL ? { baseUrl: env.ZCODE_BASE_URL, key: env.ZCODE_API_KEY } : MANUAL,
+    opencode: readOpenCode(home, env),
+    pi: readPi(home, env),
+    ...adapters,
+  };
+  return Object.fromEntries(Object.entries(routes).map(([tool, route]) => [tool, matchRoute(route, providers, home)]));
+}
+
+function providerTool(provider) {
+  if (typeof provider.quotaTool === 'string' && provider.quotaTool) return provider.quotaTool;
+  const native = Object.keys(NATIVE_TYPES).find((tool) => NATIVE_TYPES[tool] === provider.type);
+  if (native) return native;
+  if (provider.character === 'claude' && RELAY_TYPES.includes(provider.type)) return 'claude';
+  return null;
+}
+
+function effectiveQuotaProviders(providers, routes) {
+  const selected = new Set(Object.values(routes).filter((route) => route.mode === 'matched').map((route) => route.id));
+  return providers.flatMap((provider) => {
+    if (!provider) return [];
+    if (selected.has(provider.id)) return [provider];
+    if (!provider.enabled) return [];
+    const tool = providerTool(provider);
+    const route = tool && routes[tool];
+    if (!route || route.mode === 'manual') return [provider];
+    if (route.mode === 'official' && provider.type === NATIVE_TYPES[tool]) return [provider];
+    return [];
+  });
+}
+
+module.exports = { detectQuotaRoutes, effectiveQuotaProviders, providerTool };

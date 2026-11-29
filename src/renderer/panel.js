@@ -461,7 +461,7 @@
         : (Number.isFinite(c.remaining) ? '剩 ' + c.remaining.toLocaleString() + ' · ' : '') + (c.resetsAt ? fmtLeft(c.resetsAt - nowSec) + '后过期' : '点击领取');
       rows.push(`<div class="row claim ${stuck ? 'claim-stuck' : 'claim-gift'}" data-claim="${esc(c.key)}" title="点一下标记已读，停止提醒"><span class="k">${stuck ? '💡' : '🎁'} ${esc(c.providerName)} ${stuck ? esc(c.label) + '用完了' : '待领取'}</span><span class="v">${val}</span></div>`);
     }
-    for (const p of (d.config.providers || []).filter((x) => x.enabled)) {
+    for (const p of (d.config.providers || []).filter((x) => d.quotaProviderIds ? d.quotaProviderIds.includes(x.id) : x.enabled)) {
       const s = d.snapshots[p.id]; const led = d.ledgers[p.id];
       if (!s) { rows.push(`<div class="row q-loading"><span class="k">${esc(p.name)}</span><span class="v stale">…</span></div>`); continue; }
       if (!s.ok && !s.stale) { const ek = window.PetUsage.errorKind(s.error); const stateClass = s.unconfigured ? 'q-missing' : 'q-' + ek.kind; rows.push(`<div class="row ${stateClass}"><span class="k">${esc(p.name)}</span><span class="v${s.unconfigured ? ' stale' : ' err'}" title="${esc(s.error)}">${s.unconfigured ? '未配置' : esc(ek.label + ' · ' + String(s.error || '').slice(0, 16))}</span></div>`); continue; }

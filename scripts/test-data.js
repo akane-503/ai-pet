@@ -613,6 +613,7 @@ test('Gemini refresh does not keep relay amounts after switching to official aut
   const state = { data: { snapshots: { gemini: old } }, saveSoon: () => {} };
   const ctx = vm.createContext({ QUOTA_ONLY: false,
     refreshing: false, lastModelsCheck: Date.now(), pushData: () => {}, Date,
+    syncQuotaRoutes: () => false, quotaRouteRevision: 0, quotaProviderRevisions: new Map(),
     config: { data: { refresh: {}, notify: {} } }, state,
     usageRate: require('../src/main/usage-rate').createUsageRateTracker(),
     enabledProviders: () => [{ id: 'gemini', type: 'gemini' }],
@@ -722,7 +723,8 @@ test('CLI defaults recognize commands anywhere on PATH, not only npm global dirs
   try {
     assert.equal(impl.menuAvailable({ kind: 'cli', command: 'claude' }), false, 'PATH 里没有时不显示');
     onPath = true;
-    assert.equal(!!impl.claudeWinSpec(), true, '装在自定义 PATH 目录的 claude 应被认出');
+    assert.equal(impl.claudeWinSpec()?.label, 'Claude Code', '装在自定义 PATH 目录的 Claude 应被认出，单环境省略后缀');
+    assert.equal(impl.claudeWinSpec(true)?.label, 'Claude Code (Windows)');
     assert.equal(impl.menuAvailable({ kind: 'cli', command: 'claude' }), true);
   } finally { process.env.PATH = prev; }
 });
@@ -2355,6 +2357,117 @@ test('Codex activity requires a recent rollout with an unfinished turn', (t) => 
   assert.equal(codexTurnActive(home, Date.now() + 16 * 60000), false);
 });
 
+test('quota routes follow active providers rather than the mascot or provider catalog', (t) => {
+  const { detectQuotaRoutes, effectiveQuotaProviders } = require('../src/main/quota-route');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-quota-route-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const write = (file, value) => {
+    const abs = path.join(home, file);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, typeof value === 'string' ? value : JSON.stringify(value));
+  };
+  const providers = [
+    { id: 'legacy', type: 'newapi', character: 'claude', baseUrl: 'https://relay.example/v1', apiKey: 'fixture', enabled: true },
+    { id: 'alt-account', type: 'newapi', character: 'claude', baseUrl: 'https://relay.example', apiKey: 'other', enabled: false },
+    { id: '0011', type: 'custom', adapter: 'codeswitch0011', character: 'claude', enabled: false },
+    { id: 'official', type: 'claude-oauth', enabled: true },
+    { id: 'codex', type: 'codex', enabled: true },
+    { id: 'zcode', type: 'zhipu', enabled: true },
+    { id: 'standalone', type: 'newapi', character: 'deepseek', enabled: true, baseUrl: 'https://other.example' },
+  ];
+  const config = { providers, agents: [{ id: 'another', quotaRoute: { file: path.join(home, 'other.json'), baseUrlPath: 'current.url', apiKeyPath: 'current.key' } }] };
+  const get = (env = {}) => detectQuotaRoutes(config, { home, env });
+  const ids = (env) => effectiveQuotaProviders(providers, get(env)).map((p) => p.id);
+  const notion = (url, key = 'fixture') => write('.claude/settings.json', { env: { ANTHROPIC_BASE_URL: url, ANTHROPIC_AUTH_TOKEN: key } });
+  const proxy = 'http://127.0.0.1:18100';
+  assert.deepEqual(ids(), ['legacy', 'official', 'codex', 'zcode', 'standalone']);
+  notion('https://relay.example');
+  assert.deepEqual(get().claude, { mode: 'matched', id: 'legacy' });
+  notion('https://relay.example', 'other');
+  assert.deepEqual(get().claude, { mode: 'matched', id: 'alt-account' });
+  notion('https://relay.example', 'wrong');
+  assert.deepEqual(get().claude, { mode: 'unmatched' });
+  assert.deepEqual(ids(), ['codex', 'zcode', 'standalone']);
+  notion('https://unknown.example');
+  assert.deepEqual(get().claude, { mode: 'unmatched' });
+
+  notion(proxy);
+  write('.claude/cc-studio.proxy.marker.json', { hosting_state: 'active_proxy', transaction_state: 'committed', relay_base_url: proxy });
+  assert.deepEqual(get().claude, { mode: 'unmatched' });
+  write('.code-switch/claude-code.json', { providers: [{ enabled: true, apiUrl: 'https://aicoding.2233.ai' }] });
+  assert.deepEqual(get().claude, { mode: 'matched', id: '0011' });
+  write('.codex/config.toml', [
+    'model_provider = "selected"',
+    '[model_providers.inactive]',
+    'base_url = "https://wrong.example"',
+    '[model_providers.selected]',
+    'base_url = "https://aicoding.2233.ai/v1"',
+  ].join('\n'));
+  assert.deepEqual(get().codex, { mode: 'matched', id: '0011' });
+  assert.deepEqual(ids(), ['0011', 'zcode', 'standalone']);
+  assert.equal(providers[2].enabled, false);
+
+  write('.gemini/.env', 'GOOGLE_GEMINI_BASE_URL=https://relay.example\nGEMINI_API_KEY=fixture');
+  write('.config/opencode/opencode.json', { model: 'active/model', provider: { active: { options: { baseURL: 'https://relay.example', apiKey: 'fixture' } } } });
+  write('.pi/agent/settings.json', { defaultProvider: 'active' });
+  write('.pi/agent/models.json', { providers: { active: { baseUrl: 'https://relay.example', apiKey: 'fixture' } } });
+  write('other.json', { current: { url: 'https://relay.example', key: 'fixture' } });
+  const detected = get({ ZCODE_BASE_URL: 'https://relay.example', ZCODE_API_KEY: 'fixture' });
+  for (const tool of ['gemini', 'opencode', 'pi', 'zcode', 'another']) {
+    assert.deepEqual(detected[tool], { mode: 'matched', id: 'legacy' });
+  }
+  notion('https://api.anthropic.com');
+  assert.equal(get().claude.mode, 'official');
+  assert.deepEqual(ids(), ['legacy', '0011', 'official', 'zcode', 'standalone']);
+});
+
+test('a quota source change discards an in-flight result and fetches the replacement', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const { effectiveQuotaProviders } = require('../src/main/quota-route');
+  const saved = [
+    { id: 'old', type: 'newapi', character: 'claude', enabled: true },
+    { id: 'new', type: 'custom', character: 'claude', enabled: false },
+    { id: 'other', type: 'zhipu', enabled: true },
+  ];
+  const state = { data: { snapshots: { old: { ok: true, balance: 101 } } }, saveSoon() {} };
+  let selected = 'old';
+  let resolveOld;
+  let finish;
+  const done = new Promise((resolve) => { finish = resolve; });
+  const fetched = [];
+  const ctx = vm.createContext({
+    quotaRoutes: {}, quotaRouteRevision: 0, quotaProviderRevisions: new Map(),
+    refreshing: false, lastModelsCheck: Date.now(), lastRssCheck: Date.now(), failRetryTimer: null,
+    effectiveQuotaProviders, detectQuotaRoutes: () => ({ claude: { mode: 'matched', id: selected } }),
+    config: { data: { providers: saved, refresh: {}, notify: {} } }, state,
+    usageRate: require('../src/main/usage-rate').createUsageRateTracker(),
+    providers: { fetchSnapshot: (p) => {
+      fetched.push(p.id);
+      return p.id === 'old'
+        ? new Promise((resolve) => { resolveOld = resolve; })
+        : Promise.resolve({ ok: false, unconfigured: true });
+    } },
+    pushData: () => {
+      if (state.data.snapshots.new && !ctx.refreshing) finish();
+    },
+    news: { feedsFor: () => [] },
+    clearTimeout() {},
+    log: () => {},
+  });
+  vm.runInContext(source.slice(source.indexOf('function enabledProviders('), source.indexOf('function focusedQuotaRoute(')), ctx);
+  vm.runInContext(source.slice(source.indexOf('async function refreshAll('), source.indexOf('function scheduleRefresh(')), ctx);
+  const first = vm.runInContext('refreshAll()', ctx);
+  selected = 'new';
+  assert.equal(vm.runInContext('syncQuotaRoutes()', ctx), true);
+  assert.equal(state.data.snapshots.old, undefined);
+  resolveOld({ ok: true, balance: 102 });
+  await first;
+  await done;
+  assert.deepEqual(fetched, ['old', 'other', 'new', 'other']);
+  assert.deepEqual(Object.keys(state.data.snapshots).sort(), ['new', 'other']);
+  assert.equal(saved[1].enabled, false);
+});
+
 test('Claude quota comes before concurrent ZCode, and changed page order resets the open bubble', () => {
   const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const pet = fs.readFileSync(path.join(__dirname, '../src/renderer/pet.js'), 'utf8');
@@ -2365,6 +2478,7 @@ test('Claude quota comes before concurrent ZCode, and changed page order resets 
   ];
   const ctx = vm.createContext({
     enabledProviders: () => providers, mascotOf: (id) => id,
+    quotaRoutes: {}, focusedQuotaRoute: () => null,
     foreground: { tool: 'claude' }, currentCharacter: 'claude', character: 'claude',
     lastActivity: { details: { zcode: Date.now() } },
     data: { config: { providers }, ledgers: {}, snapshots: {
@@ -2376,7 +2490,7 @@ test('Claude quota comes before concurrent ZCode, and changed page order resets 
     renderPage: () => {}, pages: [], pageIdx: 0,
   });
   vm.runInContext(main.slice(main.indexOf('function activeProviderIds('), main.indexOf('// ---------- 台词生成')), ctx);
-  vm.runInContext(pet.slice(pet.indexOf('  function providerForCharacter('), pet.indexOf('  // ---------- 角色')), ctx);
+  vm.runInContext(pet.slice(pet.indexOf('  function quotaProviders('), pet.indexOf('  // ---------- 角色')), ctx);
   vm.runInContext(pet.slice(pet.indexOf('  function amountStyle('), pet.indexOf('  function randomLines(')), ctx);
   vm.runInContext(pet.slice(pet.indexOf('  function refreshInfoPages('), pet.indexOf('  function showBubble(')), ctx);
   ctx.data.activeProviders = vm.runInContext('activeProviderIds()', ctx);
@@ -2392,17 +2506,25 @@ test('Claude quota comes before concurrent ZCode, and changed page order resets 
   assert.equal(ctx.pageIdx, 0);
   ctx.foreground.tool = 'cursor';
   assert.deepEqual(Array.from(vm.runInContext('activeProviderIds()', ctx)), ['cursor', 'claude-0011', 'zhipu']);
+  ctx.data.quotaRoute = { mode: 'unmatched' };
+  ctx.data.quotaProviderIds = ['zhipu'];
+  vm.runInContext('refreshInfoPages()', ctx);
+  assert.equal(ctx.pages[0].lines[1].t, '当前中转站暂无额度');
+  assert.equal(ctx.pages[1].lines[1].t, '已用 40%');
 });
 
 test('foreground model label changes publish data even when the mascot stays the same', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const sent = [];
   let model = 'model-v2';
+  let tool = 'claude';
+  let mascot = 'claude';
   const ctx = vm.createContext({
-    foreground: { tool: 'claude', label: 'Claude Code · model-v1' }, currentCharacter: 'claude',
+    foreground: { tool: 'claude', label: 'Claude Code · model-v1', quotaTool: 'claude' }, currentCharacter: 'claude',
     winsnap: { foregroundWindow: () => ({ hwnd: 'claude' }), titledWindows: () => [] },
     updatePetFullscreenVisibility: () => {}, ownHwnd: () => 'pet',
-    activity: { routeForWindow: () => 'claude' }, mascotOf: () => 'claude',
+    activity: { routeForWindow: () => mascot, characterForWindow: () => tool, isBrowserWindow: () => false }, mascotOf: () => mascot,
+    quotaRoutes: { claude: { mode: 'matched', id: 'relay' }, codex: { mode: 'matched', id: '0011' } },
     agents: () => [{ id: 'claude', name: 'Claude Code' }], config: { data: {} },
     agentModel: { info: () => ({ ok: true, model }) },
     lastAgentWin: null, recent: {}, knownAgentWins: null,
@@ -2417,6 +2539,14 @@ test('foreground model label changes publish data even when the mascot stays the
   vm.runInContext('checkWindows()', ctx);
   assert.equal(ctx.foreground.label, 'Claude Code · model-v3');
   assert.equal(sent.length, 2);
+  vm.runInContext(source.slice(source.indexOf('function focusedQuotaRoute('), source.indexOf('function providerById(')), ctx);
+  mascot = 'deepseek';
+  vm.runInContext('checkWindows()', ctx);
+  assert.equal(ctx.foreground.tool, 'deepseek');
+  assert.equal(vm.runInContext('focusedQuotaRoute("deepseek").id', ctx), 'relay');
+  tool = 'codex';
+  vm.runInContext('checkWindows()', ctx);
+  assert.equal(vm.runInContext('focusedQuotaRoute("deepseek").id', ctx), '0011');
 });
 
 test('pushData carries the tray-caliber character list and falls back before resolving the current character', () => {
@@ -2446,7 +2576,7 @@ test('pushData carries the tray-caliber character list and falls back before res
     launcher: { resolve: () => ({ label: 'Codex' }) },
     launchCfg: () => ({}),
     whyCharacter: () => '',
-    activeProviderIds: () => [],
+    activeProviderIds: () => [], focusedQuotaRoute: () => null,
   });
   vm.runInContext(source.slice(source.indexOf('function pushData('), source.indexOf('function panelPlace(')), ctx);
   vm.runInContext('pushData()', ctx);
@@ -2455,6 +2585,9 @@ test('pushData carries the tray-caliber character list and falls back before res
   assert.deepEqual(payload.availableCharacters, [{ id: 'grok', name: 'Grok 娘 · xAI' }], 'payload 携带托盘同口径清单供面板下拉使用');
   assert.deepEqual(payload.characters, [{ id: 'kimi', name: 'Kimi 娘 · 月之暗面' }, { id: 'grok', name: 'Grok 娘 · xAI' }], '全量清单照旧携带，设置页等其他消费者不受影响');
   assert.deepEqual(payload.usageRates, { relay: { perHour: 2 } });
+  ctx.focusedQuotaRoute = () => ({ tool: 'codex', mode: 'matched', id: 'relay' });
+  vm.runInContext('pushData()', ctx);
+  assert.deepEqual(sent.at(-1)[2].usageRates, {});
   ctx.codexWorking = true;
   vm.runInContext('pushData()', ctx);
   assert.deepEqual(sent.at(-1)[2].usageRates, { codex: { perHour: 2 }, relay: { perHour: 2 } });

@@ -27,7 +27,7 @@ const CLAUDE_APP = { name: 'Claude 桌面版', process: 'Claude.exe', title: '^C
 // Claude：Claude Code 数据在 WSL 里 → WSL 终端；Windows 装了 CLI → 本机终端；否则桌面版 / 网页
 function claudeSpec(dirs) {
   const wslDir = dirs.find((d) => /^\\\\wsl(\.localhost|\$)\\/i.test(d) && exists(d));
-  if (wslDir) return { kind: 'wsl-cli', label: 'Claude Code (WSL)', distro: wslDir.split('\\')[3] || '', command: 'claude', cwd: '~' };
+  if (wslDir) return { kind: 'wsl-cli', label: claudeCliLabel('wsl-cli', !!claudeWinSpec()), distro: wslDir.split('\\')[3] || '', command: 'claude', cwd: '~' };
   return claudeWinSpec() || agentSpec(CLAUDE_APP);
 }
 // CLI 装在哪都能被认出：npm 全局 / ~/.local/bin / PATH（含 scoop、choco 等装法），不只认固定目录
@@ -39,8 +39,12 @@ function findCommand(command) {
   return null;
 }
 // Windows 本机装的 Claude Code CLI（和 WSL 版可以并存）
-function claudeWinSpec() {
-  return findCommand('claude') ? { kind: 'cli', label: 'Claude Code (Windows)', command: 'claude' } : null;
+function claudeCliLabel(kind, dual) {
+  return dual ? (kind === 'wsl-cli' ? 'Claude Code (WSL)' : 'Claude Code (Windows)') : 'Claude Code';
+}
+
+function claudeWinSpec(dual = false) {
+  return findCommand('claude') ? { kind: 'cli', label: claudeCliLabel('cli', dual), command: 'claude' } : null;
 }
 // VS Code 系编辑器：把文件夹当参数就能打开工作区（已开着也会转给现有实例）
 // DSH / ZCode 使用显式开关；WorkBuddy 与编辑器接受目录参数。
@@ -147,6 +151,11 @@ function resolve(characterId, userLaunch) {
   if (u && u.kind) {
     const spec = { ...(u.kind === d?.kind ? d : {}), ...u };
     if (u.kind === 'url' && u.target) spec.webFallback = false;
+    if (characterId === 'claude' && ['cli', 'wsl-cli'].includes(spec.kind)
+      && (!spec.label || /^Claude Code(?: \((?:Windows|WSL)\))?$/.test(spec.label))) {
+      const hasWsl = d?.kind === 'wsl-cli' || (spec.kind === 'wsl-cli' && localAvailable(spec));
+      spec.label = claudeCliLabel(spec.kind, hasWsl && !!claudeWinSpec());
+    }
     // 角色名标签回落工具入口名：app 用目标 exe 名，其余按默认名去掉形态后缀后按方式重建
     if (d && d.label && CHARACTER_LABEL_RE.test(String(spec.label || ''))) {
       const exe = spec.kind === 'app' && spec.target ? path.basename(String(spec.target)).replace(/\.exe$/i, '') : '';

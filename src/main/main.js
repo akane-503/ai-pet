@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const { JsonStore, defaultConfig, defaultState, deepMerge, AGENT_PRESETS } = require('./config');
 const providers = require('./providers');
+const { detectQuotaRoutes, effectiveQuotaProviders, providerTool } = require('./quota-route');
 const notifyEngine = require('./notify');
 const { codexTurnActive, createUsageRateTracker } = require('./usage-rate');
 const usageRate = createUsageRateTracker();
@@ -180,6 +181,9 @@ let lastActivity = { active: null, at: 0, details: {} };
 let codexWorking = false;
 let refreshTimer = null, activityTimer = null, attachTimer = null, animTimer = null;
 let lastModelsCheck = 0, lastRssCheck = 0, refreshing = false;
+let quotaRoutes = {};
+let quotaRouteRevision = 0;
+const quotaProviderRevisions = new Map();
 let failRetryTimer = null; // 刷新失败时的补试：不等下一个整轮周期，尽快自愈
 let currentCharacter = null;
 let quitting = false;
@@ -225,7 +229,31 @@ function updateScreenAreas() {
     Object.assign(config.data.layout, { x, y }); config.saveSoon();
   }, { desktopArea: true });
 }
-function enabledProviders() { return (config.data.providers || []).filter((p) => p && p.enabled); }
+function enabledProviders() { return effectiveQuotaProviders(config.data.providers || [], quotaRoutes); }
+
+function syncQuotaRoutes() {
+  const next = detectQuotaRoutes(config.data);
+  if (JSON.stringify(next) === JSON.stringify(quotaRoutes)) return false;
+  const priorIds = new Set(enabledProviders().map((p) => p.id));
+  quotaRoutes = next;
+  const activeIds = new Set(enabledProviders().map((p) => p.id));
+  quotaRouteRevision++;
+  for (const provider of config.data.providers || []) {
+    if (!provider || priorIds.has(provider.id) === activeIds.has(provider.id)) continue;
+    quotaProviderRevisions.set(provider.id, quotaRouteRevision);
+    delete state.data.snapshots[provider.id];
+    usageRate.sample(provider, { ok: false }, config.data.refresh.intervalSec);
+  }
+  return true;
+}
+
+function focusedQuotaRoute(character) {
+  if (foreground.character === character && foreground.quotaBrowser) return null;
+  const tool = foreground.character === character && foreground.quotaTool
+    || (recent.character === character && Date.now() - recent.at < 10000 && recent.quotaTool)
+    || character;
+  return quotaRoutes[tool] ? { tool, ...quotaRoutes[tool] } : null;
+}
 function providerById(id) { return (config.data.providers || []).find((p) => p.id === id); }
 
 function characterSelection() { return activity.selectCharacter({ appearance: config.data.appearance, foreground, recent, activity: lastActivity, charOf: mascotOf }); }
@@ -246,8 +274,16 @@ function activeProviderIds() {
   // Cursor 的额度属于 Cursor 本身，不跟模型娘绑定：正在用它就把它排最前
   if (foreground && foreground.tool === 'cursor') ps.filter((p) => p.type === 'cursor').forEach(add);
   const cur = currentCharacter || resolveCharacter();
-  forChar(cur);
-  for (const [k] of det) forChar(mascotOf(k));
+  const focused = focusedQuotaRoute(cur);
+  if (focused?.mode === 'matched') add(ps.find((p) => p.id === focused.id));
+  else if (focused?.mode === 'official') ps.filter((p) => providerTool(p) === focused.tool).forEach(add);
+  else if (focused?.mode !== 'unmatched') forChar(cur);
+  for (const [tool] of det) {
+    const route = quotaRoutes[tool];
+    if (route?.mode === 'matched') add(ps.find((p) => p.id === route.id));
+    else if (route?.mode === 'official') ps.filter((p) => providerTool(p) === tool).forEach(add);
+    else if (route?.mode !== 'unmatched') forChar(mascotOf(tool));
+  }
   return out;
 }
 // ---------- 台词生成（DeepSeek API） ----------
@@ -319,9 +355,12 @@ function checkWindows() {
       const info = fgc === 'cursor' ? cursorInfo() : agentModel.info(fgc, agents().find(a => a.id === fgc) || {});
       const toolName = fgc === 'cursor' ? 'Cursor' : (agents().find((a) => a.id === fgc) || {}).name || fgc;
       const label = info && info.ok && (info.model || info.label) ? `${toolName} · ${info.label || info.model}` : null;
-      foreground = { character: mascot, at: Date.now(), tool: fgc, label };
+      const quotaBrowser = activity.isBrowserWindow(fg);
+      const nativeTool = activity.characterForWindow(fg, agents());
+      const quotaTool = quotaBrowser ? null : ['claude', 'codex'].includes(nativeTool) ? nativeTool : fgc;
+      foreground = { character: mascot, at: Date.now(), tool: fgc, label, quotaBrowser, quotaTool };
       lastAgentWin = { hwnd: fg.hwnd, title: fg.title, tool: fgc, character: fgc, mascot };
-      recent = { character: mascot, at: Date.now(), reason: 'focus', label };
+      recent = { character: mascot, at: Date.now(), reason: 'focus', label, quotaTool };
     } else if (fg && fg.hwnd !== ownHwnd() && activity.isBrowserWindow(fg)) {
       foreground = { character: null, at: Date.now(), browsing: true };
     } else foreground = { character: null, at: 0 };
@@ -334,7 +373,8 @@ function checkWindows() {
     }
     knownAgentWins = agentWins;
     const ch = resolveCharacter();
-    if (ch !== currentCharacter || foreground.tool !== previousForeground.tool || foreground.label !== previousForeground.label) pushData();
+    if (ch !== currentCharacter || foreground.tool !== previousForeground.tool || foreground.label !== previousForeground.label
+      || foreground.quotaTool !== previousForeground.quotaTool) pushData();
   } catch (e) { log('checkWindows error', e.message); }
 }
 
@@ -348,14 +388,17 @@ function pushData() {
   const character = resolveCharacter();
   if (character !== currentCharacter) { currentCharacter = character; updateTrayMenu(); }
   const sources = enabledProviders();
+  const quotaRoute = focusedQuotaRoute(character);
   const usageRates = usageRate.rates(sources, config.data.refresh.intervalSec);
-  for (const source of sources) {
-    if (source.type === 'codex' && !codexWorking) delete usageRates[source.id];
+  if (!codexWorking) {
+    for (const source of sources) {
+      if (source.type === 'codex' || (quotaRoute?.tool === 'codex' && source.id === quotaRoute.id)) delete usageRates[source.id];
+    }
   }
   const payload = {
     snapshots: state.data.snapshots, ledgers: state.data.ledgers, config: publicConfig(), activity: lastActivity, character, quotaOnly: QUOTA_ONLY,
     characters: allCharacters(), availableCharacters: menuChars, characterImages: characterImages(), notifications: state.data.notifications.slice(0, 50), maxBalanceSeen: state.data.maxBalanceSeen,
-    usageRates,
+    usageRates, quotaProviderIds: sources.map((p) => p.id), quotaRoute,
     giftClaims: (state.data.giftClaims || []).filter((c) => !c.claimed && !c.resolved),
     snapAvailable: winsnap.available(), refreshing, launchLabel: (launcher.resolve(character, launchCfg()) || {}).label || null,
     colors: (allCharacters().find((c) => c.id === character) || CHARACTERS[0]).colors, why: whyCharacter(), activeProviders: activeProviderIds(),
@@ -488,6 +531,8 @@ function checkGiftReminders() {
 // ---------- 刷新 ----------
 async function refreshAll({ force = false, reason = 'timer' } = {}) {
   if (refreshing) return;
+  syncQuotaRoutes();
+  const routeRevision = quotaRouteRevision;
   refreshing = true; pushData();
   const now = Date.now();
   const wantModels = force || (now - lastModelsCheck > (Number(config.data.refresh.newsIntervalMin) || 60) * 60000);
@@ -495,9 +540,12 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
   try {
     const list = enabledProviders();
     const results = await Promise.all(list.map((p) => providers.fetchSnapshot(p, { wantModels })));
+    syncQuotaRoutes();
+    const active = enabledProviders();
     let failedCount = 0;
     for (let i = 0; i < list.length; i++) {
       const p = list[i]; const s = results[i];
+      if ((quotaProviderRevisions.get(p.id) || 0) > routeRevision) continue;
       const prev = state.data.snapshots[p.id];
       usageRate.sample(p, s, config.data.refresh.intervalSec);
       if (s.ok) {
@@ -537,10 +585,10 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
       }
     }
     // 清理已删除/禁用的
-    for (const id of Object.keys(state.data.snapshots)) if (!list.find((p) => p.id === id)) delete state.data.snapshots[id];
+    for (const id of Object.keys(state.data.snapshots)) if (!active.find((p) => p.id === id)) delete state.data.snapshots[id];
     // 额度用完给出路提示：ZCode 端内重置机会 / Codex credits / 等自动重置
     if (config.data.notify.stuckTips) {
-      for (const ev of gifts.scanStuckClaims(state.data.giftClaims || (state.data.giftClaims = []), { snapshots: state.data.snapshots, providers: list })) {
+      for (const ev of gifts.scanStuckClaims(state.data.giftClaims || (state.data.giftClaims = []), { snapshots: state.data.snapshots, providers: active })) {
         const n = { id: ev.claim.key.replace(/[^a-z0-9]/gi, '') + ':' + Date.now().toString(36), ts: Date.now(), kind: 'stuck', title: ev.title, body: ev.body, eventKey: ev.claim.key, link: null, providerId: ev.claim.providerId, claimKey: ev.claim.key, read: false };
         state.data.notifications.unshift(n);
         state.data.notifications = state.data.notifications.slice(0, 300);
@@ -578,6 +626,7 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
   } catch (e) { log('refresh error', e); }
   refreshing = false;
   pushData();
+  if (routeRevision !== quotaRouteRevision) refreshAll({ reason: 'quota-route' });
 }
 
 function scheduleRefresh() {
@@ -589,15 +638,18 @@ function scheduleRefresh() {
 
 function checkActivity() {
   try {
+    const routesChanged = syncQuotaRoutes();
     const a = activity.detect(config.data.activity, config.data.providers || [], agents());
     const changed = a.active !== lastActivity.active;
-    const nextCodexWorking = enabledProviders().some((p) => p.type === 'codex') && codexTurnActive(codexHome());
+    const hasCodexQuota = quotaRoutes.codex?.mode === 'matched' || enabledProviders().some((p) => p.type === 'codex');
+    const nextCodexWorking = hasCodexQuota && codexTurnActive(codexHome());
     const codexWorkingChanged = codexWorking !== nextCodexWorking;
     codexWorking = nextCodexWorking;
     lastActivity = a;
     if (a.active) { state.data.lastActive = a.active; state.data.lastActiveAt = a.at; }
     if (changed) log('activity ->', a.active);
-    if (changed || codexWorkingChanged || resolveCharacter() !== currentCharacter) pushData();
+    if (routesChanged && !refreshing) refreshAll({ reason: 'quota-route' });
+    else if (routesChanged || changed || codexWorkingChanged || resolveCharacter() !== currentCharacter) pushData();
   } catch (e) { log('activity error', e.message); }
 }
 
@@ -992,8 +1044,9 @@ function launchTargets() {
   const cfgKey = JSON.stringify(launchCfg());
   if (launchCache && launchCache.cfgKey === cfgKey && Date.now() - launchCache.at < 30000) return launchCache.list;
   const out = allCharacters().map((c) => ({ id: c.id, spec: launcher.resolve(c.id, launchCfg()) })).filter((t) => launcher.menuAvailable(t.spec));
-  const win = launcher.claudeWinSpec(); const cl = out.find((t) => t.id === 'claude');
-  if (win && cl && cl.spec.kind !== 'cli') out.splice(out.indexOf(cl) + 1, 0, { id: 'claude', spec: win });
+  const cl = out.find((t) => t.id === 'claude' && t.spec.kind === 'wsl-cli');
+  const win = cl && launcher.claudeWinSpec(true);
+  if (win) out.splice(out.indexOf(cl) + 1, 0, { id: 'claude', spec: win });
   launchCache = { cfgKey, at: Date.now(), list: out };
   return out;
 }
@@ -1954,7 +2007,8 @@ ipcMain.handle('config:set', (e, next) => {
   if (next.refresh) scheduleRefresh();
   if (next.features) { QUOTA_ONLY = config.data.features?.handoff === false; updateTrayMenu(); }
   if (next.agents) { updateTrayMenu(); launcher.discover(agents()); }
-  if (next.providers) refreshAll({ force: true, reason: 'config' });
+  const routesChanged = syncQuotaRoutes();
+  if ((next.providers || routesChanged) && !refreshing) refreshAll({ force: true, reason: 'config' });
   else pushData();
   return config.data;
 });
@@ -1987,6 +2041,7 @@ app.whenReady().then(() => {
   updateScreenAreas();
   const firstRun = !config.data.setupWizardDone;
   if (firstRun) { config.data.firstRunDone = true; config.save(); }
+  syncQuotaRoutes();
   createTray();
   createPetWindow();
   if (firstRun) openSettings('tools');

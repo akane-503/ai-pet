@@ -49,11 +49,20 @@
     return { isPeak: (min >= 540 && min < 720) || (min >= 840 && min < 1080), weekend: false };
   }
 
+  function quotaProviders() {
+    const ids = data.quotaProviderIds;
+    return ((data.config && data.config.providers) || []).filter((p) => ids ? ids.includes(p.id) : p.enabled);
+  }
+
   function providerForCharacter(ch) {
-    const cfgP = (data.config && data.config.providers) || [];
+    const cfgP = quotaProviders();
+    if (ch === character && data.quotaRoute?.mode === 'unmatched') return null;
+    if (ch === character && data.quotaRoute?.mode === 'matched') {
+      return cfgP.find((p) => p.id === data.quotaRoute.id && data.snapshots[p.id]) || null;
+    }
     const typesFor = { deepseek: ['deepseek'], codex: ['codex'], claude: ['claude-oauth', 'newapi', 'openai'], zcode: ['zhipu'], gemini: ['gemini'] };
-    for (const t of typesFor[ch] || []) { const p = cfgP.find((x) => x.enabled && x.type === t && data.snapshots[x.id]); if (p) return p; }
-    return cfgP.find((x) => x.enabled && x.character === ch && data.snapshots[x.id]) || null;
+    for (const t of typesFor[ch] || []) { const p = cfgP.find((x) => x.type === t && data.snapshots[x.id]); if (p) return p; }
+    return cfgP.find((x) => x.character === ch && data.snapshots[x.id]) || null;
   }
 
   // ---------- 角色 ----------
@@ -188,9 +197,16 @@
 
   function buildPages() {
     const out = [];
-    const cfgP = (data.config && data.config.providers) || [];
+    const cfgP = quotaProviders();
     const ids = Array.isArray(data.activeProviders) && data.activeProviders.length ? data.activeProviders : [];
-    let ordered = ids.map((id) => cfgP.find((p) => p.id === id && p.enabled)).filter(Boolean);
+    let ordered = ids.map((id) => cfgP.find((p) => p.id === id)).filter(Boolean);
+    if (ordered[0]?.type !== 'cursor') {
+      if (data.quotaRoute?.mode === 'unmatched') {
+        out.push({ lines: [{ t: '当前工具', s: 'A' }, { t: '当前中转站暂无额度', s: 'S', w: true }, { t: '可在设置添加该站额度来源', s: 'C', w: true }] });
+      } else if (data.quotaRoute?.id && !data.snapshots[data.quotaRoute.id]) {
+        out.push({ pid: data.quotaRoute.id, lines: [{ t: '当前工具', s: 'A' }, { t: '正在读取额度', s: 'S' }] });
+      }
+    }
     if (!ordered.length) { const cur = providerForCharacter(character); if (cur) ordered = [cur]; }
     for (const p of ordered) {
       const s = data.snapshots[p.id]; if (!s) continue;
