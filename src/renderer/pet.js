@@ -8,7 +8,7 @@
   if (location.hash === '#left') root.classList.add('left');
 
   let data = { snapshots: {}, ledgers: {}, config: null, activity: {}, character: 'deepseek', characterImages: {} };
-  let character = null, imgSrc = null;
+  let character = null, imgSrc = null, portraitTimer = null;
   let alphaCanvas = null, alphaCtx = null, alphaBox = null;
   let pages = [], pageIdx = 0, bubbleTimer = null, bubbleMode = null, noticeQueue = [], noticeLink = null, noticeId = null;
   const seenNotices = new Set();
@@ -69,22 +69,33 @@
   }
 
   // ---------- 角色 ----------
-  function imageFor(ch) {
-    const ap = data.config.appearance; const imgs = data.characterImages || {};
-    if (ch === 'deepseek' && ap.deepseekSkin === 'chibi' && imgs['deepseek-chibi']) return imgs['deepseek-chibi'];
-    if (ch === 'deepseek') return imgs['deepseek-classic'] || imgs.deepseek;
-    return imgs[ch] || imgs['deepseek-classic'];
+  function activePortrait() {
+    return data.portrait?.expiresAt > Date.now() ? data.portrait : null;
+  }
+  function updatePortrait() {
+    clearTimeout(portraitTimer);
+    applyCharacter(data.character);
+    const expiresAt = activePortrait()?.expiresAt;
+    if (expiresAt) {
+      portraitTimer = setTimeout(() => {
+        updatePortrait();
+        if (bubbleMode === 'info') refreshInfoPages();
+      }, Math.min(Math.max(1, expiresAt - Date.now()), 2147483647));
+    }
   }
   function applyCharacter(ch) {
-    const src = imageFor(ch);
+    const images = data.characterImages || {};
+    const { src, base } = window.PetPortrait.selectImage({
+      character: ch, appearance: data.config.appearance, images, portrait: data.portrait, now: Date.now(),
+    });
     if (ch === character && src === imgSrc) return;
-    const changed = character !== null;
+    const characterChanged = ch !== character;
+    const hop = characterChanged && character !== null;
     character = ch; imgSrc = src;
-    if (gifTimer) {
+    if (characterChanged && gifTimer) {
       pages = buildPages(); pageIdx = 0; bubbleMode = 'info'; renderPage(false); armBubbleTimer();
     }
-    applyColors();
-    alphaCtx = null; alphaBox = null;
+    if (characterChanged) { alphaCtx = null; alphaBox = null; }
     img.onload = () => {
       try {
         alphaCanvas = document.createElement('canvas'); alphaCanvas.width = img.naturalWidth; alphaCanvas.height = img.naturalHeight;
@@ -96,9 +107,15 @@
       } catch (_) { alphaCtx = null; alphaBox = null; }
       reportBox();
     };
-    img.onerror = () => { alphaCtx = null; alphaBox = null; const fallback = (data.characterImages || {})['deepseek-classic']; if (fallback && fallback !== src) img.src = 'file:///' + fallback.replace(/^\/+/, ''); };
-    img.src = 'file:///' + String(src).replace(/^\/+/, '');
-    if (changed) { root.classList.add('hop'); setTimeout(() => root.classList.remove('hop'), 520); }
+    const fallbacks = [...new Set([base, images['deepseek-classic']])].filter((file) => file && file !== src);
+    const load = (file) => { img.src = 'file:///' + file.replace(/^\/+/, ''); };
+    img.onerror = () => {
+      const fallback = fallbacks.shift();
+      if (fallback) load(fallback);
+      else { alphaCtx = null; alphaBox = null; reportBox(); }
+    };
+    if (src) load(src);
+    if (hop) { root.classList.add('hop'); setTimeout(() => root.classList.remove('hop'), 520); }
   }
   function applyColors() {
     const pal = (data.colors && data.colors.length === 3) ? data.colors : ((data.characters || []).find((c) => c.id === character) || {}).colors || ['#203170', '#536ba9', '#9fb0d9'];
@@ -223,6 +240,7 @@
     const out = [];
     const cfgP = quotaProviders();
     const route = data.quotaRoute;
+    const portrait = activePortrait();
     if (route?.mode === 'external') return [{ lines: [{ t: route.label, s: 'S' }] }];
     if (route?.mode === 'direct') return [{ lines: [{ t: route.label, s: 'A' }, { t: '额度不可查询', s: 'S' }, { t: 'API Key 直连', s: 'C' }] }];
     const ids = Array.isArray(data.activeProviders) && data.activeProviders.length ? data.activeProviders : [];
@@ -240,11 +258,16 @@
       }
     }
     if (!ordered.length) { const cur = providerForCharacter(character); if (cur) ordered = [cur]; }
+    if (portrait?.variant === 'retry' && !ordered.some((p) => p.id === portrait.providerId)) {
+      const source = cfgP.find((p) => p.id === portrait.providerId);
+      if (source) ordered.unshift(source);
+    }
     for (const p of ordered) {
       const s = data.snapshots[p.id]; if (!s) continue;
       const led = data.ledgers[p.id];
       const ek = window.PetUsage.errorKind(s.error);
-      const staleText = s.stale ? `刷新失败（${ek.label}），沿用最近值` : null;
+      const retryText = portrait?.variant === 'retry' && portrait.providerId === p.id ? '额度查询重试中' : null;
+      const staleText = retryText || (s.stale ? `刷新失败（${ek.label}），沿用最近值` : null);
       const current = toolTitle && (p.id === route?.id || p.id === currentSource?.id);
       const name = current ? toolTitle : shortName(p);
       if (p.type === 'gemini' && s.source === 'api-key') {
@@ -253,7 +276,7 @@
       }
       if (!s.ok && !s.stale) {
         if (s.unconfigured) { out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, { t: '未配置', s: 'S' }, { t: '设置里配好或关掉', s: 'C' }] }); continue; }
-        out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, { t: ek.label, s: 'S', c: '#e0433f' }, { t: (s.error || '').slice(0, 24), s: 'C' }] }); continue;
+        out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, { t: retryText || ek.label, s: 'S', c: '#e0433f' }, { t: (s.error || '').slice(0, 24), s: 'C' }] }); continue;
       }
       if (p.type === 'gemini' && !s.relay && s.windows?.length) {
         out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, ...geminiQuotaLines(s, Number(p.warnPercent) || 90, staleText)] });
@@ -279,7 +302,7 @@
           const left = w.resetsAt ? fmtLeft(w.resetsAt - Date.now() / 1000) : '';
           const warn = w.usedPercent >= (Number(p.warnPercent) || 90);
           const rem = Number.isFinite(w.remaining) ? `剩 ${w.remaining.toLocaleString()}` : '';
-          const sub = [rem ? `已用 ${Math.round(w.usedPercent)}%` : '', left ? `${left}后重置` : ''].filter(Boolean).join(' · ') || (s.plan ? String(s.plan).toUpperCase() : '');
+          const sub = retryText || [rem ? `已用 ${Math.round(w.usedPercent)}%` : '', left ? `${left}后重置` : ''].filter(Boolean).join(' · ') || (s.plan ? String(s.plan).toUpperCase() : '');
           out.push({ pid: p.id, lines: [{ t: `${shortName(p)} ${w.label}`, s: 'A' }, { t: rem || `已用 ${Math.round(w.usedPercent)}%`, s: 'P', c: warn ? '#e0433f' : '' }, { t: sub, s: 'C', w: sub.length > 16 }] });
         }
       }
@@ -545,7 +568,7 @@
     document.documentElement.style.setProperty('--base', size.base + 'px');
     document.documentElement.style.setProperty('--pad', size.padding + 'px');
     root.classList.add('idle');
-    applyCharacter(d.character); applyColors(); applyMood();
+    updatePortrait(); applyColors(); applyMood();
     if (prevCharacter !== character) dismissedRate = null;
     if (!ap.bubbleOn && bubble.classList.contains('open')) hideBubble();
     else if (bubbleMode === 'info') refreshInfoPages(prevCharacter !== character);

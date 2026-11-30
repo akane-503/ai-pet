@@ -164,7 +164,7 @@ test('pet.html loads tokens first and keeps the renderer script order', () => {
   const styles = ['tokens.css', 'pet.css', 'pet-bubble.css'].map((file) => html.indexOf(file));
   assert.ok(styles.every((index) => index >= 0), 'stylesheet link missing');
   assert.deepEqual([...styles].sort((a, b) => a - b), styles, 'tokens.css must load first');
-  const scripts = ['../shared/geometry.js', '../shared/usage.js', '../shared/handoff-view.js', 'pet.js', 'pet-bubble.js'].map((file) => html.indexOf(file));
+  const scripts = ['../shared/geometry.js', '../shared/usage.js', '../shared/portrait-state.js', '../shared/handoff-view.js', 'pet.js', 'pet-bubble.js'].map((file) => html.indexOf(file));
   assert.ok(scripts.every((index) => index >= 0), 'script missing');
   assert.deepEqual([...scripts].sort((a, b) => a - b), scripts, 'script order changed');
 });

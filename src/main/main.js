@@ -7,6 +7,8 @@ const { JsonStore, defaultConfig, defaultState, deepMerge, AGENT_PRESETS } = req
 const providers = require('./providers');
 const { detectQuotaRoutes, effectiveQuotaProviders, providerTool } = require('./quota-route');
 const notifyEngine = require('./notify');
+const { errorKind } = require('../shared/usage');
+const portraitState = require('../shared/portrait-state');
 const { codexTurnActive, createUsageRateTracker } = require('./usage-rate');
 const usageRate = createUsageRateTracker();
 const gifts = require('./gifts');
@@ -111,11 +113,14 @@ const CHARACTERS = [
   { id: 'qwen', name: '千问娘 · Qwen', keys: ['qwen', 'dashscope'], colors: ['#4f5e9d', '#7785b7', '#95a0bb'] },
   { id: 'kimi', name: 'Kimi 娘 · 月之暗面', keys: ['kimi', 'moonshot'], colors: ['#625974', '#91869f', '#a79aaf'] },
   { id: 'grok', name: 'Grok 娘 · xAI', keys: ['grok', 'xai'], colors: ['#6f4b35', '#957045', '#a28c74'] },
+  { id: 'mimo', name: 'MiMo 娘 · 小米', keys: ['mimo'], colors: ['#8b4928', '#ac6038', '#be927a'], portraitOnly: true },
+  { id: 'hy', name: '混元娘 · HY', keys: ['hy', 'hunyuan'], colors: ['#2e6259', '#4d8074', '#80a59a'], portraitOnly: true },
   { id: 'seed', name: '豆包（经典）', keys: ['doubao', 'seed', 'volc'], colors: ['#4a3732', '#795c52', '#a18a7d'] },
 ];
-function agents() { return (config.data.agents || []).filter((a) => a && a.id && !CHARACTERS.some((c) => c.id === a.id)); }
+function agents() { return (config.data.agents || []).filter((a) => a && a.id && !CHARACTERS.some((c) => c.id === a.id && !c.portraitOnly)); }
+function portraitOnly(character) { return CHARACTERS.some((c) => c.id === character && c.portraitOnly); }
 function allCharacters() {
-  return [...CHARACTERS, ...agents().map((a) => ({ id: a.id, name: a.name || a.id, keys: [a.id], look: a.look, colors: (CHARACTERS.find((c) => c.id === a.look) || CHARACTERS[0]).colors }))];
+  return [...CHARACTERS, ...agents().filter((a) => !portraitOnly(a.id)).map((a) => ({ id: a.id, name: a.name || a.id, keys: [a.id], look: a.look, colors: (CHARACTERS.find((c) => c.id === a.look) || CHARACTERS[0]).colors }))];
 }
 function agentLaunch() { return Object.fromEntries(agents().map((a) => [a.id, launcher.agentSpec(a)]).filter(([, v]) => v)); }
 function launchCfg() { return { ...agentLaunch(), ...config.data.launch }; }
@@ -184,8 +189,11 @@ let lastModelsCheck = 0, lastRssCheck = 0, refreshing = false;
 let quotaRoutes = {};
 let quotaRouteRevision = 0;
 const quotaProviderRevisions = new Map();
+const portraitQuotaChecks = new Map();
+let portraitRetrySources = new Set();
 let failRetryTimer = null; // 刷新失败时的补试：不等下一个整轮周期，尽快自愈
 let currentCharacter = null;
+let currentLaunchTarget = null;
 let quitting = false;
 
 // ---------- 工具 ----------
@@ -260,6 +268,35 @@ function focusedQuotaRoute(character) {
   const route = quotaRoutes[tool];
   if (tool === 'gemini') return { tool, ...route, label: 'Gemini CLI' };
   return route ? { tool, ...route } : null;
+}
+// 醒睡差分只认当前工具；页面、空闲回落和模型厂商名都不代表用量来源。
+function characterFocus(character) {
+  if (foreground.browsing || (foreground.character && foreground.character !== character)) return null;
+  if (foreground.character === character && Date.now() - foreground.at < 3000) return foreground;
+  return recent.character === character && Date.now() - recent.at < 10000 ? recent : null;
+}
+function launchCharacterFor(character) {
+  return portraitOnly(character) ? characterFocus(character)?.tool || character : character;
+}
+function currentPortraitState(character, sources) {
+  if (character !== 'zcode' && character !== 'deepseek') return null;
+  const focus = characterFocus(character);
+  if (!focus || focus.quotaBrowser || focus.quotaDisplay) return null;
+  const tool = focus.quotaTool || focus.tool;
+  const provider = portraitState.sourceFor({ tool, route: quotaRoutes[tool], providers: sources, toolFor: providerTool });
+  if (!provider) return null;
+  const check = portraitQuotaChecks.get(provider.id);
+  const snapshot = state.data.snapshots[provider.id];
+  if (!check || check.snapshot !== snapshot || check.source !== JSON.stringify(provider)) return null;
+  const now = Date.now();
+  const maxAge = Math.max(60, Number(config.data.refresh.intervalSec) || 300) * 2000;
+  const focusUntil = focus === recent ? recent.at + 10000 : Infinity;
+  const result = portraitState.quotaVariant({
+    character, snapshot, now,
+    retrying: portraitRetrySources.has(provider.id) && errorKind(snapshot.error).kind === 'network',
+    freshUntil: Math.min(check.at + maxAge, focusUntil),
+  });
+  return result && { ...result, providerId: provider.id };
 }
 function providerById(id) { return (config.data.providers || []).find((p) => p.id === id); }
 
@@ -375,7 +412,7 @@ function checkWindows() {
       const quotaTool = quotaBrowser || geminiDesktop ? null : ['claude', 'codex'].includes(nativeTool) ? nativeTool : fgc;
       foreground = { hwnd: fg.hwnd, character: mascot, at: Date.now(), tool: fgc, label, quotaBrowser, quotaTool, quotaDisplay };
       lastAgentWin = { hwnd: fg.hwnd, title: fg.title, tool: fgc, character: fgc, mascot };
-      recent = { character: mascot, at: Date.now(), reason: 'focus', label, quotaTool, quotaDisplay };
+      recent = { character: mascot, at: Date.now(), reason: 'focus', tool: fgc, label, quotaBrowser, quotaTool, quotaDisplay };
     } else if (fg && fg.hwnd !== ownHwnd() && activity.isBrowserWindow(fg)) {
       foreground = { character: null, at: Date.now(), browsing: true };
     } else foreground = { character: null, at: 0 };
@@ -392,7 +429,8 @@ function checkWindows() {
     knownAgentWins = agentWins;
     const ch = resolveCharacter();
     if (ch !== currentCharacter || foreground.tool !== previousForeground.tool || foreground.label !== previousForeground.label
-      || foreground.quotaTool !== previousForeground.quotaTool) pushData();
+      || foreground.quotaTool !== previousForeground.quotaTool || foreground.quotaBrowser !== previousForeground.quotaBrowser
+      || foreground.browsing !== previousForeground.browsing || launchCharacterFor(ch) !== currentLaunchTarget) pushData();
   } catch (e) { log('checkWindows error', e.message); }
 }
 
@@ -417,7 +455,12 @@ function publicConfig() { return config.data; }
 function pushData() {
   const menuChars = menuCharacters(); // 面板「角色」下拉同口径清单；隐藏选中的安全回退在这里先行生效
   const character = resolveCharacter();
-  if (character !== currentCharacter) { currentCharacter = character; updateTrayMenu(); }
+  const launchTarget = launchCharacterFor(character);
+  if (character !== currentCharacter || launchTarget !== currentLaunchTarget) {
+    currentCharacter = character;
+    currentLaunchTarget = launchTarget;
+    updateTrayMenu();
+  }
   const sources = enabledProviders();
   const quotaRoute = focusedQuotaRoute(character);
   const usageRates = usageRate.rates(sources, config.data.refresh.intervalSec);
@@ -430,8 +473,9 @@ function pushData() {
     snapshots: state.data.snapshots, ledgers: state.data.ledgers, config: publicConfig(), activity: lastActivity, character, quotaOnly: QUOTA_ONLY,
     characters: allCharacters(), availableCharacters: menuChars, characterImages: characterImages(), notifications: state.data.notifications.slice(0, 50), maxBalanceSeen: state.data.maxBalanceSeen,
     usageRates, quotaProviderIds: sources.map((p) => p.id), quotaRoute,
+    portrait: currentPortraitState(character, sources),
     giftClaims: (state.data.giftClaims || []).filter((c) => !c.claimed && !c.resolved),
-    snapAvailable: winsnap.available(), refreshing, launchLabel: (launcher.resolve(character, launchCfg()) || {}).label || null,
+    snapAvailable: winsnap.available(), refreshing, launchLabel: (launcher.resolve(launchTarget, launchCfg()) || {}).label || null,
     colors: (allCharacters().find((c) => c.id === character) || CHARACTERS[0]).colors, why: whyCharacter(), activeProviders: activeProviderIds(),
     quips: (state.data.quips && state.data.quips.byCharacter) || {},
   };
@@ -570,10 +614,12 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
   if (wantModels) lastModelsCheck = now;
   try {
     const list = enabledProviders();
+    const requestedSources = list.map((p) => JSON.stringify(p));
     const results = await Promise.all(list.map((p) => providers.fetchSnapshot(p, { wantModels })));
     syncQuotaRoutes();
     const active = enabledProviders();
     let failedCount = 0;
+    const networkFailures = new Set();
     for (let i = 0; i < list.length; i++) {
       const p = list[i]; const s = results[i];
       if ((quotaProviderRevisions.get(p.id) || 0) > routeRevision) continue;
@@ -608,16 +654,28 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
         s.todayUsage = state.data.ledgers[p.id] ? state.data.ledgers[p.id].todayUsage : null;
         state.data.snapshots[p.id] = { ...s, models: undefined, announcements: (s.announcements || []).slice(0, 5), stale: false };
       } else {
-        if (!s.unconfigured) failedCount++;
+        if (!s.unconfigured) {
+          failedCount++;
+          if (errorKind(s.error).kind === 'network') networkFailures.add(p.id);
+        }
         const changedSource = p.type === 'gemini' && (
           (typeof s.relay === 'boolean' && s.relay !== !!prev?.relay) || s.source === 'api-key');
         if (prev && prev.ok && !changedSource) state.data.snapshots[p.id] = { ...prev, stale: true, error: s.error, lastTry: now };
         else state.data.snapshots[p.id] = { ...s, stale: false };
         if (!prev || prev.error !== s.error) log('provider failed', p.id, s.error); // 同一错误每轮刷新只记一次
       }
+      const activeSource = active.find((source) => source.id === p.id);
+      if (activeSource && JSON.stringify(activeSource) === requestedSources[i]) {
+        const snapshot = state.data.snapshots[p.id];
+        portraitQuotaChecks.set(p.id, { source: requestedSources[i], snapshot, at: s.at });
+      }
     }
     // 清理已删除/禁用的
-    for (const id of Object.keys(state.data.snapshots)) if (!active.find((p) => p.id === id)) delete state.data.snapshots[id];
+    for (const id of Object.keys(state.data.snapshots)) {
+      if (active.some((p) => p.id === id)) continue;
+      delete state.data.snapshots[id];
+      portraitQuotaChecks.delete(id);
+    }
     // 额度用完给出路提示：ZCode 端内重置机会 / Codex credits / 等自动重置
     if (config.data.notify.stuckTips) {
       for (const ev of gifts.scanStuckClaims(state.data.giftClaims || (state.data.giftClaims = []), { snapshots: state.data.snapshots, providers: active })) {
@@ -630,10 +688,30 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
         state.saveSoon(); updateTrayMenu();
       }
     }
+
+    // 有数据源失败时提前补试一轮（网络抖动/限流自愈），全部成功则取消挂起的补试。
+    clearTimeout(failRetryTimer);
+    failRetryTimer = null;
+    portraitRetrySources = networkFailures;
+    if (failedCount) {
+      const intervalMs = Math.max(60, Number(config.data.refresh.intervalSec) || 300) * 1000;
+      const wait = Math.min(intervalMs, Math.max(60000, Math.round(intervalMs / 3)));
+      const retry = () => {
+        if (refreshing) {
+          failRetryTimer = setTimeout(retry, 1000);
+          return;
+        }
+        failRetryTimer = null;
+        refreshAll({ force: false, reason: 'retry' });
+      };
+      failRetryTimer = setTimeout(retry, wait);
+    }
+
     // Public news has its own cadence; quota snapshots remain the only source of actual account resets.
     const newsFeeds = news.feedsFor(config.data.notify);
     const newsDue = force || now - lastRssCheck >= Math.max(5, Number(config.data.notify.toolNewsIntervalMin) || 10) * 60000;
     if (newsDue && newsFeeds.length) {
+      pushData();
       lastRssCheck = now;
       const r = await news.checkFeeds(newsFeeds, state.data.rssSeen, config.data.notify);
       state.data.rssSeen = r.seen;
@@ -648,13 +726,6 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
       }
     }
     state.saveSoon();
-    // 有数据源失败时提前补试一轮（网络抖动/限流自愈），全部成功则取消挂起的补试
-    clearTimeout(failRetryTimer);
-    if (failedCount) {
-      const intervalMs = Math.max(60, Number(config.data.refresh.intervalSec) || 300) * 1000;
-      const wait = Math.min(intervalMs, Math.max(60000, Math.round(intervalMs / 3)));
-      failRetryTimer = setTimeout(() => { failRetryTimer = null; refreshAll({ force: false, reason: 'retry' }); }, wait);
-    }
   } catch (e) { log('refresh error', e); }
   refreshing = false;
   pushData();
@@ -664,6 +735,8 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
 function scheduleRefresh() {
   clearInterval(refreshTimer);
   clearTimeout(failRetryTimer); // 周期重排时丢掉旧补试，由下一轮刷新结果重新决定
+  failRetryTimer = null;
+  portraitRetrySources.clear();
   const sec = Math.max(60, Number(config.data.refresh.intervalSec) || 300);
   refreshTimer = setInterval(() => refreshAll({ reason: 'timer' }), sec * 1000);
 }
@@ -970,7 +1043,7 @@ function buildMenuTemplate() {
   // id 供右键菜单按语义挑选条目，别依赖数组下标（下面的行会随工具存在性增减）。
   const toolItems = [];
   if (!QUOTA_ONLY) {
-    const spec = launcher.resolve(currentCharacter || resolveCharacter(), launchCfg());
+    const spec = launcher.resolve(launchCharacterFor(currentCharacter || resolveCharacter()), launchCfg());
     if (launcher.menuAvailable(spec)) toolItems.push({ id: 'launch-current', label: `🚀 打开 ${spec.label || '对应工具'}`, click: () => launchCurrent() });
     const targets = launchTargets();
     if (targets.length) {
@@ -1014,7 +1087,10 @@ function buildMenuTemplate() {
 function availableCharacters() {
   const cfgKey = JSON.stringify(launchCfg());
   if (charCache && charCache.cfgKey === cfgKey && Date.now() - charCache.at < 30000) return charCache.list;
-  const list = [...CHARACTERS.filter((c) => launcher.menuAvailable(launcher.resolve(c.id, launchCfg()))), ...agents()];
+  const list = [
+    ...CHARACTERS.filter((c) => c.portraitOnly || launcher.menuAvailable(launcher.resolve(c.id, launchCfg()))),
+    ...agents().filter((a) => !portraitOnly(a.id)),
+  ];
   charCache = { cfgKey, at: Date.now(), list };
   return list;
 }
@@ -1085,7 +1161,11 @@ function launchTargets() {
 let launchCache = null;
 async function launchFor(characterId, spec = null, opts = {}) {
   const r = await launcher.launch(characterId, spec ? { ...launchCfg(), [characterId]: spec } : launchCfg(), opts);
-  if (r.ok) { recent = { character: characterId, at: Date.now(), reason: 'launch' }; pushData(); }
+  if (r.ok) {
+    const mascot = mascotOf(characterId);
+    recent = { character: portraitOnly(mascot) ? mascot : characterId, tool: characterId, at: Date.now(), reason: 'launch' };
+    pushData();
+  }
   log('launch', characterId, JSON.stringify(r));
   if (!opts.handoff) sendPet('cmd', { name: 'say', seconds: r.ok ? 1.2 : 3, restoreInfo: true, lines: [{ t: r.ok ? (r.already ? '已经开着啦~' : '出发！') : '打不开...', s: 'P', c: r.ok ? '' : '#e0433f' }, { t: r.message, s: 'C', w: true }] });
   return r;
@@ -1816,7 +1896,7 @@ async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnl
     if (!job.cancelled && !job.error && !job.sent && job.handoffPath && !job.steps.some((x) => x.s === 'fail')) watchReceived(job, targetId, spec);
   }
 }
-function launchCurrent() { if (QUOTA_ONLY) return openSettings('providers'); launchFor(currentCharacter || resolveCharacter()); }
+function launchCurrent() { if (QUOTA_ONLY) return openSettings('providers'); launchFor(launchCharacterFor(currentCharacter || resolveCharacter())); }
 
 function setAppearance(patch) {
   const before = { ...config.data.appearance };

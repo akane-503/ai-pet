@@ -232,7 +232,7 @@ test('handoff desktop launch failure stays a failure and never requests automati
     path, setTimeout, Date, console, AbortController, state: {data: {}, saveSoon:()=>{}}, handoffEstimate: require('../src/main/handoff-estimate'), handoffReturn: require('../src/main/handoff-return'), handoffJob: null, lastAgentWin: null, lastHandoffJob: null, handoffSerial:0, updateTrayMenu: () => {}, desktopDraft:{isDsh:()=>false}, quipsKey: () => null, handoffApi: { KINDS: {} }, charOf: (k) => k,
     MODEL_ID_RE: /^[\w][\w.\/:@+-]{0,120}$/,
     launcher: { supportsWorkspace: s => s.kind === 'app', launch: async (...args) => { calls.push(args); return { ok:false, message:'fixture launch failed' }; } },
-    launchCfg: () => ({}), recent: {}, pushData: () => {}, log: () => {},
+    launchCfg: () => ({}), recent: {}, mascotOf: (id) => id, portraitOnly: () => false, pushData: () => {}, log: () => {},
     sendPet: (_ch, p) => sent.push(p), clipboard: { writeText: s => copied.push(s) },
     handoff: { latest: () => ({file:'D:\\fixture\\HANDOFF.md',at:1}), takeoverPrompt: p => `接手 ${p}`, goalOf: () => '' },
     winsnap: { pasteKeys: () => { throw Error('desktop must not paste'); } },
@@ -434,6 +434,7 @@ test('project progress panel and module progress menu stay side by side', () => 
     CHARACTERS: [], agents: () => [],
     currentCharacter: null,
     resolveCharacter: () => 'codex',
+    launchCharacterFor: (id) => id,
     launchCfg: () => ({}),
     launchCurrent: () => {},
     launchTargets: () => [],
@@ -639,6 +640,8 @@ test('Gemini refresh does not keep relay amounts after switching to official aut
   const ctx = vm.createContext({ QUOTA_ONLY: false,
     refreshing: false, lastModelsCheck: Date.now(), pushData: () => {}, Date,
     syncQuotaRoutes: () => false, quotaRouteRevision: 0, quotaProviderRevisions: new Map(),
+    portraitQuotaChecks: new Map(), portraitRetrySources: new Set(), errorKind: require('../src/shared/usage').errorKind,
+    failRetryTimer: null, clearTimeout() {}, setTimeout: () => null, news: { feedsFor: () => [] },
     config: { data: { refresh: {}, notify: {} } }, state,
     usageRate: require('../src/main/usage-rate').createUsageRateTracker(),
     enabledProviders: () => [{ id: 'gemini', type: 'gemini' }],
@@ -1325,7 +1328,7 @@ test('API handoff failure is shown in the bubble instead of silently falling bac
     charOf: (k) => k,
     config: { data: { quips: {}, activity: {} } }, activity: { detectClaudeDirs: () => ['D:\\fixture\\projects'] }, app: { getPath: () => 'C:\\Users\\fixture' }, http: { request: async () => ({}) },
     launcher: { supportsWorkspace: () => true, launch: async () => ({ ok: true }) },
-    launchCfg: () => ({}), recent: {}, pushData: () => {}, log: () => {},
+    launchCfg: () => ({}), recent: {}, mascotOf: (id) => id, portraitOnly: () => false, pushData: () => {}, log: () => {},
     sendPet: (_ch, p) => sent.push(p), clipboard: { writeText: () => {} },
     handoff: { latest: () => ({ file: 'D:\\fixture\\HANDOFF.md', at: 1 }), takeoverPrompt: p => `接手 ${p}`, goalOf: () => '', writePrompt: () => '写交接' },
     winsnap: { pasteKeys: () => true, bringToFront: () => true, titledWindows: () => [] },
@@ -1358,7 +1361,7 @@ test('API handoff shows the conversation it read and the history it replaced in 
     charOf: (k) => k,
     config: { data: { quips: {}, activity: {} } }, activity: { detectClaudeDirs: () => ['D:\\fixture\\projects'] }, app: { getPath: () => 'C:\\Users\\fixture' }, http: { request: async () => ({}) },
     launcher: { supportsWorkspace: () => true, launch: async () => ({ ok: true }) },
-    launchCfg: () => ({}), recent: {}, pushData: () => {}, log: () => {},
+    launchCfg: () => ({}), recent: {}, mascotOf: (id) => id, portraitOnly: () => false, pushData: () => {}, log: () => {},
     sendPet: (_ch, p) => sent.push(p), clipboard: { writeText: () => {} },
     handoff: { latest: () => ({ file: 'D:\\fixture\\HANDOFF.md', at: 1 }), takeoverPrompt: p => `接手 ${p}`, goalOf: () => '', writePrompt: () => '写交接' },
     winsnap: { pasteKeys: () => true, bringToFront: () => true, titledWindows: () => [] },
@@ -2212,6 +2215,7 @@ test('tray and right-click menus only list tools that exist locally, three dead 
     CHARACTERS: [], agents: () => [],
     currentCharacter: null,
     resolveCharacter: () => 'codex',
+    launchCharacterFor: (id) => id,
     launchCfg: () => ({}),
     launchCurrent: () => launches.push('current'),
     launchFor: (id, spec) => launches.push(id),
@@ -2280,13 +2284,18 @@ test('character submenu follows tool availability: absent characters vanish, aut
     allCharacters: () => [],
     setAppearance: (patch) => picks.push(patch.character),
     // kimi/seed 的启动目标已卸载（menuAvailable false），grok 还在；动态角色不参与存在性过滤
-    CHARACTERS: [{ id: 'kimi', name: 'Kimi 娘 · 月之暗面' }, { id: 'seed', name: '豆包（经典）' }, { id: 'grok', name: 'Grok 娘 · xAI' }],
+    CHARACTERS: [
+      { id: 'kimi', name: 'Kimi 娘 · 月之暗面' }, { id: 'seed', name: '豆包（经典）' }, { id: 'grok', name: 'Grok 娘 · xAI' },
+      { id: 'mimo', name: 'MiMo 娘', portraitOnly: true }, { id: 'hy', name: 'HY 娘', portraitOnly: true },
+    ],
     agents: () => [{ id: 'trae', name: 'Trae' }],
     launcher: { resolve: (id) => ({ id }), menuAvailable: (spec) => spec.id !== 'kimi' && spec.id !== 'seed' },
     launchCfg: () => ({}),
     pushData: () => pushes.push(1),
     currentCharacter: null,
     resolveCharacter: () => 'grok',
+    launchCharacterFor: (id) => id,
+    portraitOnly: (id) => id === 'mimo' || id === 'hy',
     launchCurrent: () => {},
     launchTargets: () => [],
     openHandoffPicker: () => {},
@@ -2310,7 +2319,7 @@ test('character submenu follows tool availability: absent characters vanish, aut
   const ctx = mk('kimi');
   vm.runInContext(slice, ctx);
   const rows = charMenu(ctx);
-  assert.deepEqual(rows.map((r) => r.label), ['自动（跟随当前 agent）', 'Grok 娘 · xAI', 'Trae'], '角色子菜单按存在性过滤，auto 永远在列，动态角色不参与过滤');
+  assert.deepEqual(rows.map((r) => r.label), ['自动（跟随当前 agent）', 'Grok 娘 · xAI', 'MiMo 娘', 'HY 娘', 'Trae'], '角色子菜单按存在性过滤，auto 永远在列，动态角色不参与过滤');
   // 隐藏选中安全回退：勾选和配置一起回到 auto，只改 character 一个字段，不丢其他配置
   assert.equal(rows[0].checked, true, '回退后勾选落在「自动」上');
   assert.equal(ctx.config.data.appearance.character, 'auto', '配置里的隐藏选中回退为 auto');
@@ -2476,6 +2485,7 @@ test('a quota source change discards an in-flight result and fetches the replace
   const fetched = [];
   const ctx = vm.createContext({
     quotaRoutes: {}, quotaRouteRevision: 0, quotaProviderRevisions: new Map(),
+    portraitQuotaChecks: new Map(), portraitRetrySources: new Set(), errorKind: require('../src/shared/usage').errorKind,
     refreshing: false, lastModelsCheck: Date.now(), lastRssCheck: Date.now(), failRetryTimer: null,
     effectiveQuotaProviders, detectQuotaRoutes: () => ({ claude: { mode: 'matched', id: selected } }),
     config: { data: { providers: saved, refresh: {}, notify: {} } }, state,
@@ -2529,7 +2539,7 @@ test('Claude quota comes before concurrent ZCode, and changed page order resets 
     renderPage: () => {}, pages: [], pageIdx: 0,
   });
   vm.runInContext(main.slice(main.indexOf('function activeProviderIds('), main.indexOf('// ---------- 台词生成')), ctx);
-  vm.runInContext(pet.slice(pet.indexOf('  function quotaProviders('), pet.indexOf('  // ---------- 角色')), ctx);
+  vm.runInContext(pet.slice(pet.indexOf('  function quotaProviders('), pet.indexOf('  function updatePortrait(')), ctx);
   vm.runInContext(pet.slice(pet.indexOf('  function amountStyle('), pet.indexOf('  function randomLines(')), ctx);
   vm.runInContext(pet.slice(pet.indexOf('  function refreshInfoPages('), pet.indexOf('  function showBubble(')), ctx);
   ctx.data.activeProviders = vm.runInContext('activeProviderIds()', ctx);
@@ -2567,6 +2577,7 @@ test('foreground model label changes publish data even when the mascot stays the
     agents: () => [{ id: 'claude', name: 'Claude Code' }], config: { data: {} },
     agentModel: { info: () => ({ ok: true, model }) },
     lastAgentWin: null, recent: {}, knownAgentWins: null,
+    currentLaunchTarget: 'claude', launchCharacterFor: (id) => id,
     resolveCharacter: () => 'claude', pushData: () => sent.push(1),
     log: (_tag, error) => { throw new Error(error); },
   });
@@ -2609,6 +2620,7 @@ test('Gemini desktop, browser and CLI retain separate quota displays when the ma
     enabledProviders: () => providers,
     providerTool: require('../src/main/quota-route').providerTool,
     quotaRoutes: { gemini: { mode: 'matched', id: 'route' }, pi: { mode: 'matched', id: 'route' } },
+    currentLaunchTarget: 'gemini', portraitOnly: () => false,
     resolveCharacter: () => 'gemini', pushData: () => updates.push(true),
     log: (_tag, error) => { throw new Error(error); },
     data: { config: { providers }, snapshots: { route: { ok: true, balance: 12.3 } }, ledgers: {} },
@@ -2617,7 +2629,7 @@ test('Gemini desktop, browser and CLI retain separate quota displays when the ma
   vm.runInContext(main.slice(main.indexOf('function focusedQuotaRoute('), main.indexOf('function providerById(')), ctx);
   vm.runInContext(main.slice(main.indexOf('function activeProviderIds('), main.indexOf('// ---------- 台词生成')), ctx);
   vm.runInContext(main.slice(main.indexOf('function checkWindows('), main.indexOf('// ---------- 渲染进程通信')), ctx);
-  vm.runInContext(pet.slice(pet.indexOf('  function quotaProviders('), pet.indexOf('  // ---------- 角色')), ctx);
+  vm.runInContext(pet.slice(pet.indexOf('  function quotaProviders('), pet.indexOf('  function updatePortrait(')), ctx);
   vm.runInContext(pet.slice(pet.indexOf('  function amountStyle('), pet.indexOf('  function randomLines(')), ctx);
   const visible = () => JSON.parse(vm.runInContext(`JSON.stringify((() => {
     data.quotaRoute = focusedQuotaRoute(character);
@@ -2666,7 +2678,8 @@ test('pushData carries the tray-caliber character list and falls back before res
   const ctx = vm.createContext({
     menuCharacters: () => { order.push('menuCharacters'); return [{ id: 'grok', name: 'Grok 娘 · xAI' }]; },
     resolveCharacter: () => { order.push('resolveCharacter'); return 'grok'; },
-    currentCharacter: null,
+    currentCharacter: null, currentLaunchTarget: null,
+    launchCharacterFor: () => 'cursor', currentPortraitState: () => null,
     updateTrayMenu: () => {},
     state: { data: { snapshots: {}, ledgers: {}, notifications: [], maxBalanceSeen: {}, giftClaims: [] } },
     publicConfig: () => ({ appearance: {} }),
