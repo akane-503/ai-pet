@@ -16,7 +16,7 @@ const APPS = {
   deepseek: { name: 'DSH Desktop', process: 'DSH Desktop.exe', title: 'DeepSeek Harness|DSH Desktop', url: 'https://chat.deepseek.com', web: 'DeepSeek' },
   zcode: { name: 'ZCode', process: 'ZCode.exe', title: '^ZCode', url: 'https://chat.z.ai', web: 'Z.ai' },
   gemini: { name: 'Gemini 桌面版', process: 'Gemini.exe', title: '^(Google\\s+)?Gemini(\\b|$)', paths: [path.join(LOCAL, 'Google', 'Gemini', 'Gemini.exe')], url: 'https://gemini.google.com', web: 'Gemini' },
-  qwen: { name: '千问', label: '^(千问|通义千问|通义)$', url: 'https://www.qianwen.com', web: '千问' },
+  qwen: { name: '千问 PC 端', process: 'qianwen.exe', label: '^(千问|通义千问|通义)$', url: 'https://www.qianwen.com', web: '千问' },
   kimi: { name: 'Kimi', label: '^Kimi(智能助手)?$', url: 'https://www.kimi.com', web: 'Kimi' },
   grok: { name: 'Grok Bot', process: 'Grok Bot.exe', title: '^Grok Bot', url: 'https://grok.com', web: 'Grok' },
   seed: { name: '豆包', process: 'Doubao.exe', label: '^豆包$', url: 'https://www.doubao.com', web: '豆包' },

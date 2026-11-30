@@ -18,7 +18,7 @@ const TOOLS = [
   { id:'claude',name:'Claude',home:'.claude',transcript:'claude',activityKey:'claudeDir' },
   { id:'zcode',name:'ZCode',home:'.zcode',transcript:'zcode',activityKey:'zcodeDir' },
   { id:'gemini',name:'Gemini',home:'.gemini',activityKey:'geminiDir' },
-  { id:'qwen',name:'Qwen',home:'.qwen',activityKey:'qwenDir' },
+  { id:'qwen',name:'千问',home:'.qwen',activityKey:'qwenDir' },
   { id:'kimi',name:'Kimi',activityKey:'kimiDir' },
   { id:'grok',name:'Grok Bot',data:()=>path.join(APPDATA,'Grok Bot') },
   ...AGENT_PRESETS.map(a=>({id:a.id,name:a.name,preset:a,home:'.'+a.id,transcript:['cursor','workbuddy'].includes(a.id)?a.id:null,

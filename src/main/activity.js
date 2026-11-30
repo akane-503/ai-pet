@@ -178,7 +178,7 @@ function characterForWindow(win, agents = []) {
   if (!win) return null;
   const custom = agentForWindow(win, agents); if (custom) return custom;
   const exe = String(win.processName || '').toLowerCase();
-  const native = { 'chatgpt.exe': 'codex', 'codex.exe': 'codex', 'dsh desktop.exe': 'deepseek', 'zcode.exe': 'zcode', 'claude.exe': 'claude', 'gemini.exe': 'gemini', 'kimi.exe': 'kimi' };
+  const native = { 'chatgpt.exe': 'codex', 'codex.exe': 'codex', 'dsh desktop.exe': 'deepseek', 'zcode.exe': 'zcode', 'claude.exe': 'claude', 'gemini.exe': 'gemini', 'kimi.exe': 'kimi', 'qianwen.exe': 'qwen' };
   if (exe === 'grok bot.exe') return 'grok';
   if (native[exe]) return native[exe];
   if (BROWSER_EXE.test(exe) || BROWSER_RE.test(win.title || '')) return webCharacter(win.title);
