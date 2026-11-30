@@ -15,6 +15,8 @@ const CATALOG_MS = 60000;
 // 模型名 → 角色。先看模型 id（Cursor 会给 grok 标 vendor=cursor），再看厂商兜底。
 // Cursor 自家的 Composer / Muse 没有对应立绘，返回 null 交给回落。
 const RULES = [
+  [/(^|[-_./:])mimo(?=$|[-_./:]|v\d)/i, 'mimo'],
+  [/(^|[-_./:])(?:hunyuan(?=$|[-_./:]|v?\d)|hy(?:(?:[-_.]?v|[-_.])?\d+(?=$|[-_./:]|preview|flash|pro|think|turbo)|$))/i, 'hy'],
   [/(^|[-_.])(claude|anthropic|opus|sonnet|haiku)/i, 'claude'],
   [/(^|[-_.])(gpt|openai|codex)/i, 'codex'],
   [/(^|[-_.])o[134]([-_.]|$)/i, 'codex'],
@@ -35,7 +37,10 @@ function bareModel(id) { return String(id || '').replace(/\s*\[[^\]]*\]\s*$/, ''
 // "claude-opus-4-7" → "Claude Opus 4.7"（拿不到 Cursor 自带的显示名时才用）
 function prettyModel(id) {
   const words = bareModel(id).split(/[-_]+/).filter(Boolean);
-  const out = words.map((w) => (/^\d+(?:\.\d+)?$/.test(w) ? w : /^(gpt|glm|ai)$/i.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1)));
+  const out = words.map((w) => {
+    if (/^mimo$/i.test(w)) return 'MiMo';
+    return /^(gpt|glm|ai)$/i.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1);
+  });
   return out.join(' ').replace(/\b(\d+)\s+(\d+)\b/g, '$1.$2');
 }
 
