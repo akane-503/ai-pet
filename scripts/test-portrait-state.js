@@ -235,3 +235,143 @@ test('the renderer expires a portrait in place, falls back to the same base and 
   assert.deepEqual(updates.map((file) => file.split('/').at(-1)), ['rest.png', 'zcode.png', 'retry.png', 'zcode.png']);
   assert.equal(ctx.gifTimer, 1);
 });
+
+test('Gemini activity requires a terminal title and preserves an exact foreground identity for live summaries', () => {
+  const ctx = mainContext();
+  evaluateBlock(main, 'function nativeCodexFocus(', '// ---------- 渲染进程通信', ctx);
+  const terminal = { hwnd: '1', pid: 3, processName: 'WindowsTerminal.exe' };
+  const detect = (title, previous = {}, props = {}) => {
+    ctx.windowFixture = { ...terminal, ...props, title };
+    ctx.previous = previous;
+    return vm.runInContext('geminiCliTitle(windowFixture, previous)', ctx);
+  };
+  const exact = detect('⏲  Working… (project)');
+  assert.equal(exact.working, true);
+  const prior = { ...terminal, quotaTool: 'gemini', geminiTitle: exact, at: now - 1000 };
+  assert.equal(detect('✦  Looking at tests(project)', prior).working, true);
+  assert.equal(detect('◇  Ready (project)', prior).working, false);
+  assert.equal(detect('✋  Action Required (project)', prior).working, false);
+  for (const title of ['Gemini CLI', '✦  No folder', '✦  New cwd (another)']) assert.equal(detect(title, prior), null);
+  assert.equal(detect('✦  Looking at tests(project)'), null);
+  assert.equal(detect('✦  Looking at tests(project)', prior, { hwnd: 'new' }), null);
+  assert.equal(detect('✦  Looking at tests(project)', prior, { pid: 11 }), null);
+  assert.equal(detect('✦  Looking at tests(project)', { ...prior, at: now - 10000 }), null);
+  assert.equal(detect('⏲  Working… (project)', prior, { processName: 'Gemini.exe' }), null);
+  assert.equal(detect('⏲  Working… (project)', prior, { processName: 'chrome.exe' }), null);
+
+  const codexWindow = { hwnd: 'codex', pid: 9, title: 'Codex', processName: 'Codex.exe' };
+  ctx.windowFixture = codexWindow;
+  ctx.focus = { ...codexWindow, quotaTool: 'codex' };
+  ctx.windowsFixture = [codexWindow];
+  assert.equal(vm.runInContext('nativeCodexFocus(windowFixture, focus, windowsFixture)', ctx), '9:codex:Codex');
+  ctx.windowsFixture = [codexWindow, { ...codexWindow, hwnd: 'other' }];
+  assert.equal(vm.runInContext('nativeCodexFocus(windowFixture, focus, windowsFixture)', ctx), null);
+  ctx.windowsFixture = [codexWindow];
+  ctx.windowFixture = { ...codexWindow, processName: 'ChatGPT.exe' };
+  assert.equal(vm.runInContext('nativeCodexFocus(windowFixture, focus, windowsFixture)', ctx), null);
+});
+
+function tempFixture(t) {
+  const temp = require('node:os').tmpdir();
+  const folder = fs.mkdtempSync(path.join(temp, 'aipet-expressions-'));
+  t.after(() => { if (path.dirname(folder) === temp) fs.rmSync(folder, { recursive: true }); });
+  return folder;
+}
+
+test('Claude sign-in state requires the current native OAuth probe and the same credentials file', (t) => {
+  const folder = tempFixture(t);
+  const credentialsPath = path.join(folder, 'oauth.json');
+  const userSettings = path.join(folder, 'settings.json');
+  fs.writeFileSync(credentialsPath, 'first-fixture');
+  const provider = { id: 'claude-native', type: 'claude-oauth', credentialsPath };
+  const snapshot = { ok: true, stale: true, error: '用量接口 HTTP 401' };
+  const ctx = mainContext({
+    fs, path, os: { homedir: () => folder }, process: { env: {} },
+    foreground: { character: 'claude', tool: 'claude', quotaTool: 'claude', at: now },
+    quotaRoutes: { claude: { mode: 'official' } },
+  });
+  ctx.config.data.activity = { claudeSettingsPath: userSettings };
+  ctx.state.data.snapshots[provider.id] = snapshot;
+  ctx.source = provider;
+  const credentialRevision = vm.runInContext('claudeCredentialRevision(source)', ctx);
+  const verified = { snapshot, source: JSON.stringify(provider), at: now, credentialRevision, signinRequired: true };
+  ctx.portraitQuotaChecks.set(provider.id, verified);
+  const status = () => readPortrait(ctx, 'claude', [provider, relay]);
+  assert.equal(status().variant, 'signin');
+  ctx.portraitQuotaChecks.set(provider.id, { ...verified, signinRequired: false });
+  assert.equal(status(), null, 'only explicit provider signals are eligible');
+  ctx.portraitQuotaChecks.set(provider.id, verified);
+  ctx.quotaRoutes.claude = { mode: 'matched', id: 'relay' };
+  assert.equal(status(), null, 'a routed relay cannot inherit native OAuth failure');
+  ctx.quotaRoutes.claude = { mode: 'official' };
+  ctx.process.env.ANTHROPIC_API_KEY = 'fixture';
+  assert.equal(status(), null);
+  delete ctx.process.env.ANTHROPIC_API_KEY;
+  fs.writeFileSync(userSettings, JSON.stringify({ env: { ANTHROPIC_AUTH_TOKEN: 'fixture' } }));
+  assert.equal(status(), null);
+  fs.writeFileSync(userSettings, '{}');
+  assert.equal(status().variant, 'signin');
+  fs.writeFileSync(credentialsPath, 'new-account-fixture-longer');
+  assert.equal(status(), null);
+});
+
+test('Codex celebrates once for the tracked foreground root turn and rejects competing, old and failed turns', (t) => {
+  const { createCodexCompletionTracker } = require('../src/main/usage-rate');
+  const temp = tempFixture(t);
+  const base = Date.now();
+  const event = (type, id, ms, extra = {}) => ({
+    type: 'event_msg', timestamp: new Date(base + ms).toISOString(),
+    payload: { type, turn_id: id, root_turn_id: id, turn_attribution: { turn_trigger: 'composer' }, ...extra },
+  });
+  function setup(name) {
+    const home = path.join(temp, name);
+    const day = path.join(home, 'sessions', '2026', '11', '30');
+    fs.mkdirSync(day, { recursive: true });
+    const track = createCodexCompletionTracker();
+    const observe = (ms, focus = 'pid:window') => track({ home, focus, now: base + ms });
+    const append = (id, value) => fs.appendFileSync(path.join(day, 'rollout-' + id + '.jsonl'), JSON.stringify(value) + '\n');
+    const meta = (id, extra = {}) => append(id, { type: 'session_meta',
+      payload: { id, source: 'vscode', thread_source: 'user', originator: 'Codex Desktop', ...extra } });
+    return { observe, append, meta };
+  }
+
+  const good = setup('good');
+  good.meta('front');
+  assert.equal(good.observe(100), 0);
+  good.append('front', event('task_started', 'turn-a', 200));
+  assert.equal(good.observe(1000), 0);
+  good.append('front', event('task_complete', 'turn-a', 1100));
+  assert.equal(good.observe(2000), base + 7100);
+  for (const ms of [3000, 4000, 5000, 6000, 7000]) assert.equal(good.observe(ms), base + 7100);
+  assert.equal(good.observe(7100), 0);
+  assert.equal(good.observe(7200), 0);
+
+  for (const mode of ['old', 'abort', 'error', 'blur', 'competing', 'background', 'child']) {
+    const { observe, append, meta } = setup(mode);
+    meta('front', mode === 'child' ? { parent_thread_id: 'parent', thread_source: 'subagent' } : {});
+    observe(100);
+    append('front', event('task_started', 'turn-a', mode === 'old' ? 30 : 200, mode === 'background'
+      ? { turn_attribution: { turn_trigger: 'automation_heartbeat_scheduled' } } : {}));
+    if (mode === 'competing') {
+      meta('competing');
+      append('competing', event('task_started', 'turn-b', 300));
+    }
+    assert.equal(observe(1000), 0);
+    if (mode === 'abort') append('front', event('turn_aborted', 'turn-a', 1200));
+    append('front', event('task_complete', 'turn-a', 1500, mode === 'error' ? { error: { detail: 'failure' } } : {}));
+    assert.equal(observe(2000, mode === 'blur' ? 'other-window' : 'pid:window'), 0, mode);
+  }
+});
+
+test('valid expression keys keep the base and custom portraits for every new role', () => {
+  for (const [character, variant] of [
+    ['gemini', 'working'], ['claude', 'signin'], ['codex', 'complete'],
+  ]) {
+    const images = { [character]: 'base.png', [character + '-' + variant]: 'state.png', [character + '-retry']: 'unexpected.png' };
+    const portrait = { variant, expiresAt: now + 1000 };
+    const select = (options = {}) => portraitState.selectImage({ images, character, appearance: {}, portrait, now, ...options });
+    assert.deepEqual(select(), { src: 'state.png', base: 'base.png' });
+    assert.equal(select({ appearance: { customImages: { [character]: 'base.png' } } }).src, 'base.png');
+    assert.equal(select({ portrait: { ...portrait, variant: 'retry' } }).src, 'base.png');
+  }
+});

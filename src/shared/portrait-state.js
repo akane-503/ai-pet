@@ -24,6 +24,11 @@
     return lastReset ? { variant: 'rest', expiresAt: Math.min(freshUntil, lastReset) } : null;
   }
 
+  const variants = {
+    'deepseek-classic': ['rest'], zcode: ['rest', 'retry'],
+    codex: ['complete'], claude: ['signin'], gemini: ['working'],
+  };
+
   function selectImage({ character, appearance, images, portrait, now }) {
     const skin = character === 'deepseek' ? (appearance.deepseekSkin === 'chibi' && images['deepseek-chibi']
       ? 'deepseek-chibi' : 'deepseek-classic') : character;
@@ -33,7 +38,7 @@
     };
     const custom = customPath(character) || customPath(skin);
     const base = custom || images[skin] || images[character] || images['deepseek-classic'];
-    const hasState = !custom && portrait?.expiresAt > now && (skin === 'zcode' || skin === 'deepseek-classic');
+    const hasState = !custom && portrait?.expiresAt > now && variants[skin]?.includes(portrait.variant);
     const variant = hasState && images[skin + '-' + portrait.variant];
     return { src: variant || base, base };
   }

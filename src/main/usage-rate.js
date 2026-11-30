@@ -7,9 +7,8 @@ const HOUR = 3600000;
 const CODEX_LOG_IDLE_MS = 15 * 60000;
 const CODEX_LOG_TAIL_BYTES = 1024 * 1024;
 
-function codexTurnActive(codexHome, now = Date.now()) {
+function* codexRollouts(codexHome) {
   const sessionRoot = path.join(codexHome, 'sessions');
-  const cutoff = now - CODEX_LOG_IDLE_MS;
   const datedDirs = (dir, pattern, count) => {
     try { return fs.readdirSync(dir).filter((name) => pattern.test(name)).sort().slice(-count); }
     catch (_) { return []; }
@@ -20,41 +19,128 @@ function codexTurnActive(codexHome, now = Date.now()) {
       const monthDir = path.join(yearDir, month);
       for (const day of datedDirs(monthDir, /^\d{2}$/, 2)) {
         const dayDir = path.join(monthDir, day);
-        for (const file of datedDirs(dayDir, /^rollout-.+\.jsonl$/, Infinity)) {
-          if (hasOpenCodexTurn(path.join(dayDir, file), cutoff)) return true;
-        }
+        for (const file of datedDirs(dayDir, /^rollout-.+\.jsonl$/, Infinity)) yield path.join(dayDir, file);
       }
     }
+  }
+}
+
+function codexTurnActive(codexHome, now = Date.now()) {
+  for (const file of codexRollouts(codexHome)) {
+    try {
+      const stat = fs.statSync(file);
+      if (stat.mtimeMs >= now - CODEX_LOG_IDLE_MS) {
+        const latest = codexTurnEvents(file, stat).next().value;
+        if (latest?.payload.type === 'task_started') return true;
+      }
+    } catch (_) { /* Rollout files can move while Codex is running. */ }
   }
   return false;
 }
 
-function hasOpenCodexTurn(file, cutoff) {
-  let fd;
+function readCodexLog(file, start, size) {
+  const fd = fs.openSync(file, 'r');
   try {
-    const stat = fs.statSync(file);
-    if (stat.mtimeMs < cutoff) return false;
-    const tail = Buffer.alloc(Math.min(stat.size, CODEX_LOG_TAIL_BYTES));
-    const start = stat.size - tail.length;
-    fd = fs.openSync(file, 'r');
-    const bytes = fs.readSync(fd, tail, 0, tail.length, start);
-    const lines = tail.toString('utf8', 0, bytes).split('\n');
-    for (let i = lines.length - 1; i >= (start ? 1 : 0); i--) {
-      const line = lines[i];
-      if (!/(?:"task_started"|"task_complete"|"turn_aborted")/.test(line)) continue;
-      let event;
-      try { event = JSON.parse(line); } catch (_) { continue; }
-      if (event.type !== 'event_msg') continue;
-      const kind = event.payload?.type;
-      if (kind === 'task_started') return true;
-      if (kind === 'task_complete' || kind === 'turn_aborted') return false;
-    }
-  } catch (_) {
-    // Rollout files can move or rotate while Codex is running.
-  } finally {
-    if (fd !== undefined) fs.closeSync(fd);
+    const buffer = Buffer.alloc(size);
+    const bytes = fs.readSync(fd, buffer, 0, buffer.length, start);
+    return buffer.toString('utf8', 0, bytes);
+  } finally { fs.closeSync(fd); }
+}
+
+function* codexTurnEvents(file, stat) {
+  const size = Math.min(stat.size, CODEX_LOG_TAIL_BYTES);
+  const start = stat.size - size;
+  const lines = readCodexLog(file, start, size).split('\n');
+  for (let i = lines.length - 1; i >= (start ? 1 : 0); i--) {
+    const line = lines[i];
+    if (!/(?:"task_started"|"task_complete"|"turn_aborted")/.test(line)) continue;
+    let event;
+    try { event = JSON.parse(line); } catch (_) { continue; }
+    if (event.type === 'event_msg' && ['task_started', 'task_complete', 'turn_aborted'].includes(event.payload?.type)) yield event;
   }
-  return false;
+}
+
+const CODEX_COMPLETE_MS = 6000;
+const DESKTOP_SIGNALS = new Set(['composer', 'edit_user_message', 'plan_implementation']);
+function readCodexDesktop(file, stat) {
+  const head = readCodexLog(file, 0, Math.min(stat.size, 256 * 1024));
+  const first = head.slice(0, head.indexOf('\n'));
+  const row = JSON.parse(first);
+  const meta = row.type === 'session_meta' && row.payload;
+  return meta?.source === 'vscode' && meta.thread_source === 'user' && !meta.parent_thread_id
+    && /^(?:Codex Desktop|codex_work_desktop)$/i.test(meta.originator || '');
+}
+
+function latestCodexDesktopTurn(file, stat) {
+  const events = codexTurnEvents(file, stat);
+  const latest = events.next().value;
+  if (!latest) return null;
+  const payload = latest.payload;
+  const turnId = payload.turn_id;
+  const at = Date.parse(latest.timestamp);
+  if (!turnId || !Number.isFinite(at)) return null;
+  const type = payload.type;
+  const interactive = type === 'task_started' && payload.root_turn_id === turnId
+    && DESKTOP_SIGNALS.has(payload.turn_attribution?.turn_trigger);
+  let completed = type === 'task_complete' && payload.root_turn_id === turnId && payload.error == null;
+  if (completed) {
+    // If an abort and a subsequent finalization were appended in one tick, do not celebrate it.
+    for (const earlier of events) {
+      if (earlier.payload.turn_id !== turnId) continue;
+      if (earlier.payload.type === 'turn_aborted') completed = false;
+      if (earlier.payload.type !== 'task_complete') break;
+    }
+  }
+  return { file, turnId, at, type, interactive, completed };
+}
+
+function createCodexCompletionTracker() {
+  let cache = new Map();
+  let previous = null;
+  return function observe({ home, focus, now = Date.now() }) {
+    if (!focus || !previous || previous.home !== home || previous.focus !== focus || now - previous.at > 3000) {
+      cache = new Map();
+      previous = focus ? { home, focus, at: now, turn: null, expiresAt: 0 } : null;
+      return 0;
+    }
+    const files = [];
+    for (const file of codexRollouts(home)) {
+      try {
+        const stat = fs.statSync(file);
+        if (stat.mtimeMs >= now - CODEX_LOG_IDLE_MS) files.push({ file, stat });
+      } catch (_) { /* Rollout files can move while Codex is running. */ }
+      if (files.length > 32) { previous = { home, focus, at: now, turn: null, expiresAt: 0 }; return 0; }
+    }
+
+    const turns = [];
+    const nextCache = new Map();
+    for (const { file, stat } of files) {
+      try {
+        const prior = cache.get(file);
+        const cached = prior?.ino === stat.ino && prior.birthtime === stat.birthtimeMs ? prior : null;
+        const desktop = cached?.desktop ?? readCodexDesktop(file, stat);
+        const unchanged = cached?.mtime === stat.mtimeMs && cached.size === stat.size;
+        const latest = desktop ? (unchanged ? cached.latest : latestCodexDesktopTurn(file, stat)) : null;
+        nextCache.set(file, { desktop, latest, ino: stat.ino, birthtime: stat.birthtimeMs, mtime: stat.mtimeMs, size: stat.size });
+        if (latest && latest.at <= now && latest.at >= now - CODEX_LOG_IDLE_MS) turns.push(latest);
+      } catch (_) { /* Incomplete or older metadata is not a verifiable desktop session. */ }
+    }
+    cache = nextCache;
+
+    const working = turns.filter((turn) => turn.type === 'task_started');
+    const [started] = working;
+    const tracked = previous.turn;
+    const latest = tracked && turns.find((turn) => turn.file === tracked.file && turn.turnId === tracked.turnId);
+    const competing = tracked && turns.some((turn) => turn.file !== tracked.file && turn.at >= tracked.at);
+    let turn = null;
+    let expiresAt = working.length ? 0 : previous.expiresAt;
+    if (latest && !competing && !working.length && latest.completed && latest.at >= previous.at && latest.at + CODEX_COMPLETE_MS > now) {
+      expiresAt = latest.at + CODEX_COMPLETE_MS;
+    }
+    if (working.length === 1 && started.interactive && (started === latest || started.at >= previous.at)) turn = started;
+    previous = { home, focus, at: now, turn, expiresAt };
+    return expiresAt > now ? expiresAt : 0;
+  };
 }
 
 function observationMs(intervalSec) {
@@ -140,4 +226,4 @@ function createUsageRateTracker() {
   return { sample, rates };
 }
 
-module.exports = { codexTurnActive, createUsageRateTracker };
+module.exports = { codexTurnActive, createCodexCompletionTracker, createUsageRateTracker };

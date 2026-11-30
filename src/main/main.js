@@ -9,8 +9,9 @@ const { detectQuotaRoutes, effectiveQuotaProviders, providerTool } = require('./
 const notifyEngine = require('./notify');
 const { errorKind } = require('../shared/usage');
 const portraitState = require('../shared/portrait-state');
-const { codexTurnActive, createUsageRateTracker } = require('./usage-rate');
+const { codexTurnActive, createCodexCompletionTracker, createUsageRateTracker } = require('./usage-rate');
 const usageRate = createUsageRateTracker();
+const observeCodexCompletion = createCodexCompletionTracker();
 const gifts = require('./gifts');
 const activity = require('./activity');
 const importers = require('./importers');
@@ -194,6 +195,7 @@ let portraitRetrySources = new Set();
 let failRetryTimer = null; // 刷新失败时的补试：不等下一个整轮周期，尽快自愈
 let currentCharacter = null;
 let currentLaunchTarget = null;
+let displayedClaudeSignin = false;
 let quitting = false;
 
 // ---------- 工具 ----------
@@ -278,11 +280,42 @@ function characterFocus(character) {
 function launchCharacterFor(character) {
   return portraitOnly(character) ? characterFocus(character)?.tool || character : character;
 }
+function claudeCredentialRevision(provider) {
+  if (provider.type !== 'claude-oauth' || !provider.credentialsPath) return null;
+  try {
+    const stat = fs.statSync(provider.credentialsPath);
+    return `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  } catch (_) { return null; }
+}
+function claudeUsesAlternateCredential() {
+  const hasCredential = (env) => ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']
+    .some((name) => typeof env?.[name] === 'string' && env[name].trim());
+  if (hasCredential(process.env)) return true;
+  const activity = config.data.activity || {};
+  const dirs = [activity.claudeDir, process.env.CLAUDE_CONFIG_DIR, path.join(os.homedir(), '.claude')];
+  const files = [activity.claudeSettingsPath, ...dirs.filter(Boolean).map((dir) => path.join(dir, 'settings.json'))];
+  for (const file of new Set(files.filter(Boolean))) {
+    try {
+      const settings = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+      if (!settings || hasCredential(settings.env) || settings.apiKeyHelper) return true;
+    } catch (error) {
+      if (!['ENOENT', 'ENOTDIR'].includes(error.code)) return true;
+    }
+  }
+  return false;
+}
 function currentPortraitState(character, sources) {
-  if (character !== 'zcode' && character !== 'deepseek') return null;
+  if (character === 'codex') {
+    const expiresAt = foreground.codexCompleteUntil;
+    return foreground.character === character && expiresAt > Date.now() ? { variant: 'complete', expiresAt } : null;
+  }
+  if (character === 'gemini') return foreground.character === character && foreground.geminiTitle?.working
+    ? { variant: 'working', expiresAt: Infinity } : null;
+  if (!['claude', 'zcode', 'deepseek'].includes(character)) return null;
   const focus = characterFocus(character);
   if (!focus || focus.quotaBrowser || focus.quotaDisplay) return null;
   const tool = focus.quotaTool || focus.tool;
+  if (character === 'claude' && tool !== 'claude') return null;
   const provider = portraitState.sourceFor({ tool, route: quotaRoutes[tool], providers: sources, toolFor: providerTool });
   if (!provider) return null;
   const check = portraitQuotaChecks.get(provider.id);
@@ -291,10 +324,16 @@ function currentPortraitState(character, sources) {
   const now = Date.now();
   const maxAge = Math.max(60, Number(config.data.refresh.intervalSec) || 300) * 2000;
   const focusUntil = focus === recent ? recent.at + 10000 : Infinity;
+  const freshUntil = Math.min(check.at + maxAge, focusUntil);
+  if (character === 'claude') {
+    return check.signinRequired && freshUntil > now && check.credentialRevision
+      && check.credentialRevision === claudeCredentialRevision(provider) && !claudeUsesAlternateCredential()
+      ? { variant: 'signin', expiresAt: freshUntil, providerId: provider.id } : null;
+  }
   const result = portraitState.quotaVariant({
     character, snapshot, now,
     retrying: portraitRetrySources.has(provider.id) && errorKind(snapshot.error).kind === 'network',
-    freshUntil: Math.min(check.at + maxAge, focusUntil),
+    freshUntil,
   });
   return result && { ...result, providerId: provider.id };
 }
@@ -395,6 +434,7 @@ function checkWindows() {
     const previousForeground = foreground;
     const fg = winsnap.foregroundWindow();
     updatePetFullscreenVisibility(fg);
+    const geminiTitle = geminiCliTitle(fg, previousForeground);
     const fgc = displayRouteForWindow(fg, previousForeground);
     if (fgc && fg.hwnd !== ownHwnd()) {
       const mascot = mascotOf(fgc);
@@ -410,13 +450,16 @@ function checkWindows() {
       const label = ownLabel || (info && info.ok && (info.model || info.label) ? `${toolName} · ${info.label || info.model}` : null);
       const nativeTool = activity.characterForWindow(fg, agents());
       const quotaTool = quotaBrowser || geminiDesktop ? null : ['claude', 'codex'].includes(nativeTool) ? nativeTool : fgc;
-      foreground = { hwnd: fg.hwnd, character: mascot, at: Date.now(), tool: fgc, label, quotaBrowser, quotaTool, quotaDisplay };
+      foreground = { hwnd: fg.hwnd, pid: fg.pid, character: mascot, at: Date.now(), tool: fgc, label, quotaBrowser, quotaTool, quotaDisplay, geminiTitle };
       lastAgentWin = { hwnd: fg.hwnd, title: fg.title, tool: fgc, character: fgc, mascot };
       recent = { character: mascot, at: Date.now(), reason: 'focus', tool: fgc, label, quotaBrowser, quotaTool, quotaDisplay };
     } else if (fg && fg.hwnd !== ownHwnd() && activity.isBrowserWindow(fg)) {
       foreground = { character: null, at: Date.now(), browsing: true };
     } else foreground = { character: null, at: 0 };
     const wins = winsnap.titledWindows();
+    const codexFocus = nativeCodexFocus(fg, foreground, wins);
+    foreground.codexCompleteUntil = observeCodexCompletion({ focus: codexFocus, home: codexFocus ? codexHome() : null });
+
     const agentWins = new Map();
     for (const w of wins) {
       const c = displayRouteForWindow(w, foreground);
@@ -428,20 +471,42 @@ function checkWindows() {
     }
     knownAgentWins = agentWins;
     const ch = resolveCharacter();
-    if (ch !== currentCharacter || foreground.tool !== previousForeground.tool || foreground.label !== previousForeground.label
+    const claudeSignin = ch === 'claude' && currentPortraitState(ch, enabledProviders())?.variant === 'signin';
+    if (ch !== currentCharacter || claudeSignin !== displayedClaudeSignin
+      || !!foreground.geminiTitle?.working !== !!previousForeground.geminiTitle?.working
+      || (foreground.codexCompleteUntil || 0) !== (previousForeground.codexCompleteUntil || 0)
+      || foreground.tool !== previousForeground.tool || foreground.label !== previousForeground.label
       || foreground.quotaTool !== previousForeground.quotaTool || foreground.quotaBrowser !== previousForeground.quotaBrowser
       || foreground.browsing !== previousForeground.browsing || launchCharacterFor(ch) !== currentLaunchTarget) pushData();
   } catch (e) { log('checkWindows error', e.message); }
 }
 
-function displayRouteForWindow(win, previous = {}) {
-  const terminal = /^(windowsterminal|openconsole|conhost|mintty|wezterm-gui)\.exe$/i.test(win?.processName || '')
+function nativeCodexFocus(win, focus, windows) {
+  const codex = (candidate) => /^codex\.exe$/i.test(candidate?.processName || '');
+  if (!codex(win) || !win.pid || focus.hwnd !== win.hwnd || focus.quotaTool !== 'codex' || focus.quotaBrowser) return null;
+  const native = windows.filter((candidate) => codex(candidate) && !candidate.iconic);
+  if (native.length !== 1 || native[0].hwnd !== win.hwnd || native[0].pid !== win.pid) return null;
+  return `${win.pid}:${win.hwnd}:${win.title}`;
+}
+function isTerminal(win) {
+  return /^(windowsterminal|openconsole|conhost|mintty|wezterm-gui)\.exe$/i.test(win?.processName || '')
     || /CASCADIA|ConsoleWindowClass|mintty/i.test(win?.cls || '');
-  if (terminal) {
+}
+function geminiCliTitle(win, previous) {
+  if (!isTerminal(win)) return null;
+  const title = String(win.title || '').trim();
+  const exact = /^(◇ {2}Ready|✋ {2}Action Required|[⏲✦] {2}Working…) \((.+)\)$/.exec(title);
+  if (exact) return { folder: exact[2], working: exact[1].endsWith('Working…') };
+  const summary = /^✦ {2}\S.*?\s*\((.+)\)$/.exec(title);
+  if (summary && previous.quotaTool === 'gemini' && previous.hwnd === win.hwnd && previous.pid === win.pid
+    && Date.now() - previous.at < 3000 && previous.geminiTitle?.folder === summary[1]) return { folder: summary[1], working: true };
+  return null;
+}
+function displayRouteForWindow(win, previous = {}) {
+  if (isTerminal(win)) {
     const title = String(win.title || '').trim();
-    // Gemini CLI 默认动态标题只有状态图标和目录。任务摘要只在刚确认过的同一终端沿用。
-    if (/^Gemini CLI(?:\s|$)/i.test(title)
-      || /^(?:◇ {2}Ready|✋ {2}Action Required|[⏲✦] {2}Working…) \(.+\)$/.test(title)
+    // 同一个窗口的无目录摘要仍可保留工具识别，但只有可验证的标题才触发工作差分。
+    if (/^Gemini CLI(?:\s|$)/i.test(title) || geminiCliTitle(win, previous)
       || (previous.quotaTool === 'gemini' && previous.hwnd === win.hwnd && /^✦ {2}\S/.test(title))) return 'gemini';
   }
   return activity.routeForWindow(win, config.data.activity, config.data.providers, agents());
@@ -469,11 +534,13 @@ function pushData() {
       if (source.type === 'codex' || (quotaRoute?.tool === 'codex' && source.id === quotaRoute.id)) delete usageRates[source.id];
     }
   }
+  const portrait = currentPortraitState(character, sources);
+  displayedClaudeSignin = portrait?.variant === 'signin';
   const payload = {
     snapshots: state.data.snapshots, ledgers: state.data.ledgers, config: publicConfig(), activity: lastActivity, character, quotaOnly: QUOTA_ONLY,
     characters: allCharacters(), availableCharacters: menuChars, characterImages: characterImages(), notifications: state.data.notifications.slice(0, 50), maxBalanceSeen: state.data.maxBalanceSeen,
     usageRates, quotaProviderIds: sources.map((p) => p.id), quotaRoute,
-    portrait: currentPortraitState(character, sources),
+    portrait,
     giftClaims: (state.data.giftClaims || []).filter((c) => !c.claimed && !c.resolved),
     snapAvailable: winsnap.available(), refreshing, launchLabel: (launcher.resolve(launchTarget, launchCfg()) || {}).label || null,
     colors: (allCharacters().find((c) => c.id === character) || CHARACTERS[0]).colors, why: whyCharacter(), activeProviders: activeProviderIds(),
@@ -615,6 +682,7 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
   try {
     const list = enabledProviders();
     const requestedSources = list.map((p) => JSON.stringify(p));
+    const credentialRevisions = list.map(claudeCredentialRevision);
     const results = await Promise.all(list.map((p) => providers.fetchSnapshot(p, { wantModels })));
     syncQuotaRoutes();
     const active = enabledProviders();
@@ -667,7 +735,11 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
       const activeSource = active.find((source) => source.id === p.id);
       if (activeSource && JSON.stringify(activeSource) === requestedSources[i]) {
         const snapshot = state.data.snapshots[p.id];
-        portraitQuotaChecks.set(p.id, { source: requestedSources[i], snapshot, at: s.at });
+        portraitQuotaChecks.set(p.id, {
+          source: requestedSources[i], snapshot, at: s.at,
+          signinRequired: p.type === 'claude-oauth' && s.signinRequired === true,
+          credentialRevision: credentialRevisions[i],
+        });
       }
     }
     // 清理已删除/禁用的
