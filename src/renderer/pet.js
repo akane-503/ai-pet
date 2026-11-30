@@ -76,7 +76,7 @@
     clearTimeout(portraitTimer);
     applyCharacter(data.character);
     const expiresAt = activePortrait()?.expiresAt;
-    if (expiresAt) {
+    if (Number.isFinite(expiresAt)) {
       portraitTimer = setTimeout(() => {
         updatePortrait();
         if (bubbleMode === 'info') refreshInfoPages();
@@ -258,7 +258,7 @@
       }
     }
     if (!ordered.length) { const cur = providerForCharacter(character); if (cur) ordered = [cur]; }
-    if (portrait?.variant === 'retry' && !ordered.some((p) => p.id === portrait.providerId)) {
+    if (['retry', 'signin'].includes(portrait?.variant) && !ordered.some((p) => p.id === portrait.providerId)) {
       const source = cfgP.find((p) => p.id === portrait.providerId);
       if (source) ordered.unshift(source);
     }
@@ -266,8 +266,9 @@
       const s = data.snapshots[p.id]; if (!s) continue;
       const led = data.ledgers[p.id];
       const ek = window.PetUsage.errorKind(s.error);
-      const retryText = portrait?.variant === 'retry' && portrait.providerId === p.id ? '额度查询重试中' : null;
-      const staleText = retryText || (s.stale ? `刷新失败（${ek.label}），沿用最近值` : null);
+      const statusText = portrait?.providerId === p.id
+        ? ({ retry: '额度查询重试中', signin: '额度查询需重新登录' })[portrait.variant] : null;
+      const staleText = statusText || (s.stale ? `刷新失败（${ek.label}），沿用最近值` : null);
       const current = toolTitle && (p.id === route?.id || p.id === currentSource?.id);
       const name = current ? toolTitle : shortName(p);
       if (p.type === 'gemini' && s.source === 'api-key') {
@@ -276,7 +277,7 @@
       }
       if (!s.ok && !s.stale) {
         if (s.unconfigured) { out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, { t: '未配置', s: 'S' }, { t: '设置里配好或关掉', s: 'C' }] }); continue; }
-        out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, { t: retryText || ek.label, s: 'S', c: '#e0433f' }, { t: (s.error || '').slice(0, 24), s: 'C' }] }); continue;
+        out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, { t: statusText || ek.label, s: 'S', c: '#e0433f' }, { t: (s.error || '').slice(0, 24), s: 'C' }] }); continue;
       }
       if (p.type === 'gemini' && !s.relay && s.windows?.length) {
         out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, ...geminiQuotaLines(s, Number(p.warnPercent) || 90, staleText)] });
@@ -302,7 +303,7 @@
           const left = w.resetsAt ? fmtLeft(w.resetsAt - Date.now() / 1000) : '';
           const warn = w.usedPercent >= (Number(p.warnPercent) || 90);
           const rem = Number.isFinite(w.remaining) ? `剩 ${w.remaining.toLocaleString()}` : '';
-          const sub = retryText || [rem ? `已用 ${Math.round(w.usedPercent)}%` : '', left ? `${left}后重置` : ''].filter(Boolean).join(' · ') || (s.plan ? String(s.plan).toUpperCase() : '');
+          const sub = statusText || [rem ? `已用 ${Math.round(w.usedPercent)}%` : '', left ? `${left}后重置` : ''].filter(Boolean).join(' · ') || (s.plan ? String(s.plan).toUpperCase() : '');
           out.push({ pid: p.id, lines: [{ t: `${shortName(p)} ${w.label}`, s: 'A' }, { t: rem || `已用 ${Math.round(w.usedPercent)}%`, s: 'P', c: warn ? '#e0433f' : '' }, { t: sub, s: 'C', w: sub.length > 16 }] });
         }
       }

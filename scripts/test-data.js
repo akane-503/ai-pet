@@ -517,6 +517,22 @@ test('Claude 0.5 utilization means 0.5 percent and optional Sonnet window is pre
   assert.equal(r.windows[0].usedPercent, 0.5); assert.equal(r.windows[1].key, 'sonnet'); assert.equal(r.windows[1].usedPercent, 0);
 });
 
+test('Claude OAuth requests login only for a verified expired token or its own 401', async () => {
+  let status = 401, calls = 0;
+  let oauth = { accessToken: 'fixture' };
+  const impl = mockedModule('src/main/providers/claude-oauth.js', {
+    '../http': httpMock(async () => { calls++; return { ok: false, status }; }),
+    './util': { ...require('../src/main/providers/util'), readJson: () => ({ claudeAiOauth: oauth }) },
+  });
+  assert.equal((await impl.fetchSnapshot({})).signinRequired, true);
+  for (status of [403, 429, 503, 0]) assert.equal((await impl.fetchSnapshot({})).signinRequired, undefined);
+  oauth = { accessToken: 'fixture', expiresAt: Date.now() - 1000 };
+  assert.equal((await impl.fetchSnapshot({})).signinRequired, true);
+  assert.equal(calls, 5, 'locally expired credentials do not leave the machine');
+  oauth = null;
+  assert.equal((await impl.fetchSnapshot({})).signinRequired, undefined, 'missing configuration does not imply an expired login');
+});
+
 test('ZCode returns failure for empty quota data, while real zero percent is valid', async () => {
   let limits = [{ percentage: null }];
   const impl = mockedModule('src/main/providers/zhipu.js', { '../http': httpMock(async () => response({ code: 200, data: { limits } })) });
@@ -640,7 +656,7 @@ test('Gemini refresh does not keep relay amounts after switching to official aut
   const ctx = vm.createContext({ QUOTA_ONLY: false,
     refreshing: false, lastModelsCheck: Date.now(), pushData: () => {}, Date,
     syncQuotaRoutes: () => false, quotaRouteRevision: 0, quotaProviderRevisions: new Map(),
-    portraitQuotaChecks: new Map(), portraitRetrySources: new Set(), errorKind: require('../src/shared/usage').errorKind,
+    portraitQuotaChecks: new Map(), portraitRetrySources: new Set(), claudeCredentialRevision: () => null, errorKind: require('../src/shared/usage').errorKind,
     failRetryTimer: null, clearTimeout() {}, setTimeout: () => null, news: { feedsFor: () => [] },
     config: { data: { refresh: {}, notify: {} } }, state,
     usageRate: require('../src/main/usage-rate').createUsageRateTracker(),
@@ -2485,7 +2501,7 @@ test('a quota source change discards an in-flight result and fetches the replace
   const fetched = [];
   const ctx = vm.createContext({
     quotaRoutes: {}, quotaRouteRevision: 0, quotaProviderRevisions: new Map(),
-    portraitQuotaChecks: new Map(), portraitRetrySources: new Set(), errorKind: require('../src/shared/usage').errorKind,
+    portraitQuotaChecks: new Map(), portraitRetrySources: new Set(), claudeCredentialRevision: () => null, errorKind: require('../src/shared/usage').errorKind,
     refreshing: false, lastModelsCheck: Date.now(), lastRssCheck: Date.now(), failRetryTimer: null,
     effectiveQuotaProviders, detectQuotaRoutes: () => ({ claude: { mode: 'matched', id: selected } }),
     config: { data: { providers: saved, refresh: {}, notify: {} } }, state,
@@ -2578,6 +2594,8 @@ test('foreground model label changes publish data even when the mascot stays the
     agentModel: { info: () => ({ ok: true, model }) },
     lastAgentWin: null, recent: {}, knownAgentWins: null,
     currentLaunchTarget: 'claude', launchCharacterFor: (id) => id,
+    observeCodexCompletion: () => 0, displayedClaudeSignin: false,
+    currentPortraitState: () => null, enabledProviders: () => [],
     resolveCharacter: () => 'claude', pushData: () => sent.push(1),
     log: (_tag, error) => { throw new Error(error); },
   });
@@ -2606,7 +2624,7 @@ test('Gemini desktop, browser and CLI retain separate quota displays when the ma
     { id: 'route', type: 'newapi', name: 'Account alias', baseUrl: 'https://relay.example/v1?test=hidden', enabled: true },
     { id: 'gemini', type: 'gemini', name: 'Google OAuth', enabled: true },
   ];
-  const cli = { hwnd: 'terminal', processName: 'WindowsTerminal.exe', title: '◇  Ready (fixture)' };
+  const cli = { hwnd: 'terminal', pid: 7, processName: 'WindowsTerminal.exe', title: '◇  Ready (fixture)' };
   const browser = { hwnd: 'browse', processName: 'chrome.exe', title: 'Dialog - Gemini - Google Chrome' };
   let win = cli;
   const updates = [];
@@ -2621,6 +2639,7 @@ test('Gemini desktop, browser and CLI retain separate quota displays when the ma
     providerTool: require('../src/main/quota-route').providerTool,
     quotaRoutes: { gemini: { mode: 'matched', id: 'route' }, pi: { mode: 'matched', id: 'route' } },
     currentLaunchTarget: 'gemini', portraitOnly: () => false,
+    observeCodexCompletion: () => 0, displayedClaudeSignin: false,
     resolveCharacter: () => 'gemini', pushData: () => updates.push(true),
     log: (_tag, error) => { throw new Error(error); },
     data: { config: { providers }, snapshots: { route: { ok: true, balance: 12.3 } }, ledgers: {} },
@@ -2648,11 +2667,21 @@ test('Gemini desktop, browser and CLI retain separate quota displays when the ma
   win = { ...cli, title: '✦  Working on the test (fixture)' };
   vm.runInContext('checkWindows()', ctx);
   assert.equal(ctx.foreground.label, 'Gemini CLI');
-  assert.equal(updates.length, 1);
+  assert.equal(ctx.foreground.geminiTitle.working, true);
+  assert.equal(updates.length, 2);
+
+  win = cli;
+  vm.runInContext('checkWindows()', ctx);
+  assert.equal(ctx.foreground.geminiTitle.working, false);
+  assert.equal(updates.length, 3);
+  win = { ...cli, title: '⏲  Working… (fixture)' };
+  vm.runInContext('checkWindows()', ctx);
+  assert.equal(ctx.foreground.geminiTitle.working, true);
+  assert.equal(updates.length, 4);
 
   win = browser;
   vm.runInContext('checkWindows()', ctx);
-  assert.equal(updates.length, 2);
+  assert.equal(updates.length, 5);
   assert.deepEqual(visible(), [['Gemini 网页']]);
   assert.equal(vm.runInContext('providerForCharacter(character)', ctx), null);
   win = { hwnd: 'app', processName: 'Gemini.exe', title: 'Gemini' };
@@ -2660,7 +2689,7 @@ test('Gemini desktop, browser and CLI retain separate quota displays when the ma
   assert.deepEqual(visible(), [['Gemini 桌面版']]);
   win = cli;
   vm.runInContext('checkWindows()', ctx);
-  assert.equal(updates.length, 4);
+  assert.equal(updates.length, 7);
 
   ctx.quotaRoutes.gemini = { mode: 'official' };
   ctx.data.snapshots.gemini = { ok: true, windows: [{ key: 'pro', usedPercent: 75 }, { key: 'flash', usedPercent: 10 }], geminiModelWindows: [
