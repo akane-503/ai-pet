@@ -49,7 +49,7 @@ function mainContext(extra = {}) {
     foreground: { character: 'zcode', tool: 'zcode', quotaTool: 'zcode', at: now },
     recent: {},
     quotaRoutes: { zcode: { mode: 'manual' } },
-    portraitOnly: (id) => ['mimo', 'hy'].includes(id),
+    portraitOnly: (id) => ['mimo', 'hy', 'minimax'].includes(id),
     portraitState, providerTool, errorKind,
     portraitQuotaChecks: new Map(),
     portraitRetrySources: new Set(),
@@ -374,4 +374,91 @@ test('valid expression keys keep the base and custom portraits for every new rol
     assert.equal(select({ appearance: { customImages: { [character]: 'base.png' } } }).src, 'base.png');
     assert.equal(select({ portrait: { ...portrait, variant: 'retry' } }).src, 'base.png');
   }
+});
+
+test('MiniMax IDs identify the model without replacing its host launcher', () => {
+  for (const id of [
+    'MiniMax-M2', 'MiniMax-M3.1-Flash', 'openrouter/minimax/minimax-m2.7',
+    'minimax.minimax-m2', 'us.minimax.minimax-m2.1-v1:0',
+    'MiniMaxAI/MiniMax-Text-01', 'minimax_vl_01', 'minimax/m2.5',
+  ]) assert.equal(characterForModel(id, 'cursor'), 'minimax', id);
+  for (const id of ['minimax', 'minimax/custom', 'minimax-median', 'm2.5', 'minimax-m20x', 'minimaxish-m2', 'auto']) {
+    assert.equal(characterForModel(id, 'minimax'), null, id);
+  }
+  assert.equal(characterForModel('openai/gpt-5-minimax-m2'), 'codex');
+  assert.equal(prettyModel('minimax-m3.1-flash'), 'MiniMax M3.1 Flash');
+
+  const ctx = mainContext({ foreground: { character: 'minimax', tool: 'cursor', at: now } });
+  assert.equal(vm.runInContext('launchCharacterFor("minimax")', ctx), 'cursor');
+  assert.equal(readPortrait(ctx, 'minimax'), null, 'MiniMax has a normal portrait only');
+});
+
+test('the five new rest portraits follow verified tool quota, keeping unknown and old observations out', () => {
+  const uses = [
+    ['mimo', 'pi', relay, { mode: 'matched', id: relay.id }],
+    ['hy', 'workbuddy', { id: 'hy-route', type: 'custom', quotaTool: 'workbuddy' }, null],
+    ['qwen', 'qwen', { id: 'qwen-route', type: 'custom', quotaTool: 'qwen' }, null],
+    ['kimi', 'kimi', { id: 'kimi-local', type: 'kimi' }, null],
+    ['grok', 'cursor', { id: 'cursor-real', type: 'cursor' }, null],
+  ];
+  for (const [character, tool, provider, route] of uses) {
+    const ctx = mainContext({ foreground: { character, tool, quotaTool: tool, at: now }, quotaRoutes: { [tool]: route } });
+    const check = { snapshot: exhausted, source: JSON.stringify(provider), at: now };
+    const unrelated = { id: 'other', character, type: 'custom' };
+    ctx.state.data.snapshots[provider.id] = exhausted;
+    ctx.state.data.snapshots[unrelated.id] = exhausted;
+    ctx.portraitQuotaChecks.set(unrelated.id, { ...check, source: JSON.stringify(unrelated) });
+    ctx.portraitQuotaChecks.set(provider.id, check);
+    assert.deepEqual(readPortrait(ctx, character, [provider, unrelated]), {
+      variant: 'rest', providerId: provider.id, expiresAt: now + 30000,
+    }, character);
+    assert.equal(readPortrait(ctx, character, [unrelated]), null);
+    assert.equal(readPortrait(ctx, character, [{ ...provider, apiKey: 'different-account-fixture' }]), null);
+    ctx.portraitQuotaChecks.set(provider.id, { ...check, at: now - 700000 });
+    assert.equal(readPortrait(ctx, character, [provider]), null);
+    for (const snapshot of [failure, { ...exhausted, stale: true }, { ...exhausted, source: 'session-log' },
+      { ok: true, balance: null, windows: [{ key: 'work', usedPercent: 100, resetsAt: null }] },
+      { ok: true, windows: [{ key: 'context', usedPercent: 100, resetsAt: now / 1000 + 30 }] }]) {
+      ctx.state.data.snapshots[provider.id] = snapshot;
+      ctx.portraitQuotaChecks.set(provider.id, { ...check, snapshot });
+      assert.equal(readPortrait(ctx, character, [provider]), null);
+    }
+    ctx.state.data.snapshots[provider.id] = exhausted;
+    ctx.portraitQuotaChecks.set(provider.id, check);
+    ctx.foreground.quotaBrowser = true;
+    assert.equal(readPortrait(ctx, character, [provider]), null);
+  }
+});
+
+test('new rest portraits cannot infer a source from generic relay roles or an unrelated Cursor account', () => {
+  const sourceFor = (tool, route, providers) => portraitState.sourceFor({
+    tool, route, providers, toolFor: providerTool, requireExplicit: true,
+  });
+  const claudeRelay = { id: 'claimed', type: 'newapi', character: 'claude' };
+  const cursor = { id: 'cursor-real', type: 'cursor' };
+  const kimi = { id: 'kimi-local', type: 'kimi' };
+  for (const mode of ['manual', 'official', 'unmatched', 'direct', 'external']) {
+    assert.equal(sourceFor('claude', { mode }, [claudeRelay]), null);
+  }
+  assert.equal(sourceFor('claude', { mode: 'matched', id: claudeRelay.id }, [claudeRelay]), claudeRelay);
+  assert.equal(sourceFor('kimi', null, [kimi]), kimi);
+  assert.equal(sourceFor('kimi', null, [kimi, { ...kimi, id: 'second-account' }]), null);
+  assert.equal(sourceFor('qwen', { mode: 'official' }, [{ id: 'missing-type' }]), null);
+  assert.equal(sourceFor('grok', null, [cursor]), null);
+  assert.equal(sourceFor('cursor', null, [{ ...cursor, cookie: 'possibly-another-account-fixture' }]), null);
+  assert.equal(sourceFor('cursor', null, [cursor]), cursor);
+});
+
+test('new rest images retain custom artwork and fall back to the original when missing', () => {
+  for (const character of ['mimo', 'hy', 'qwen', 'kimi', 'grok']) {
+    const images = { [character]: 'base.png', [character + '-rest']: 'rest.png' };
+    const portrait = { variant: 'rest', expiresAt: now + 1000 };
+    const select = (options = {}) => portraitState.selectImage({ character, appearance: {}, images, portrait, now, ...options });
+    assert.equal(portraitState.supportsQuotaRest(character), true);
+    assert.equal(select().src, 'rest.png');
+    assert.equal(select({ appearance: { customImages: { [character]: 'base.png' } } }).src, 'base.png');
+    assert.equal(select({ images: { [character]: 'base.png' } }).src, 'base.png');
+    assert.equal(select({ now: portrait.expiresAt }).src, 'base.png');
+  }
+  assert.equal(portraitState.supportsQuotaRest('constructor'), false);
 });

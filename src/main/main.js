@@ -116,6 +116,7 @@ const CHARACTERS = [
   { id: 'grok', name: 'Grok 娘 · xAI', keys: ['grok', 'xai'], colors: ['#6f4b35', '#957045', '#a28c74'] },
   { id: 'mimo', name: 'MiMo 娘 · 小米', keys: ['mimo'], colors: ['#8b4928', '#ac6038', '#be927a'], portraitOnly: true },
   { id: 'hy', name: '混元娘 · HY', keys: ['hy', 'hunyuan'], colors: ['#2e6259', '#4d8074', '#80a59a'], portraitOnly: true },
+  { id: 'minimax', name: 'MiniMax 娘 · 稀宇科技', keys: ['minimax'], colors: ['#733650', '#9c5775', '#ba849c'], portraitOnly: true },
   { id: 'seed', name: '豆包（经典）', keys: ['doubao', 'seed', 'volc'], colors: ['#4a3732', '#795c52', '#a18a7d'] },
 ];
 function agents() { return (config.data.agents || []).filter((a) => a && a.id && !CHARACTERS.some((c) => c.id === a.id && !c.portraitOnly)); }
@@ -311,12 +312,16 @@ function currentPortraitState(character, sources) {
   }
   if (character === 'gemini') return foreground.character === character && foreground.geminiTitle?.working
     ? { variant: 'working', expiresAt: Infinity } : null;
-  if (!['claude', 'zcode', 'deepseek'].includes(character)) return null;
+  if (character !== 'claude' && !portraitState.supportsQuotaRest(character)) return null;
   const focus = characterFocus(character);
   if (!focus || focus.quotaBrowser || focus.quotaDisplay) return null;
   const tool = focus.quotaTool || focus.tool;
   if (character === 'claude' && tool !== 'claude') return null;
-  const provider = portraitState.sourceFor({ tool, route: quotaRoutes[tool], providers: sources, toolFor: providerTool });
+  const provider = portraitState.sourceFor({
+    tool, route: quotaRoutes[tool], providers: sources, toolFor: providerTool,
+    // 新增的休息立绘不能借用仅按角色归类的额度来源。
+    requireExplicit: !['claude', 'zcode', 'deepseek'].includes(character),
+  });
   if (!provider) return null;
   const check = portraitQuotaChecks.get(provider.id);
   const snapshot = state.data.snapshots[provider.id];

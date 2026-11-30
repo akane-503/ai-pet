@@ -2352,15 +2352,16 @@ test('character submenu follows tool availability: absent characters vanish, aut
     CHARACTERS: [
       { id: 'kimi', name: 'Kimi 娘 · 月之暗面' }, { id: 'seed', name: '豆包（经典）' }, { id: 'grok', name: 'Grok 娘 · xAI' },
       { id: 'mimo', name: 'MiMo 娘', portraitOnly: true }, { id: 'hy', name: 'HY 娘', portraitOnly: true },
+      { id: 'minimax', name: 'MiniMax 娘', portraitOnly: true },
     ],
     agents: () => [{ id: 'trae', name: 'Trae' }],
-    launcher: { resolve: (id) => ({ id }), menuAvailable: (spec) => spec.id !== 'kimi' && spec.id !== 'seed' },
+    launcher: { resolve: (id) => ({ id }), menuAvailable: (spec) => !['kimi', 'seed', 'minimax'].includes(spec.id) },
     launchCfg: () => ({}),
     pushData: () => pushes.push(1),
     currentCharacter: null,
     resolveCharacter: () => 'grok',
     launchCharacterFor: (id) => id,
-    portraitOnly: (id) => id === 'mimo' || id === 'hy',
+    portraitOnly: (id) => ['mimo', 'hy', 'minimax'].includes(id),
     launchCurrent: () => {},
     launchTargets: () => [],
     openHandoffPicker: () => {},
@@ -2384,7 +2385,7 @@ test('character submenu follows tool availability: absent characters vanish, aut
   const ctx = mk('kimi');
   vm.runInContext(slice, ctx);
   const rows = charMenu(ctx);
-  assert.deepEqual(rows.map((r) => r.label), ['自动（跟随当前 agent）', 'Grok 娘 · xAI', 'MiMo 娘', 'HY 娘', 'Trae'], '角色子菜单按存在性过滤，auto 永远在列，动态角色不参与过滤');
+  assert.deepEqual(rows.map((r) => r.label), ['自动（跟随当前 agent）', 'Grok 娘 · xAI', 'MiMo 娘', 'HY 娘', 'MiniMax 娘', 'Trae'], '角色子菜单按存在性过滤，auto 永远在列，动态角色不参与过滤');
   // 隐藏选中安全回退：勾选和配置一起回到 auto，只改 character 一个字段，不丢其他配置
   assert.equal(rows[0].checked, true, '回退后勾选落在「自动」上');
   assert.equal(ctx.config.data.appearance.character, 'auto', '配置里的隐藏选中回退为 auto');
@@ -2392,6 +2393,10 @@ test('character submenu follows tool availability: absent characters vanish, aut
   assert.deepEqual(saves, ['kimi'], '回退只发生一次且保存');
   assert.equal(pushes.length, 1, '回退后推送一次数据让角色立即生效');
   // 选中的角色还在：不回退，勾选落在该角色上，点击仍走 setAppearance
+  const miniMax = mk('minimax');
+  vm.runInContext(slice, miniMax);
+  assert.equal(charMenu(miniMax).find((item) => item.label === 'MiniMax 娘').checked, true);
+  assert.equal(miniMax.config.data.appearance.character, 'minimax');
   const ctx2 = mk('grok');
   vm.runInContext(slice, ctx2);
   const rows2 = charMenu(ctx2);

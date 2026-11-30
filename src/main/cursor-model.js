@@ -15,6 +15,7 @@ const CATALOG_MS = 60000;
 // 模型名 → 角色。先看模型 id（Cursor 会给 grok 标 vendor=cursor），再看厂商兜底。
 // Cursor 自家的 Composer / Muse 没有对应立绘，返回 null 交给回落。
 const RULES = [
+  [/(^|[./:])minimax[-_.:/](?:m\d+|(?:text|vl)[-_.]\d+)(?=$|[-_.:/])/i, 'minimax'],
   [/(^|[-_./:])mimo(?=$|[-_./:]|v\d)/i, 'mimo'],
   [/(^|[-_./:])(?:hunyuan(?=$|[-_./:]|v?\d)|hy(?:(?:[-_.]?v|[-_.])?\d+(?=$|[-_./:]|preview|flash|pro|think|turbo)|$))/i, 'hy'],
   [/(^|[-_.])(claude|anthropic|opus|sonnet|haiku)/i, 'claude'],
@@ -39,6 +40,7 @@ function prettyModel(id) {
   const words = bareModel(id).split(/[-_]+/).filter(Boolean);
   const out = words.map((w) => {
     if (/^mimo$/i.test(w)) return 'MiMo';
+    if (/^minimax$/i.test(w)) return 'MiniMax';
     return /^(gpt|glm|ai)$/i.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1);
   });
   return out.join(' ').replace(/\b(\d+)\s+(\d+)\b/g, '$1.$2');
