@@ -863,6 +863,55 @@ test('Gemini desktop uses a stable installed entry, focuses its process and fall
   assert.equal(impl.resolve('gemini', { gemini: { kind: 'cli', label: '我的 Gemini' } }).label, '我的 Gemini');
 });
 
+test('Qianwen PC follows its executable and uses the installed launcher before the web fallback', async () => {
+  const activity = require('../src/main/activity');
+  const native = { title: '对话历史', processName: 'Qianwen.exe' };
+  const browser = { title: '千问 - Google Chrome', processName: 'chrome.exe' };
+  assert.equal(activity.routeForWindow(native, {}), 'qwen');
+  assert.equal(activity.routeForWindow(browser, {}), 'qwen');
+  assert.equal(activity.isBrowserWindow(native), false);
+  assert.equal(activity.isBrowserWindow(browser), true);
+  assert.equal(activity.characterForWindow({ ...native, processName: 'unrelated.exe' }), null);
+
+  let installed = true, running = false;
+  const launched = [], opened = [];
+  let windowLookups = 0, focusAttempts = 0;
+  const impl = mockedModule('src/main/launcher.js', {
+    fs: { existsSync: p => installed && /[\\/]qianwen[\\/]qianwen\.exe$/i.test(p) },
+    electron: { shell: { openExternal: async url => opened.push(url) } },
+    './winsnap': {
+      findWindow: (_, exe) => { windowLookups++; return running && exe === 'qianwen.exe' ? { hwnd: 'qianwen-window' } : null; },
+      activateWindow: async () => { focusAttempts++; return true; },
+    },
+    child_process: {
+      spawn: (command, args) => {
+        launched.push([command, ...args]);
+        const child = new EventEmitter();
+        child.unref = () => {};
+        process.nextTick(() => child.emit('spawn'));
+        return child;
+      },
+    },
+  });
+  const spec = impl.resolve('qwen', {});
+  assert.equal(spec.kind, 'app');
+  assert.equal(spec.label, '千问 PC 端');
+  assert.equal(impl.menuAvailable(spec), true);
+  assert.equal((await impl.launch('qwen', {})).route, 'app-activation');
+  running = true;
+  assert.equal((await impl.launch('qwen', {})).route, 'app-activation');
+  assert.deepEqual(launched, [[spec.target, '--launch-from=startmenu'], [spec.target, '--launch-from=startmenu']]);
+  assert.equal((await impl.launch('qwen', { qwen: { kind: 'app', args: ['--launch-from=custom'] } })).route, 'app-activation');
+  assert.deepEqual(launched.at(-1), [spec.target, '--launch-from=custom']);
+  assert.equal(windowLookups, 0);
+  assert.equal(focusAttempts, 0);
+  assert.deepEqual(opened, []);
+  installed = false;
+  assert.equal(impl.menuAvailable(impl.resolve('qwen', {})), false);
+  assert.equal((await impl.launch('qwen', {})).ok, true);
+  assert.deepEqual(opened, ['https://www.qianwen.com']);
+});
+
 test('menus hide absent local tools and automatic web fallbacks, and detect later CLI installation', () => {
   let installed = false;
   const impl = mockedModule('src/main/launcher.js', {

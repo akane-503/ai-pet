@@ -16,7 +16,7 @@ const APPS = {
   deepseek: { name: 'DSH Desktop', process: 'DSH Desktop.exe', title: 'DeepSeek Harness|DSH Desktop', url: 'https://chat.deepseek.com', web: 'DeepSeek' },
   zcode: { name: 'ZCode', process: 'ZCode.exe', title: '^ZCode', url: 'https://chat.z.ai', web: 'Z.ai' },
   gemini: { name: 'Gemini 桌面版', process: 'Gemini.exe', title: '^(Google\\s+)?Gemini(\\b|$)', paths: [path.join(LOCAL, 'Google', 'Gemini', 'Gemini.exe')], url: 'https://gemini.google.com', web: 'Gemini' },
-  qwen: { name: '千问', label: '^(千问|通义千问|通义)$', url: 'https://www.qianwen.com', web: '千问' },
+  qwen: { name: '千问 PC 端', process: 'qianwen.exe', label: '^(千问|通义千问|通义)$', url: 'https://www.qianwen.com', web: '千问' },
   kimi: { name: 'Kimi', label: '^Kimi(智能助手)?$', url: 'https://www.kimi.com', web: 'Kimi' },
   grok: { name: 'Grok Bot', process: 'Grok Bot.exe', title: '^Grok Bot', url: 'https://grok.com', web: 'Grok' },
   seed: { name: '豆包', process: 'Doubao.exe', label: '^豆包$', url: 'https://www.doubao.com', web: '豆包' },
@@ -234,10 +234,11 @@ async function launch(characterId, userLaunch, { cwd = '', prompt = '', session 
   if (nativeDirectory && supportsWorkspace(spec) && !workspaceDirectory(configured)) return { ok: false, message: '工作目录不存在或不是文件夹，请在设置中重新选择' };
   const ws = nativeDirectory && supportsWorkspace(spec) ? configured : '';
   const exe = spec.kind === 'app' ? path.basename(spec.target || '').toLowerCase() : '';
-  const zcodeActivation = exe === 'zcode.exe' && !ws;
-  // Codex 的系统入口和 ZCode 的单实例启动会由应用自己恢复、显示并聚焦窗口。
+  const qianwenActivation = exe === 'qianwen.exe';
+  const appActivation = (exe === 'zcode.exe' && !ws) || qianwenActivation;
+  // Codex 的系统入口和 ZCode、千问的单实例启动会由应用自己恢复、显示并聚焦窗口。
   // 直接 ShowWindow/SetForegroundWindow 会绕过它，即使 HWND 到了前台也可能无法交互。
-  const managedActivation = zcodeActivation || (spec.kind === 'store' && CODEX_STORE_ID.test(spec.target || ''));
+  const managedActivation = appActivation || (spec.kind === 'store' && CODEX_STORE_ID.test(spec.target || ''));
   const running = managedActivation ? null : isRunning(spec);
   // Cursor 的全局深链不能指定项目，打开目录进程的 spawn 也不代表窗口已经切换。
   const cursorUrl = !ws && isCursorApp(spec) ? cursorPromptUrl(prompt) : '';
@@ -256,6 +257,10 @@ async function launch(characterId, userLaunch, { cwd = '', prompt = '', session 
           : exe === 'dsh desktop.exe' ? [...(spec.args || []), '--dsh-desktop-workspace=' + ws]
             : exe === 'zcode.exe' ? [...(spec.args || []), '--open-workspace', ws]
               : [...(spec.args || []), ws];
+        // 遵循千问开始菜单快捷方式的启动参数，同时保留显式指定的启动来源。
+        if (qianwenActivation && !workspaceArgs.some(arg => /^--launch-from(?:=|$)/i.test(arg))) {
+          workspaceArgs.push('--launch-from=startmenu');
+        }
         if (cursorUrl) {
           if (running && running.window && !await focus(running.window.hwnd)) {
             return { ok: false, message: '未能激活 Cursor 窗口，请打开目标窗口后粘贴接手指令' };
@@ -264,7 +269,7 @@ async function launch(characterId, userLaunch, { cwd = '', prompt = '', session 
           return { ok: true, message: '已请求 Cursor 预填接手指令', workspaceRequested: false, draftPrepared: true };
         }
         await run(spec.target, workspaceArgs, { cwd: path.dirname(spec.target) });
-        if (zcodeActivation) return { ok: true, message: '已请求应用打开 ' + spec.label, route: 'app-activation' };
+        if (appActivation) return { ok: true, message: '已请求应用打开 ' + spec.label, route: 'app-activation' };
         return { ok: true, message: '正在打开 ' + spec.label, workspaceRequested: !!ws && exe !== 'dsh next.exe' };
       case 'store':
         if (resume && characterId === 'codex' && CODEX_STORE_ID.test(spec.target || '')) {
