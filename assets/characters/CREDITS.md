@@ -3,6 +3,8 @@
 - `deepseek-classic.png`、`rua.gif`：DSH 小鲸鱼余额挂件（MeteorNOX/DeepSeek-Balance-Whale-Widget），鲸鱼娘原作 B 站 @上善无形。
 - `deepseek-chibi.png`：B 站 @ZipZipPipe 的 DeepSeek V4 Flash 立绘裁切。
 - 其余角色立绘：以鲸鱼娘构图为模板、@ZipZipPipe（uid 4168597）的 AI 娘化设定为参考，AI 生成；豆包参考其官方形象。
+- `mimo.png`、`hy.png`：以项目现有立绘的构图和线条为参考，使用 ImageGen 绘制的 MiMo 与腾讯混元角色设计。
+- `zcode-rest.png`、`zcode-retry.png`、`deepseek-classic-rest.png`：由项目内的 `zcode.png`、`deepseek-classic.png` 使用 ImageGen 制作的状态差分。
 - 互动 GIF：以上述立绘、`rua.gif` 及 B 站 BV1xsRSBQENA 为参考，AI 生成的差分。
 
 以上素材的再分发授权均未核实，本项目不对其授予任何许可。图标、音效见根目录 THIRD_PARTY_NOTICES.md。
