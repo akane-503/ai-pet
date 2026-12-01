@@ -192,7 +192,9 @@ test('panel window, tree window and graph node sizes are unchanged', () => {
     assert.doesNotMatch(css, /position\s*:\s*fixed/, name + ' introduces a viewport-fixed layer');
     for (const match of css.matchAll(/scale\(([^)]*)\)/g)) {
       const value = Number(match[1]);
-      assert.ok(!Number.isFinite(value) || value <= 1, name + ' scales outward: ' + match[0]);
+      // 值守条头像悬停允许 1.06 的轻微放大；其余窗口只许向内收。
+      const limit = name === 'charrail' ? 1.1 : 1;
+      assert.ok(!Number.isFinite(value) || value <= limit, name + ' scales outward: ' + match[0]);
     }
   }
 });
@@ -335,14 +337,15 @@ test('summon mode shows only on pet hover/click and auto-hides after idle or lea
   assert.match(mainSource, /ipcMain\.on\('charrail:summon'/);
   assert.match(mainSource, /ipcMain\.on\('charrail:leave'/);
   assert.match(mainSource, /ipcMain\.on\('charrail:pin'/);
-  assert.match(mainSource, /const summoned = mode === 'always' \|\| charRailSummoned;/);
+  assert.match(mainSource, /\(mode === 'always' \|\| charRailSummoned\)/);
   const petJs = read('pet.js');
   assert.match(petJs, /window\.pet\.send\('charrail:' \+ \(hit \? 'summon' : 'leave'\)\)/);
   assert.match(petJs, /window\.pet\.send\('charrail:summon'\);/);
   // 召唤态只露头像：chip/额度/标题由 compact 样式隐藏。
   assert.match(charRailCss, /\.rail\.compact \.chip[\s\S]*?\.rail\.compact \.qtext[\s\S]*?\.rail\.compact \.free[\s\S]*?display: none;/);
   assert.match(charRailJs, /compact = !!\(payload && payload\.mode === 'summon'\);/);
-  assert.match(charRailJs, /if \(api\.pin\) api\.pin\(\)/);
+  assert.match(charRailJs, /if \(api\.focus\) api\.focus\(\{ host: entry\.host, character: entry\.character \}\)/);
+  assert.match(preloadSource, /focus: \(target\) => ipcRenderer\.send\('charrail:focus'/);
   assert.match(preloadSource, /pin: \(\) => ipcRenderer\.send\('charrail:pin'\)/);
   assert.match(preloadSource, /unpin: \(\) => ipcRenderer\.send\('charrail:unpin'\)/);
 });
@@ -371,7 +374,7 @@ test('char rail window floats, follows the pet and never steals focus', () => {
 test('charrail preload bridge is unconditional and the renderer never waits on rAF to report size', () => {
   assert.match(preloadSource, /contextBridge\.exposeInMainWorld\('charRail'/);
   assert.doesNotMatch(preloadSource, /isAppPage\('charrail\.html'\)/);
-  assert.match(preloadSource, /ch === 'data' \? charRailOn\('charrail:data', fn\)/);
+  assert.match(preloadSource, /\['data', 'shown', 'closing', 'active'\]\.includes\(ch\) \? charRailOn\('charrail:' \+ ch, fn\)/);
   assert.match(charRailJs, /charrail bridge missing/);
   assert.doesNotMatch(charRailJs, /requestAnimationFrame\(/);
   assert.match(charRailJs, /function resizeNow\(\)/);
@@ -1013,4 +1016,56 @@ test('background quota/task changes go to the tray menu, not the pet bubble', ()
   assert.match(mainSource, /后台额度变化不再走桌宠气泡/);
   assert.match(mainSource, /后台工单变化只进托盘角标；只有用户正在交互时才在值守条里弹小气泡/);
   assert.match(mainSource, /if \(providerId && !enabledProviderIdentity\(\)\.has\(providerId\)\) return null;/);
+});
+
+/* ---------- 相关性折叠 / 切工具 / 前后台联动 / 动画（T-018 新一轮） ---------- */
+
+test('summon shows only relevant characters and folds the rest behind +N', () => {
+  const radar = railRadar([
+    ['working', [railItem({ id: 'T-018', host: 'zcode', character: 'zcode' })]],
+  ], [hostFact({ host: 'zcode', label: 'ZCode · DeepSeek', character: 'deepseek', provider: 'deepseek', percent: 76 })]);
+  const model = charrail.buildRail({ radar, currentHost: 'zcode', knownCharacters: KNOWN_CHARACTERS, now: NOW });
+  assert.equal(model.relevant.length, 1, '只有 1 个相关角色时只出 1 个');
+  assert.equal(model.relevant[0].character, 'deepseek');
+  assert.equal(model.relevantMore, 10, '其余角色折叠进 +N');
+  assert.ok(model.roster.length >= 10);
+  const empty = charrail.buildRail({ radar: railRadar([], []), knownCharacters: KNOWN_CHARACTERS, now: NOW });
+  assert.equal(empty.relevant.length, 0);
+  assert.match(mainSource, /charRailRelevant > 0/);
+  assert.match(charRailJs, /rosterOpen \? \(model\.roster \|\| \[\]\) : \(model\.relevant \|\| model\.roster \|\| \[\]\)/);
+  assert.match(charRailJs, /rosterOpen = true;\s*\n\s*rail\.classList\.add\('roster-open'\)/);
+});
+
+test('clicking an avatar focuses its tool window and foreground changes highlight the rail', () => {
+  assert.match(mainSource, /function toolForHost\(host, character\)/);
+  assert.match(mainSource, /async function focusHostTool\(host, character\)/);
+  assert.match(mainSource, /winsnap\.activateWindow\(match\.hwnd\)/);
+  assert.match(mainSource, /openProjectPanel\(\);\s*\n\s*return \{ ok: false, tool, reason: match \? 'activate-failed' : 'no-window' \}/);
+  assert.match(mainSource, /ipcMain\.on\('charrail:focus'/);
+  assert.match(mainSource, /function sendCharRailActive\(character\)/);
+  assert.match(mainSource, /if \(ch !== currentCharacter\) \{\s*\n\s*sendCharRailActive\(ch\);\s*\n\s*if \(charRailEnabled\(\)\) setTimeout\(\(\) => \{ refreshCharRail\(\{ force: true \}\); \}, 120\);/);
+  assert.match(charRailJs, /currentActive && entry\.character === currentActive \? ' active' : ''/);
+  assert.match(charRailJs, /api\.on\('active'/);
+  // 桌宠立绘 200ms 交叉淡入。
+  const petCss = read('pet.css');
+  const petJs = read('pet.js');
+  assert.match(petCss, /\.char-swap \.img\.prev \{ animation: char-prev 200ms/);
+  assert.match(petCss, /\.char-swap #char-img \{ animation: char-in 200ms/);
+  assert.match(petJs, /root\.classList\.add\('char-swap'\)/);
+  assert.match(petJs, /charSwapTimer = setTimeout\(\(\) => \{/);
+});
+
+test('summon animations, stagger and state motion degrade to static under reduced motion', () => {
+  assert.match(charRailCss, /\.rail\.in \.host, \.rail\.in \.more \{ animation: host-in 200ms[^}]*animation-delay: calc\(var\(--i, 0\) \* 30ms\)/);
+  assert.match(charRailCss, /\.rail\.closing \.host[^}]*animation: host-out 140ms/);
+  assert.match(charRailCss, /\.host:hover \{[^}]*scale\(1\.06\)/);
+  assert.match(charRailCss, /@keyframes rr-shake/);
+  assert.match(charRailCss, /\.host\[data-state="blocked"\] \.ring \{[^}]*rr-shake/);
+  assert.match(charRailCss, /@keyframes rr-bounce/);
+  assert.match(charRailCss, /\.host\[data-state="confirm"\] \.ring \{[^}]*rr-bounce/);
+  assert.match(charRailCss, /\.host\.active \.ring \{ box-shadow:/);
+  assert.match(charRailCss, /\.tip\.in \{ opacity: 1; transform: translateX\(-50%\) scale\(1\); \}/);
+  assert.match(charRailCss, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*animation: none !important;[\s\S]*transition: none !important;/);
+  assert.match(charRailJs, /rail\.classList\.add\('in'\)/);
+  assert.match(charRailJs, /rail\.classList\.add\('closing'\)/);
 });

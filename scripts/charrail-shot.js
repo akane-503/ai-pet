@@ -143,6 +143,8 @@ for (const character of ['deepseek', 'codex', 'zcode', 'grok', 'gemini', 'kimi',
   if (ROSTER.some((entry) => entry.character === character) || ROSTER.length >= 10) continue;
   ROSTER.push(PLACEHOLDER(character));
 }
+SUMMON.relevant = ACTIVE_ROSTER.slice(0, 3);
+SUMMON.relevantMore = Math.max(0, ROSTER.length - SUMMON.relevant.length);
 SUMMON.roster = ROSTER;
 SUMMON.rosterMore = 1;
 const FIXTURES = { idle: IDLE, working: WORKING, confirm: CONFIRM, bubble: BUBBLE, summon: SUMMON };

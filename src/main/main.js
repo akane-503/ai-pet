@@ -494,6 +494,11 @@ function checkWindows() {
     knownAgentWins = agentWins;
     const ch = resolveCharacter();
     const claudeSignin = ch === 'claude' && currentPortraitState(ch, enabledProviders())?.variant === 'signin';
+    // 前后台切换：桌宠立绘由 pushData 交叉淡入，值守条同步高亮并按新宿主重排。
+    if (ch !== currentCharacter) {
+      sendCharRailActive(ch);
+      if (charRailEnabled()) setTimeout(() => { refreshCharRail({ force: true }); }, 120);
+    }
     if (ch !== currentCharacter || claudeSignin !== displayedClaudeSignin
       || !!foreground.geminiTitle?.working !== !!previousForeground.geminiTitle?.working
       || (foreground.codexCompleteUntil || 0) !== (previousForeground.codexCompleteUntil || 0)
@@ -1010,7 +1015,7 @@ let charRailPrev = null, charRailBubbles = [], charRailModel = null;
 let charRailSize = { width: 220, height: 96 }, charRailPosAt = 0;
 let charRailRoot = '', charRailRootAt = 0, charRailLastError = '', charRailPrevRoot = '';
 let charRailLoadDone = false, charRailNoProject = false, charRailLastResizeLog = '';
-let charRailRadar = null, charRailPrevConfirmTotal = null;
+let charRailRadar = null, charRailPrevConfirmTotal = null, charRailRelevant = 0, charRailCloseTimer = null;
 let charRailSummoned = false, charRailPinned = false, charRailHideTimer = null, charRailLeaveTimer = null;
 const CHARRAIL_SUMMON_MS = 9000;
 let userInteractAt = 0;
@@ -1052,6 +1057,45 @@ function rosterCharacters() {
   const claudeEnabled = ids.has('relay') || ids.has('claude-oauth') || ids.has('claude');
   return CHARACTERS.filter((character) => character.id !== 'claude' || claudeEnabled)
     .map((character) => ({ character: character.id, label: character.name }));
+}
+
+const HOST_TOOL = Object.freeze({
+  codex: 'codex', cursor: 'cursor', zcode: 'zcode', dsh: 'deepseek', deepseek: 'deepseek',
+  claude: 'claude', gemini: 'gemini', kimi: 'kimi', qwen: 'qwen', grok: 'cursor',
+  mimo: 'mimo', hy: 'hy', minimax: 'minimax', seed: 'seed',
+});
+function toolForHost(host, character) {
+  return HOST_TOOL[host] || HOST_TOOL[character] || character || host || '';
+}
+function sendCharRailActive(character) {
+  if (!character || !charRailWin || charRailWin.isDestroyed()) return;
+  charRailWin.webContents.send('charrail:active', character);
+}
+// 点头像切工具：激活已有窗口；CLI 没窗口就打开项目面板详情。
+async function focusHostTool(host, character) {
+  const tool = toolForHost(host, character);
+  if (!tool) { openProjectPanel(); return { ok: false, reason: 'no-tool' }; }
+  let match = null;
+  try {
+    match = winsnap.titledWindows().filter((win) => !win.iconic && win.hwnd).find((win) => {
+      const route = displayRouteForWindow(win, foreground);
+      const ch = activity.characterForWindow(win, agents());
+      return route === tool || ch === tool || (!!character && ch === character);
+    }) || null;
+  } catch (_) { match = null; }
+  if (match) {
+    const activated = await winsnap.activateWindow(match.hwnd);
+    if (activated) {
+      const nextCharacter = character || mascotOf(tool);
+      recent = { character: nextCharacter, tool, at: Date.now(), reason: 'focus' };
+      sendCharRailActive(nextCharacter);
+      pushData();
+      return { ok: true, tool, hwnd: match.hwnd };
+    }
+  }
+  // CLI 没有可激活窗口：打开面板详情，让用户看到这个宿主的工单。
+  openProjectPanel();
+  return { ok: false, tool, reason: match ? 'activate-failed' : 'no-window' };
 }
 // ZCode 在 DB 里实际用的模型（DeepSeek/GLM/…）优先于 pm 默认的 zhipu 映射；读不到就保持原样。
 async function applyActualHostModel(radar, projectRoot) {
@@ -1167,23 +1211,41 @@ function updateCharRailPosition(force = false) {
 
 // 桌宠隐藏 / 全屏让位 / 设置关闭时一并隐藏；没有项目时保持隐藏。
 // always 模式常显；summon 模式只有召唤后才显示（数据未到时先不露空窗）。
-function applyCharRailVisibility(reason = '') {
-  if (!charRailWin || charRailWin.isDestroyed()) return;
+function charRailShowable() {
   const mode = charRailModeValue();
   const petVisible = !!petWin && !petWin.isDestroyed() && petWin.isVisible();
-  const ready = charRailReadyData || (mode === 'always' && charRailLoadDone && !charRailNoProject);
-  const summoned = mode === 'always' || charRailSummoned;
-  const showable = charRailEnabled() && petVisible && summoned && ready;
-  if (showable) {
+  const relevantOk = mode !== 'summon' || charRailRelevant > 0;
+  const ready = mode === 'summon'
+    ? (charRailReadyData && relevantOk)
+    : (charRailReadyData || (charRailLoadDone && !charRailNoProject));
+  return charRailEnabled() && petVisible && (mode === 'always' || charRailSummoned) && ready;
+}
+
+function applyCharRailVisibility(reason = '') {
+  if (!charRailWin || charRailWin.isDestroyed()) return;
+  if (charRailShowable()) {
+    if (charRailCloseTimer) {
+      clearTimeout(charRailCloseTimer);
+      charRailCloseTimer = null;
+      charRailWin.webContents.send('charrail:shown', reason || 'visible');
+    }
     updateCharRailPosition(true);
     if (!charRailWin.isVisible()) {
       charRailWin.showInactive();
       charRailWin.moveTop();
+      charRailWin.webContents.send('charrail:shown', reason || 'visible');
       log('charrail shown:', reason || 'visible');
     }
-  } else if (charRailWin.isVisible()) {
-    charRailWin.hide();
-    log('charrail hidden:', reason || 'not showable');
+  } else if (charRailWin.isVisible() && !charRailCloseTimer) {
+    // 收起先让渲染端播 140ms 反向动画，再真正隐藏窗口。
+    charRailWin.webContents.send('charrail:closing', reason || 'not showable');
+    charRailCloseTimer = setTimeout(() => {
+      charRailCloseTimer = null;
+      if (charRailWin && !charRailWin.isDestroyed() && !charRailShowable()) {
+        charRailWin.hide();
+        log('charrail hidden:', reason || 'not showable');
+      }
+    }, 140);
   }
 }
 
@@ -1247,6 +1309,8 @@ function syncCharRail() {
     if (charRailWin && !charRailWin.isDestroyed()) charRailWin.destroy();
     charRailWin = null; charRailReadyData = false; charRailPrev = null; charRailPrevRoot = ''; charRailBubbles = []; charRailModel = null;
     charRailLoadDone = false; charRailNoProject = false; charRailRadar = null; charRailPrevConfirmTotal = null;
+    charRailRelevant = 0;
+    if (charRailCloseTimer) { clearTimeout(charRailCloseTimer); charRailCloseTimer = null; }
     applyTeamPulse(null);
     return;
   }
@@ -1282,6 +1346,7 @@ function hideCharRail(reason = '') {
   charRailModel = null;
   charRailRadar = null;
   charRailPrevConfirmTotal = null;
+  charRailRelevant = 0;
   applyTeamPulse(null);
   if (charRailWin && !charRailWin.isDestroyed()) {
     if (charRailWin.isVisible()) {
@@ -1362,6 +1427,8 @@ async function refreshCharRail(options = {}) {
     const model = charrail.buildRail({ radar, rates: charRailRates(radar), now, currentHost, knownCharacters: rosterCharacters() });
     model.bubbles = charRailBubbles;
     model.mode = charRailModeValue();
+    model.currentCharacter = currentCharacter || resolveCharacter();
+    charRailRelevant = Array.isArray(model.relevant) ? model.relevant.length : 0;
     charRailPrev = radar;
     charRailPrevRoot = root;
     charRailRoot = root;
@@ -2603,6 +2670,12 @@ ipcMain.on('charrail:open', (e, target) => {
   // 点额度气泡去额度页；点工单气泡/头像列表去项目进度（同一套「项目进度」入口）。
   if (target.kind === 'quota') openSettings('providers');
   else openProjectPanel();
+});
+ipcMain.on('charrail:focus', (e, target) => {
+  if (!charRailOwns(e) || !target || typeof target !== 'object') return;
+  const host = typeof target.host === 'string' ? target.host : '';
+  const character = typeof target.character === 'string' ? target.character : '';
+  focusHostTool(host, character);
 });
 // 桌宠悬停/点击 → 召唤头像串；离开/超时自动收起；点头像后 pinned 不自动收。
 ipcMain.on('charrail:summon', (e) => {
