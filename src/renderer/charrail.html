@@ -35,6 +35,12 @@
   }
   .host:hover { background: var(--pet-halo); }
   .host.selected { background: var(--panel-idle-soft); }
+  /* 召唤态默认只露头像 + 状态环；工单 chip / 额度条 / 标题等详情点开才看。 */
+  .rail.compact .chip, .rail.compact .title, .rail.compact .quota, .rail.compact .qtext,
+  .rail.compact .free, .rail.compact .extra { display: none; }
+  .rail.compact .host { width: 52px; gap: 0; padding: 2px 0 4px; }
+  .rail.compact .ring { width: 46px; height: 46px; }
+  .rail.compact .face { width: 40px; height: 40px; }
   .ring {
     position: relative; width: 50px; height: 50px; border-radius: 50%;
     display: flex; align-items: center; justify-content: center;

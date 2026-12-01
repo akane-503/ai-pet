@@ -81,7 +81,7 @@ const ENTRY = (host, over = {}) => {
   };
 };
 
-function model(entries, bubbles = []) {
+function model(entries, bubbles = [], mode = 'always') {
   return {
     generatedAt: new Date(NOW).toISOString(),
     project: { name: 'ai-pet', goal: '团队驾驶舱' },
@@ -89,6 +89,7 @@ function model(entries, bubbles = []) {
     collapsed: entries.slice(0, 3),
     expanded: entries.slice(0, 6),
     more: { collapsed: Math.max(0, entries.length - 3), expanded: Math.max(0, entries.length - 6) },
+    mode,
     totals: { hosts: entries.length, working: 0, blocked: 0, confirm: 0 },
     bubbles,
   };
@@ -128,7 +129,8 @@ const BUBBLE = model([
   { key: 'b3', host: 'dsh', character: 'deepseek', kind: 'quota', itemId: '', source: 'quota', text: 'DSH · 额度剩 12%', createdAt: Date.now(), expiresAt: Date.now() + 600000 },
 ]);
 
-const FIXTURES = { idle: IDLE, working: WORKING, confirm: CONFIRM, bubble: BUBBLE };
+const SUMMON = model(WORKING.entries.slice(0, 5), [], 'summon');
+const FIXTURES = { idle: IDLE, working: WORKING, confirm: CONFIRM, bubble: BUBBLE, summon: SUMMON };
 
 const PRELOAD_SOURCE = `'use strict';
 const fixtures = ${JSON.stringify(FIXTURES)};

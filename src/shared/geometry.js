@@ -22,13 +22,13 @@
   function charRailSide(pet, area) {
     return pet.x + pet.width / 2 <= area.x + area.width / 2 ? 'right' : 'left';
   }
-  // 条紧贴桌宠、纵向与桌宠居中，越界时贴工作区边并夹紧；不改变条尺寸。
-  function charRailPlace(pet, area, size, gap = 8) {
+  // 条紧贴角色可见框：横向留 gap，纵向对齐脚底（最多向上留 lift 2px），越界时贴工作区边并夹紧。
+  function charRailPlace(pet, area, size, gap = 8, lift = 2) {
     const width = Math.max(1, Math.round(size.width));
     const height = Math.max(1, Math.round(size.height));
     const side = charRailSide(pet, area);
     const rawX = side === 'right' ? pet.x + pet.width + gap : pet.x - width - gap;
-    const rawY = pet.y + pet.height / 2 - height / 2;
+    const rawY = pet.y + pet.height - height - Math.max(0, lift);
     return {
       side,
       width,
