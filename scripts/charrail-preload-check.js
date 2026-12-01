@@ -36,6 +36,7 @@ const ENTRY = (host, character, state, percent) => ({
 const MODEL = {
   generatedAt: new Date().toISOString(),
   project: { name: 'ai-pet' },
+  mode: 'always',
   entries: [
     ENTRY('codex', 'codex', 'working', 80),
     ENTRY('zcode', 'zcode', 'confirm', 45),

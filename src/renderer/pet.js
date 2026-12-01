@@ -449,6 +449,7 @@
 
   // ---------- 鼠标穿透 ----------
   let ignoring = null, pressing = false, rpress = false, dragging = false, start = null, pressAt = 0;
+  let charRailHover = false, charRailSummonAt = 0;
   function hitTest(e) {
     const t = e.target; if (!t || !t.closest) return false;
     if (t.closest('#menu-btn')) return true;
@@ -470,8 +471,21 @@
     const hit = hitTest(e);
     root.classList.toggle('hover', hit);
     if (hit !== ignoring) { ignoring = hit; window.pet.send('mouse:ignore', !hit); }
+    // 悬停/移开桌宠：值守条按需展开或收起（主进程在 always/off 模式下忽略）。
+    if (hit !== charRailHover) {
+      charRailHover = hit;
+      charRailSummonAt = Date.now();
+      window.pet.send('charrail:' + (hit ? 'summon' : 'leave'));
+    } else if (hit && Date.now() - charRailSummonAt > 3000) {
+      // 一直停在桌宠上也续命，9 秒计时从最后一次交互算起。
+      charRailSummonAt = Date.now();
+      window.pet.send('charrail:summon');
+    }
   });
-  document.addEventListener('mouseleave', () => root.classList.remove('hover'));
+  document.addEventListener('mouseleave', () => {
+    root.classList.remove('hover');
+    if (charRailHover) { charRailHover = false; window.pet.send('charrail:leave'); }
+  });
 
   // 菜单固定贴在桌宠身体上 1/4 高度那一行的实际边缘；右边放不下由主进程改放左边
   const menuAnchor = () => {
@@ -499,6 +513,7 @@
     if (e.target.closest('#handoff-content')) return;
     if (e.target.closest('#bubble') && bubble.classList.contains('open')) { if (!(bubbleMode === 'notice' && e.target.closest('#text'))) bubbleClick(); return; }
     if (!hitTest(e)) return;
+    window.pet.send('charrail:summon');
     pressing = true; dragging = false; start = { x: e.screenX, y: e.screenY }; pressAt = Date.now();
     e.target.setPointerCapture(e.pointerId);
     body.classList.add('pressed'); root.classList.remove('idle'); playSound('press');

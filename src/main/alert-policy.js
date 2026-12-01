@@ -102,6 +102,10 @@ function gate(options = {}) {
   });
   if (options.quiet) return { allow: false, channel: null, reason: 'quiet-hours', policy };
   if (!channel) return { allow: false, channel: null, reason: 'inactive', policy };
+  // 额度类提醒要求宿主仍活跃或在用；耗尽且没人碰的中转站不能弹（toast/bubble 模式也一样）。
+  if (options.activeOnly && !options.hostActive && !options.interacting) {
+    return { allow: false, channel: null, reason: 'inactive', policy };
+  }
   if (digest) {
     const last = Date.parse(policy.lastDigestAt);
     if (Number.isFinite(last) && now - last < DIGEST_POPUP_MS) {

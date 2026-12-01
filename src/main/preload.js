@@ -49,6 +49,10 @@ contextBridge.exposeInMainWorld('charRail', {
     height: Math.max(1, Math.round(Number(size && size.height) || 0)),
   }),
   ignoreMouse: (ignore) => ipcRenderer.send('charrail:ignore', !!ignore),
+  summon: () => ipcRenderer.send('charrail:summon'),
+  leave: () => ipcRenderer.send('charrail:leave'),
+  pin: () => ipcRenderer.send('charrail:pin'),
+  unpin: () => ipcRenderer.send('charrail:unpin'),
   open: (target) => ipcRenderer.send('charrail:open', target && typeof target === 'object' ? target : null),
   on: (ch, fn) => (ch === 'data' ? charRailOn('charrail:data', fn) : () => {}),
 });

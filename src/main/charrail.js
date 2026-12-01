@@ -29,6 +29,7 @@ const MAX_PER_HOST = 1;
 const MAX_GLOBAL = 3;
 const LEDGER_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const STUCK_IDLE_MINUTES = 180;
+const HOST_ACTIVE_MS = 15 * 60 * 1000;
 const EVENT_FILE = 'team-radar-events.json';
 
 const ACTIVE_LANES = new Set(['working', 'confirm', 'review', 'blocked']);
@@ -108,6 +109,7 @@ function hostFacts(radar) {
       free: !!host.free,
       model: oneLine(host.model, 60),
       costCny: Number.isFinite(host.costCny) ? host.costCny : null,
+      amountLabel: oneLine(host.amountLabel, 12),
     });
   }
   return map;
@@ -118,6 +120,29 @@ function compareTickets(a, b) {
   if (lane) return lane;
   if (!!b.needsHuman !== !!a.needsHuman) return b.needsHuman ? 1 : -1;
   return String(a.id).localeCompare(String(b.id), 'zh-CN');
+}
+
+/**
+ * 值守条/面板只显示值得看的宿主：有活跃或待办工单、当前活动工具、最近 15 分钟有活动。
+ * pm 默认宿主里永远带着 claude/中转站，这里靠过滤挡掉，不改 hosts.json。
+ */
+function activeHostSet(radar, now = Date.now(), extra = []) {
+  const keep = new Set((Array.isArray(extra) ? extra : []).filter((host) => typeof host === 'string' && host));
+  for (const item of radarItems(radar)) {
+    if (!item.host) continue;
+    if (ACTIVE_LANES.has(item.lane)) { keep.add(item.host); continue; }
+    if (item.run && item.run.running) { keep.add(item.host); continue; }
+    const at = Date.parse(item.lastActivityAt || '');
+    if (Number.isFinite(at) && now - at >= 0 && now - at <= HOST_ACTIVE_MS) keep.add(item.host);
+  }
+  return keep;
+}
+
+function filterHosts(radar, options = {}) {
+  const now = Number.isFinite(options.now) ? options.now : Date.now();
+  const keep = activeHostSet(radar, now, [options.currentHost, ...(Array.isArray(options.activeHosts) ? options.activeHosts : [])]);
+  return (radar && Array.isArray(radar.hosts) ? radar.hosts : [])
+    .filter((host) => asObject(host) && keep.has(host.host));
 }
 
 function rateOf(rates, host) {
@@ -146,7 +171,7 @@ function buildRail(options = {}) {
   for (const [host, tickets] of grouped) if (host && !hosts.has(host)) {
     hosts.set(host, {
       host, label: host, character: host, provider: '', state: 'unknown', headroom: null,
-      percent: null, note: '', free: false, model: '', costCny: null,
+      percent: null, note: '', free: false, model: '', costCny: null, amountLabel: '',
     });
   }
   for (const host of hosts.values()) {
@@ -194,6 +219,7 @@ function buildRail(options = {}) {
         model: host.model,
         ratePerHour: rate,
         rateLabel: rate === null ? '' : `↓${rate}%/h`,
+        amountLabel: host.amountLabel || '',
       },
       tickets: tickets.map((item) => ({
         id: item.id,
@@ -211,6 +237,11 @@ function buildRail(options = {}) {
     };
     entries.push(entry);
   }
+  // 只显示活跃或有活儿的宿主；不活跃的耗尽源（claude/中转站、Cursor 等）不进条。
+  const keep = activeHostSet(radar, now, [options.currentHost, ...(Array.isArray(options.activeHosts) ? options.activeHosts : [])]);
+  const visible = entries.filter((entry) => keep.has(entry.host));
+  entries.length = 0;
+  entries.push(...visible);
   entries.sort((a, b) => {
     const rank = (entry) => (entry.workingCount ? 0 : entry.blockedCount ? 1
       : (entry.reviewCount || entry.confirmCount) ? 2
@@ -510,6 +541,8 @@ module.exports = {
   MAX_GLOBAL,
   EVENT_FILE,
   buildRail,
+  activeHostSet,
+  filterHosts,
   collectEvents,
   bubbleText,
   bubbleLine,

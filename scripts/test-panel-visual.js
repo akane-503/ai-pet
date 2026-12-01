@@ -15,6 +15,7 @@ const path = require('node:path');
 const os = require('node:os');
 const charrail = require('../src/main/charrail');
 const alertPolicy = require('../src/main/alert-policy');
+const hostModel = require('../src/main/host-model');
 const teamRadar = require('../src/main/team-radar');
 const cockpit = require('../src/main/cockpit');
 const { defaultConfig } = require('../src/main/config');
@@ -305,16 +306,42 @@ const hostFact = (over = {}) => ({
   model: 'gpt-5-codex', costCny: null, ...over,
 });
 
-test('char rail is on by default and the settings switch can turn it off', () => {
-  assert.equal(defaultConfig().appearance.charRailOn, true);
-  assert.match(settingsHtml, /data-a="charRailOn"/);
-  assert.match(settingsHtml, /角色值守条/);
-  // 关闭时销毁窗口并停掉轮询；未关闭才创建窗口。
-  assert.match(mainSource, /function charRailEnabled\(\) \{ return config\.data\.appearance\.charRailOn !== false; \}/);
+test('char rail defaults to summon, keeps always as an option and off destroys it', () => {
+  assert.equal(defaultConfig().appearance.charRailMode, 'summon');
+  assert.match(settingsHtml, /data-a="charRailMode"/);
+  assert.match(settingsHtml, /value="summon"[\s\S]*?value="always"[\s\S]*?value="off"/);
+  assert.match(mainSource, /function charRailModeValue\(\) \{[\s\S]*?\['summon', 'always', 'off'\]/);
+  assert.match(mainSource, /function charRailEnabled\(\) \{ return charRailModeValue\(\) !== 'off'; \}/);
+  // 关闭时销毁窗口并停掉轮询；召唤态默认隐藏。
   assert.match(mainSource, /if \(!charRailEnabled\(\)\) \{[\s\S]*?stopCharRailPolling\(\);[\s\S]*?charRailWin\.destroy\(\);[\s\S]*?return;/);
-  assert.match(mainSource, /if \(patch\.charRailOn !== undefined\) syncCharRail\(\);/);
+  assert.match(mainSource, /if \(patch\.charRailOn !== undefined \|\| patch\.charRailMode !== undefined\) syncCharRail\(\);/);
+  assert.match(mainSource, /charRailModeValue\(\) === 'always'\) \{\s*\n\s*charRailSummoned = true;\s*\n\s*applyCharRailVisibility\('always'\);/);
   // 默认开启：启动时同步一次。
   assert.match(mainSource, /createPetWindow\(\);\s*\n\s*syncCharRail\(\);/);
+});
+
+test('summon mode shows only on pet hover/click and auto-hides after idle or leave', () => {
+  assert.match(mainSource, /function summonCharRail\(reason = 'pet'\)/);
+  assert.match(mainSource, /charRailSummoned = true;/);
+  assert.match(mainSource, /setTimeout\(\(\) => dismissCharRail\('summon-timeout'\), ms\)/);
+  assert.match(mainSource, /CHARRAIL_SUMMON_MS = 9000/);
+  assert.match(mainSource, /function leaveCharRail\(reason = 'leave'\)/);
+  assert.match(mainSource, /setTimeout\(\(\) => \{ if \(!charRailPinned\) dismissCharRail\(reason\); \}, 600\)/);
+  assert.match(mainSource, /function pinCharRail\(\)/);
+  assert.match(mainSource, /function unpinCharRail\(\)/);
+  assert.match(mainSource, /ipcMain\.on\('charrail:summon'/);
+  assert.match(mainSource, /ipcMain\.on\('charrail:leave'/);
+  assert.match(mainSource, /ipcMain\.on\('charrail:pin'/);
+  assert.match(mainSource, /const summoned = mode === 'always' \|\| charRailSummoned;/);
+  const petJs = read('pet.js');
+  assert.match(petJs, /window\.pet\.send\('charrail:' \+ \(hit \? 'summon' : 'leave'\)\)/);
+  assert.match(petJs, /window\.pet\.send\('charrail:summon'\);/);
+  // 召唤态只露头像：chip/额度/标题由 compact 样式隐藏。
+  assert.match(charRailCss, /\.rail\.compact \.chip[\s\S]*?\.rail\.compact \.qtext[\s\S]*?\.rail\.compact \.free[\s\S]*?display: none;/);
+  assert.match(charRailJs, /compact = !!\(payload && payload\.mode === 'summon'\);/);
+  assert.match(charRailJs, /if \(api\.pin\) api\.pin\(\)/);
+  assert.match(preloadSource, /pin: \(\) => ipcRenderer\.send\('charrail:pin'\)/);
+  assert.match(preloadSource, /unpin: \(\) => ipcRenderer\.send\('charrail:unpin'\)/);
 });
 
 test('char rail window floats, follows the pet and never steals focus', () => {
@@ -382,7 +409,7 @@ test('char rail renders the four ring states and keeps quota unknown when missin
     hostFact({ host: 'zcode', label: 'Zcode', character: 'zcode', provider: 'zhipu', state: 'low', headroom: 0.12, percent: 12, free: true }),
     hostFact({ host: 'cursor', label: 'Cursor', character: 'grok', provider: 'cursor', state: 'unknown', headroom: null, percent: null }),
   ]);
-  const model = charrail.buildRail({ radar, rates: { codex: { kind: 'window', perHour: 2.1 } }, now: NOW });
+  const model = charrail.buildRail({ radar, rates: { codex: { kind: 'window', perHour: 2.1 } }, now: NOW, activeHosts: ['cursor'] });
   const byHost = Object.fromEntries(model.entries.map((entry) => [entry.host, entry]));
   assert.equal(byHost.codex.state, 'working');
   assert.equal(byHost.codex.stateLabel, '在做');
@@ -773,4 +800,98 @@ test('pet quota popups share the alert gate and the tray badge resets with the r
   assert.match(mainSource, /prevConfirm !== null && model\.totals\.confirm > prevConfirm/);
   assert.match(mainSource, /digest: true/);
   assert.match(mainSource, /markUserInteract\(\)/);
+});
+
+/* ---------- ZCode 实际模型 + 活跃宿主过滤（T-018 用户反馈） ---------- */
+
+const ZCODE_DB_MAPPING = hostModel.mapModel('deepseek-flash', 'deepseek');
+
+test('zcode maps its real model from the DB instead of always claiming GLM', () => {
+  assert.equal(hostModel.CACHE_MS, 30000);
+  assert.ok(hostModel.SESSION_LIMIT <= 10, 'session 查询必须有界');
+  assert.match(hostModel.MODEL_QUERY, /join \(/);
+  assert.match(hostModel.MODEL_QUERY, /order by m\.time_created desc\s+limit 1/);
+  assert.deepEqual(hostModel.mapModel('deepseek-flash', 'deepseek'), {
+    modelId: 'deepseek-flash', providerId: 'deepseek', provider: 'deepseek', character: 'deepseek', label: 'ZCode · DeepSeek',
+  });
+  const glm = hostModel.mapModel('GLM-5.3-Flash', 'account:zai-individual-coding-plan');
+  assert.equal(glm.character, 'zcode');
+  assert.equal(glm.provider, 'zhipu');
+  assert.match(glm.label, /GLM/);
+  assert.equal(hostModel.mapModel('claude-sonnet-4', 'anthropic').character, 'claude');
+  assert.equal(hostModel.mapModel('', ''), null);
+  assert.equal(hostModel.mapModel('mystery-model', 'mystery-provider'), null);
+});
+
+test('zcode+deepseek shows DeepSeek quota and never the exhausted GLM free plan', () => {
+  const hosts = [
+    hostFact({ host: 'zcode', label: 'Zcode（智谱 GLM）', character: 'zcode', provider: 'zhipu', state: 'exhausted', headroom: 0, percent: 0, free: true }),
+    hostFact({ host: 'dsh', label: 'DSH（DeepSeek）', character: 'deepseek', provider: 'deepseek', state: 'ok', headroom: 0.81, percent: 81, note: '余额 81.34 CNY', model: 'deepseek-chat' }),
+    hostFact({ host: 'claude', label: 'Claude Code（中转站）', character: 'claude', provider: 'relay', state: 'exhausted', headroom: 0, percent: 0 }),
+  ];
+  const overridden = hostModel.applyHosts(hosts, ZCODE_DB_MAPPING);
+  const zcode = overridden.find((host) => host.host === 'zcode');
+  assert.equal(zcode.character, 'deepseek');
+  assert.equal(zcode.label, 'ZCode · DeepSeek');
+  assert.equal(zcode.provider, 'deepseek');
+  assert.equal(zcode.model, 'deepseek-flash');
+  assert.equal(zcode.percent, 81, 'ZCode+DS 必须显示 DeepSeek 余额');
+  assert.match(zcode.note, /81\.34/);
+  assert.equal(zcode.amountLabel, '¥81.34');
+  assert.notEqual(zcode.percent, 0, '不能沿用智谱已用完的免费额度');
+  const model = charrail.buildRail({
+    radar: railRadar([['working', [railItem({ id: 'T-018', host: 'zcode', character: 'zcode' })]]], overridden),
+    currentHost: 'zcode', now: NOW,
+  });
+  const entry = model.entries.find((item) => item.host === 'zcode');
+  assert.equal(entry.character, 'deepseek');
+  assert.equal(entry.quota.percent, 81);
+  assert.equal(entry.quota.amountLabel, '¥81.34');
+  assert.equal(entry.label, 'ZCode · DeepSeek');
+  // 映射为空时保持原样，不冒充 DeepSeek。
+  assert.deepEqual(hostModel.applyHosts(hosts, null), hosts);
+  assert.equal(hostModel.applyHosts(hosts, null).find((host) => host.host === 'zcode').character, 'zcode');
+});
+
+test('inactive exhausted relays stay out of the rail; active or ticketed hosts stay in', () => {
+  const relay = hostFact({ host: 'claude', label: 'Claude Code（中转站）', character: 'claude', provider: 'relay', state: 'exhausted', headroom: 0, percent: 0 });
+  const cursor = hostFact({ host: 'cursor', label: 'Cursor', character: 'grok', provider: 'cursor', state: 'exhausted', headroom: 0, percent: 0 });
+  const idle = charrail.buildRail({ radar: railRadar([], [relay, cursor]), now: NOW });
+  assert.equal(idle.entries.length, 0, '不活跃的耗尽源不显示');
+  const withTicket = charrail.buildRail({
+    radar: railRadar([['working', [railItem({ id: 'T-900', host: 'claude', character: 'claude' })]]], [relay, cursor]),
+    now: NOW,
+  });
+  assert.deepEqual(withTicket.entries.map((entry) => entry.host), ['claude']);
+  const active = charrail.buildRail({ radar: railRadar([], [relay, cursor]), activeHosts: ['cursor'], now: NOW });
+  assert.deepEqual(active.entries.map((entry) => entry.host), ['cursor']);
+  // 当前活动工具也算「正在用」，即使没有工单。
+  const current = charrail.buildRail({ radar: railRadar([], [relay, cursor]), currentHost: 'claude', now: NOW });
+  assert.deepEqual(current.entries.map((entry) => entry.host), ['claude']);
+  assert.equal(alertPolicy.gate({ mode: 'quiet', host: 'claude', hostActive: false, interacting: false, now: NOW, policy: alertPolicy.emptyPolicy() }).allow, false);
+  assert.equal(alertPolicy.gate({ mode: 'quiet', host: 'claude', hostActive: true, interacting: false, now: NOW, policy: alertPolicy.emptyPolicy() }).allow, true);
+  // 额度通知即使选了 toast/bubble，不活跃的中转站也不弹。
+  assert.equal(alertPolicy.gate({ mode: 'toast', host: 'claude', hostActive: false, interacting: false, activeOnly: true, now: NOW, policy: alertPolicy.emptyPolicy() }).allow, false);
+  assert.equal(alertPolicy.gate({ mode: 'toast', host: 'claude', hostActive: true, interacting: false, activeOnly: true, now: NOW, policy: alertPolicy.emptyPolicy() }).allow, true);
+  assert.match(mainSource, /activeOnly: true,/);
+});
+
+test('main applies the actual model and active-host filter before rail and cockpit', () => {
+  assert.match(mainSource, /const hostModel = require\('\.\/host-model'\)/);
+  assert.match(mainSource, /async function applyActualHostModel/);
+  assert.match(mainSource, /hostModel\.read\(\{ projectRoot \}\)/);
+  assert.match(mainSource, /hostModel\.applyHosts\(radar\.hosts, mapping\)/);
+  assert.match(mainSource, /function visibleRadarHosts/);
+  assert.match(mainSource, /charrail\.filterHosts\(radar, \{ currentHost: currentHostName\(\), now \}\)/);
+  assert.match(mainSource, /await applyActualHostModel\(radar, root\);\s*\n\s*visibleRadarHosts\(radar/);
+  // 面板的 cockpit:read / cockpit:ack 也走同一套 override。
+  assert.match(mainSource, /ipcMain\.handle\('cockpit:read'[\s\S]*?applyActualHostModel\(radar, root\);[\s\S]*?visibleRadarHosts\(radar\)/);
+  assert.match(mainSource, /ipcMain\.handle\('cockpit:ack'[\s\S]*?applyActualHostModel\(radar, root\);[\s\S]*?visibleRadarHosts\(radar\)/);
+});
+
+test('host model reads are bounded, cached and fail closed', async () => {
+  const missing = await hostModel.read({ projectRoot: 'D:/worktrees/does-not-exist', dbPath: 'D:/worktrees/no-such.sqlite' });
+  assert.equal(missing, null, '读不到 DB 就返回空，不编造模型');
+  const empty = await hostModel.read({ projectRoot: '' });
+  assert.equal(empty, null);
 });

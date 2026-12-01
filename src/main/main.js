@@ -33,6 +33,7 @@ const geometry = require('../shared/geometry');
 const teamRadar = require('./team-radar');
 const cockpit = require('./cockpit');
 const charrail = require('./charrail');
+const hostModel = require('./host-model');
 const alertPolicy = require('./alert-policy');
 const EDITION = require('./edition');
 const skills = require('./skills');
@@ -661,6 +662,7 @@ function pushNotification(ev, providerId) {
       host,
       hostActive: hostActiveOf(host, now),
       interacting: userInteracting(now),
+      activeOnly: true,
       quiet,
       now,
       policy: alertPolicyState(),
@@ -995,6 +997,8 @@ let charRailSize = { width: 220, height: 96 }, charRailPosAt = 0;
 let charRailRoot = '', charRailRootAt = 0, charRailLastError = '', charRailPrevRoot = '';
 let charRailLoadDone = false, charRailNoProject = false, charRailLastResizeLog = '';
 let charRailRadar = null, charRailPrevConfirmTotal = null;
+let charRailSummoned = false, charRailPinned = false, charRailHideTimer = null, charRailLeaveTimer = null;
+const CHARRAIL_SUMMON_MS = 9000;
 let userInteractAt = 0;
 
 // ---------- 提醒门槛（quiet / toast / bubble） ----------
@@ -1023,6 +1027,25 @@ function hostActiveOf(host, now = Date.now()) {
     && lastActivity.at && now - lastActivity.at < alertPolicy.HOST_ACTIVE_MS) return true;
   return alertPolicy.hostActiveFromItems(charrail.radarItems(charRailRadar), host, now);
 }
+// 当前活动的工具 → 团队宿主；用于过滤时不把「正在用的 ZCode」当闲置源藏掉。
+function currentHostName() {
+  const tool = (lastActivity && lastActivity.active) || (foreground && foreground.tool) || '';
+  return alertPolicy.hostForTool(tool) || '';
+}
+// ZCode 在 DB 里实际用的模型（DeepSeek/GLM/…）优先于 pm 默认的 zhipu 映射；读不到就保持原样。
+async function applyActualHostModel(radar, projectRoot) {
+  if (!radar || !Array.isArray(radar.hosts)) return radar;
+  try {
+    const mapping = await hostModel.read({ projectRoot });
+    if (mapping) radar.hosts = hostModel.applyHosts(radar.hosts, mapping);
+  } catch (_) { /* 只读探测失败：不冒充模型，沿用 radar 原值 */ }
+  return radar;
+}
+function visibleRadarHosts(radar, now = Date.now()) {
+  if (!radar || !Array.isArray(radar.hosts)) return radar;
+  radar.hosts = charrail.filterHosts(radar, { currentHost: currentHostName(), now });
+  return radar;
+}
 function notifyToast(title, body) {
   if (!Notification.isSupported()) return false;
   try {
@@ -1041,7 +1064,11 @@ function sendQuietNotice(notice) {
   if (petReady) sendPet('notify', n); else pendingNotices.push(n);
 }
 
-function charRailEnabled() { return config.data.appearance.charRailOn !== false; }
+function charRailModeValue() {
+  const mode = config.data.appearance.charRailMode;
+  return ['summon', 'always', 'off'].includes(mode) ? mode : 'summon';
+}
+function charRailEnabled() { return charRailModeValue() !== 'off'; }
 function charRailOwns(e) { return !!(charRailWin && !charRailWin.isDestroyed() && e.sender === charRailWin.webContents); }
 
 // 和快捷面板同一套「当前项目」判定：没有 .team 项目就整条隐藏。
@@ -1108,12 +1135,14 @@ function updateCharRailPosition(force = false) {
 }
 
 // 桌宠隐藏 / 全屏让位 / 设置关闭时一并隐藏；没有项目时保持隐藏。
-// 显示条件不只认 resize：加载完成或数据到达也能显示，避免「隐藏 → 等 resize → 永不显示」死锁。
+// always 模式常显；summon 模式只有召唤后才显示（数据未到时先不露空窗）。
 function applyCharRailVisibility(reason = '') {
   if (!charRailWin || charRailWin.isDestroyed()) return;
+  const mode = charRailModeValue();
   const petVisible = !!petWin && !petWin.isDestroyed() && petWin.isVisible();
-  const showable = charRailEnabled() && petVisible
-    && (charRailReadyData || (charRailLoadDone && !charRailNoProject));
+  const ready = charRailReadyData || (mode === 'always' && charRailLoadDone && !charRailNoProject);
+  const summoned = mode === 'always' || charRailSummoned;
+  const showable = charRailEnabled() && petVisible && summoned && ready;
   if (showable) {
     updateCharRailPosition(true);
     if (!charRailWin.isVisible()) {
@@ -1127,11 +1156,63 @@ function applyCharRailVisibility(reason = '') {
   }
 }
 
+function clearCharRailTimers() {
+  clearTimeout(charRailHideTimer);
+  clearTimeout(charRailLeaveTimer);
+  charRailHideTimer = null;
+  charRailLeaveTimer = null;
+}
+
+function armCharRailHideTimer(ms = CHARRAIL_SUMMON_MS) {
+  clearTimeout(charRailHideTimer);
+  charRailHideTimer = null;
+  if (!charRailEnabled() || charRailModeValue() !== 'summon' || charRailPinned) return;
+  charRailHideTimer = setTimeout(() => dismissCharRail('summon-timeout'), ms);
+}
+
+// 鼠标移到/点一下桌宠：在脚边展开头像串；8–10 秒无交互或鼠标移开自动收起。
+function summonCharRail(reason = 'pet') {
+  if (!charRailEnabled() || charRailModeValue() !== 'summon') return;
+  charRailSummoned = true;
+  clearCharRailTimers();
+  if (!charRailWin || charRailWin.isDestroyed()) syncCharRail();
+  applyCharRailVisibility('summon:' + reason);
+  if (!charRailModel) refreshCharRail({ force: true });
+  armCharRailHideTimer();
+}
+
+function leaveCharRail(reason = 'leave') {
+  if (!charRailEnabled() || charRailModeValue() !== 'summon' || charRailPinned) return;
+  clearTimeout(charRailLeaveTimer);
+  charRailLeaveTimer = setTimeout(() => { if (!charRailPinned) dismissCharRail(reason); }, 600);
+}
+
+function dismissCharRail(reason = 'dismiss') {
+  if (charRailModeValue() !== 'summon') return;
+  charRailSummoned = false;
+  charRailPinned = false;
+  clearCharRailTimers();
+  applyCharRailVisibility(reason);
+}
+
+function pinCharRail() {
+  charRailPinned = true;
+  clearCharRailTimers();
+  charRailSummoned = true;
+}
+
+function unpinCharRail() {
+  charRailPinned = false;
+  if (charRailModeValue() === 'summon') armCharRailHideTimer();
+}
+
 function stopCharRailPolling() { clearInterval(charRailTimer); charRailTimer = null; }
 
 function syncCharRail() {
   if (!charRailEnabled()) {
     stopCharRailPolling();
+    clearCharRailTimers();
+    charRailSummoned = false; charRailPinned = false;
     if (charRailWin && !charRailWin.isDestroyed()) charRailWin.destroy();
     charRailWin = null; charRailReadyData = false; charRailPrev = null; charRailPrevRoot = ''; charRailBubbles = []; charRailModel = null;
     charRailLoadDone = false; charRailNoProject = false; charRailRadar = null; charRailPrevConfirmTotal = null;
@@ -1141,6 +1222,15 @@ function syncCharRail() {
   if (!petWin || petWin.isDestroyed()) return;
   createCharRailWindow();
   if (!charRailTimer) charRailTimer = setInterval(() => { refreshCharRail(); }, CHARRAIL_POLL_MS);
+  if (charRailModeValue() === 'always') {
+    charRailSummoned = true;
+    applyCharRailVisibility('always');
+  } else {
+    charRailSummoned = false;
+    charRailPinned = false;
+    clearCharRailTimers();
+    applyCharRailVisibility('summon-idle');
+  }
   refreshCharRail({ force: true });
 }
 
@@ -1190,10 +1280,13 @@ async function refreshCharRail(options = {}) {
   charRailBusy = true;
   try {
     const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
+    const now = Date.now();
+    // ZCode 的 zhipu 默认映射先按 DB 实际模型改掉，再过滤掉不活跃的耗尽源；面板/值守条共用。
+    await applyActualHostModel(radar, root);
+    visibleRadarHosts(radar, now);
     // 托盘角标和值守条共用这一次雷达结果；不再单独起第二个定时器。
     applyTeamPulse(radar);
     const ledger = await charrail.readEventLedger(userData);
-    const now = Date.now();
     const seen = new Set(Object.keys(ledger.seen));
     const prev = charRailPrevRoot === root ? charRailPrev : null;
     const events = charrail.collectEvents({ prev, next: radar, seen });
@@ -1201,6 +1294,8 @@ async function refreshCharRail(options = {}) {
     const mode = alertPolicy.normalizeMode(config.data.notify.alertMode);
     const quietNow = notifyEngine.inQuietHours(config.data.notify.quietHours);
     const interacting = userInteracting(now);
+    const currentHost = currentHostName();
+    const visibleHosts = charrail.activeHostSet(radar, now, [currentHost]);
     const hostLabels = new Map((Array.isArray(radar.hosts) ? radar.hosts : [])
       .filter((host) => host && host.host).map((host) => [host.host, host.label || host.host]));
     let policy = alertPolicyState();
@@ -1208,7 +1303,7 @@ async function refreshCharRail(options = {}) {
     const toastEvents = [];
     // 每个事件先过提醒门槛：quiet 下宿主不活跃且用户没在交互 → 只更新角标；toast 走系统通知。
     for (const event of events) {
-      if (!event.host) continue;
+      if (!event.host || !visibleHosts.has(event.host)) continue;
       const active = hostActiveOf(event.host, now);
       const verdict = alertPolicy.gate({
         mode, host: event.host, hostActive: active, interacting, quiet: quietNow, now, policy,
@@ -1231,8 +1326,9 @@ async function refreshCharRail(options = {}) {
     });
     charRailBubbles = [...charRailBubbles, ...planned.added];
     await charrail.writeEventLedger(userData, planned.ledger);
-    const model = charrail.buildRail({ radar, rates: charRailRates(radar), now });
+    const model = charrail.buildRail({ radar, rates: charRailRates(radar), now, currentHost });
     model.bubbles = charRailBubbles;
+    model.mode = charRailModeValue();
     charRailPrev = radar;
     charRailPrevRoot = root;
     charRailRoot = root;
@@ -2324,7 +2420,7 @@ function setAppearance(patch) {
     if (patch.alwaysOnTop !== undefined) petWin.setAlwaysOnTop(!!patch.alwaysOnTop, 'screen-saver');
     if (patch.opacity !== undefined) petWin.setOpacity(Math.max(0.25, Math.min(1, Number(patch.opacity) || 1)));
   }
-  if (patch.charRailOn !== undefined) syncCharRail();
+  if (patch.charRailOn !== undefined || patch.charRailMode !== undefined) syncCharRail();
   updateTrayMenu();
   pushData();
 }
@@ -2450,7 +2546,7 @@ ipcMain.on('charrail:resize', (e, size) => {
 });
 ipcMain.on('charrail:ignore', (e, ignore) => {
   if (!charRailOwns(e) || !charRailWin) return;
-  if (!ignore) markUserInteract();
+  if (!ignore) { markUserInteract(); summonCharRail('rail'); }
   charRailWin.setIgnoreMouseEvents(!!ignore, { forward: true });
 });
 ipcMain.on('charrail:open', (e, target) => {
@@ -2458,6 +2554,25 @@ ipcMain.on('charrail:open', (e, target) => {
   // 点额度气泡去额度页；点工单气泡/头像列表去项目进度（同一套「项目进度」入口）。
   if (target.kind === 'quota') openSettings('providers');
   else openProjectPanel();
+});
+// 桌宠悬停/点击 → 召唤头像串；离开/超时自动收起；点头像后 pinned 不自动收。
+ipcMain.on('charrail:summon', (e) => {
+  const fromPet = !!(petWin && !petWin.isDestroyed() && e.sender === petWin.webContents);
+  if (!fromPet && !charRailOwns(e)) return;
+  summonCharRail(fromPet ? 'pet' : 'rail');
+});
+ipcMain.on('charrail:leave', (e) => {
+  const fromPet = !!(petWin && !petWin.isDestroyed() && e.sender === petWin.webContents);
+  if (!fromPet && !charRailOwns(e)) return;
+  leaveCharRail(fromPet ? 'pet-leave' : 'rail-leave');
+});
+ipcMain.on('charrail:pin', (e) => {
+  if (!charRailOwns(e)) return;
+  pinCharRail();
+});
+ipcMain.on('charrail:unpin', (e) => {
+  if (!charRailOwns(e)) return;
+  unpinCharRail();
 });
 // ---------- 团队驾驶舱（面板首屏） ----------
 // 只读雷达 + 本地验收台账；台账只写 userData/team-acks.json，不碰 .team/**。
@@ -2474,6 +2589,8 @@ ipcMain.handle('cockpit:read', async (e, directory) => {
   if (!panelWin || panelWin.isDestroyed() || e.sender !== panelWin.webContents) throw new Error('仅项目面板可读取驾驶舱');
   const root = await cockpitProjectRoot(directory);
   const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
+  await applyActualHostModel(radar, root);
+  visibleRadarHosts(radar);
   applyTeamPulse(radar);
   return cockpit.buildCockpit(radar);
 });
@@ -2489,6 +2606,8 @@ ipcMain.handle('cockpit:ack', async (e, payload) => {
   });
   // 台账每次 buildRadar 都重新读，写完立即重算即可看到条目换泳道。
   const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
+  await applyActualHostModel(radar, root);
+  visibleRadarHosts(radar);
   applyTeamPulse(radar);
   return { ok: true, ack, model: cockpit.buildCockpit(radar) };
 });

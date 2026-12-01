@@ -33,9 +33,11 @@
   let model = null;
   let bubbles = [];
   let expanded = false;
+  let compact = false;
   let selected = '';
   let collapseTimer = null;
   let lastHit = null;
+  let lastKeepAt = 0;
 
   function quotaTone(quota) {
     if (!quota) return 'unknown';
@@ -45,6 +47,7 @@
 
   function quotaText(quota) {
     if (!quota) return '';
+    if (quota.amountLabel) return quota.amountLabel;
     if (quota.rateLabel) return quota.rateLabel;
     if (Number.isFinite(quota.percent)) return quota.percent + '%';
     if (quota.free) return '免费';
@@ -64,6 +67,7 @@
     if (entry.chip) hover.push(entry.chip.id + ' ' + entry.chip.title);
     if (entry.worktree) hover.push(entry.worktree);
     if (entry.lastActivityLabel) hover.push(entry.lastActivityLabel);
+    if (entry.quota && entry.quota.note) hover.push(entry.quota.note);
     node.title = hover.join(' · ');
 
     const ring = document.createElement('div');
@@ -143,6 +147,8 @@
       event.stopPropagation();
       selected = selected === entry.host ? '' : entry.host;
       setExpanded(true);
+      // 点头像展开详情并钉住；再点一次/退出详情才恢复自动收起。
+      if (compact) { if (selected) { if (api.pin) api.pin(); } else if (api.unpin) api.unpin(); }
       render();
     });
     return node;
@@ -151,8 +157,9 @@
   function renderRow() {
     row.replaceChildren();
     if (!model) return;
-    const hosts = expanded ? model.expanded : model.collapsed;
-    const more = expanded ? model.more.expanded : model.more.collapsed;
+    const wide = compact || expanded;
+    const hosts = wide ? model.expanded : model.collapsed;
+    const more = wide ? model.more.expanded : model.more.collapsed;
     for (const entry of hosts) row.append(hostNode(entry));
     if (more > 0) {
       const button = document.createElement('button');
@@ -239,7 +246,10 @@
 
   function renderBubbles() {
     const now = Date.now();
-    const live = bubbles.filter((bubble) => bubble.expiresAt > now);
+    const live = bubbles
+      .filter((bubble) => bubble.expiresAt > now)
+      // 召唤态默认只露头像；点开某个宿主的详情后才显示它自己的气泡。
+      .filter((bubble) => !compact || (selected && bubble.host === selected));
     bubbleBox.replaceChildren(...live.map(bubbleNode));
   }
 
@@ -284,6 +294,8 @@
 
   function apply(payload) {
     model = payload && payload.entries ? payload : null;
+    compact = !!(payload && payload.mode === 'summon');
+    rail.classList.toggle('compact', compact);
     bubbles = model && Array.isArray(model.bubbles) ? model.bubbles.slice() : [];
     if (selected && (!model || !model.entries.some((entry) => entry.host === selected))) selected = '';
     render();
@@ -294,9 +306,12 @@
   rail.addEventListener('mouseenter', () => {
     clearTimeout(collapseTimer);
     setExpanded(true);
+    if (api.summon) api.summon();
     render();
   });
   rail.addEventListener('mouseleave', () => {
+    if (api.leave) api.leave();
+    if (compact) return;
     clearTimeout(collapseTimer);
     collapseTimer = setTimeout(() => {
       setExpanded(false);
@@ -304,7 +319,12 @@
     }, 320);
   });
   rail.addEventListener('click', () => {
-    if (selected) { selected = ''; render(); return; }
+    if (selected) {
+      selected = '';
+      if (compact && api.unpin) api.unpin();
+      render();
+      return;
+    }
     if (!expanded) { setExpanded(true); render(); }
   });
 
@@ -315,9 +335,15 @@
       lastHit = hit;
       api.ignoreMouse(!hit);
     }
+    // 指针留在条上时续命：主进程的 9 秒召唤计时器不会把正在看的条收掉。
+    if (hit) {
+      const now = Date.now();
+      if (now - lastKeepAt > 3000) { lastKeepAt = now; if (api.summon) api.summon(); }
+    }
   });
   document.addEventListener('mouseleave', () => {
     if (lastHit !== false) { lastHit = false; api.ignoreMouse(true); }
+    if (api.leave) api.leave();
   });
 
   setInterval(expireBubbles, 250);
