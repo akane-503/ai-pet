@@ -12,6 +12,10 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
+const charrail = require('../src/main/charrail');
+const teamRadar = require('../src/main/team-radar');
+const { defaultConfig } = require('../src/main/config');
 
 const dir = path.join(__dirname, '..', 'src', 'renderer');
 const read = (name) => fs.readFileSync(path.join(dir, name), 'utf8');
@@ -37,11 +41,16 @@ const moduleView = read('module-tree-view.js');
 const agentHtml = read('agentmap.html');
 const agentCss = styleOf(agentHtml);
 const agentJs = read('agentmap.js');
+const charRailHtml = read('charrail.html');
+const charRailCss = styleOf(charRailHtml);
+const charRailJs = read('charrail.js');
+const settingsHtml = read('settings.html');
 
 const pages = [
   ['panel', panelCss],
   ['moduletree', moduleCss],
   ['agentmap', agentCss],
+  ['charrail', charRailCss],
 ];
 
 function mediaRanges(css, condition) {
@@ -83,6 +92,7 @@ test('renderer styling uses design tokens with no raw colors left', () => {
     ['panel.html', panelHtml], ['panel.js', panelJs],
     ['moduletree.html', moduleHtml], ['moduletree.js', moduleJs], ['module-tree-view.js', moduleView],
     ['agentmap.html', agentHtml], ['agentmap.js', agentJs],
+    ['charrail.html', charRailHtml], ['charrail.js', charRailJs],
   ];
   for (const [name, text] of files) {
     assert.doesNotMatch(text, /#[0-9a-fA-F]{3,8}\b/, name + ' contains a raw hex color');
@@ -267,4 +277,226 @@ test('detached mode keeps a single scroll container and no clipped key text', ()
   assert.match(panelCss, /\.info \.k \{[^}]*text-overflow: ellipsis;/);
   assert.match(panelCss, /\.gt-title \{[^}]*text-overflow: ellipsis;/);
   assert.match(moduleCss, /\.mod-name \{[^}]*text-overflow: ellipsis;/);
+});
+
+/* ---------- 角色值守条（T-018） ---------- */
+
+const NOW = Date.parse('2026-12-01T10:00:00.000Z');
+const railItem = (over = {}) => ({
+  source: 'pm', id: 'T-001', title: '角色值守条', host: 'codex', character: 'codex',
+  lane: 'working', needsHuman: false, worktree: 'D:/worktrees/w-codex',
+  lastActivityAt: new Date(NOW - 60000).toISOString(), head: 'abc1234', badges: [],
+  ...over,
+});
+const railRadar = (lanes, hosts = []) => ({
+  generatedAt: new Date(NOW).toISOString(),
+  project: { name: 'ai-pet', goal: '' },
+  lanes: lanes.map(([key, items]) => ({ key, label: key, items })),
+  live: [],
+  hosts,
+  counts: Object.fromEntries(lanes.map(([key, items]) => [key, items.length])),
+});
+const hostFact = (over = {}) => ({
+  host: 'codex', label: 'Codex', character: 'codex', provider: 'codex',
+  state: 'ok', headroom: 0.82, percent: 82, note: '7天已用 18%', free: false,
+  model: 'gpt-5-codex', costCny: null, ...over,
+});
+
+test('char rail is on by default and the settings switch can turn it off', () => {
+  assert.equal(defaultConfig().appearance.charRailOn, true);
+  assert.match(settingsHtml, /data-a="charRailOn"/);
+  assert.match(settingsHtml, /角色值守条/);
+  // 关闭时销毁窗口并停掉轮询；未关闭才创建窗口。
+  assert.match(mainSource, /function charRailEnabled\(\) \{ return config\.data\.appearance\.charRailOn !== false; \}/);
+  assert.match(mainSource, /if \(!charRailEnabled\(\)\) \{[\s\S]*?stopCharRailPolling\(\);[\s\S]*?charRailWin\.destroy\(\);[\s\S]*?return;/);
+  assert.match(mainSource, /if \(patch\.charRailOn !== undefined\) syncCharRail\(\);/);
+  // 默认开启：启动时同步一次。
+  assert.match(mainSource, /createPetWindow\(\);\s*\n\s*syncCharRail\(\);/);
+});
+
+test('char rail window floats, follows the pet and never steals focus', () => {
+  assert.match(mainSource, /transparent: true, frame: false, resizable: false, skipTaskbar: true, hasShadow: false,\s*\n\s*alwaysOnTop: true, show: false, focusable: false/);
+  assert.match(mainSource, /charRailWin\.setIgnoreMouseEvents\(true, \{ forward: true \}\);/);
+  assert.match(mainSource, /charRailWin\.showInactive\(\)/);
+  assert.match(mainSource, /charRailWin\.setAlwaysOnTop\(true, 'screen-saver', 1\)/);
+  assert.match(mainSource, /geometry\.charRailPlace\(petRect\(\), areaFor\(displayFor\(petRect\(\)\)\), charRailSize, 8\)/);
+  // 桌宠移动/隐藏都要带上值守条。
+  assert.match(mainSource, /function movePet\(x, y\) \{[^\n]*updateCharRailPosition\(\);/);
+  assert.match(mainSource, /if\(!visible&&petWin\.isVisible\(\)\)\{closePanel\(\);petWin\.hide\(\);\}\s*\n\s*applyCharRailVisibility\(\);/);
+  assert.match(mainSource, /ipcMain\.on\('charrail:ignore'[\s\S]*?setIgnoreMouseEvents/);
+  assert.match(mainSource, /ipcMain\.on\('charrail:resize'[\s\S]*?updateCharRailPosition\(true\)/);
+});
+
+test('char rail groups one host per character, sorts by doing and shows 3/6 + N', () => {
+  const items = [];
+  for (let i = 1; i <= 8; i++) {
+    items.push(railItem({ id: 'T-' + String(100 + i), host: 'h' + i, character: 'codex', title: '工单 ' + i }));
+  }
+  const model = charrail.buildRail({ radar: railRadar([['working', items]]), now: NOW });
+  assert.equal(model.entries.length, 8);
+  assert.equal(model.collapsed.length, 3);
+  assert.equal(model.more.collapsed, 5);
+  assert.equal(model.expanded.length, 6);
+  assert.equal(model.more.expanded, 2);
+  // 同一宿主多张工单 = 一个角色 + 角标数量。
+  const multi = charrail.buildRail({
+    radar: railRadar([['working', [railItem({ id: 'T-201' }), railItem({ id: 'T-202' })]]]),
+    now: NOW,
+  });
+  assert.equal(multi.entries.length, 1);
+  assert.equal(multi.entries[0].count, 2);
+  assert.equal(multi.entries[0].extra, 1);
+  assert.equal(multi.entries[0].chip.id, 'T-201');
+  assert.equal(multi.entries[0].worktree, 'w-codex');
+});
+
+test('char rail renders the four ring states and keeps quota unknown when missing', () => {
+  const radar = railRadar([
+    ['working', [railItem({ id: 'T-301', host: 'codex', character: 'codex' })]],
+    ['blocked', [railItem({ id: 'T-302', host: 'claude', character: 'claude', lane: 'blocked', summary: '等你答复' })]],
+    ['confirm', [railItem({ id: 'T-303', host: 'zcode', character: 'zcode', lane: 'confirm', needsHuman: true })]],
+  ], [
+    hostFact({ host: 'codex', state: 'ok', headroom: 0.82 }),
+    hostFact({ host: 'claude', label: 'Claude Code', character: 'claude', provider: 'relay', state: 'exhausted', headroom: 0, percent: 0 }),
+    hostFact({ host: 'zcode', label: 'Zcode', character: 'zcode', provider: 'zhipu', state: 'low', headroom: 0.12, percent: 12, free: true }),
+    hostFact({ host: 'cursor', label: 'Cursor', character: 'grok', provider: 'cursor', state: 'unknown', headroom: null, percent: null }),
+  ]);
+  const model = charrail.buildRail({ radar, rates: { codex: { kind: 'window', perHour: 2.1 } }, now: NOW });
+  const byHost = Object.fromEntries(model.entries.map((entry) => [entry.host, entry]));
+  assert.equal(byHost.codex.state, 'working');
+  assert.equal(byHost.codex.stateLabel, '在做');
+  assert.equal(byHost.codex.quota.rateLabel, '↓2.1%/h');
+  assert.equal(byHost.claude.state, 'blocked');
+  assert.equal(byHost.claude.reason, '等你答复');
+  assert.equal(byHost.zcode.state, 'confirm');
+  assert.equal(byHost.zcode.confirmCount, 1);
+  assert.equal(byHost.zcode.pendingCount, 1);
+  assert.equal(byHost.zcode.quota.free, true);
+  assert.equal(byHost.cursor.state, 'idle');
+  assert.equal(byHost.cursor.quota.percent, null, '没有额度数据就不能编一个数字');
+  assert.equal(byHost.cursor.quota.state, 'unknown');
+  // 排序：在做 > 卡住 > 待验收 > 有额度的空闲 > 其他
+  assert.deepEqual(model.entries.slice(0, 4).map((entry) => entry.host), ['codex', 'claude', 'zcode', 'cursor']);
+});
+
+test('char rail state classes and reduced motion are present in the renderer', () => {
+  for (const state of ['working', 'confirm', 'blocked', 'idle']) {
+    assert.match(charRailCss, new RegExp('\\.host\\[data-state="' + state + '"\\]'), state + ' ring state missing');
+  }
+  assert.match(charRailCss, /\.host\[data-state="working"\] \.ring \{[^}]*animation: rr-breathe/);
+  assert.match(charRailCss, /\.host\[data-state="blocked"\] \.face[^{]*\{[^}]*grayscale/);
+  assert.match(charRailCss, /\.host\[data-state="idle"\] \.face[^{]*\{[^}]*grayscale/);
+  assert.match(charRailCss, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*animation: none !important;[\s\S]*transition: none !important;/);
+  assert.match(charRailHtml, /tokens\.css[\s\S]*<style>/);
+  assert.match(charRailJs, /classList\.add\('in'\)/);
+  assert.match(charRailJs, /charRail\.open|api\.open/);
+});
+
+test('bubbles are one line, deduped by key, capped per host and globally, and quiet only updates badges', () => {
+  assert.equal(charrail.TEXT_MAX, 24);
+  const long = charrail.bubbleLine('一'.repeat(40));
+  assert.equal(Array.from(long).length, 24);
+  assert.ok(long.endsWith('…'));
+  const quietEvent = { type: 'submitted', id: 'T-401', host: 'codex', character: 'codex', dedupeKey: 'T-401:->confirm:abc' };
+  const first = charrail.planBubbles({ events: [quietEvent], ledger: charrail.emptyLedger(), now: NOW });
+  assert.equal(first.added.length, 1);
+  assert.equal(first.added[0].text, 'T-401 完成，等你确认');
+  assert.equal(first.added[0].expiresAt, NOW + charrail.BUBBLE_MS);
+  // 同一个 dedupeKey 第二次不重复。
+  const second = charrail.planBubbles({ events: [quietEvent], ledger: first.ledger, now: NOW + 1000 });
+  assert.equal(second.added.length, 0);
+  // 全局最多 3 个，每个角色最多 1 个。
+  const many = ['a', 'b', 'c', 'd', 'e'].map((host, i) => ({
+    type: 'submitted', id: 'T-50' + i, host, character: 'codex', dedupeKey: 'k' + i,
+  }));
+  many.push({ type: 'blocked', id: 'T-599', host: 'a', character: 'codex', dedupeKey: 'k-a2' });
+  const capped = charrail.planBubbles({ events: many, ledger: charrail.emptyLedger(), now: NOW });
+  assert.equal(capped.added.length, 3);
+  assert.equal(new Set(capped.added.map((bubble) => bubble.host)).size, 3);
+  // 静默时段：只记台账不弹，角标（confirmCount）仍由模型更新。
+  const quiet = charrail.planBubbles({ events: [quietEvent], ledger: charrail.emptyLedger(), now: NOW, quiet: true });
+  assert.equal(quiet.added.length, 0);
+  assert.ok(quiet.ledger.seen['T-401:->confirm:abc']);
+  assert.ok(quiet.ledger.bubbles['T-401:->confirm:abc']);
+});
+
+test('radar exposes hosts and only badges lease expiry on working or queued items', () => {
+  const now = Date.parse('2026-12-01T10:00:00.000Z');
+  const radar = teamRadar.buildRadar({
+    status: {
+      workers: [], modules: [], leases: [],
+      hosts: [
+        { host: 'codex', label: 'Codex', state: 'low', headroom: 0.28, note: '7天已用 72%', free: false, model: 'gpt-5-codex', costCny: 1.5 },
+        { host: 'zcode', label: 'Zcode', state: 'ok', headroom: 1, note: '免费体验', free: true },
+      ],
+    },
+    hostConfig: { hosts: { codex: { label: 'Codex', provider: 'codex' }, claude: { label: 'Claude Code', provider: 'relay' }, zcode: { label: 'Zcode', provider: 'zhipu' } } },
+    now,
+  });
+  const codex = radar.hosts.find((host) => host.host === 'codex');
+  assert.deepEqual(codex, {
+    host: 'codex', label: 'Codex', character: 'codex', provider: 'codex',
+    state: 'low', headroom: 0.28, percent: 28, note: '7天已用 72%', free: false,
+    model: 'gpt-5-codex', costCny: 1.5,
+  });
+  const claude = radar.hosts.find((host) => host.host === 'claude');
+  assert.equal(claude.state, 'unknown');
+  assert.equal(claude.headroom, null);
+  assert.equal(claude.character, 'claude');
+
+  const legacyBoard = {
+    tasks: {
+      'T-601': { id: 'T-601', title: '待确认的票', status: '待验收', needsHuman: true, claim: { owner: 'w', expiresAt: now - 60000 } },
+      'T-602': { id: 'T-602', title: '排队中的票', status: 'open', claim: { owner: 'w', expiresAt: now - 60000 } },
+    },
+  };
+  const board = teamRadar.buildRadar({ legacyBoard, now });
+  const confirm = board.lanes.find((lane) => lane.key === 'confirm').items[0];
+  assert.equal(confirm.id, 'T-601');
+  assert.ok(!confirm.badges.includes('租约过期'), '待确认项不该挂租约过期徽标');
+  const queued = board.lanes.find((lane) => lane.key === 'queued').items[0];
+  assert.equal(queued.id, 'T-602');
+  assert.ok(queued.badges.includes('租约过期'));
+});
+
+test('char rail events attach the host and stay silent on the first radar snapshot', () => {
+  const first = railRadar([
+    ['working', [railItem({ id: 'T-701', host: 'codex', character: 'codex' })]],
+    ['confirm', [railItem({ id: 'T-702', host: 'zcode', character: 'zcode', lane: 'confirm', needsHuman: true })]],
+    ['landed', [railItem({ id: 'T-700', host: 'codex', character: 'codex', lane: 'landed' })]],
+  ], [hostFact({ host: 'codex', state: 'ok', headroom: 0.9 }), hostFact({ host: 'zcode', character: 'zcode', state: 'low', headroom: 0.2 })]);
+  const second = railRadar([
+    ['working', [railItem({ id: 'T-701', host: 'codex', character: 'codex' })]],
+    ['confirm', [
+      railItem({ id: 'T-702', host: 'zcode', character: 'zcode', lane: 'confirm', needsHuman: true }),
+      railItem({ id: 'T-704', host: 'zcode', character: 'zcode', lane: 'confirm', needsHuman: true }),
+    ]],
+    ['blocked', [railItem({ id: 'T-703', host: 'claude', character: 'claude', lane: 'blocked' })]],
+  ], [hostFact({ host: 'codex', state: 'ok', headroom: 0.9, percent: 90 }), hostFact({ host: 'zcode', character: 'zcode', state: 'exhausted', headroom: 0, percent: 0 })]);
+
+  const initial = charrail.collectEvents({ prev: null, next: first, seen: new Set() });
+  assert.equal(initial.filter((event) => event.type === 'submitted').length, 0, '首帧不能把历史 confirm 全弹一遍');
+  assert.equal(initial.filter((event) => event.type === 'landed').length, 0, '首帧不能把历史已落地全弹一遍');
+  assert.equal(initial.filter((event) => event.type === 'quota').length, 0, '没有上一帧就没有额度变化');
+  const events = charrail.collectEvents({ prev: first, next: second, seen: new Set() });
+  const confirmEvent = events.find((event) => event.type === 'submitted');
+  assert.equal(confirmEvent.host, 'zcode');
+  assert.equal(confirmEvent.character, 'zcode');
+  const quotaEvent = events.find((event) => event.type === 'quota');
+  assert.equal(quotaEvent.host, 'zcode');
+  assert.equal(quotaEvent.text, '额度剩 0%');
+  const blockedEvent = events.find((event) => event.type === 'blocked');
+  assert.equal(blockedEvent.host, 'claude');
+});
+
+test('char rail writes its dedupe ledger under the app data directory', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-charrail-'));
+  const file = charrail.eventLedgerPath(dir);
+  assert.equal(path.basename(file), 'team-radar-events.json');
+  assert.equal(await charrail.writeEventLedger(dir, { seen: { k: new Date(NOW).toISOString() }, bubbles: { k: new Date(NOW).toISOString() } }), true);
+  const back = await charrail.readEventLedger(dir);
+  assert.ok(back.seen.k);
+  assert.ok(back.bubbles.k);
+  assert.equal(back.version, 1);
+  fs.rmSync(dir, { recursive: true, force: true });
 });

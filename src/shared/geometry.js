@@ -18,6 +18,25 @@
     return !!rect && rect.left <= monitor.left + 1 && rect.top <= monitor.top + 1
       && rect.right >= monitor.right - 1 && rect.bottom >= monitor.bottom - 1;
   }
+  // 角色值守条自动选边：桌宠在屏幕左半 → 条在右，右半 → 条在左。
+  function charRailSide(pet, area) {
+    return pet.x + pet.width / 2 <= area.x + area.width / 2 ? 'right' : 'left';
+  }
+  // 条紧贴桌宠、纵向与桌宠居中，越界时贴工作区边并夹紧；不改变条尺寸。
+  function charRailPlace(pet, area, size, gap = 8) {
+    const width = Math.max(1, Math.round(size.width));
+    const height = Math.max(1, Math.round(size.height));
+    const side = charRailSide(pet, area);
+    const rawX = side === 'right' ? pet.x + pet.width + gap : pet.x - width - gap;
+    const rawY = pet.y + pet.height / 2 - height / 2;
+    return {
+      side,
+      width,
+      height,
+      x: Math.round(Math.max(area.x, Math.min(rawX, area.x + Math.max(0, area.width - width)))),
+      y: Math.round(Math.max(area.y, Math.min(rawY, area.y + Math.max(0, area.height - height)))),
+    };
+  }
   function workArea(display, taskbars) {
     const b = display.bounds, area = { ...display.workArea };
     // Native probing unavailable: retain Electron's safe fallback, including other app bars.
@@ -44,7 +63,7 @@
     area.width = right - area.x; area.height = bottom - area.y;
     return area;
   }
-  const geometry = { windowSize, clampPosition, coversMonitor, workArea };
+  const geometry = { windowSize, clampPosition, coversMonitor, workArea, charRailSide, charRailPlace };
   if (typeof module === 'object' && module.exports) module.exports = geometry;
   else root.PetGeometry = geometry;
 })(typeof globalThis === 'object' ? globalThis : this);

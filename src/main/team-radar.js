@@ -74,6 +74,9 @@ const HOST_LABELS = Object.freeze({
   claude: 'Claude Code', gemini: 'Gemini', kimi: 'Kimi',
 });
 
+/** 额度状态四态，未知不冒充充足。 */
+const HOST_STATES = new Set(['ok', 'low', 'exhausted']);
+
 const WORKTREE_SCRATCH_TOKENS = ['product-', 'install-', 'local-', '-local', 'before-'];
 
 const CACHE_MS = 60 * 1000;
@@ -108,6 +111,48 @@ function hostCharacter(host) {
 
 function hostLabelOf(host) {
   return HOST_LABELS[host] || host || '';
+}
+
+/**
+ * 宿主的额度事实：优先 team status --json 的 hosts[]（有 headroom/state 实况），
+ * 缺的宿主用 .team/hosts.json 补角色、模型与免费标记，不补额度数字。
+ */
+function hostFact(raw, hostConfig) {
+  const source = asObject(raw) || {};
+  const host = oneLine(source.host, 24);
+  if (!host) return null;
+  const cfg = hostConfig && asObject(hostConfig.hosts) ? asObject(hostConfig.hosts[host]) : null;
+  const modelCfg = cfg && asObject(cfg.model) ? cfg.model : null;
+  const headroom = Number.isFinite(source.headroom) ? Math.max(0, Math.min(1, source.headroom)) : null;
+  return {
+    host,
+    label: oneLine(source.label, 40) || oneLine(cfg && cfg.label, 40) || hostLabelOf(host),
+    character: oneLine(source.character, 24) || hostCharacter(host),
+    provider: oneLine(source.provider, 40) || oneLine(cfg && cfg.provider, 40),
+    state: HOST_STATES.has(source.state) ? source.state : 'unknown',
+    headroom,
+    percent: headroom === null ? null : Math.round(headroom * 100),
+    note: oneLine(source.note, 120),
+    free: !!source.free,
+    model: oneLine(source.model, 60) || oneLine(modelCfg && modelCfg.id, 60),
+    costCny: Number.isFinite(source.costCny) ? source.costCny : null,
+  };
+}
+
+function buildHosts(status, hostConfig) {
+  const out = new Map();
+  const listed = status && Array.isArray(status.hosts) ? status.hosts : [];
+  for (const raw of listed) {
+    const host = hostFact(raw, hostConfig);
+    if (host) out.set(host.host, host);
+  }
+  const configured = hostConfig && asObject(hostConfig.hosts) ? Object.keys(hostConfig.hosts) : [];
+  for (const key of configured) {
+    const host = oneLine(key, 24);
+    if (!host || out.has(host)) continue;
+    out.set(host, hostFact({ host }, hostConfig));
+  }
+  return [...out.values()];
 }
 
 function sameRevision(a, b) {
@@ -364,7 +409,8 @@ function badgesOf(item, lane) {
   if (item.needsHuman && lane === 'confirm') push('等你看样子');
   if (item.needsHuman && item.ack && item.ack.decision === 'ok') push('你已确认');
   if (lane === 'blocked' && item.ack && item.ack.decision === 'issue') push('你说有问题');
-  if (item.leaseExpired) push('租约过期');
+  // 租约过期只对「真在跑」的进行中/排队项有意义；21 条待确认都挂这个徽标纯粹是噪音。
+  if (item.leaseExpired && (lane === 'working' || lane === 'queued')) push('租约过期');
   if (lane !== 'landed' && item.idleMinutes !== null && item.idleMinutes > STUCK_IDLE_MINUTES) {
     const hours = Math.max(1, Math.round(item.idleMinutes / 60));
     push(`${hours} 小时没动静`);
@@ -400,6 +446,7 @@ function publicItem(item) {
     ack: item.ack ? { decision: item.ack.decision, at: item.ack.at, note: item.ack.note } : null,
     badges: item.badges,
     blockedReason: item.blockedReason,
+    leaseExpired: !!item.leaseExpired,
     run: item.run,
     legacy: item.legacy ? publicItem(item.legacy) : null,
   };
@@ -423,6 +470,7 @@ function liveOf(item) {
     needsHuman: item.needsHuman,
     landed: item.landed,
     evidenceAt: item.evidenceAt,
+    leaseExpired: !!item.leaseExpired,
   };
 }
 
@@ -607,6 +655,7 @@ function buildRadar(input = {}) {
 
   const charter = status && asObject(status.charter) ? status.charter : null;
   const repo = status && asObject(status.repo) ? status.repo : null;
+  const hosts = buildHosts(status, asObject(input.hostConfig));
   const name = oneLine((charter && (charter.title || charter.goal)) || (repo && repo.name)
     || (legacyBoard && legacyBoard.project) || (input.projectRoot ? path.basename(input.projectRoot) : ''), 120) || '项目';
   return {
@@ -619,6 +668,7 @@ function buildRadar(input = {}) {
     counts,
     live,
     lanes: uniqueLanes,
+    hosts,
     worktrees: classifyWorktrees(worktrees, merged),
     attention,
     sources: {
@@ -834,6 +884,12 @@ async function readLegacyBoard(root) {
   return asObject(data) && asObject(data.tasks) ? data : null;
 }
 
+/** 宿主配置只用来补角色/模型/免费标记；额度实况以 status.hosts 为准。 */
+async function readHostConfig(root) {
+  const data = await readJsonFile(path.join(root, '.team', 'hosts.json'), 1024 * 1024);
+  return asObject(data) && asObject(data.hosts) ? data : null;
+}
+
 async function readStatus(root, runStatus) {
   const run = typeof runStatus === 'function' ? runStatus : runTeamStatus;
   try {
@@ -910,18 +966,19 @@ async function readGitFacts(root, { branches = [], mergeShas = [] } = {}) {
 }
 
 async function collectInputs(root, options) {
-  const [status, tickets, legacyBoard, worktrees, runLogs] = await Promise.all([
+  const [status, tickets, legacyBoard, worktrees, runLogs, hostConfig] = await Promise.all([
     readStatus(root, options.runStatus).catch(() => null),
     readTickets(root),
     readLegacyBoard(root),
     readWorktrees(root),
     readRunLogs(root),
+    readHostConfig(root),
   ]);
   const gitFacts = await readGitFacts(root, {
     branches: branchesOf(status, tickets, legacyBoard),
     mergeShas: mergedShasOf(legacyBoard),
   });
-  return { status, tickets, legacyBoard, worktrees, gitFacts, runLogs };
+  return { status, tickets, legacyBoard, worktrees, gitFacts, runLogs, hostConfig };
 }
 
 function clearRadarCache() {
@@ -958,6 +1015,7 @@ async function readRadar(options = {}) {
 
 module.exports = {
   buildRadar,
+  buildHosts,
   diffRadar,
   readRadar,
   readAcks,

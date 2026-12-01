@@ -1,0 +1,320 @@
+'use strict';
+/*
+ * 角色值守条渲染（charrail.html）。
+ *
+ * 只做表现：头像 + 四态环 + 工单 chip + 额度细环 + 每个角色自己的小气泡。
+ * 数据、排序、去重都在主进程 src/main/charrail.js；这里不读文件、不发网络。
+ */
+(function () {
+  const api = window.charRail || { on: () => () => {}, ready() {}, resize() {}, ignoreMouse() {}, open() {} };
+  const rail = document.getElementById('rail');
+  const row = document.getElementById('row');
+  const bubbleBox = document.getElementById('bubbles');
+  const listBox = document.getElementById('host-list');
+
+  // 与 module-tree-view 的 CHARS 同口径：deepseek 的立绘文件叫 deepseek-classic.png。
+  const FACE_FILE = {
+    codex: 'codex', claude: 'claude', deepseek: 'deepseek-classic', dsh: 'deepseek-classic',
+    zcode: 'zcode', grok: 'grok', gemini: 'gemini', kimi: 'kimi', qwen: 'qwen', seed: 'seed',
+  };
+  const assetsDir = (window.pet && window.pet.assetsDir ? window.pet.assetsDir : '').replace(/\\/g, '/');
+  const faceUrl = (character) => {
+    const file = FACE_FILE[character] || FACE_FILE[String(character || '').toLowerCase()];
+    if (!file || !assetsDir) return '';
+    return encodeURI('file:///' + assetsDir + '/characters/' + file + '.png');
+  };
+  const initial = (label, character) => (String(label || character || '?').trim().charAt(0) || '?');
+
+  let model = null;
+  let bubbles = [];
+  let expanded = false;
+  let selected = '';
+  let collapseTimer = null;
+  let lastHit = null;
+
+  function quotaTone(quota) {
+    if (!quota) return 'unknown';
+    if (quota.free && quota.percent === null) return 'unknown';
+    return ['ok', 'low', 'exhausted'].includes(quota.state) ? quota.state : 'unknown';
+  }
+
+  function quotaText(quota) {
+    if (!quota) return '';
+    if (quota.rateLabel) return quota.rateLabel;
+    if (Number.isFinite(quota.percent)) return quota.percent + '%';
+    if (quota.free) return '免费';
+    return '';
+  }
+
+  function hostNode(entry) {
+    const node = document.createElement('div');
+    node.className = 'host' + (selected === entry.host ? ' selected' : '');
+    node.dataset.host = entry.host;
+    node.dataset.state = entry.state;
+    node.dataset.character = entry.character;
+    node.setAttribute('role', 'button');
+    node.setAttribute('aria-label', entry.label + ' · ' + entry.stateLabel);
+    const hover = [entry.label, entry.stateLabel];
+    if (entry.reason) hover.push(entry.reason);
+    if (entry.chip) hover.push(entry.chip.id + ' ' + entry.chip.title);
+    if (entry.worktree) hover.push(entry.worktree);
+    if (entry.lastActivityLabel) hover.push(entry.lastActivityLabel);
+    node.title = hover.join(' · ');
+
+    const ring = document.createElement('div');
+    ring.className = 'ring';
+    const url = faceUrl(entry.character);
+    if (!url) node.dataset.mono = '1';
+    const img = document.createElement('img');
+    img.className = 'face';
+    img.alt = '';
+    img.draggable = false;
+    img.addEventListener('error', () => { node.dataset.mono = '1'; });
+    if (url) img.src = url;
+    const mono = document.createElement('span');
+    mono.className = 'mono';
+    mono.textContent = initial(entry.label, entry.character);
+    ring.append(img, mono);
+
+    if (entry.pendingCount > 0) {
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = entry.pendingCount > 9 ? '9+' : String(entry.pendingCount);
+      ring.append(badge);
+    } else if (entry.blockedCount > 0) {
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = '!';
+      ring.append(badge);
+    }
+    if (entry.extra > 0) {
+      const extra = document.createElement('span');
+      extra.className = 'extra';
+      extra.textContent = '+' + entry.extra;
+      ring.append(extra);
+    }
+    if (entry.quota && entry.quota.free) {
+      const free = document.createElement('span');
+      free.className = 'free';
+      free.textContent = '免费';
+      ring.append(free);
+    }
+    node.append(ring);
+
+    const chip = document.createElement('div');
+    chip.className = 'chip';
+    if (entry.chip) {
+      const id = document.createElement('b');
+      id.textContent = entry.chip.id;
+      chip.append(id);
+    } else {
+      chip.textContent = entry.quota && entry.quota.model ? entry.quota.model : entry.stateLabel;
+    }
+    node.append(chip);
+
+    const title = document.createElement('div');
+    title.className = 'title';
+    title.textContent = entry.chip ? entry.chip.title : '';
+    if (!title.textContent) title.hidden = true;
+    node.append(title);
+
+    const quota = document.createElement('div');
+    quota.className = 'quota';
+    quota.dataset.quota = quotaTone(entry.quota);
+    const fill = document.createElement('i');
+    const percent = entry.quota && Number.isFinite(entry.quota.percent) ? Math.max(0, Math.min(100, entry.quota.percent)) : 0;
+    fill.style.width = percent + '%';
+    quota.append(fill);
+    node.append(quota);
+
+    const text = quotaText(entry.quota);
+    if (text) {
+      const qtext = document.createElement('div');
+      qtext.className = 'qtext';
+      qtext.textContent = text;
+      node.append(qtext);
+    }
+    node.addEventListener('click', (event) => {
+      event.stopPropagation();
+      selected = selected === entry.host ? '' : entry.host;
+      setExpanded(true);
+      render();
+    });
+    return node;
+  }
+
+  function renderRow() {
+    row.replaceChildren();
+    if (!model) return;
+    const hosts = expanded ? model.expanded : model.collapsed;
+    const more = expanded ? model.more.expanded : model.more.collapsed;
+    for (const entry of hosts) row.append(hostNode(entry));
+    if (more > 0) {
+      const button = document.createElement('button');
+      button.className = 'more';
+      button.type = 'button';
+      button.textContent = '+' + more;
+      button.title = '还有 ' + more + ' 个角色，点开看全部';
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        setExpanded(true);
+        render();
+      });
+      row.append(button);
+    }
+  }
+
+  function renderList() {
+    const entry = model && model.entries.find((item) => item.host === selected);
+    if (!entry) { listBox.hidden = true; listBox.replaceChildren(); return; }
+    listBox.hidden = false;
+    listBox.replaceChildren();
+    const who = document.createElement('div');
+    who.className = 'who';
+    who.textContent = entry.label + ' · ' + entry.tickets.length + ' 张工单';
+    listBox.append(who);
+    if (!entry.tickets.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = '这个宿主暂时没有进行中的工单';
+      listBox.append(empty);
+      return;
+    }
+    for (const ticket of entry.tickets.slice(0, 4)) {
+      const button = document.createElement('button');
+      button.className = 'ticket';
+      button.type = 'button';
+      button.dataset.lane = ticket.lane;
+      const id = document.createElement('span');
+      id.className = 'tid';
+      id.textContent = ticket.id;
+      const title = document.createElement('span');
+      title.className = 'ttl';
+      title.textContent = ticket.title;
+      const lane = document.createElement('span');
+      lane.className = 'lane';
+      lane.textContent = ticket.laneLabel;
+      button.append(id, title, lane);
+      button.title = ticket.title + (ticket.worktree ? ' · ' + ticket.worktree : '');
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        api.open({ kind: 'item', id: ticket.id, source: ticket.source, host: entry.host });
+      });
+      listBox.append(button);
+    }
+  }
+
+  function bubbleNode(bubble) {
+    const node = document.createElement('div');
+    node.className = 'bubble';
+    node.dataset.key = bubble.key;
+    node.dataset.host = bubble.host;
+    node.dataset.character = bubble.character;
+    node.setAttribute('role', 'button');
+    node.title = bubble.text;
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    dot.textContent = initial(bubble.character || bubble.host, bubble.character);
+    const text = document.createElement('span');
+    text.className = 'txt';
+    text.textContent = bubble.text;
+    node.append(dot, text);
+    node.addEventListener('click', (event) => {
+      event.stopPropagation();
+      api.open({
+        kind: bubble.kind === 'quota' ? 'quota' : 'item',
+        id: bubble.itemId,
+        source: bubble.source,
+        host: bubble.host,
+      });
+    });
+    requestAnimationFrame(() => node.classList.add('in'));
+    return node;
+  }
+
+  function renderBubbles() {
+    const now = Date.now();
+    const live = bubbles.filter((bubble) => bubble.expiresAt > now);
+    bubbleBox.replaceChildren(...live.map(bubbleNode));
+  }
+
+  function expireBubbles() {
+    const now = Date.now();
+    let changed = false;
+    for (const node of bubbleBox.querySelectorAll('.bubble')) {
+      const bubble = bubbles.find((item) => item.key === node.dataset.key);
+      if (!bubble || bubble.expiresAt <= now) {
+        node.classList.remove('in');
+        if (!node.dataset.out) {
+          node.dataset.out = '1';
+          setTimeout(() => node.remove(), 150);
+        }
+      }
+    }
+    const next = bubbles.filter((bubble) => bubble.expiresAt > now);
+    if (next.length !== bubbles.length) { bubbles = next; changed = true; }
+    if (changed) resizeSoon();
+  }
+
+  function setExpanded(value) {
+    if (expanded === value) return;
+    expanded = value;
+    if (!value) selected = '';
+  }
+
+  function resizeSoon() {
+    requestAnimationFrame(() => {
+      const width = Math.max(1, Math.round(rail.offsetWidth));
+      const height = Math.max(1, Math.round(rail.offsetHeight));
+      api.resize({ width, height });
+    });
+  }
+
+  function render() {
+    renderRow();
+    renderList();
+    renderBubbles();
+    resizeSoon();
+  }
+
+  function apply(payload) {
+    model = payload && payload.entries ? payload : null;
+    bubbles = model && Array.isArray(model.bubbles) ? model.bubbles.slice() : [];
+    if (selected && (!model || !model.entries.some((entry) => entry.host === selected))) selected = '';
+    render();
+  }
+
+  api.on('data', apply);
+
+  rail.addEventListener('mouseenter', () => {
+    clearTimeout(collapseTimer);
+    setExpanded(true);
+    render();
+  });
+  rail.addEventListener('mouseleave', () => {
+    clearTimeout(collapseTimer);
+    collapseTimer = setTimeout(() => {
+      setExpanded(false);
+      render();
+    }, 320);
+  });
+  rail.addEventListener('click', () => {
+    if (selected) { selected = ''; render(); return; }
+    if (!expanded) { setExpanded(true); render(); }
+  });
+
+  document.addEventListener('mousemove', (event) => {
+    const target = document.elementFromPoint(event.clientX, event.clientY);
+    const hit = !!(target && target.closest('.host, .bubble, .more, .list'));
+    if (hit !== lastHit) {
+      lastHit = hit;
+      api.ignoreMouse(!hit);
+    }
+  });
+  document.addEventListener('mouseleave', () => {
+    if (lastHit !== false) { lastHit = false; api.ignoreMouse(true); }
+  });
+
+  setInterval(expireBubbles, 250);
+  api.ready();
+})();

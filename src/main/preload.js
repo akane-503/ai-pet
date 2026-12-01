@@ -24,3 +24,22 @@ if (isAppPage('panel.html') || isAppPage('agentmap.html')) {
     },
   });
 }
+
+// 角色值守条是只读提醒窗：只给它收发本窗口自己的通道，没有项目读取能力。
+if (isAppPage('charrail.html')) {
+  const on = (ch, fn) => {
+    const handler = (_event, payload) => { if (typeof fn === 'function') fn(payload); };
+    ipcRenderer.on(ch, handler);
+    return () => ipcRenderer.removeListener(ch, handler);
+  };
+  contextBridge.exposeInMainWorld('charRail', {
+    ready: () => ipcRenderer.send('charrail:ready'),
+    resize: (size) => ipcRenderer.send('charrail:resize', {
+      width: Math.max(1, Math.round(Number(size && size.width) || 0)),
+      height: Math.max(1, Math.round(Number(size && size.height) || 0)),
+    }),
+    ignoreMouse: (ignore) => ipcRenderer.send('charrail:ignore', !!ignore),
+    open: (target) => ipcRenderer.send('charrail:open', target && typeof target === 'object' ? target : null),
+    on: (ch, fn) => (ch === 'data' ? on(ch, fn) : () => {}),
+  });
+}

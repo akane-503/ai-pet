@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; script-src 'self'">
+<title>AI 桌宠 · 角色值守条</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; user-select: none; }
+  body { font-family: var(--font-sans); color: var(--panel-ink); }
+  .rail {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+    padding: 6px; width: max-content; max-width: 460px;
+  }
+  .bubbles { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+  .bubble {
+    display: flex; align-items: center; gap: 6px; min-height: 24px; max-width: 300px;
+    padding: 3px 9px 3px 6px; border-radius: var(--radius-pill);
+    background: var(--panel-surface); border: 1px solid var(--panel-line);
+    box-shadow: var(--panel-shadow-lift); cursor: pointer;
+    opacity: 0; transform: translateY(4px); transition: opacity var(--dur-quick) var(--ease-out-soft), transform var(--dur-quick) var(--ease-out-soft);
+  }
+  .bubble.in { opacity: 1; transform: translateY(0); }
+  .bubble .dot {
+    width: 16px; height: 16px; border-radius: 50%; flex: none;
+    background: var(--bubble-tone, var(--color-text)); color: var(--color-surface);
+    font-size: var(--font-size-2xs); line-height: 16px; text-align: center; font-weight: 700;
+  }
+  .bubble .txt { font-size: var(--font-size-xs); line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row { display: flex; align-items: flex-start; gap: 4px; }
+  .host {
+    width: 64px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px;
+    padding: 2px 1px 4px; border-radius: var(--radius-md); cursor: pointer;
+    background: transparent; border: 0; color: inherit; font: inherit; text-align: center;
+  }
+  .host:hover { background: var(--pet-halo); }
+  .host.selected { background: var(--panel-idle-soft); }
+  .ring {
+    position: relative; width: 50px; height: 50px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    border: 2px solid var(--panel-line-strong); background: var(--panel-surface);
+    transition: border-color var(--dur-quick) var(--ease-out-soft), box-shadow var(--dur-quick) var(--ease-out-soft);
+  }
+  .face { width: 44px; height: 44px; border-radius: 50%; object-fit: contain; display: block; }
+  .mono {
+    display: none; width: 40px; height: 40px; border-radius: 50%;
+    align-items: center; justify-content: center;
+    color: var(--color-surface); font-size: var(--font-size-lg); font-weight: 700;
+    background: var(--mono-tone, var(--color-text));
+  }
+  .host[data-mono="1"] .face { display: none; }
+  .host[data-mono="1"] .mono { display: flex; }
+  /* 四态：在做（呼吸） / 等你确认（剪贴板角标+数字） / 卡住（警示+灰罩） / 空闲（降饱和） */
+  .host[data-state="working"] .ring { border-color: var(--color-ok); animation: rr-breathe 1.8s var(--ease-out-soft) infinite; }
+  .host[data-state="confirm"] .ring { border-color: var(--color-warn); }
+  .host[data-state="blocked"] .ring { border-color: var(--color-danger); }
+  .host[data-state="blocked"] .face, .host[data-state="blocked"] .mono { filter: grayscale(.85) brightness(.92); }
+  .host[data-state="idle"] .face, .host[data-state="idle"] .mono { filter: grayscale(.65) saturate(.55); opacity: .82; }
+  @keyframes rr-breathe {
+    0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-ok) 0%, transparent); }
+    50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-ok) 26%, transparent); }
+  }
+  .badge {
+    position: absolute; top: -3px; right: -4px; min-width: 16px; height: 16px; padding: 0 3px;
+    border-radius: var(--radius-pill); background: var(--color-danger); color: var(--color-surface);
+    font-size: var(--font-size-2xs); line-height: 16px; font-weight: 700;
+  }
+  .host[data-state="confirm"] .badge { background: var(--color-warn); }
+  .extra {
+    position: absolute; bottom: -1px; right: -5px; height: 15px; padding: 0 3px;
+    border-radius: var(--radius-pill); background: var(--color-primary); color: var(--color-surface);
+    font-size: var(--font-size-2xs); line-height: 15px; font-weight: 700;
+  }
+  .free {
+    position: absolute; top: -2px; left: -6px; height: 14px; padding: 0 3px;
+    border-radius: var(--radius-pill); background: var(--panel-ok-soft); color: var(--panel-ok-ink);
+    font-size: 9px; line-height: 14px; font-weight: 600;
+  }
+  .chip { width: 100%; font-size: 9px; line-height: 11px; color: var(--panel-accent-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chip b { color: var(--panel-ink-strong); font-weight: 700; }
+  .title { width: 100%; font-size: 9px; line-height: 11px; color: var(--panel-ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .quota { width: 56px; height: 4px; margin-top: 1px; border-radius: var(--radius-pill); background: var(--panel-line); overflow: hidden; }
+  .quota i { display: block; height: 100%; border-radius: inherit; background: var(--quota-tone, var(--color-hint)); }
+  .quota[data-quota="ok"] { --quota-tone: var(--color-ok); }
+  .quota[data-quota="low"] { --quota-tone: var(--color-warn); }
+  .quota[data-quota="exhausted"] { --quota-tone: var(--color-danger); }
+  .quota[data-quota="unknown"] { --quota-tone: var(--color-hint); }
+  .qtext { font-size: 8px; line-height: 10px; color: var(--panel-ink-faint); white-space: nowrap; }
+  .more {
+    width: 30px; flex: none; align-self: center; height: 50px; border: 0; border-radius: var(--radius-md);
+    background: var(--panel-tint); color: var(--panel-ink-soft); font-size: var(--font-size-xs); font-weight: 700; cursor: pointer;
+  }
+  .more:hover { background: var(--panel-tint-strong); }
+  .list {
+    width: 100%; max-width: 300px; display: flex; flex-direction: column; gap: 2px;
+    padding: 5px 6px; border-radius: var(--radius-md);
+    background: var(--panel-surface); border: 1px solid var(--panel-line); box-shadow: var(--panel-shadow);
+  }
+  .list .who { font-size: var(--font-size-2xs); color: var(--panel-ink-soft); }
+  .ticket {
+    display: flex; align-items: center; gap: 6px; width: 100%; padding: 3px 4px; border: 0;
+    border-radius: var(--radius-xs); background: transparent; color: inherit; font: inherit;
+    font-size: var(--font-size-xs); line-height: 15px; cursor: pointer; text-align: left;
+  }
+  .ticket:hover { background: var(--panel-tint); }
+  .ticket .tid { flex: none; font-weight: 700; color: var(--panel-ink-strong); }
+  .ticket .ttl { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ticket .lane { flex: none; font-size: var(--font-size-2xs); color: var(--panel-ink-soft); }
+  .ticket[data-lane="blocked"] .lane { color: var(--panel-danger-ink); }
+  .ticket[data-lane="confirm"] .lane, .ticket[data-lane="review"] .lane { color: var(--panel-warn-ink); }
+  .ticket[data-lane="working"] .lane { color: var(--panel-ok-ink); }
+  .empty { font-size: var(--font-size-xs); color: var(--panel-ink-faint); padding: 4px; }
+  /* 每个宿主固定一个颜色：有立绘用于圆环/气泡点，没有立绘用同色首字圆片兜底 */
+  [data-character="codex"] { --bubble-tone: var(--color-primary); --mono-tone: var(--color-primary); }
+  [data-character="claude"] { --bubble-tone: var(--color-warn); --mono-tone: var(--color-warn); }
+  [data-character="deepseek"] { --bubble-tone: var(--color-primary-soft); --mono-tone: var(--color-primary-soft); }
+  [data-character="zcode"] { --bubble-tone: var(--color-ok); --mono-tone: var(--color-ok); }
+  [data-character="grok"] { --bubble-tone: var(--color-muted); --mono-tone: var(--color-muted); }
+  [data-character="gemini"] { --bubble-tone: var(--color-text); --mono-tone: var(--color-text); }
+  [data-character="kimi"] { --bubble-tone: var(--color-danger); --mono-tone: var(--color-danger); }
+  @media (prefers-reduced-motion: reduce) {
+    body, body * { animation: none !important; transition: none !important; }
+    .bubble { opacity: 1; transform: none; }
+  }
+</style>
+</head>
+<body>
+<div id="rail" class="rail">
+  <div id="bubbles" class="bubbles"></div>
+  <div id="host-list" class="list" hidden></div>
+  <div id="row" class="row"></div>
+</div>
+<script src="charrail.js"></script>
+</body>
+</html>

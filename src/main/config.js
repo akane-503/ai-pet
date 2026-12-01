@@ -39,6 +39,7 @@ function defaultConfig() {
       showOverFullscreen: true,   // 其他应用全屏时仍显示；关闭后仅在桌宠所在屏幕临时隐藏
       snapScreen: true,
       snapWindows: true,
+      charRailOn: true,           // 桌宠旁的角色值守条（默认开）
       fullAmountCNY: 100,         // 余额多少算“吃饱”（影响体型）
       opacity: 1,
       quipsOn: true,
