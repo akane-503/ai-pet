@@ -1,14 +1,14 @@
 'use strict';
 (function () {
   const $ = (s) => document.querySelector(s);
-  const root = $('#root'), body = $('#body'), img = $('#char-img'), bubble = $('#bubble'), gif = $('#gif');
+  const root = $('#root'), body = $('#body'), img = $('#char-img'), prevImg = $('#char-prev'), bubble = $('#bubble'), gif = $('#gif');
   const puffText = $('#puff-text'), l1 = $('#l1'), l2 = $('#l2'), l3 = $('#l3'), textBox = $('#text'), menuBtn = $('#menu-btn');
   const sndPress = $('#snd-press'), sndRelease = $('#snd-release');
   const ASSETS = window.pet.assetsDir;
   if (location.hash === '#left') root.classList.add('left');
 
   let data = { snapshots: {}, ledgers: {}, config: null, activity: {}, character: 'deepseek', characterImages: {} };
-  let character = null, imgSrc = null, portraitTimer = null;
+  let character = null, imgSrc = null, portraitTimer = null, charSwapTimer = null;
   let alphaCanvas = null, alphaCtx = null, alphaBox = null;
   let pages = [], pageIdx = 0, bubbleTimer = null, bubbleMode = null, noticeQueue = [], noticeLink = null, noticeId = null;
   const seenNotices = new Set();
@@ -91,7 +91,20 @@
     if (ch === character && src === imgSrc) return;
     const characterChanged = ch !== character;
     const hop = characterChanged && character !== null;
+    const crossFrom = characterChanged && img.getAttribute('src') ? img.src : '';
     character = ch; imgSrc = src;
+    if (crossFrom && prevImg) {
+      // 旧立绘留在下层 200ms 淡出，新立绘淡入，桌宠换工具角色不硬切。
+      prevImg.src = crossFrom;
+      prevImg.hidden = false;
+      root.classList.add('char-swap');
+      clearTimeout(charSwapTimer);
+      charSwapTimer = setTimeout(() => {
+        root.classList.remove('char-swap');
+        prevImg.hidden = true;
+        prevImg.removeAttribute('src');
+      }, 220);
+    }
     if (characterChanged && gifTimer) {
       pages = buildPages(); pageIdx = 0; bubbleMode = 'info'; renderPage(false); armBubbleTimer();
     }

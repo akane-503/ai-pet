@@ -338,7 +338,8 @@ function buildRail(options = {}) {
     if (percent) return percent;
     return a.label.localeCompare(b.label, 'zh-CN');
   });
-  // 召唤花名册：按角色去重，补上所有已知模型角色（没工单/没额度也显示灰点），最多 10 个 + N。
+  // 召唤第一屏只露「相关角色」；没被用到的角色折叠进 +N，点 +N 才展开完整花名册。
+  const relevant = dedupeRoster(entries, options.currentHost || '');
   const roster = dedupeRoster(entries, options.currentHost || '');
   const have = new Set(roster.map((entry) => entry.character));
   for (const known of (Array.isArray(options.knownCharacters) ? options.knownCharacters : [])) {
@@ -347,6 +348,7 @@ function buildRail(options = {}) {
     have.add(character);
     roster.push(rosterPlaceholder(character, known.label));
   }
+  const relevantShown = relevant.slice(0, ROSTER_LIMIT);
   return {
     generatedAt: radar.generatedAt || iso(options.now),
     project: asObject(radar.project) ? radar.project : { name: '', goal: '' },
@@ -357,6 +359,8 @@ function buildRail(options = {}) {
       collapsed: Math.max(0, entries.length - COLLAPSED),
       expanded: Math.max(0, entries.length - EXPANDED),
     },
+    relevant: relevantShown,
+    relevantMore: Math.max(0, roster.length - relevantShown.length),
     roster: roster.slice(0, ROSTER_LIMIT),
     rosterMore: Math.max(0, roster.length - ROSTER_LIMIT),
     totals: {

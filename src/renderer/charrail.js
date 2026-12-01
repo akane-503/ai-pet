@@ -35,6 +35,8 @@
   let bubbles = [];
   let expanded = false;
   let compact = false;
+  let rosterOpen = false;
+  let currentActive = '';
   let selected = '';
   let collapseTimer = null;
   let lastHit = null;
@@ -82,9 +84,12 @@
     setTimeout(() => { if (!tipBox.classList.contains('in')) tipBox.hidden = true; }, 150);
   }
 
-  function hostNode(entry) {
+  function hostNode(entry, index = 0) {
     const node = document.createElement('div');
-    node.className = 'host' + (selected === entry.host ? ' selected' : '');
+    node.className = 'host'
+      + (selected === entry.host ? ' selected' : '')
+      + (currentActive && entry.character === currentActive ? ' active' : '');
+    node.style.setProperty('--i', String(index));
     node.dataset.host = entry.host;
     node.dataset.state = entry.state;
     node.dataset.character = entry.character;
@@ -175,10 +180,16 @@
     node.addEventListener('mouseleave', hideTip);
     node.addEventListener('click', (event) => {
       event.stopPropagation();
+      if (compact) {
+        // 召唤态点头像 = 切到该工具：主进程负责激活窗口/打开面板并让桌宠换角色。
+        selected = entry.host;
+        if (api.summon) api.summon();
+        if (api.focus) api.focus({ host: entry.host, character: entry.character });
+        render();
+        return;
+      }
       selected = selected === entry.host ? '' : entry.host;
       setExpanded(true);
-      // 点头像展开详情并钉住；再点一次/退出详情才恢复自动收起。
-      if (compact) { if (selected) { if (api.pin) api.pin(); } else if (api.unpin) api.unpin(); }
       render();
     });
     return node;
@@ -187,17 +198,28 @@
   function renderRow() {
     row.replaceChildren();
     if (!model) return;
-    const hosts = compact ? (model.roster || model.expanded) : (expanded ? model.expanded : model.collapsed);
-    const more = compact ? (model.rosterMore || 0) : (expanded ? model.more.expanded : model.more.collapsed);
-    for (const entry of hosts) row.append(hostNode(entry));
+    const hosts = compact
+      ? (rosterOpen ? (model.roster || []) : (model.relevant || model.roster || []))
+      : (expanded ? model.expanded : model.collapsed);
+    const more = compact
+      ? (rosterOpen ? (model.rosterMore || 0) : (model.relevantMore ?? model.rosterMore ?? 0))
+      : (expanded ? model.more.expanded : model.more.collapsed);
+    hosts.forEach((entry, index) => row.append(hostNode(entry, index)));
     if (more > 0) {
       const button = document.createElement('button');
       button.className = 'more';
       button.type = 'button';
       button.textContent = '+' + more;
-      button.title = '还有 ' + more + ' 个角色，点开看全部';
+      button.title = compact ? '展开完整花名册（还有 ' + more + ' 个角色）' : '还有 ' + more + ' 个角色，点开看全部';
       button.addEventListener('click', (event) => {
         event.stopPropagation();
+        if (compact) {
+          rosterOpen = true;
+          rail.classList.add('roster-open');
+          if (api.summon) api.summon();
+          render();
+          return;
+        }
         setExpanded(true);
         render();
       });
@@ -326,12 +348,33 @@
     model = payload && payload.entries ? payload : null;
     compact = !!(payload && payload.mode === 'summon');
     rail.classList.toggle('compact', compact);
+    if (model && payload.currentCharacter) currentActive = payload.currentCharacter;
     bubbles = model && Array.isArray(model.bubbles) ? model.bubbles.slice() : [];
-    if (selected && (!model || !model.entries.some((entry) => entry.host === selected))) selected = '';
+    if (compact && model && !(Array.isArray(model.relevant) ? model.relevant : model.entries).length) rosterOpen = false;
+    rail.classList.toggle('roster-open', compact && rosterOpen);
+    if (selected && model) {
+      const known = [...(model.entries || []), ...(model.roster || []), ...(model.relevant || [])];
+      if (!known.some((entry) => entry.host === selected)) selected = '';
+    }
     render();
   }
 
   api.on('data', apply);
+  api.on('shown', () => {
+    rail.classList.remove('closing');
+    rail.classList.remove('in');
+    void rail.offsetWidth;
+    rail.classList.add('in');
+  });
+  api.on('closing', () => {
+    rail.classList.remove('in');
+    rail.classList.add('closing');
+  });
+  api.on('active', (character) => {
+    if (typeof character !== 'string' || !character) return;
+    currentActive = character;
+    render();
+  });
 
   rail.addEventListener('mouseenter', () => {
     clearTimeout(collapseTimer);

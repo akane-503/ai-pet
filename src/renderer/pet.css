@@ -13,6 +13,12 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 @keyframes breathe { 0%, 100% { transform: scale(var(--chub), 1); } 50% { transform: scale(calc(var(--chub) * 1.01), 1.022); } }
 .hop .body { animation: hop .5s cubic-bezier(.3,1.5,.6,1); }
 @keyframes hop { 0% { transform: translateY(0) } 35% { transform: translateY(calc(var(--u) * -40)) scale(1.03) } 70% { transform: translateY(0) scale(.99) } 100% { transform: none } }
+/* 前后台/切换工具：旧立绘淡出 + 轻微上滑，新立绘 200ms 淡入下滑，避免硬切 */
+.img.prev { opacity: 0; }
+.char-swap .img.prev { animation: char-prev 200ms ease both; }
+.char-swap #char-img { animation: char-in 200ms var(--ease-out-soft) both; }
+@keyframes char-in { from { opacity: 0; transform: translateY(calc(var(--u) * 8)) scaleX(var(--chub)); } to { opacity: 1; transform: translateY(0) scaleX(var(--chub)); } }
+@keyframes char-prev { from { opacity: 1; transform: translateY(0) scaleX(var(--chub)); } to { opacity: 0; transform: translateY(calc(var(--u) * -6)) scaleX(var(--chub)); } }
 
 /* 气泡（原版几何） */
 .bubble { position: absolute; left: 0; top: 0; width: 100%; aspect-ratio: 1026/700; pointer-events: none; z-index: 1; }
@@ -120,5 +126,6 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
   .bubble, .bubble.open { translate: none !important; transition: none !important; }
   .bubble > svg { transition: none !important; }
   .img { transition: none !important; }
+  .char-swap .img, .char-swap #char-img { animation: none !important; }
   .root.hover .img { filter: drop-shadow(0 2px 3px var(--pet-figure-shadow)) !important; }
 }
