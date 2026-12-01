@@ -692,26 +692,28 @@ test('cockpit stays inside the panel width at narrow and zoomed layouts', () => 
 
 test('cockpit ack writes team-acks.json and moves the item across lanes', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-cockpit-'));
-  const legacyBoard = { tasks: { 'T-901': { id: 'T-901', title: '待确认的票', status: '待验收', needsHuman: true } } };
-  const before = teamRadar.buildRadar({ legacyBoard, now: CP_NOW });
+  const head = 'abc1234';
+  const legacyBoard = { tasks: { 'T-901': { id: 'T-901', title: '待确认的票', status: '待验收', needsHuman: true, evidence: [{ head }] } } };
+  const radarInput = { projectRoot: dir, legacyBoard, userDataDir: dir, now: CP_NOW };
+  const before = teamRadar.buildRadar(radarInput);
   assert.equal(before.lanes.find((lane) => lane.key === 'confirm').items.length, 1);
 
-  const record = await cockpit.writeAck(dir, { id: 'T-901', decision: 'ok', head: 'abc1234' });
+  const record = await cockpit.writeAck(dir, { projectRoot: dir, id: 'T-901', decision: 'ok', head });
   assert.equal(record.decision, 'ok');
   assert.equal(record.by, 'sponsor');
   assert.ok(Number.isFinite(Date.parse(record.at)));
   assert.equal(path.basename(cockpit.ackLedgerPath(dir)), 'team-acks.json');
   const saved = JSON.parse(fs.readFileSync(path.join(dir, 'team-acks.json'), 'utf8'));
-  assert.equal(saved.version, 1);
-  assert.equal(saved.acks['T-901'].decision, 'ok');
+  assert.equal(saved.version, 2);
+  assert.equal(Object.values(saved.scopedAcks)[0].decision, 'ok');
 
-  const okRadar = teamRadar.buildRadar({ legacyBoard, acks: teamRadar.readAcks(dir), now: CP_NOW });
+  const okRadar = teamRadar.buildRadar(radarInput);
   assert.deepEqual(okRadar.lanes.find((lane) => lane.key === 'confirm').items, []);
   assert.deepEqual(okRadar.lanes.find((lane) => lane.key === 'landed').items.map((item) => item.id), ['T-901']);
 
-  await assert.rejects(() => cockpit.writeAck(dir, { id: 'T-901', decision: 'issue', note: '   ' }), /有问题必须填一行原因/);
-  await cockpit.writeAck(dir, { id: 'T-901', decision: 'issue', note: '按钮错位' });
-  const issueRadar = teamRadar.buildRadar({ legacyBoard, acks: teamRadar.readAcks(dir), now: CP_NOW });
+  await assert.rejects(() => cockpit.writeAck(dir, { projectRoot: dir, id: 'T-901', head, decision: 'issue', note: '   ' }), /有问题必须填一行原因/);
+  await cockpit.writeAck(dir, { projectRoot: dir, id: 'T-901', head, decision: 'issue', note: '按钮错位' });
+  const issueRadar = teamRadar.buildRadar(radarInput);
   const blocked = issueRadar.lanes.find((lane) => lane.key === 'blocked').items;
   assert.deepEqual(blocked.map((item) => item.id), ['T-901']);
   assert.equal(blocked[0].ack.note, '按钮错位');
@@ -735,7 +737,7 @@ test('cockpit tray badge shows confirm plus blocked and the menu item opens the 
   const pulse = cockpit.trayPulse({ counts: { confirm: 21, blocked: 2 } });
   assert.deepEqual(pulse, {
     confirm: 21, blocked: 2, total: 23,
-    label: '23 项等你确认', tooltip: 'AI 桌宠 · 23 项等你确认',
+    label: '21 项等你确认 · 2 项卡住', tooltip: 'AI 桌宠 · 21 项等你确认 · 2 项卡住',
   });
   const clean = cockpit.trayPulse({ counts: { confirm: 0, blocked: 0 } });
   assert.equal(clean.total, 0);
@@ -746,7 +748,8 @@ test('cockpit tray badge shows confirm plus blocked and the menu item opens the 
   assert.match(mainSource, /applyTeamPulse\(radar\)/);
   assert.match(mainSource, /const pulse = typeof teamPulse/);
   assert.match(mainSource, /pulse\.total/);
-  assert.match(mainSource, /tray\.setToolTip\(pulse\.tooltip\)/);
+  assert.match(mainSource, /teamPulse\?\.tooltip/);
+  assert.match(mainSource, /label: '📊 ' \+ pulse\.label/);
   assert.match(mainSource, /ipcMain\.handle\('cockpit:read'/);
   assert.match(mainSource, /ipcMain\.handle\('cockpit:ack'/);
   assert.match(mainSource, /cockpit\.writeAck\(userData/);

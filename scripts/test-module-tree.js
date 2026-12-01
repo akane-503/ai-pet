@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const { execFileSync } = require('node:child_process');
+const { trayPulse, writeAck, readAckLedger } = require('../src/main/cockpit');
 const { buildModuleTree } = require('../src/main/module-tree');
 const { readModuleProgress, buildTeamboard } = require('../src/main/module-status');
 const { buildRadar, diffRadar, readAcks, cherryVerdict } = require('../src/main/team-radar');
@@ -408,29 +410,73 @@ test('radar takes the PM branch from modules.ticketId and the worktree from laun
   assert.equal(radar.live.length, 1);
 });
 
-test('radar honours the local ack ledger: ok lands, issue blocks', () => {
-  const radar = buildRadar({
-    projectRoot: 'D:/ai-pet',
-    legacyBoard: {
-      tasks: {
-        'T-050': { id: 'T-050', title: '看好的样子', status: '待验收', needsHuman: true, evidence: [] },
-        'T-051': { id: 'T-051', title: '有问题的样子', status: '待验收', needsHuman: true, evidence: [] },
-      },
+function visualReviewBoard(head) {
+  return {
+    tasks: {
+      'T-050': { id: 'T-050', title: '看好的样子', status: '待验收', needsHuman: true, evidence: [{ head }] },
+      'T-051': { id: 'T-051', title: '有问题的样子', status: '待验收', needsHuman: true, evidence: [{ head }] },
     },
-    acks: {
-      'T-050': { decision: 'ok', at: '2026-12-01T11:00:00.000Z', note: '' },
-      'T-051': { decision: 'issue', at: '2026-12-01T11:00:00.000Z', note: '气泡挡住按钮' },
-    },
-    gitFacts: { main: 'abc1234', branches: {}, merged: [] },
-    now: RADAR_NOW,
-  });
-  const lanes = radarLanes(radar);
+  };
+}
+
+test('radar scopes persisted acknowledgements to the project and task revision', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-scoped-acks-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const projectRoot = path.join(dir, 'alpha');
+  const alternateProject = path.join(dir, 'beta');
+  const alias = path.join(dir, 'alpha-link');
+  fs.mkdirSync(projectRoot);
+  fs.mkdirSync(alternateProject);
+  fs.symlinkSync(projectRoot, alias, 'junction');
+  const head = 'abc1234';
+  const legacyBoard = visualReviewBoard(head);
+  const legacyRecord = { decision: 'ok', head, note: '原始记录', by: 'sponsor' };
+  fs.writeFileSync(path.join(dir, 'team-acks.json'), JSON.stringify({ version: 1, acks: { 'T-050': legacyRecord } }));
+  const before = buildRadar({ projectRoot, legacyBoard, userDataDir: dir });
+  assert.equal(before.counts.confirm, 2, '旧记录没有项目身份，无从安全归属');
+
+  await Promise.all([
+    writeAck(dir, { projectRoot: alias, id: 'T-050', decision: 'ok', head }),
+    writeAck(dir, { projectRoot, id: 'T-051', decision: 'issue', note: '气泡挡住按钮', head }),
+  ]);
+  const lanes = radarLanes(buildRadar({
+    projectRoot, legacyBoard, userDataDir: dir, gitFacts: { main: 'deadbea', branches: {}, merged: [] },
+  }));
   assert.equal(lanes.confirm.items.length, 0);
   assert.ok(lanes.landed.items.some((item) => item.id === 'T-050'));
   const issue = lanes.blocked.items.find((item) => item.id === 'T-051');
-  assert.ok(issue);
   assert.equal(issue.ack.note, '气泡挡住按钮');
   assert.ok(issue.badges.includes('你说有问题'));
+
+  const restarted = execFileSync(process.execPath, ['-e',
+    'const { buildRadar } = require(process.argv[1]); console.log(JSON.stringify(buildRadar(JSON.parse(process.argv[2])).counts));',
+    require.resolve('../src/main/team-radar'), JSON.stringify({ projectRoot: alias, legacyBoard, userDataDir: dir }),
+  ], { encoding: 'utf8', windowsHide: true });
+  assert.deepEqual(JSON.parse(restarted), { confirm: 0, review: 0, working: 0, queued: 0, landed: 1, blocked: 1 });
+
+  const changed = buildRadar({ projectRoot, legacyBoard: visualReviewBoard('abc1235'), userDataDir: dir });
+  assert.equal(changed.counts.confirm, 2);
+  const unrelated = buildRadar({ projectRoot: alternateProject, legacyBoard, userDataDir: dir });
+  assert.equal(unrelated.counts.confirm, 2);
+  assert.deepEqual(readAckLedger(dir).acks['T-050'], legacyRecord);
+});
+
+test('legacy acknowledgement with explicit matching project and task revision still applies', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-legacy-acks-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const head = 'abc1234';
+  fs.writeFileSync(path.join(dir, 'team-acks.json'), JSON.stringify({
+    version: 1,
+    acks: { 'T-050': { projectRoot: dir, decision: 'ok', head }, 'T-051': { projectRoot: dir, decision: 'ok' } },
+  }));
+  const radar = buildRadar({ projectRoot: dir, legacyBoard: visualReviewBoard(head), userDataDir: dir });
+  assert.equal(radar.counts.landed, 1);
+  assert.equal(radar.counts.confirm, 1);
+});
+
+test('tray distinguishes confirmation and blocked counts', () => {
+  assert.equal(trayPulse({ counts: { confirm: 0, blocked: 2 } }).tooltip, 'AI 桌宠 · 2 项卡住');
+  assert.equal(trayPulse({ counts: { confirm: 2, blocked: 3 } }).label, '2 项等你确认 · 3 项卡住');
 });
 
 test('radar ranks a blocked ticket above confirm', () => {

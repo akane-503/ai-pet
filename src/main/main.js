@@ -1634,7 +1634,6 @@ function applyTeamPulse(radar) {
   teamPulse = pulse;
   if (key === teamPulseKey) return pulse;
   teamPulseKey = key;
-  if (tray) tray.setToolTip(pulse.tooltip);
   updateTrayMenu();
   return pulse;
 }
@@ -1672,7 +1671,7 @@ function buildMenuTemplate() {
   const pulse = typeof teamPulse === 'object' && teamPulse ? teamPulse : { total: 0 };
   return [
     ...(pulse.total ? [
-      { id: 'team-confirm', label: `✅ ${pulse.total} 项等你确认`, click: () => openProjectPanel() },
+      { id: 'team-confirm', label: '📊 ' + pulse.label, click: () => openProjectPanel() },
       { type: 'separator' },
     ] : []),
     ...(quotaUnread ? [
@@ -1764,7 +1763,7 @@ function petMenuTemplate() {
 function updateTrayMenu() {
   if (!tray) return;
   tray.setContextMenu(Menu.buildFromTemplate(buildMenuTemplate()));
-  const base = teamPulse && teamPulse.total ? `AI 桌宠 · ${teamPulse.total} 项等你确认` : 'AI 桌宠';
+  const base = teamPulse?.tooltip || 'AI 桌宠';
   tray.setToolTip(quotaReminderCount() ? `${base} · 额度提醒` : base);
 }
 function createTray() {
@@ -2731,11 +2730,16 @@ ipcMain.handle('cockpit:ack', async (e, payload) => {
   if (!panelWin || panelWin.isDestroyed() || e.sender !== panelWin.webContents) throw new Error('仅项目面板可记录验收结论');
   const input = payload && typeof payload === 'object' ? payload : {};
   const root = await cockpitProjectRoot(input.root);
+  const currentRadar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
+  const confirm = currentRadar.lanes.find((lane) => lane.key === 'confirm');
+  const item = confirm?.items.find((item) => item.id === input.id && item.head === input.head);
+  if (!item?.head) throw new Error('工单已更新或缺少提交版本，请刷新后再验收。');
   const ack = await cockpit.writeAck(userData, {
-    id: input.id,
+    projectRoot: root,
+    id: item.id,
     decision: input.decision,
     note: input.note,
-    head: input.head,
+    head: item.head,
   });
   // 台账每次 buildRadar 都重新读，写完立即重算即可看到条目换泳道。
   const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
