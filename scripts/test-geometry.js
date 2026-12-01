@@ -62,3 +62,35 @@ test('window size lands on whole physical pixels at common DPI factors', () => {
     assert.equal((base + padding * 2) % 4, 0, 'width 为 4 的倍数，25% 步进 DPI 均为整数像素');
   }
 });
+
+/* ---------- 角色值守条（T-018） ---------- */
+
+test('char rail picks the opposite side of the screen from the pet', () => {
+  const area = { x: 0, y: 0, width: 1920, height: 1032 };
+  const size = { width: 210, height: 96 };
+  const left = geometry.charRailPlace({ x: 200, y: 500, width: 200, height: 240 }, area, size, 8);
+  assert.equal(left.side, 'right');
+  assert.equal(left.x, 200 + 200 + 8);
+  assert.equal(left.y, 500 + 120 - 48);
+  const right = geometry.charRailPlace({ x: 1500, y: 500, width: 200, height: 240 }, area, size, 8);
+  assert.equal(right.side, 'left');
+  assert.equal(right.x, 1500 - 210 - 8);
+});
+
+test('char rail clamps to the work area and stays beside the pet edge', () => {
+  const area = { x: 40, y: 20, width: 900, height: 700 };
+  const size = { width: 200, height: 100 };
+  // 桌宠横跨右半屏时条在左；左边放不下就贴工作区左缘，并垂直夹到底边。
+  const edge = geometry.charRailPlace({ x: 70, y: 650, width: 900, height: 260 }, area, size, 8);
+  assert.equal(edge.side, 'left');
+  assert.equal(edge.x, area.x);
+  assert.equal(edge.y, area.y + area.height - size.height);
+  // 负坐标的第二块显示器：按桌宠所在工作区计算，不按主屏。
+  const second = { x: -1360, y: 100, width: 1360, height: 900 };
+  const far = geometry.charRailPlace({ x: -1300, y: 100, width: 200, height: 240 }, second, size, 8);
+  assert.equal(far.side, 'right');
+  assert.equal(far.x, -1300 + 200 + 8);
+  assert.equal(far.y, 100 + 120 - 50);
+  assert.ok(far.x >= second.x && far.x + far.width <= second.x + second.width);
+  assert.ok(far.y >= second.y && far.y + far.height <= second.y + second.height);
+});

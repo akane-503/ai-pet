@@ -1,0 +1,523 @@
+'use strict';
+
+/*
+ * 角色值守条（m-charrail）的纯逻辑层。
+ *
+ * 职责：
+ *   - 把 radar.lanes / radar.hosts 折成「一个宿主 = 一个角色」的值守条模型
+ *     （排序、3/6 收起展开、状态环四态、额度细环、工单 chip）。
+ *   - 把雷达跃迁、额度变化、3 小时无动作、租约过期变成每个角色自己的小气泡，
+ *     并守住「同角色最多 1 个 / 全局最多 3 个 / 5 分钟同 dedupeKey 不重复 /
+ *     静默时段只更新角标」这几条硬规则。
+ *   - 读写事件台账 `%APPDATA%/AI 桌宠/team-radar-events.json`（去重与冷却）。
+ *
+ * 不创建窗口、不读 Electron、不发网络请求；窗口与轮询在 main.js，渲染在 charrail.html。
+ */
+
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const path = require('node:path');
+
+const { diffRadar } = require('./team-radar');
+
+const COLLAPSED = 3;
+const EXPANDED = 6;
+const TEXT_MAX = 24;
+const BUBBLE_MS = 6000;
+const BUBBLE_DEDUPE_MS = 5 * 60 * 1000;
+const MAX_PER_HOST = 1;
+const MAX_GLOBAL = 3;
+const LEDGER_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+const STUCK_IDLE_MINUTES = 180;
+const EVENT_FILE = 'team-radar-events.json';
+
+const ACTIVE_LANES = new Set(['working', 'confirm', 'review', 'blocked']);
+const LANE_ORDER = { working: 0, blocked: 1, confirm: 2, review: 3, landed: 4, queued: 5 };
+const EVENT_PRIORITY = {
+  blocked: 0, stale: 0, 'lease-expired': 0,
+  submitted: 1, quota: 2, landed: 3, recovered: 4, 'confirm-needed': 5,
+};
+const QUOTA_RANK = { ok: 0, low: 1, exhausted: 2, unknown: 3 };
+
+function oneLine(value, max) {
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  const chars = Array.from(text);
+  return chars.length > max ? chars.slice(0, max - 1).join('') + '…' : text;
+}
+
+/** 气泡一行不超过 24 个字符（汉字按 1 个算，emoji 也不会被劈开）。 */
+function bubbleLine(value) {
+  return oneLine(value, TEXT_MAX);
+}
+
+function asObject(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+}
+
+function iso(now) {
+  return new Date(now).toISOString();
+}
+
+function itemKey(item) {
+  return `${item.source}:${item.id}`;
+}
+
+function worktreeLabel(worktree) {
+  const text = String(worktree || '').replace(/[\\/]+$/, '');
+  return text ? path.basename(text) : '';
+}
+
+function agoText(minutes) {
+  if (!Number.isFinite(minutes)) return '';
+  if (minutes < 60) return `${Math.max(1, Math.round(minutes))} 分钟前`;
+  const hours = Math.round(minutes / 60);
+  return `${hours} 小时前`;
+}
+
+/** 雷达里出现的所有条目，按 source:id 去重。lanes 比 live 全，live 只作兜底。 */
+function radarItems(radar) {
+  const map = new Map();
+  for (const lane of (radar && Array.isArray(radar.lanes) ? radar.lanes : [])) {
+    for (const item of (Array.isArray(lane.items) ? lane.items : [])) {
+      if (!asObject(item)) continue;
+      map.set(itemKey(item), { ...item, lane: item.lane || lane.key });
+    }
+  }
+  for (const item of (radar && Array.isArray(radar.live) ? radar.live : [])) {
+    if (!asObject(item) || map.has(itemKey(item))) continue;
+    map.set(itemKey(item), { ...item, lane: 'working' });
+  }
+  return [...map.values()];
+}
+
+/** radar.hosts 之外的宿主也要有自己的头像：从条目里补一条未知额度。 */
+function hostFacts(radar) {
+  const map = new Map();
+  for (const host of (radar && Array.isArray(radar.hosts) ? radar.hosts : [])) {
+    if (!asObject(host) || !host.host) continue;
+    map.set(host.host, {
+      host: host.host,
+      label: oneLine(host.label, 40) || host.host,
+      character: oneLine(host.character, 24) || host.host,
+      provider: oneLine(host.provider, 40),
+      state: ['ok', 'low', 'exhausted'].includes(host.state) ? host.state : 'unknown',
+      headroom: Number.isFinite(host.headroom) ? Math.max(0, Math.min(1, host.headroom)) : null,
+      percent: Number.isFinite(host.headroom) ? Math.round(Math.max(0, Math.min(1, host.headroom)) * 100) : null,
+      note: oneLine(host.note, 120),
+      free: !!host.free,
+      model: oneLine(host.model, 60),
+      costCny: Number.isFinite(host.costCny) ? host.costCny : null,
+    });
+  }
+  return map;
+}
+
+function compareTickets(a, b) {
+  const lane = (LANE_ORDER[a.lane] ?? 9) - (LANE_ORDER[b.lane] ?? 9);
+  if (lane) return lane;
+  if (!!b.needsHuman !== !!a.needsHuman) return b.needsHuman ? 1 : -1;
+  return String(a.id).localeCompare(String(b.id), 'zh-CN');
+}
+
+function rateOf(rates, host) {
+  const rate = rates && typeof rates === 'object' ? rates[host] : null;
+  if (!rate || rate.kind !== 'window' || !(Number(rate.perHour) > 0)) return null;
+  return Math.round(rate.perHour * 10) / 10;
+}
+
+/**
+ * 值守条模型。entries 已按「在做 > 卡住 > 待验收 > 有额度的空闲 > 其他」排序；
+ * collapsed 固定 3 个 + more.collapsed，expanded 最多 6 个 + more.expanded。
+ */
+function buildRail(options = {}) {
+  const radar = asObject(options.radar) || {};
+  const rates = asObject(options.rates) || {};
+  const now = Number.isFinite(options.now) ? options.now : Date.now();
+  const hosts = hostFacts(radar);
+  const grouped = new Map();
+  for (const item of radarItems(radar)) {
+    const host = oneLine(item.host, 24);
+    if (!ACTIVE_LANES.has(item.lane)) continue;
+    if (!grouped.has(host)) grouped.set(host, []);
+    grouped.get(host).push(item);
+  }
+  const entries = [];
+  for (const [host, tickets] of grouped) if (host && !hosts.has(host)) {
+    hosts.set(host, {
+      host, label: host, character: host, provider: '', state: 'unknown', headroom: null,
+      percent: null, note: '', free: false, model: '', costCny: null,
+    });
+  }
+  for (const host of hosts.values()) {
+    const tickets = (grouped.get(host.host) || []).slice().sort(compareTickets);
+    const working = tickets.filter((item) => item.lane === 'working');
+    const blocked = tickets.filter((item) => item.lane === 'blocked');
+    const confirm = tickets.filter((item) => item.lane === 'confirm');
+    const review = tickets.filter((item) => item.lane === 'review');
+    let state = 'idle';
+    let stateLabel = '空闲';
+    if (blocked.length) { state = 'blocked'; stateLabel = '可能卡住'; }
+    else if (working.length) { state = 'working'; stateLabel = '在做'; }
+    else if (confirm.length) { state = 'confirm'; stateLabel = '等你确认'; }
+    else if (review.length) { state = 'confirm'; stateLabel = '待验收'; }
+    const first = tickets[0] || null;
+    const confirmCount = confirm.length;
+    const reason = blocked.length ? oneLine(blocked[0].gap || blocked[0].summary || blocked[0].title, 60) : '';
+    const firstAt = tickets
+      .map((item) => Date.parse(item.lastActivityAt))
+      .filter((ms) => Number.isFinite(ms))
+      .sort((a, b) => b - a)[0] || 0;
+    const idleMinutes = firstAt ? Math.max(0, Math.round((now - firstAt) / 60000)) : null;
+    const rate = rateOf(rates, host.host);
+    const entry = {
+      host: host.host,
+      label: host.label,
+      character: host.character,
+      state,
+      stateLabel,
+      reason,
+      count: tickets.length,
+      extra: Math.max(0, tickets.length - 1),
+      confirmCount,
+      pendingCount: confirm.length + review.length,
+      chip: first ? { id: first.id, source: first.source, title: oneLine(first.title, 12) } : null,
+      worktree: first ? worktreeLabel(first.worktree) : '',
+      lastActivityAt: firstAt ? iso(firstAt) : '',
+      lastActivityLabel: agoText(idleMinutes),
+      quota: {
+        state: host.state,
+        percent: host.percent,
+        headroom: host.headroom,
+        free: host.free,
+        note: host.note,
+        model: host.model,
+        ratePerHour: rate,
+        rateLabel: rate === null ? '' : `↓${rate}%/h`,
+      },
+      tickets: tickets.map((item) => ({
+        id: item.id,
+        source: item.source,
+        title: oneLine(item.title, 40),
+        lane: item.lane,
+        laneLabel: laneLabel(item.lane),
+        needsHuman: !!item.needsHuman,
+        worktree: worktreeLabel(item.worktree),
+        lastActivityAt: item.lastActivityAt || '',
+      })),
+      workingCount: working.length,
+      blockedCount: blocked.length,
+      reviewCount: review.length,
+    };
+    entries.push(entry);
+  }
+  entries.sort((a, b) => {
+    const rank = (entry) => (entry.workingCount ? 0 : entry.blockedCount ? 1
+      : (entry.reviewCount || entry.confirmCount) ? 2
+        : (entry.quota.state === 'ok' || entry.quota.state === 'low') ? 3 : 4);
+    const diff = rank(a) - rank(b);
+    if (diff) return diff;
+    const percent = (b.quota.percent ?? -1) - (a.quota.percent ?? -1);
+    if (percent) return percent;
+    return a.label.localeCompare(b.label, 'zh-CN');
+  });
+  return {
+    generatedAt: radar.generatedAt || iso(options.now),
+    project: asObject(radar.project) ? radar.project : { name: '', goal: '' },
+    entries,
+    collapsed: entries.slice(0, COLLAPSED),
+    expanded: entries.slice(0, EXPANDED),
+    more: {
+      collapsed: Math.max(0, entries.length - COLLAPSED),
+      expanded: Math.max(0, entries.length - EXPANDED),
+    },
+    totals: {
+      hosts: entries.length,
+      working: entries.filter((entry) => entry.workingCount > 0).length,
+      blocked: entries.filter((entry) => entry.blockedCount > 0).length,
+      confirm: entries.reduce((sum, entry) => sum + entry.confirmCount, 0),
+    },
+  };
+}
+
+function laneLabel(lane) {
+  return { working: '进行中', confirm: '等你确认', review: '待验收', blocked: '卡住', queued: '排队中', landed: '已落地' }[lane] || lane;
+}
+
+/* ---------- 事件与气泡 ---------- */
+
+function itemMap(radar) {
+  const map = new Map();
+  for (const item of radarItems(radar)) map.set(itemKey(item), item);
+  return map;
+}
+
+function hostOf(item) {
+  return item && typeof item.host === 'string' ? item.host : '';
+}
+
+function quotaEvents(prev, next) {
+  const events = [];
+  const before = new Map();
+  for (const host of (prev && Array.isArray(prev.hosts) ? prev.hosts : [])) {
+    if (asObject(host) && host.host) before.set(host.host, host);
+  }
+  for (const host of (next && Array.isArray(next.hosts) ? next.hosts : [])) {
+    if (!asObject(host) || !host.host) continue;
+    const old = before.get(host.host);
+    if (!old) continue;
+    const from = QUOTA_RANK[old.state] ?? 3;
+    const to = QUOTA_RANK[host.state] ?? 3;
+    if (to <= from || to === 3) continue;
+    const percent = Number.isFinite(host.percent) ? host.percent : null;
+    const bucket = percent === null ? 'na' : Math.floor(percent / 10) * 10;
+    events.push({
+      type: 'quota',
+      id: host.host,
+      source: 'quota',
+      host: host.host,
+      character: host.character || '',
+      text: percent === null ? '额度状态变了' : `额度剩 ${percent}%`,
+      dedupeKey: `quota:${host.host}:${host.state}:${bucket}`,
+      at: next.generatedAt || '',
+    });
+  }
+  return events;
+}
+
+/**
+ * 收集本轮该提醒的事件：雷达跃迁 + confirm 新增 + 3 小时无动作 + 租约过期 + 额度变差。
+ * 每条事件都尽量带上 host/character，气泡才能挂在对应角色头上。
+ */
+function collectEvents({ prev, next, seen } = {}) {
+  const items = itemMap(next);
+  const events = [];
+  const keys = new Set();
+  const hasPrev = !!asObject(prev);
+  const push = (event) => {
+    if (!event || !event.dedupeKey || keys.has(event.dedupeKey)) return;
+    keys.add(event.dedupeKey);
+    events.push(event);
+  };
+  // 首帧没有对比基线：36 条历史「已合入」不该在首次启动时一起弹出来。
+  if (hasPrev) {
+    for (const event of diffRadar(prev, next, { seen })) {
+      const item = items.get(`${event.source}:${event.id}`);
+      push({ ...event, host: hostOf(item), character: item ? item.character : '', needsHuman: !!(item && item.needsHuman) });
+    }
+  }
+  // confirm 泳道在 diffRadar 里只做聚合；值守条要的是「哪个角色完成了」，逐条补。
+  // 首帧没有对比基线，21 条历史待确认不能一次全弹，直接跳过。
+  const before = new Set();
+  for (const lane of (hasPrev && Array.isArray(prev.lanes) ? prev.lanes : [])) {
+    if (!lane || lane.key !== 'confirm') continue;
+    for (const item of (Array.isArray(lane.items) ? lane.items : [])) if (asObject(item)) before.add(itemKey(item));
+  }
+  for (const item of items.values()) {
+    if (!hasPrev || item.lane !== 'confirm' || before.has(itemKey(item))) continue;
+    push({
+      type: 'submitted',
+      id: item.id,
+      source: item.source,
+      title: item.title,
+      host: hostOf(item),
+      character: item.character || '',
+      needsHuman: true,
+      fromLane: '',
+      toLane: 'confirm',
+      at: next && next.generatedAt || '',
+      dedupeKey: `${item.id}:->confirm:${item.head || ''}`,
+    });
+  }
+  for (const item of items.values()) {
+    if (item.lane === 'landed') continue;
+    if (['working', 'confirm', 'review'].includes(item.lane)
+      && Number.isFinite(item.idleMinutes) && item.idleMinutes > STUCK_IDLE_MINUTES) {
+      const bucket = Math.floor(item.idleMinutes / 60);
+      push({
+        type: 'stale',
+        id: item.id,
+        source: item.source,
+        title: item.title,
+        host: hostOf(item),
+        character: item.character || '',
+        at: next && next.generatedAt || '',
+        dedupeKey: `${item.id}:stale:${bucket}`,
+      });
+    }
+    // 租约过期只对进行中/排队项有意义；待确认的历史票挂这个提醒是噪音。
+    if ((item.lane === 'working' || item.lane === 'queued') && item.leaseExpired) {
+      push({
+        type: 'lease-expired',
+        id: item.id,
+        source: item.source,
+        title: item.title,
+        host: hostOf(item),
+        character: item.character || '',
+        at: next && next.generatedAt || '',
+        dedupeKey: `${item.id}:lease:${item.head || ''}`,
+      });
+    }
+  }
+  for (const event of quotaEvents(prev, next)) push(event);
+  return events;
+}
+
+function bubbleText(event) {
+  const type = event && event.type;
+  const id = oneLine(event && event.id, 16);
+  if (type === 'submitted') return bubbleLine(`${id} 完成，等你确认`);
+  if (type === 'landed') return bubbleLine(`${id} 已合入 main`);
+  if (type === 'stale') return bubbleLine(`${id} 3 小时没动静，可能卡住`);
+  if (type === 'lease-expired') return bubbleLine(`${id} 租约过期，可能卡住`);
+  if (type === 'blocked') return bubbleLine(`${id} 可能卡住`);
+  if (type === 'quota') return bubbleLine(event.text || '额度状态变了');
+  if (type === 'recovered') return bubbleLine(`${id} 又动起来了`);
+  return bubbleLine(event && (event.text || event.title) || '有新进展');
+}
+
+function emptyLedger() {
+  return { version: 1, seen: {}, bubbles: {} };
+}
+
+function normalizeLedger(raw) {
+  const source = asObject(raw);
+  const seen = asObject(source && source.seen) || {};
+  const bubbles = asObject(source && source.bubbles) || {};
+  return { version: 1, seen: { ...seen }, bubbles: { ...bubbles } };
+}
+
+function pruneLedger(ledger, now = Date.now(), keepMs = LEDGER_KEEP_MS) {
+  const out = normalizeLedger(ledger);
+  for (const [key, at] of Object.entries(out.seen)) {
+    if (!(Date.parse(at) >= now - keepMs)) delete out.seen[key];
+  }
+  for (const [key, at] of Object.entries(out.bubbles)) {
+    if (!(Date.parse(at) >= now - keepMs)) delete out.bubbles[key];
+  }
+  return out;
+}
+
+/**
+ * 预算气泡：静默时段只记台账不弹；同角色最多 1 个、全局最多 3 个、
+ * 同一 dedupeKey 5 分钟内不重复。事件即使没弹也会记进 seen，避免下一轮补弹旧消息。
+ */
+function planBubbles(options = {}) {
+  const now = Number.isFinite(options.now) ? options.now : Date.now();
+  const ledger = normalizeLedger(options.ledger);
+  const next = { version: 1, seen: { ...ledger.seen }, bubbles: { ...ledger.bubbles } };
+  const active = Array.isArray(options.active) ? options.active.filter((bubble) => asObject(bubble)) : [];
+  const usedHosts = new Set(active.map((bubble) => bubble.host));
+  let global = active.length;
+  const maxPerHost = Number.isFinite(options.maxPerHost) ? options.maxPerHost : MAX_PER_HOST;
+  const maxGlobal = Number.isFinite(options.maxGlobal) ? options.maxGlobal : MAX_GLOBAL;
+  const dedupeMs = Number.isFinite(options.dedupeMs) ? options.dedupeMs : BUBBLE_DEDUPE_MS;
+  const ttl = Number.isFinite(options.ttlMs) ? options.ttlMs : BUBBLE_MS;
+  const quiet = !!options.quiet;
+  const events = (Array.isArray(options.events) ? options.events : [])
+    .filter((event) => asObject(event) && event.host && event.dedupeKey)
+    .sort((a, b) => (EVENT_PRIORITY[a.type] ?? 9) - (EVENT_PRIORITY[b.type] ?? 9));
+  const added = [];
+  for (const event of events) {
+    const key = event.dedupeKey;
+    if (next.seen[key]) continue;
+    next.seen[key] = iso(now);
+    const last = next.bubbles[key];
+    if (last && now - Date.parse(last) < dedupeMs) continue;
+    if (quiet) { next.bubbles[key] = iso(now); continue; }
+    const perHost = active.filter((bubble) => bubble.host === event.host).length;
+    if (perHost >= maxPerHost || usedHosts.has(event.host)) continue;
+    if (global >= maxGlobal) continue;
+    const bubble = {
+      key,
+      host: event.host,
+      character: event.character || '',
+      kind: event.type,
+      itemId: event.type === 'quota' ? '' : oneLine(event.id, 40),
+      source: event.source || '',
+      text: bubbleText(event),
+      createdAt: now,
+      expiresAt: now + ttl,
+    };
+    added.push(bubble);
+    usedHosts.add(event.host);
+    global += 1;
+    next.bubbles[key] = iso(now);
+  }
+  return { added, ledger: pruneLedger(next, now) };
+}
+
+/** 把已经过期的气泡过滤掉（渲染端也做，但主进程要能算出活跃数量）。 */
+function activeBubbles(list, now = Date.now()) {
+  return (Array.isArray(list) ? list : []).filter((bubble) => asObject(bubble) && bubble.expiresAt > now);
+}
+
+/* ---------- 事件台账（去重 / 冷却） ---------- */
+
+function eventLedgerPath(dir) {
+  if (typeof dir !== 'string' || !path.isAbsolute(dir)) return '';
+  return path.join(dir, EVENT_FILE);
+}
+
+async function readEventLedger(dir) {
+  const file = eventLedgerPath(dir);
+  if (!file) return emptyLedger();
+  try {
+    const info = await fsp.stat(file);
+    if (!info.isFile() || info.size > 512 * 1024) return emptyLedger();
+    return normalizeLedger(JSON.parse(await fsp.readFile(file, 'utf8')));
+  } catch {
+    return emptyLedger();
+  }
+}
+
+async function writeEventLedger(dir, ledger) {
+  const file = eventLedgerPath(dir);
+  if (!file) return false;
+  try {
+    await fsp.mkdir(path.dirname(file), { recursive: true });
+    const tmp = file + '.tmp';
+    await fsp.writeFile(tmp, JSON.stringify(normalizeLedger(ledger), null, 2), 'utf8');
+    await fsp.rename(tmp, file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readEventLedgerSync(dir) {
+  const file = eventLedgerPath(dir);
+  if (!file) return emptyLedger();
+  try {
+    const info = fs.statSync(file);
+    if (!info.isFile() || info.size > 512 * 1024) return emptyLedger();
+    return normalizeLedger(JSON.parse(fs.readFileSync(file, 'utf8')));
+  } catch {
+    return emptyLedger();
+  }
+}
+
+module.exports = {
+  COLLAPSED,
+  EXPANDED,
+  TEXT_MAX,
+  BUBBLE_MS,
+  BUBBLE_DEDUPE_MS,
+  MAX_PER_HOST,
+  MAX_GLOBAL,
+  EVENT_FILE,
+  buildRail,
+  collectEvents,
+  bubbleText,
+  bubbleLine,
+  planBubbles,
+  activeBubbles,
+  pruneLedger,
+  emptyLedger,
+  normalizeLedger,
+  eventLedgerPath,
+  readEventLedger,
+  writeEventLedger,
+  readEventLedgerSync,
+  radarItems,
+};

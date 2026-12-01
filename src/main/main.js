@@ -30,6 +30,8 @@ const agentModel = require('./agent-model');
 const http = require('./http');
 const desktopDraft = require('./desktop-draft');
 const geometry = require('../shared/geometry');
+const teamRadar = require('./team-radar');
+const charrail = require('./charrail');
 const EDITION = require('./edition');
 const skills = require('./skills');
 // 关闭工具转接 = 只查额度的纯享模式；首启向导或设置里可改（配置 features.handoff）
@@ -176,7 +178,7 @@ function characterImages() {
   return out;
 }
 
-let petWin = null, settingsWin = null, panelWin = null, tray = null, agentMapWin = null, moduleTreeWin = null;
+let petWin = null, settingsWin = null, panelWin = null, tray = null, agentMapWin = null, moduleTreeWin = null, charRailWin = null;
 let petReady = false, pendingNotices = [];
 let boxReceived = false;
 let petBox = { x: 0, y: 0, w: 200, h: 240 };
@@ -417,6 +419,7 @@ function applyPetVisibility() {
   const visible=require('./visibility').petVisible({manualHidden:petManuallyHidden,fullscreenHidden:petFullscreenHidden});
   if(visible&&!petWin.isVisible())petWin.showInactive();
   else if(!visible&&petWin.isVisible()){closePanel();petWin.hide();}
+  applyCharRailVisibility();
 }
 // 关闭桌宠窗口 = 隐藏（托盘可唤回），并允许窗口被外部销毁后重建，避免只剩托盘图标的幽灵进程
 function setPetVisible(visible) {
@@ -898,7 +901,7 @@ function createPetWindow() {
   petWin.webContents.on('before-input-event', (e, input) => { if (input.key === 'F12' && input.type === 'keyDown') petWin.webContents.toggleDevTools(); });
 }
 
-function movePet(x, y) { if (!petWin) return; const { width, height } = winSizeForScale(config.data.appearance.scale); petWin.setBounds({ x: Math.round(x), y: Math.round(y), width, height }); }
+function movePet(x, y) { if (!petWin) return; const { width, height } = winSizeForScale(config.data.appearance.scale); petWin.setBounds({ x: Math.round(x), y: Math.round(y), width, height }); updateCharRailPosition(); }
 function stopAnimation() { clearInterval(animTimer); animTimer = null; areaMotion = null; }
 function displayFor(rect) { return screen.getDisplayNearestPoint({ x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) }); }
 function petRect() { const b = petWin.getBounds(); return { x: b.x + petBox.x, y: b.y + petBox.y, width: petBox.w, height: petBox.h }; }
@@ -953,6 +956,165 @@ function openModuleTree() {
   moduleTreeWin.setMenu(null);
   moduleTreeWin.loadFile(path.join(ROOT, 'src', 'renderer', 'moduletree.html'));
   moduleTreeWin.on('closed', () => { moduleTreeWin = null; });
+}
+
+// ---------- 角色值守条（桌宠旁的一排宿主头像 + 每个角色自己的小气泡） ----------
+// 数据来自只读的 team-radar；事件台账写 userData/team-radar-events.json。
+// 窗口无边框、透明、置顶、不占任务栏、不抢焦点；空白区由渲染端回报后放行点击。
+const CHARRAIL_POLL_MS = 30000;
+let charRailTimer = null, charRailBusy = false, charRailReadyData = false;
+let charRailPrev = null, charRailBubbles = [], charRailModel = null;
+let charRailSize = { width: 220, height: 96 }, charRailPosAt = 0;
+let charRailRoot = '', charRailRootAt = 0, charRailLastError = '', charRailPrevRoot = '';
+
+function charRailEnabled() { return config.data.appearance.charRailOn !== false; }
+function charRailOwns(e) { return !!(charRailWin && !charRailWin.isDestroyed() && e.sender === charRailWin.webContents); }
+
+// 和快捷面板同一套「当前项目」判定：没有 .team 项目就整条隐藏。
+function charRailProject() {
+  if (QUOTA_ONLY) return '';
+  const now = Date.now();
+  if (charRailRoot && now - charRailRootAt < 3 * 60000) return charRailRoot;
+  charRailRootAt = now;
+  try {
+    const current = currentProjectWorkspace();
+    charRailRoot = current && typeof current.project === 'string' ? current.project : '';
+  } catch { charRailRoot = ''; }
+  return charRailRoot;
+}
+
+function createCharRailWindow() {
+  if (charRailWin && !charRailWin.isDestroyed()) return charRailWin;
+  if (!petWin || petWin.isDestroyed()) return null;
+  const place = geometry.charRailPlace(petRect(), areaFor(displayFor(petRect())), charRailSize, 8);
+  charRailWin = new BrowserWindow({
+    width: place.width, height: place.height, x: place.x, y: place.y,
+    transparent: true, frame: false, resizable: false, skipTaskbar: true, hasShadow: false,
+    alwaysOnTop: true, show: false, focusable: false, backgroundColor: '#00000000',
+    title: 'AI 桌宠 · 角色值守条',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false, spellcheck: false },
+  });
+  charRailWin.setMenu(null);
+  charRailWin.setAlwaysOnTop(true, 'screen-saver', 1);
+  charRailWin.setIgnoreMouseEvents(true, { forward: true });
+  charRailWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
+  charRailWin.loadFile(path.join(ROOT, 'src', 'renderer', 'charrail.html'));
+  charRailWin.on('closed', () => { charRailWin = null; });
+  return charRailWin;
+}
+
+function updateCharRailPosition(force = false) {
+  if (!charRailWin || charRailWin.isDestroyed() || !petWin || petWin.isDestroyed()) return;
+  const now = Date.now();
+  if (!force && now - charRailPosAt < 16) return;
+  charRailPosAt = now;
+  const pet = petRect();
+  const place = geometry.charRailPlace(pet, areaFor(displayFor(pet)), charRailSize, 8);
+  const b = charRailWin.getBounds();
+  if (b.x !== place.x || b.y !== place.y || b.width !== place.width || b.height !== place.height) {
+    charRailWin.setBounds(place);
+  }
+}
+
+// 桌宠隐藏 / 全屏让位 / 设置关闭时一并隐藏；没有项目或没有角色时不显示。
+function applyCharRailVisibility() {
+  if (!charRailWin || charRailWin.isDestroyed()) return;
+  const visible = charRailReadyData && charRailEnabled() && !!petWin && !petWin.isDestroyed() && petWin.isVisible();
+  if (visible) {
+    updateCharRailPosition(true);
+    if (!charRailWin.isVisible()) charRailWin.showInactive();
+  } else if (charRailWin.isVisible()) {
+    charRailWin.hide();
+  }
+}
+
+function stopCharRailPolling() { clearInterval(charRailTimer); charRailTimer = null; }
+
+function syncCharRail() {
+  if (!charRailEnabled()) {
+    stopCharRailPolling();
+    if (charRailWin && !charRailWin.isDestroyed()) charRailWin.destroy();
+    charRailWin = null; charRailReadyData = false; charRailPrev = null; charRailPrevRoot = ''; charRailBubbles = []; charRailModel = null;
+    return;
+  }
+  if (!petWin || petWin.isDestroyed()) return;
+  createCharRailWindow();
+  if (!charRailTimer) charRailTimer = setInterval(() => { refreshCharRail(); }, CHARRAIL_POLL_MS);
+  refreshCharRail({ force: true });
+}
+
+function charRailRates(radar) {
+  const providers = enabledProviders();
+  if (!providers.length) return {};
+  const rates = usageRate.rates(providers, config.data.refresh.intervalSec);
+  const byHost = {};
+  for (const host of (radar && Array.isArray(radar.hosts) ? radar.hosts : [])) {
+    if (host && host.provider && rates[host.provider]) byHost[host.host] = rates[host.provider];
+  }
+  return byHost;
+}
+
+function hideCharRail(reason = '') {
+  charRailReadyData = false;
+  charRailModel = null;
+  if (charRailWin && !charRailWin.isDestroyed()) {
+    if (charRailWin.isVisible()) charRailWin.hide();
+    charRailWin.webContents.send('charrail:data', null);
+  }
+  if (reason && reason !== charRailLastError) { charRailLastError = reason; log('charrail hidden:', reason); }
+}
+
+/**
+ * 轮询一次：读雷达 → diff 事件 → 预算气泡 → 写台账 → 渲染。
+ * 雷达本身有 60 秒事实缓存，轮询 30 秒不会重复跑 git/team CLI。
+ */
+async function refreshCharRail(options = {}) {
+  if (!charRailEnabled()) return;
+  if (!charRailWin || charRailWin.isDestroyed() || charRailBusy) return;
+  const root = charRailProject();
+  if (!root) { hideCharRail('没有找到带 .team 的项目'); return; }
+  if (!options.force && charRailModel) {
+    const generated = Date.parse(charRailModel.generatedAt || '');
+    if (Number.isFinite(generated) && Date.now() - generated < 6000) return;
+  }
+  charRailBusy = true;
+  try {
+    const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
+    const ledger = await charrail.readEventLedger(userData);
+    const now = Date.now();
+    const seen = new Set(Object.keys(ledger.seen));
+    const prev = charRailPrevRoot === root ? charRailPrev : null;
+    const events = charrail.collectEvents({ prev, next: radar, seen });
+    charRailBubbles = charrail.activeBubbles(charRailBubbles, now);
+    const planned = charrail.planBubbles({
+      events,
+      active: charRailBubbles,
+      ledger,
+      now,
+      quiet: notifyEngine.inQuietHours(config.data.notify.quietHours),
+    });
+    charRailBubbles = [...charRailBubbles, ...planned.added];
+    await charrail.writeEventLedger(userData, planned.ledger);
+    const model = charrail.buildRail({ radar, rates: charRailRates(radar), now });
+    model.bubbles = charRailBubbles;
+    charRailPrev = radar;
+    charRailPrevRoot = root;
+    charRailRoot = root;
+    charRailModel = model;
+    charRailReadyData = model.entries.length > 0;
+    if (!charRailWin || charRailWin.isDestroyed()) return;
+    charRailWin.webContents.send('charrail:data', model);
+    // 先等渲染端按内容报回真实尺寸（charrail:resize 里再显示），避免先以小窗闪一下。
+    if (charRailWin.isVisible()) applyCharRailVisibility();
+    if (charRailReadyData) charRailLastError = '';
+  } catch (error) {
+    const message = error && error.message ? error.message : '读取失败';
+    if (message !== charRailLastError) log('charrail refresh failed', message);
+    charRailLastError = message;
+    hideCharRail();
+  } finally {
+    charRailBusy = false;
+  }
 }
 
 // ---------- 吸附 ----------
@@ -1991,6 +2153,7 @@ function setAppearance(patch) {
     if (patch.alwaysOnTop !== undefined) petWin.setAlwaysOnTop(!!patch.alwaysOnTop, 'screen-saver');
     if (patch.opacity !== undefined) petWin.setOpacity(Math.max(0.25, Math.min(1, Number(patch.opacity) || 1)));
   }
+  if (patch.charRailOn !== undefined) syncCharRail();
   updateTrayMenu();
   pushData();
 }
@@ -2048,6 +2211,7 @@ ipcMain.on('pet:box', (e, box) => {
     movePet(x - box.x, y - box.y);
     ensureOnScreen();
   }
+  updateCharRailPosition(true);
 });
 ipcMain.on('mouse:ignore', (e, ignore) => {
   if (!petWin) return;
@@ -2086,6 +2250,30 @@ ipcMain.on('panel:toggle', () => togglePanel());
 ipcMain.on('panel:close', () => closePanel());
 ipcMain.on('panel:size', (e, { h, w }) => { if (!panelWin || panelWin.isDestroyed()) return; const b = panelWin.getBounds(); if (panelShown && Math.abs(b.height - h) < 2 && (Number(w) || b.width) === b.width) return; showPanelAt(h, w); });
 ipcMain.on('panel:ready', () => pushData());
+ipcMain.on('charrail:ready', (e) => {
+  if (!charRailOwns(e)) return;
+  if (charRailModel) e.sender.send('charrail:data', charRailModel);
+  else refreshCharRail({ force: true });
+});
+ipcMain.on('charrail:resize', (e, size) => {
+  if (!charRailOwns(e) || !size) return;
+  charRailSize = {
+    width: Math.max(40, Math.min(900, Math.round(Number(size.width) || 0))),
+    height: Math.max(20, Math.min(600, Math.round(Number(size.height) || 0))),
+  };
+  updateCharRailPosition(true);
+  applyCharRailVisibility();
+});
+ipcMain.on('charrail:ignore', (e, ignore) => {
+  if (!charRailOwns(e) || !charRailWin) return;
+  charRailWin.setIgnoreMouseEvents(!!ignore, { forward: true });
+});
+ipcMain.on('charrail:open', (e, target) => {
+  if (!charRailOwns(e) || !target || typeof target !== 'object') return;
+  // 点额度气泡去额度页；点工单气泡/头像列表去项目进度（同一套「项目进度」入口）。
+  if (target.kind === 'quota') openSettings('providers');
+  else openProjectPanel();
+});
 ipcMain.handle('project:workspace', (e) => {
   const fromPanel = panelWin && !panelWin.isDestroyed() && e.sender === panelWin.webContents;
   const fromSettings = settingsWin && !settingsWin.isDestroyed() && e.sender === settingsWin.webContents;
@@ -2247,6 +2435,7 @@ app.whenReady().then(() => {
   syncQuotaRoutes();
   createTray();
   createPetWindow();
+  syncCharRail();
   if (firstRun) openSettings('tools');
   checkActivity();
   pruneExternalHandoffInbox();
@@ -2281,7 +2470,7 @@ app.whenReady().then(() => {
   setInterval(checkGiftReminders, 60000);
   if (!QUOTA_ONLY) { setTimeout(() => refreshQuips(), 20000); setInterval(() => refreshQuips(), 10 * 60000); }
   powerMonitor.on('resume', () => setTimeout(() => refreshAll({ force: true, reason: 'resume' }), 5000));
-  screen.on('display-metrics-changed', () => setTimeout(() => { updateScreenAreas(); ensureOnScreen(); }, 500));
+  screen.on('display-metrics-changed', () => setTimeout(() => { updateScreenAreas(); ensureOnScreen(); updateCharRailPosition(true); }, 500));
   // 旧版（1.0.4 及以前，散装 electron.exe）留下的自启快捷方式指向已卸载的目录：安装版每次启动按当前 exe 重写
   if (app.isPackaged && fs.existsSync(startupLnk())) { try { fs.unlinkSync(startupLnk()); } catch (_) { /* 删不掉就沿用旧的 */ } setAutostart(true); }
   else { config.data.autostart = fs.existsSync(startupLnk()); updateTrayMenu(); }

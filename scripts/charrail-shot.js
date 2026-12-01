@@ -1,0 +1,199 @@
+'use strict';
+/*
+ * 角色值守条离屏截图（证据用，不进 npm test）
+ *
+ * 用裸 BrowserWindow 加载真实的 charrail.html + charrail.js，只 mock window.pet / window.charRail
+ * 的回包，不启动主进程、不读真实 AppData、不创建桌宠。
+ *
+ * 用法（在已安装 electron 的工作树里）：
+ *   node_modules/electron/dist/electron.exe scripts/charrail-shot.js
+ * 输出：
+ *   out/teamboard/charrail-idle.png      空闲（降饱和）+ 额度未知/免费
+ *   out/teamboard/charrail-working.png   在做（呼吸环）+ 3 个 + 「+5」
+ *   out/teamboard/charrail-confirm.png   待验收（角标数字）+ 卡住（灰罩）
+ *   out/teamboard/charrail-bubble.png    三个角色各自的小气泡
+ */
+const { app, BrowserWindow } = require('electron');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '..');
+const OUT = path.join(ROOT, 'out', 'teamboard');
+const PROFILE = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-charrail-shot-'));
+const PRELOAD = path.join(PROFILE, 'mock-preload.js');
+const NOW = Date.parse('2026-12-01T10:00:00.000Z');
+
+const HOSTS = {
+  codex: { label: 'Codex', character: 'codex' },
+  zcode: { label: 'Zcode（智谱 GLM）', character: 'zcode' },
+  dsh: { label: 'DSH（DeepSeek）', character: 'deepseek' },
+  cursor: { label: 'Cursor', character: 'grok' },
+  claude: { label: 'Claude Code（中转站）', character: 'claude' },
+  gemini: { label: 'Gemini', character: 'gemini' },
+  kimi: { label: 'Kimi', character: 'kimi' },
+  deepseek: { label: 'DeepSeek', character: 'deepseek' },
+};
+
+const TICKET = (id, title, lane = 'working', extra = {}) => ({
+  id, source: 'pm', title, lane,
+  laneLabel: { working: '进行中', confirm: '等你确认', review: '待验收', blocked: '卡住' }[lane] || lane,
+  needsHuman: lane === 'confirm', worktree: 'w-m-charrail', lastActivityAt: new Date(NOW - 120000).toISOString(),
+  ...extra,
+});
+
+const ENTRY = (host, over = {}) => {
+  const meta = HOSTS[host] || HOSTS.codex;
+  const tickets = over.tickets || [TICKET('T-018', '角色值守条与气泡')];
+  const confirmCount = tickets.filter((ticket) => ticket.lane === 'confirm').length;
+  const blockedCount = tickets.filter((ticket) => ticket.lane === 'blocked').length;
+  const workingCount = tickets.filter((ticket) => ticket.lane === 'working').length;
+  const state = blockedCount ? 'blocked' : workingCount ? 'working' : (confirmCount || tickets.some((t) => t.lane === 'review')) ? 'confirm' : 'idle';
+  return {
+    host,
+    label: meta.label,
+    character: meta.character,
+    state,
+    stateLabel: { working: '在做', blocked: '可能卡住', confirm: '等你确认', idle: '空闲' }[state],
+    reason: blockedCount ? '分支 3 小时没提交' : '',
+    count: tickets.length,
+    extra: Math.max(0, tickets.length - 1),
+    confirmCount,
+    pendingCount: confirmCount + tickets.filter((ticket) => ticket.lane === 'review').length,
+    chip: tickets[0] ? { id: tickets[0].id, source: 'pm', title: tickets[0].title.slice(0, 12) } : null,
+    worktree: tickets[0] ? tickets[0].worktree : '',
+    lastActivityAt: tickets[0] ? tickets[0].lastActivityAt : '',
+    lastActivityLabel: '2 分钟前',
+    quota: {
+      state: over.quotaState || (over.percent === null ? 'unknown' : 'ok'),
+      percent: over.percent === undefined ? 82 : over.percent,
+      headroom: over.percent === undefined ? 0.82 : (over.percent === null ? null : over.percent / 100),
+      free: !!over.free,
+      note: over.note || '7天已用 18%',
+      model: over.model || 'gpt-5-codex',
+      ratePerHour: over.rate === undefined ? null : over.rate,
+      rateLabel: over.rate === undefined || over.rate === null ? '' : '↓' + over.rate + '%/h',
+    },
+    tickets,
+    workingCount,
+    blockedCount,
+    reviewCount: tickets.filter((ticket) => ticket.lane === 'review').length,
+  };
+};
+
+function model(entries, bubbles = []) {
+  return {
+    generatedAt: new Date(NOW).toISOString(),
+    project: { name: 'ai-pet', goal: '团队驾驶舱' },
+    entries,
+    collapsed: entries.slice(0, 3),
+    expanded: entries.slice(0, 6),
+    more: { collapsed: Math.max(0, entries.length - 3), expanded: Math.max(0, entries.length - 6) },
+    totals: { hosts: entries.length, working: 0, blocked: 0, confirm: 0 },
+    bubbles,
+  };
+}
+
+const IDLE = model([
+  ENTRY('kimi', { tickets: [], percent: null, note: '额度未知' }),
+  ENTRY('cursor', { tickets: [], quotaState: 'low', percent: 28, note: '共享周额度已用 72%', model: 'cursor-auto' }),
+  ENTRY('claude', { tickets: [], quotaState: 'exhausted', percent: 0, note: '余额 -0.34 USD', model: 'claude-opus' }),
+]);
+
+const WORKING = model([
+  ENTRY('codex', { percent: 82, rate: 2.1 }),
+  ENTRY('zcode', { tickets: [TICKET('T-018', '角色值守条与气泡'), TICKET('T-022', '六泳道雷达')], percent: 45, free: true, model: 'glm-5' }),
+  ENTRY('dsh', { tickets: [TICKET('T-017', '数据层与事件去重')], percent: 91, rate: 0.8, model: 'deepseek-chat' }),
+  ENTRY('cursor', { tickets: [TICKET('T-016', '面板首屏')], percent: 12, quotaState: 'low' }),
+  ENTRY('claude', { tickets: [TICKET('T-015', '额度一致性')], percent: 0, quotaState: 'exhausted' }),
+  ENTRY('gemini', { tickets: [TICKET('T-014', '模块树')], percent: 62 }),
+  ENTRY('kimi', { tickets: [TICKET('T-013', '发布验证')], percent: 33 }),
+  ENTRY('deepseek', { tickets: [TICKET('T-012', '桌宠气泡')], percent: 77 }),
+]);
+
+const CONFIRM = model([
+  ENTRY('codex', { tickets: [TICKET('T-011', '等你确认的票', 'confirm'), TICKET('T-010', '另一张待确认', 'confirm'), TICKET('T-009', '第三张', 'confirm')], percent: 82 }),
+  ENTRY('claude', { tickets: [TICKET('T-008', '卡住的分支', 'blocked')], percent: 0, quotaState: 'exhausted' }),
+  ENTRY('zcode', { tickets: [TICKET('T-007', '待管理员验收', 'review')], percent: 45, free: true }),
+  ENTRY('cursor', { tickets: [], percent: 55 }),
+]);
+
+const BUBBLE = model([
+  ENTRY('codex', { percent: 82, rate: 2.1 }),
+  ENTRY('zcode', { tickets: [TICKET('T-018', '角色值守条与气泡')], percent: 45, free: true }),
+  ENTRY('dsh', { tickets: [TICKET('T-017', '数据层与事件去重')], percent: 91 }),
+], [
+  { key: 'b1', host: 'codex', character: 'codex', kind: 'submitted', itemId: 'T-018', source: 'pm', text: 'T-018 完成，等你确认', createdAt: Date.now(), expiresAt: Date.now() + 600000 },
+  { key: 'b2', host: 'zcode', character: 'zcode', kind: 'landed', itemId: 'T-038', source: 'pm', text: 'T-038 已合入 main', createdAt: Date.now(), expiresAt: Date.now() + 600000 },
+  { key: 'b3', host: 'dsh', character: 'deepseek', kind: 'quota', itemId: '', source: 'quota', text: '额度剩 12%', createdAt: Date.now(), expiresAt: Date.now() + 600000 },
+]);
+
+const FIXTURES = { idle: IDLE, working: WORKING, confirm: CONFIRM, bubble: BUBBLE };
+
+const PRELOAD_SOURCE = `'use strict';
+const fixtures = ${JSON.stringify(FIXTURES)};
+const handlers = {};
+window.__push = (name) => { if (handlers.data) handlers.data(fixtures[name]); };
+window.pet = {
+  assetsDir: ${JSON.stringify(path.join(ROOT, 'assets').replace(/\\/g, '/'))},
+  send: () => {}, invoke: async () => null, on: () => () => {},
+};
+window.charRail = {
+  ready: () => {},
+  resize: () => {},
+  ignoreMouse: () => {},
+  open: () => {},
+  on: (ch, fn) => { handlers[ch] = fn; return () => {}; },
+};
+`;
+fs.writeFileSync(PRELOAD, PRELOAD_SOURCE);
+
+app.setPath('userData', path.join(PROFILE, 'user'));
+app.setPath('sessionData', path.join(PROFILE, 'session'));
+app.disableHardwareAcceleration();
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function main() {
+  fs.mkdirSync(OUT, { recursive: true });
+  const win = new BrowserWindow({
+    width: 470, height: 240, show: false, frame: false, skipTaskbar: true, transparent: true,
+    webPreferences: {
+      preload: PRELOAD, contextIsolation: false, nodeIntegration: false, sandbox: false,
+      backgroundThrottling: false, spellcheck: false,
+    },
+  });
+  win.setMenu(null);
+  await win.loadFile(path.join(ROOT, 'src', 'renderer', 'charrail.html'));
+  await wait(250);
+  win.setOpacity(0);
+  win.showInactive();
+  const dbg = win.webContents.debugger;
+  if (!dbg.isAttached()) dbg.attach('1.3');
+  await dbg.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  // 透明条在纯透明背景上看不清：垫一层桌面感的浅灰，只为截图证据，不影响真实窗口。
+  await win.webContents.executeJavaScript("document.documentElement.style.background = '#dbe3f0'; true");
+  for (const name of Object.keys(FIXTURES)) {
+    await win.webContents.executeJavaScript(`window.__push(${JSON.stringify(name)}); true`);
+    await wait(300);
+    // 只截值守条本身：按渲染后的真实尺寸收紧窗口，避免大片空白。
+    const box = await win.webContents.executeJavaScript(
+      "(() => { const r = document.getElementById('rail').getBoundingClientRect(); return { w: Math.ceil(r.width) + 8, h: Math.ceil(r.height) + 8 }; })()",
+    );
+    win.setContentSize(Math.max(140, Math.min(640, box.w)), Math.max(80, Math.min(420, box.h)));
+    await wait(180);
+    await win.webContents.executeJavaScript('document.fonts.ready.then(() => true)');
+    win.webContents.invalidate();
+    await wait(120);
+    const image = await win.webContents.capturePage();
+    fs.writeFileSync(path.join(OUT, 'charrail-' + name + '.png'), image.toPNG());
+  }
+  dbg.detach();
+  win.destroy();
+  app.quit();
+}
+
+app.whenReady().then(main).catch((error) => {
+  console.error(error);
+  app.exit(1);
+});
