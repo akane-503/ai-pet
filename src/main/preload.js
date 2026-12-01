@@ -25,6 +25,16 @@ if (isAppPage('panel.html') || isAppPage('agentmap.html')) {
   });
 }
 
+// 团队驾驶舱：面板首屏读雷达、写本地验收台账、打开日志/工作树。
+// 台账写入必须走主进程 IPC；渲染端不碰文件系统。
+if (isAppPage('panel.html')) {
+  contextBridge.exposeInMainWorld('cockpit', {
+    read: (directory) => ipcRenderer.invoke('cockpit:read', directory),
+    ack: (payload) => ipcRenderer.invoke('cockpit:ack', payload && typeof payload === 'object' ? payload : {}),
+    open: (payload) => ipcRenderer.invoke('cockpit:open', payload && typeof payload === 'object' ? payload : {}),
+  });
+}
+
 // 角色值守条是只读提醒窗：只给它收发本窗口自己的通道，没有项目读取能力。
 if (isAppPage('charrail.html')) {
   const on = (ch, fn) => {

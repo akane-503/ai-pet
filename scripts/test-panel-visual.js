@@ -15,6 +15,7 @@ const path = require('node:path');
 const os = require('node:os');
 const charrail = require('../src/main/charrail');
 const teamRadar = require('../src/main/team-radar');
+const cockpit = require('../src/main/cockpit');
 const { defaultConfig } = require('../src/main/config');
 
 const dir = path.join(__dirname, '..', 'src', 'renderer');
@@ -499,4 +500,171 @@ test('char rail writes its dedupe ledger under the app data directory', async ()
   assert.ok(back.bubbles.k);
   assert.equal(back.version, 1);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+/* ---------- 六泳道驾驶舱（T-019） ---------- */
+
+const CP_NOW = Date.parse('2026-12-02T09:00:00.000Z');
+
+// 一套真实形状的雷达：PM 票 + 旧板 + git 事实 + 四类工作树。
+function cockpitFixture() {
+  const status = {
+    schemaVersion: 1,
+    workers: [
+      { ticketId: 'T-101', workerId: 'w-cdp', host: 'codex', run: { running: true, idleSec: 20, log: 'D:/ai-pet/.team/runs/w-cdp.codex.log', cwd: 'D:/ai-pet.wt/w-cdp', changedFiles: 3 } },
+      { ticketId: 'T-102', workerId: 'w-rail', host: 'zcode', run: { running: true, idleSec: 60 } },
+    ],
+    modules: [], leases: [], hosts: [],
+  };
+  const tickets = [
+    { id: 'T-101', title: '六泳道驾驶舱', status: 'working', assignment: { workerId: 'w-cdp', worktree: 'D:/ai-pet.wt/w-cdp', branch: 'team/w-cdp' }, reports: [{ conclusion: '正在接面板', at: '2026-12-02T08:59:00Z' }] },
+    { id: 'T-102', title: '角色值守条', status: 'working', assignment: { workerId: 'w-rail', worktree: 'D:/ai-pet.wt/w-rail', branch: 'team/w-rail' } },
+    { id: 'T-103', title: '已完成票', status: 'done' },
+    { id: 'T-104', title: '待验收票', status: 'ready', assignment: { worktree: 'D:/ai-pet.wt/w-review' } },
+  ];
+  const legacyBoard = { tasks: {
+    'T-201': { id: 'T-201', title: '已合入待确认', status: '待验收', needsHuman: true, dispatch: { worktree: 'D:/ai-pet.wt/w-done', branch: 'team/w-done' }, evidence: [{ head: 'abc1234', exit: 0, at: '2026-12-02T08:00:00Z', command: 'npm test', needsHuman: true }] },
+    'T-202': { id: 'T-202', title: '等接口', status: '阻塞', blockedReason: '接口没回' },
+    'T-203': { id: 'T-203', title: '排队中的票', status: '待认领' },
+    'T-204': { id: 'T-204', title: '未合入待确认', status: '待验收', needsHuman: true, dispatch: { worktree: 'D:/ai-pet.wt/w-cdp', branch: 'team/w-cdp' }, evidence: [{ head: 'def5678', exit: 0, at: '2026-12-02T08:30:00Z', needsHuman: true }] },
+  } };
+  const worktrees = [
+    { path: 'D:/ai-pet.wt/w-cdp', branch: 'team/w-cdp', head: 'aaa1111', dirty: 2 },
+    { path: 'D:/ai-pet.wt/w-rail', branch: 'team/w-rail', head: 'bbb2222', dirty: 0 },
+    { path: 'D:/ai-pet.wt/w-done', branch: 'team/w-done', head: 'ccc3333', dirty: 0 },
+    { path: 'D:/ai-pet.wt/product-build', branch: '', head: 'ddd4444', dirty: 0 },
+    { path: 'D:/ai-pet.wt/orphan-tree', branch: '', head: 'eee5555', dirty: 0 },
+  ];
+  const gitFacts = {
+    main: 'main0000',
+    branches: {
+      'team/w-cdp': { landed: false, changedFiles: 4, head: 'aaa1111' },
+      'team/w-rail': { landed: 'ancestor', changedFiles: 2, head: 'bbb2222' },
+      'team/w-done': { landed: 'ancestor', changedFiles: 3, head: 'ccc3333' },
+    },
+    merged: [], unknownShas: [], worktrees,
+  };
+  return teamRadar.buildRadar({ status, tickets, legacyBoard, worktrees, gitFacts, now: CP_NOW });
+}
+
+test('cockpit lists six lanes in spec order with counts and the one-line headline', () => {
+  const model = cockpit.buildCockpit(cockpitFixture(), { now: CP_NOW });
+  assert.deepEqual(model.lanes.map((lane) => lane.key), ['confirm', 'review', 'working', 'queued', 'landed', 'blocked']);
+  assert.deepEqual(model.lanes.map((lane) => lane.label), ['等你确认', '待验收', '正在做', '排队', '已落地', '卡住']);
+  assert.deepEqual(model.lanes.map((lane) => lane.count), [2, 1, 2, 1, 1, 1]);
+  assert.deepEqual(model.counts, { confirm: 2, review: 1, working: 2, queued: 1, landed: 1, blocked: 1 });
+  assert.equal(model.summary.headline, '现在 2 个 Agent 在干 · 2 项等你确认');
+  const confirm = model.lanes[0].items;
+  assert.deepEqual(confirm.map((card) => card.id), ['T-201', 'T-204']);
+  assert.ok(confirm.every((card) => card.canAck), '等你确认的卡片必须能写台账');
+  assert.ok(confirm[0].badges.includes('已合入 main'));
+  assert.ok(confirm[1].badges.includes('未合入'));
+  assert.equal(confirm[0].worktreeName, 'w-done');
+  assert.equal(confirm[0].hostLabel, '旧任务板');
+  assert.equal(confirm[0].lastActivityLabel, '1 小时前');
+  const working = model.lanes.find((lane) => lane.key === 'working').items;
+  assert.equal(working[0].run.log, 'D:/ai-pet/.team/runs/w-cdp.codex.log');
+  assert.ok(working.every((card) => !card.canAck), '进行中的卡片不该出现验收按钮');
+});
+
+test('cockpit renderer wires six lanes, ack buttons, worktree groups and empty state', () => {
+  assert.match(panelJs, /let projectMode = 'cockpit'/);
+  assert.match(panelJs, /make\('project-mode-cockpit', '驾驶舱', 'cockpit'\)/);
+  assert.match(panelJs, /make\('project-mode-tree', '任务树', 'tree'\)/);
+  assert.match(panelJs, /make\('project-mode-map', '架构图', 'map'\)/);
+  assert.match(panelJs, /projectView\.open = true/);
+  assert.match(panelJs, /function cpCard/);
+  assert.match(panelJs, /cp-lane-/);
+  assert.match(panelJs, /dataset\.ack = 'ok'/);
+  assert.match(panelJs, /dataset\.ack = 'issue'/);
+  assert.match(panelJs, /'一行原因（必填）'/);
+  assert.match(panelJs, /window\.cockpit\.ack/);
+  assert.match(panelJs, /function cpWorktrees/);
+  assert.match(panelJs, /只显示，不自动删除任何工作树。/);
+  assert.match(panelJs, /cpEmpty\('现在没有任务在跑'/);
+  for (const lane of ['confirm', 'review', 'working', 'queued', 'landed', 'blocked']) {
+    assert.match(panelCss, new RegExp('\\.cp-lane-' + lane), 'lane style missing: ' + lane);
+  }
+  for (const group of ['active', 'landed', 'scratch', 'orphan']) {
+    assert.match(panelCss, new RegExp('\\.cp-wt-' + group), 'worktree group style missing: ' + group);
+  }
+  assert.match(panelCss, /\.cp-headline/);
+  assert.match(panelCss, /\.cp-ack-ok/);
+  assert.match(panelCss, /\.cp-ack-issue/);
+  assert.match(panelHtml, /六泳道驾驶舱/);
+});
+
+test('cockpit ack writes team-acks.json and moves the item across lanes', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-cockpit-'));
+  const legacyBoard = { tasks: { 'T-901': { id: 'T-901', title: '待确认的票', status: '待验收', needsHuman: true } } };
+  const before = teamRadar.buildRadar({ legacyBoard, now: CP_NOW });
+  assert.equal(before.lanes.find((lane) => lane.key === 'confirm').items.length, 1);
+
+  const record = await cockpit.writeAck(dir, { id: 'T-901', decision: 'ok', head: 'abc1234' });
+  assert.equal(record.decision, 'ok');
+  assert.equal(record.by, 'sponsor');
+  assert.ok(Number.isFinite(Date.parse(record.at)));
+  assert.equal(path.basename(cockpit.ackLedgerPath(dir)), 'team-acks.json');
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'team-acks.json'), 'utf8'));
+  assert.equal(saved.version, 1);
+  assert.equal(saved.acks['T-901'].decision, 'ok');
+
+  const okRadar = teamRadar.buildRadar({ legacyBoard, acks: teamRadar.readAcks(dir), now: CP_NOW });
+  assert.deepEqual(okRadar.lanes.find((lane) => lane.key === 'confirm').items, []);
+  assert.deepEqual(okRadar.lanes.find((lane) => lane.key === 'landed').items.map((item) => item.id), ['T-901']);
+
+  await assert.rejects(() => cockpit.writeAck(dir, { id: 'T-901', decision: 'issue', note: '   ' }), /有问题必须填一行原因/);
+  await cockpit.writeAck(dir, { id: 'T-901', decision: 'issue', note: '按钮错位' });
+  const issueRadar = teamRadar.buildRadar({ legacyBoard, acks: teamRadar.readAcks(dir), now: CP_NOW });
+  const blocked = issueRadar.lanes.find((lane) => lane.key === 'blocked').items;
+  assert.deepEqual(blocked.map((item) => item.id), ['T-901']);
+  assert.equal(blocked[0].ack.note, '按钮错位');
+  const model = cockpit.buildCockpit(issueRadar, { now: CP_NOW });
+  const card = model.lanes.find((lane) => lane.key === 'blocked').items[0];
+  assert.equal(card.ack.decision, 'issue');
+  assert.equal(card.ack.note, '按钮错位');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('cockpit groups worktrees into active, cleanable landed, scratch and orphan', () => {
+  const model = cockpit.buildCockpit(cockpitFixture(), { now: CP_NOW });
+  assert.deepEqual(model.worktrees.groups.map((group) => group.label), ['进行中', '已落地可清理', '构建临时', '无主']);
+  assert.deepEqual(model.worktrees.groups.map((group) => group.count), [2, 1, 1, 1]);
+  assert.deepEqual(model.worktrees.summary, { total: 5, cleanable: 1, active: 2, landed: 1, scratch: 1, orphan: 1 });
+  assert.equal(model.worktrees.groups.find((group) => group.key === 'landed').cleanable, 1);
+  assert.equal(model.worktrees.groups.find((group) => group.key === 'active').items[0].name, 'w-cdp');
+});
+
+test('cockpit tray badge shows confirm plus blocked and the menu item opens the panel', () => {
+  const pulse = cockpit.trayPulse({ counts: { confirm: 21, blocked: 2 } });
+  assert.deepEqual(pulse, {
+    confirm: 21, blocked: 2, total: 23,
+    label: '23 项等你确认', tooltip: 'AI 桌宠 · 23 项等你确认',
+  });
+  const clean = cockpit.trayPulse({ counts: { confirm: 0, blocked: 0 } });
+  assert.equal(clean.total, 0);
+  assert.equal(clean.label, '');
+  assert.equal(clean.tooltip, 'AI 桌宠');
+  assert.equal(cockpit.trayPulse(null).total, 0);
+  // 复用角色值守条的雷达轮询结果；不新增第二个定时器。
+  assert.match(mainSource, /applyTeamPulse\(radar\)/);
+  assert.match(mainSource, /const pulse = typeof teamPulse/);
+  assert.match(mainSource, /pulse\.total/);
+  assert.match(mainSource, /tray\.setToolTip\(pulse\.tooltip\)/);
+  assert.match(mainSource, /ipcMain\.handle\('cockpit:read'/);
+  assert.match(mainSource, /ipcMain\.handle\('cockpit:ack'/);
+  assert.match(mainSource, /cockpit\.writeAck\(userData/);
+  assert.match(mainSource, /ipcMain\.handle\('cockpit:open'/);
+});
+
+test('cockpit renders an empty six-lane model without throwing', () => {
+  const emptyRadar = teamRadar.buildRadar({ now: CP_NOW });
+  const model = cockpit.buildCockpit(emptyRadar, { now: CP_NOW });
+  assert.equal(model.empty, true);
+  assert.equal(model.summary.headline, '现在 0 个 Agent 在干 · 0 项等你确认');
+  assert.deepEqual(model.lanes.map((lane) => lane.count), [0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(model.worktrees.groups.map((group) => group.count), [0, 0, 0, 0]);
+  assert.equal(model.worktrees.summary.total, 0);
+  assert.doesNotThrow(() => cockpit.buildCockpit(null, { now: CP_NOW }));
+  assert.equal(cockpit.buildCockpit(null, { now: CP_NOW }).empty, true);
 });
