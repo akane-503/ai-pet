@@ -10,8 +10,21 @@
   body { font-family: var(--font-sans); color: var(--panel-ink); }
   .rail {
     display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
-    padding: 6px; width: max-content; max-width: 460px;
+    padding: 6px; width: max-content; max-width: 460px; position: relative;
   }
+  /* 悬停小气泡：只在该头像上方露一行额度，不铺信息条。 */
+  .tip {
+    position: absolute; top: 2px; transform: translateX(-50%);
+    padding: 2px 7px; border-radius: var(--radius-pill);
+    background: var(--panel-surface); border: 1px solid var(--panel-line);
+    box-shadow: var(--panel-shadow); color: var(--panel-ink);
+    font-size: var(--font-size-2xs); line-height: 14px; white-space: nowrap;
+    pointer-events: none; opacity: 0; transition: opacity var(--dur-quick) var(--ease-out-soft);
+  }
+  .tip.in { opacity: 1; }
+  .tip[data-tone="exhausted"] { color: var(--panel-danger-ink); }
+  .tip[data-tone="low"] { color: var(--panel-warn-ink); }
+  .tip[data-tone="ok"] { color: var(--panel-ok-ink); }
   .bubbles { display: flex; flex-direction: column; gap: 4px; width: 100%; }
   .bubble {
     display: flex; align-items: center; gap: 6px; min-height: 24px; max-width: 300px;
@@ -36,6 +49,7 @@
   .host:hover { background: var(--pet-halo); }
   .host.selected { background: var(--panel-idle-soft); }
   /* 召唤态默认只露头像 + 状态环；工单 chip / 额度条 / 标题等详情点开才看。 */
+  .rail.compact { padding-top: 22px; max-width: 620px; }
   .rail.compact .chip, .rail.compact .title, .rail.compact .quota, .rail.compact .qtext,
   .rail.compact .free, .rail.compact .extra { display: none; }
   .rail.compact .host { width: 52px; gap: 0; padding: 2px 0 4px; }
@@ -132,6 +146,7 @@
 </head>
 <body>
 <div id="rail" class="rail">
+  <div id="tip" class="tip" hidden></div>
   <div id="bubbles" class="bubbles"></div>
   <div id="host-list" class="list" hidden></div>
   <div id="row" class="row"></div>

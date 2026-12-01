@@ -130,6 +130,21 @@ const BUBBLE = model([
 ]);
 
 const SUMMON = model(WORKING.entries.slice(0, 5), [], 'summon');
+// 召唤花名册：活跃角色彩色在前，其余已知角色补灰点；最多 10 + N。
+const PLACEHOLDER = (character) => ({
+  host: character, label: character, character, state: 'idle', stateLabel: '空闲', reason: '',
+  count: 0, extra: 0, confirmCount: 0, pendingCount: 0, chip: null, worktree: '',
+  lastActivityAt: '', lastActivityLabel: '', tickets: [], workingCount: 0, blockedCount: 0, reviewCount: 0,
+  quota: { state: 'unknown', percent: null, headroom: null, free: false, note: '', model: '', ratePerHour: null, rateLabel: '', amountLabel: '' },
+});
+const ACTIVE_ROSTER = WORKING.entries.filter((entry) => entry.character !== 'claude').slice(0, 4);
+const ROSTER = [...ACTIVE_ROSTER];
+for (const character of ['deepseek', 'codex', 'zcode', 'grok', 'gemini', 'kimi', 'qwen', 'mimo', 'hy', 'seed']) {
+  if (ROSTER.some((entry) => entry.character === character) || ROSTER.length >= 10) continue;
+  ROSTER.push(PLACEHOLDER(character));
+}
+SUMMON.roster = ROSTER;
+SUMMON.rosterMore = 1;
 const FIXTURES = { idle: IDLE, working: WORKING, confirm: CONFIRM, bubble: BUBBLE, summon: SUMMON };
 
 const PRELOAD_SOURCE = `'use strict';
@@ -178,6 +193,11 @@ async function main() {
   for (const name of Object.keys(FIXTURES)) {
     await win.webContents.executeJavaScript(`window.__push(${JSON.stringify(name)}); true`);
     await wait(300);
+    if (name === 'summon') {
+      // 悬停第一个头像，截出额度小气泡。
+      await win.webContents.executeJavaScript("document.querySelector('.host').dispatchEvent(new MouseEvent('mouseenter')); true");
+      await wait(200);
+    }
     // 只截值守条本身：按渲染后的真实尺寸收紧窗口，避免大片空白。
     const box = await win.webContents.executeJavaScript(
       "(() => { const r = document.getElementById('rail').getBoundingClientRect(); return { w: Math.ceil(r.width) + 8, h: Math.ceil(r.height) + 8 }; })()",

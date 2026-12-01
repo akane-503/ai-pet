@@ -22,6 +22,7 @@ const { diffRadar } = require('./team-radar');
 
 const COLLAPSED = 3;
 const EXPANDED = 6;
+const ROSTER_LIMIT = 10;
 const TEXT_MAX = 24;
 const BUBBLE_MS = 6000;
 const BUBBLE_DEDUPE_MS = 5 * 60 * 1000;
@@ -122,6 +123,78 @@ function compareTickets(a, b) {
   return String(a.id).localeCompare(String(b.id), 'zh-CN');
 }
 
+/** 召唤花名册里没有工单的角色也要有一格：灰状态、额度未知。 */
+function rosterPlaceholder(character, label) {
+  return {
+    host: character,
+    label: oneLine(label, 40) || character,
+    character,
+    state: 'idle',
+    stateLabel: '空闲',
+    reason: '',
+    count: 0,
+    extra: 0,
+    confirmCount: 0,
+    pendingCount: 0,
+    chip: null,
+    worktree: '',
+    lastActivityAt: '',
+    lastActivityLabel: '',
+    quota: {
+      state: 'unknown', percent: null, headroom: null, free: false,
+      note: '', model: '', ratePerHour: null, rateLabel: '', amountLabel: '',
+    },
+    tickets: [],
+    workingCount: 0,
+    blockedCount: 0,
+    reviewCount: 0,
+  };
+}
+
+/** 花名册按角色去重：同一角色多宿主合并工单，优先当前/有工单/有额度的那个。 */
+function dedupeRoster(entries, currentHost = '') {
+  const groups = new Map();
+  for (const entry of entries) {
+    if (!groups.has(entry.character)) groups.set(entry.character, []);
+    groups.get(entry.character).push(entry);
+  }
+  const score = (entry) => (entry.host === currentHost ? 8 : 0) + (entry.count > 0 ? 4 : 0)
+    + ((Number.isFinite(entry.quota.percent) || entry.quota.amountLabel) ? 2 : 0);
+  const out = [];
+  for (const list of groups.values()) {
+    list.sort((a, b) => score(b) - score(a));
+    const primary = { ...list[0], quota: { ...list[0].quota }, tickets: [] };
+    const tickets = [];
+    const seen = new Set();
+    for (const entry of list) {
+      for (const ticket of entry.tickets) {
+        const key = `${ticket.source}:${ticket.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        tickets.push(ticket);
+      }
+    }
+    primary.tickets = tickets;
+    primary.count = tickets.length;
+    primary.extra = Math.max(0, tickets.length - 1);
+    primary.confirmCount = tickets.filter((ticket) => ticket.lane === 'confirm').length;
+    primary.pendingCount = tickets.filter((ticket) => ticket.lane === 'confirm' || ticket.lane === 'review').length;
+    primary.workingCount = tickets.filter((ticket) => ticket.lane === 'working').length;
+    primary.blockedCount = tickets.filter((ticket) => ticket.lane === 'blocked').length;
+    primary.reviewCount = tickets.filter((ticket) => ticket.lane === 'review').length;
+    if (primary.blockedCount) { primary.state = 'blocked'; primary.stateLabel = '可能卡住'; }
+    else if (primary.workingCount) { primary.state = 'working'; primary.stateLabel = '在做'; }
+    else if (primary.confirmCount || primary.reviewCount) { primary.state = 'confirm'; primary.stateLabel = '等你确认'; }
+    else { primary.state = 'idle'; primary.stateLabel = '空闲'; }
+    if (!Number.isFinite(primary.quota.percent) && !primary.quota.amountLabel) {
+      const donor = list.find((entry) => Number.isFinite(entry.quota.percent) || entry.quota.amountLabel);
+      if (donor) primary.quota = { ...donor.quota };
+    }
+    out.push(primary);
+  }
+  return out;
+}
+
 /**
  * 值守条/面板只显示值得看的宿主：有活跃或待办工单、当前活动工具、最近 15 分钟有活动。
  * pm 默认宿主里永远带着 claude/中转站，这里靠过滤挡掉，不改 hosts.json。
@@ -143,6 +216,19 @@ function filterHosts(radar, options = {}) {
   const keep = activeHostSet(radar, now, [options.currentHost, ...(Array.isArray(options.activeHosts) ? options.activeHosts : [])]);
   return (radar && Array.isArray(radar.hosts) ? radar.hosts : [])
     .filter((host) => asObject(host) && keep.has(host.host));
+}
+
+/** 只留已启用 provider 的宿主；provider 为空的条目也要挡掉 claude/中转站（旧板残留）。 */
+function filterEnabledHosts(radar, enabledIds) {
+  if (!radar || !Array.isArray(radar.hosts)) return radar;
+  const ids = enabledIds instanceof Set ? enabledIds : new Set(Array.isArray(enabledIds) ? enabledIds : []);
+  const relayEnabled = ids.has('relay') || ids.has('claude-oauth') || ids.has('claude');
+  radar.hosts = radar.hosts.filter((host) => {
+    if (host.provider) return ids.has(host.provider);
+    if (relayEnabled) return true;
+    return !/claude|relay|中转站/i.test(`${host.host} ${host.character} ${host.label}`);
+  });
+  return radar;
 }
 
 function rateOf(rates, host) {
@@ -252,6 +338,15 @@ function buildRail(options = {}) {
     if (percent) return percent;
     return a.label.localeCompare(b.label, 'zh-CN');
   });
+  // 召唤花名册：按角色去重，补上所有已知模型角色（没工单/没额度也显示灰点），最多 10 个 + N。
+  const roster = dedupeRoster(entries, options.currentHost || '');
+  const have = new Set(roster.map((entry) => entry.character));
+  for (const known of (Array.isArray(options.knownCharacters) ? options.knownCharacters : [])) {
+    const character = oneLine(known && known.character, 24);
+    if (!character || have.has(character)) continue;
+    have.add(character);
+    roster.push(rosterPlaceholder(character, known.label));
+  }
   return {
     generatedAt: radar.generatedAt || iso(options.now),
     project: asObject(radar.project) ? radar.project : { name: '', goal: '' },
@@ -262,6 +357,8 @@ function buildRail(options = {}) {
       collapsed: Math.max(0, entries.length - COLLAPSED),
       expanded: Math.max(0, entries.length - EXPANDED),
     },
+    roster: roster.slice(0, ROSTER_LIMIT),
+    rosterMore: Math.max(0, roster.length - ROSTER_LIMIT),
     totals: {
       hosts: entries.length,
       working: entries.filter((entry) => entry.workingCount > 0).length,
@@ -534,6 +631,7 @@ function readEventLedgerSync(dir) {
 module.exports = {
   COLLAPSED,
   EXPANDED,
+  ROSTER_LIMIT,
   TEXT_MAX,
   BUBBLE_MS,
   BUBBLE_DEDUPE_MS,
@@ -543,6 +641,7 @@ module.exports = {
   buildRail,
   activeHostSet,
   filterHosts,
+  filterEnabledHosts,
   collectEvents,
   bubbleText,
   bubbleLine,
