@@ -15,9 +15,11 @@
   const baseName = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop();
   let projectSelection = 0;
   let projectOrigin = '手选目录';
-  let projectMode = 'tree'; // tree = 任务树（默认）| map = Agent 架构图
+  let projectMode = 'cockpit'; // cockpit = 六泳道驾驶舱（默认首屏）| tree = 任务树（血统）| map = Agent 架构图（血统）
   let projectWide = false;  // 拉开模式：折叠上方、面板向右扩宽
   let lastProjectData = null;
+  let lastCockpit = null;
+  let cockpitRoot = '';
   const applyWide = () => { try { document.querySelector('.panel').classList.toggle('pm-focus', projectWide); } catch {} };
   const resize = () => requestAnimationFrame(() => window.pet.send('panel:size', {
     h: Math.ceil(document.querySelector('.panel').scrollHeight) + 16,
@@ -205,13 +207,368 @@
     }
   }
 
-  // 项目区视图切换：任务树（默认）/ 架构图（组织思维导图）；「大图」在独立窗口打开
+  // 六泳道驾驶舱：顶部一句「现在 N 个 Agent 在干 · M 项等你确认」→ 六条泳道卡片 →
+  // 工作树四组计数。卡片点开看血统轨（main 上的合入点）、分支、工单详情与日志入口；
+  // 「等你确认」卡片直接写本地验收台账（通过 / 有问题，问题必须填一行原因）。
+  function cpChip(text, cls) {
+    const chip = document.createElement('span');
+    chip.className = 'cp-badge' + (cls ? ' ' + cls : '');
+    chip.textContent = text;
+    return chip;
+  }
+
+  function cpMeta(text, cls) {
+    const span = document.createElement('span');
+    span.className = 'cp-meta-item' + (cls ? ' ' + cls : '');
+    span.textContent = text;
+    return span;
+  }
+
+  function cpFact(parent, label, value) {
+    if (!value) return;
+    const row = document.createElement('p');
+    row.className = 'cp-fact';
+    const key = document.createElement('span');
+    key.className = 'cp-k';
+    key.textContent = label;
+    const val = document.createElement('span');
+    val.className = 'cp-v';
+    val.textContent = value;
+    row.append(key, val);
+    parent.append(row);
+  }
+
+  function cpEmpty(title, hint) {
+    const box = document.createElement('div');
+    box.className = 'cp-empty';
+    const name = document.createElement('b');
+    name.textContent = title;
+    const text = document.createElement('p');
+    text.textContent = hint;
+    box.append(name, text);
+    return box;
+  }
+
+  async function cpOpen(kind, target) {
+    if (!window.cockpit || !target) return;
+    try {
+      const ok = await window.cockpit.open({ kind, target });
+      if (!ok) projectMessage.textContent = '打不开这个位置，可能已经被移动。';
+    } catch {
+      projectMessage.textContent = '打不开这个位置。';
+    }
+  }
+
+  function cpAckBox(card) {
+    const box = document.createElement('div');
+    box.className = 'cp-ack';
+    const ok = document.createElement('button');
+    ok.type = 'button';
+    ok.className = 'cp-ack-ok';
+    ok.dataset.ack = 'ok';
+    ok.textContent = '通过';
+    const issue = document.createElement('button');
+    issue.type = 'button';
+    issue.className = 'cp-ack-issue';
+    issue.dataset.ack = 'issue';
+    issue.textContent = '有问题';
+    const reason = document.createElement('div');
+    reason.className = 'cp-reason';
+    reason.hidden = true;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'cp-reason-input';
+    input.maxLength = 80;
+    input.placeholder = '一行原因（必填）';
+    input.setAttribute('aria-label', '问题原因');
+    const send = document.createElement('button');
+    send.type = 'button';
+    send.className = 'cp-reason-send';
+    send.textContent = '提交';
+    send.disabled = true;
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'cp-reason-cancel';
+    cancel.textContent = '取消';
+    input.addEventListener('input', () => { send.disabled = !input.value.trim(); });
+    issue.addEventListener('click', () => { reason.hidden = false; input.focus(); });
+    cancel.addEventListener('click', () => {
+      reason.hidden = true;
+      input.value = '';
+      send.disabled = true;
+    });
+    ok.addEventListener('click', () => { void cpSubmitAck(card, 'ok', '', box); });
+    send.addEventListener('click', () => {
+      if (!input.value.trim()) { input.focus(); return; }
+      void cpSubmitAck(card, 'issue', input.value.trim(), box);
+    });
+    reason.append(input, send, cancel);
+    box.append(ok, issue, reason);
+    return box;
+  }
+
+  async function cpSubmitAck(card, decision, note, box) {
+    if (!window.cockpit || !cockpitRoot) return;
+    const buttons = box.querySelectorAll('button');
+    for (const button of buttons) button.disabled = true;
+    let error = box.querySelector('.cp-ack-error');
+    if (!error) {
+      error = document.createElement('p');
+      error.className = 'cp-ack-error';
+      box.append(error);
+    }
+    error.textContent = decision === 'ok' ? '正在记录…' : '正在提交…';
+    try {
+      const result = await window.cockpit.ack({ root: cockpitRoot, id: card.id, decision, note, head: card.head });
+      if (!result || !result.model) throw new Error('台账已写，但雷达没读回来。');
+      lastCockpit = result.model;
+      renderCockpit();
+      resize();
+      projectMessage.textContent = decision === 'ok'
+        ? '已通过 ' + card.id + '，它已离开「等你确认」'
+        : '已记下 ' + card.id + ' 的问题';
+    } catch (caught) {
+      for (const button of buttons) button.disabled = false;
+      error.textContent = String((caught && caught.message) || '写入失败')
+        .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
+    }
+  }
+
+  function cpCard(card) {
+    const detail = document.createElement('details');
+    detail.className = 'cp-card cp-' + card.lane;
+    detail.dataset.id = card.id;
+    detail.dataset.source = card.source;
+    const summary = document.createElement('summary');
+    summary.append((() => { const dot = document.createElement('span'); dot.className = 'cp-dot'; return dot; })());
+    const id = document.createElement('span');
+    id.className = 'cp-id';
+    id.textContent = card.id;
+    summary.append(id);
+    const title = document.createElement('span');
+    title.className = 'cp-title';
+    title.textContent = card.title;
+    title.title = card.id + ' · ' + card.title;
+    summary.append(title);
+    for (const badge of card.badges) {
+      summary.append(cpChip(badge, badge.includes('main') ? 'cp-badge-ok' : ''));
+    }
+    const meta = document.createElement('span');
+    meta.className = 'cp-meta';
+    meta.append(cpMeta(card.hostLabel));
+    meta.append(cpMeta('最后动作 · ' + card.lastActivityLabel));
+    if (card.worktreeName) meta.append(cpMeta('工作树 · ' + card.worktreeName));
+    if (card.stageLabel) meta.append(cpMeta(card.stageLabel));
+    summary.append(meta);
+    detail.append(summary);
+    const body = document.createElement('div');
+    body.className = 'cp-body';
+    // 血统轨：分支 tip → main 上的合入点。只画雷达给的事实，不猜提交号。
+    const lineage = document.createElement('div');
+    lineage.className = 'cp-lineage';
+    const railLabel = document.createElement('span');
+    railLabel.className = 'cp-lineage-label';
+    railLabel.textContent = '血统';
+    const rail = document.createElement('span');
+    rail.className = 'cp-rail';
+    const branch = document.createElement('b');
+    branch.className = 'cp-rail-branch';
+    branch.textContent = card.branch || '未记录分支';
+    rail.append(branch);
+    if (card.head) {
+      const head = document.createElement('i');
+      head.className = 'cp-rail-head';
+      head.textContent = card.head.slice(0, 7);
+      rail.append(head);
+    }
+    const arrow = document.createElement('span');
+    arrow.className = 'cp-rail-arrow';
+    arrow.textContent = '→';
+    rail.append(arrow);
+    const main = document.createElement('b');
+    main.className = 'cp-rail-main' + (card.lineage && card.lineage.merged ? ' on' : '');
+    main.textContent = 'main';
+    rail.append(main);
+    lineage.append(railLabel, rail);
+    body.append(lineage);
+    const verdict = document.createElement('p');
+    verdict.className = 'cp-verdict' + (card.lineage && card.lineage.merged ? ' ok' : '');
+    verdict.textContent = 'main 上的合入点 · ' + card.landedLabel
+      + (card.lineage && card.lineage.note ? '（' + card.lineage.note + '）' : '');
+    body.append(verdict);
+    cpFact(body, '工单', card.id + ' · ' + (card.stageLabel || card.laneLabel)
+      + ' · ' + (card.source === 'pm' ? 'PM 工单' : '旧任务板'));
+    cpFact(body, '分支', card.branch);
+    if (card.lastActivityAt) {
+      const at = Date.parse(card.lastActivityAt);
+      cpFact(body, '最后动作', (Number.isFinite(at) ? new Date(at).toLocaleString() : card.lastActivityAt)
+        + ' · ' + card.lastActivityLabel);
+    } else cpFact(body, '最后动作', '还没有运行记录');
+    if (card.evidenceAt) cpFact(body, '最近证据', card.evidenceAt);
+    cpFact(body, '工作树', card.worktreeName ? card.worktreeName + (card.worktree ? ' · ' + card.worktree : '') : '');
+    cpFact(body, '最近报告', card.summary);
+    cpFact(body, '缺口', card.gap);
+    cpFact(body, '交付物', card.deliverable);
+    if (card.ack && card.ack.decision === 'issue') cpFact(body, '你说有问题', card.ack.note || '（没有写原因）');
+    if (card.ack && card.ack.decision === 'ok') cpFact(body, '你已确认', card.ack.at || '');
+    const actions = document.createElement('div');
+    actions.className = 'cp-actions';
+    if (card.run && card.run.log) {
+      const log = document.createElement('button');
+      log.type = 'button';
+      log.textContent = '打开日志';
+      log.addEventListener('click', () => { void cpOpen('log', card.run.log); });
+      actions.append(log);
+    }
+    const dir = card.run && card.run.cwd ? card.run.cwd : card.worktree;
+    if (dir) {
+      const tree = document.createElement('button');
+      tree.type = 'button';
+      tree.textContent = '打开工作树';
+      tree.addEventListener('click', () => { void cpOpen('dir', dir); });
+      actions.append(tree);
+    }
+    appendReference(actions, card.id);
+    if (actions.childElementCount) body.append(actions);
+    if (card.canAck) body.append(cpAckBox(card));
+    detail.append(body);
+    return detail;
+  }
+
+  function cpLane(lane) {
+    const section = document.createElement('section');
+    section.className = 'cp-lane cp-lane-' + lane.key;
+    section.dataset.lane = lane.key;
+    const head = document.createElement('div');
+    head.className = 'cp-lane-head';
+    const name = document.createElement('b');
+    name.className = 'cp-lane-name';
+    name.textContent = lane.label;
+    const count = document.createElement('span');
+    count.className = 'cp-lane-count';
+    count.textContent = String(lane.count);
+    head.append(name, count);
+    section.append(head);
+    if (!lane.items.length) {
+      const empty = document.createElement('p');
+      empty.className = 'cp-lane-empty';
+      empty.textContent = '没有';
+      section.append(empty);
+      return section;
+    }
+    const cards = document.createElement('div');
+    cards.className = 'cp-cards';
+    const limit = 6;
+    for (const card of lane.items.slice(0, limit)) cards.append(cpCard(card));
+    section.append(cards);
+    if (lane.items.length > limit) {
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'cp-more';
+      more.textContent = '展开全部 ' + lane.count + ' 项';
+      more.addEventListener('click', () => {
+        for (const card of lane.items.slice(limit)) cards.append(cpCard(card));
+        more.remove();
+      });
+      section.append(more);
+    }
+    return section;
+  }
+
+  function cpWorktrees(worktrees) {
+    const section = document.createElement('section');
+    section.className = 'cp-worktrees';
+    const heading = document.createElement('h2');
+    heading.className = 'cp-wt-head';
+    heading.textContent = '工作树 · 共 ' + worktrees.summary.total + ' 个 · 可清理 ' + worktrees.summary.cleanable + ' 个';
+    section.append(heading);
+    const grid = document.createElement('div');
+    grid.className = 'cp-wt-groups';
+    for (const group of worktrees.groups) {
+      const box = document.createElement('div');
+      box.className = 'cp-wt-group cp-wt-' + group.key;
+      box.dataset.group = group.key;
+      const top = document.createElement('div');
+      top.className = 'cp-wt-top';
+      const name = document.createElement('b');
+      name.textContent = group.label;
+      const count = document.createElement('span');
+      count.className = 'cp-wt-count';
+      count.textContent = String(group.count);
+      top.append(name, count);
+      if (group.key === 'landed') {
+        const clean = document.createElement('span');
+        clean.className = 'cp-wt-clean';
+        clean.textContent = '可清理 ' + worktrees.summary.cleanable;
+        top.append(clean);
+      }
+      box.append(top);
+      const list = document.createElement('ul');
+      list.className = 'cp-wt-list';
+      for (const tree of group.items.slice(0, 4)) {
+        const item = document.createElement('li');
+        item.textContent = tree.name
+          + (tree.branch ? ' · ' + tree.branch : '')
+          + (tree.dirty > 0 ? ' · ' + tree.dirty + ' 个改动' : '');
+        item.title = tree.path;
+        list.append(item);
+      }
+      if (group.items.length > 4) {
+        const more = document.createElement('li');
+        more.className = 'cp-wt-more';
+        more.textContent = '还有 ' + (group.items.length - 4) + ' 个';
+        list.append(more);
+      }
+      if (!group.items.length) {
+        const none = document.createElement('li');
+        none.className = 'cp-wt-none';
+        none.textContent = '没有';
+        list.append(none);
+      }
+      box.append(list);
+      grid.append(box);
+    }
+    section.append(grid);
+    const hint = document.createElement('p');
+    hint.className = 'cp-hint';
+    hint.textContent = '只显示，不自动删除任何工作树。';
+    section.append(hint);
+    return section;
+  }
+
+  function renderCockpit() {
+    if (!lastCockpit) return;
+    const model = lastCockpit;
+    projectResults.replaceChildren();
+    const top = document.createElement('div');
+    top.className = 'cp-top';
+    const headline = document.createElement('p');
+    headline.className = 'cp-headline';
+    headline.textContent = model.summary.headline;
+    top.append(headline);
+    if (model.empty) top.append(cpEmpty('现在没有任务在跑', '派工或打开一个带 .team 的项目后，六条泳道会自动更新。'));
+    projectResults.append(top);
+    const lanes = document.createElement('div');
+    lanes.className = 'cp-lanes';
+    for (const lane of model.lanes) lanes.append(cpLane(lane));
+    projectResults.append(lanes);
+    projectResults.append(cpWorktrees(model.worktrees));
+    const sources = document.createElement('p');
+    sources.className = 'cp-sources';
+    sources.textContent = '数据 · PM ' + (model.sources.pm === 'ok' ? '已读' : '读不到')
+      + ' · 旧板 ' + (model.sources.legacy === 'ok' ? '已读' : '没有')
+      + ' · git ' + model.sources.git;
+    projectResults.append(sources);
+  }
+
+  // 项目区视图切换：驾驶舱（默认首屏）/ 任务树 / 架构图（后两者是血统视图）；「大图」在独立窗口打开
   function projectModeTabs() {
     const tabs = document.createElement('div'); tabs.className = 'pm-viewtabs';
     const make = (id, label, mode) => {
       const b = document.createElement('button');
       b.type = 'button'; b.id = id; b.textContent = label;
       b.className = mode === projectMode ? 'on' : '';
+      b.title = mode === 'cockpit' ? '默认首屏：六泳道驾驶舱' : '血统视图：' + label;
       b.addEventListener('click', () => {
         if (projectMode === mode) return;
         projectMode = mode;
@@ -221,6 +578,11 @@
       });
       return b;
     };
+    tabs.append(make('project-mode-cockpit', '驾驶舱', 'cockpit'));
+    const bloodline = document.createElement('span');
+    bloodline.className = 'pm-viewhint';
+    bloodline.textContent = '血统';
+    tabs.append(bloodline);
     tabs.append(make('project-mode-tree', '任务树', 'tree'));
     tabs.append(make('project-mode-map', '架构图', 'map'));
     return tabs;
@@ -347,7 +709,48 @@
     return wrap;
   }
 
+  async function readCockpit() {
+    if (projectRefresh.disabled) return;
+    const root = projectRoot.value.trim();
+    projectSource.textContent = projectOrigin + (root ? '\n' + root : '');
+    if (!root) {
+      projectMessage.textContent = '输入包含 .team 的项目目录。';
+      projectResults.replaceChildren();
+      resize();
+      return;
+    }
+    // 老环境（预加载没有 cockpit 桥）退回任务树，不把整个项目区卡死。
+    if (!window.cockpit) {
+      projectMode = 'tree';
+      return readProjectView();
+    }
+    cockpitRoot = root;
+    projectRoot.disabled = projectRefresh.disabled = true;
+    projectMessage.textContent = '正在读取驾驶舱…';
+    projectResults.replaceChildren();
+    resize();
+    try {
+      const model = await window.cockpit.read(root);
+      if (projectRoot.value.trim() !== root) return;
+      try { localStorage.setItem(projectKey, root); } catch {}
+      lastCockpit = model;
+      renderCockpit();
+      projectMessage.textContent = ((model.project && model.project.name) || '项目') + ' · 驾驶舱';
+    } catch (error) {
+      if (projectRoot.value.trim() === root) projectMessage.textContent = error.message || '驾驶舱读取失败。';
+    } finally {
+      projectRoot.disabled = projectRefresh.disabled = false;
+      resize();
+      if (projectView.open && projectRoot.value.trim() !== root) void readProject();
+    }
+  }
+
   async function readProject() {
+    if (projectMode === 'cockpit') return readCockpit();
+    return readProjectView();
+  }
+
+  async function readProjectView() {
     if (projectRefresh.disabled) return;
     const root = projectRoot.value.trim();
     projectSource.textContent = projectOrigin + (root ? '\n' + root : '');
@@ -516,5 +919,11 @@
   document.addEventListener('click', (e) => { const c = e.target.closest('[data-claim]'); if (!c) return; window.pet.send('gift:claim', c.dataset.claim); });
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.pet.send('panel:close'); });
   window.pet.on('data', render);
+  // 托盘「N 项等你确认」/ 角色气泡点进来：直接展开项目进度（默认驾驶舱首屏）。
+  window.pet.on('project:open', () => {
+    if (projectView.hidden) return;
+    if (!projectView.open) projectView.open = true;
+    else void readProject();
+  });
   window.pet.send('panel:ready');
 })();

@@ -31,6 +31,7 @@ const http = require('./http');
 const desktopDraft = require('./desktop-draft');
 const geometry = require('../shared/geometry');
 const teamRadar = require('./team-radar');
+const cockpit = require('./cockpit');
 const charrail = require('./charrail');
 const EDITION = require('./edition');
 const skills = require('./skills');
@@ -200,6 +201,8 @@ let currentCharacter = null;
 let currentLaunchTarget = null;
 let displayedClaudeSignin = false;
 let quitting = false;
+// 托盘角标：confirm + blocked 总数，复用角色值守条的轮询结果，不新增定时器。
+let teamPulse = { confirm: 0, blocked: 0, total: 0 };
 
 // ---------- 工具 ----------
 function log(...a) {
@@ -1080,6 +1083,8 @@ async function refreshCharRail(options = {}) {
   charRailBusy = true;
   try {
     const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
+    // 托盘角标和值守条共用这一次雷达结果；不再单独起第二个定时器。
+    applyTeamPulse(radar);
     const ledger = await charrail.readEventLedger(userData);
     const now = Date.now();
     const seen = new Set(Object.keys(ledger.seen));
@@ -1268,6 +1273,19 @@ function startAttachLoop() {
 }
 
 // ---------- 托盘 / 菜单 ----------
+// 托盘角标：confirm + blocked 总数。数字没变就不重建菜单，避免每轮轮询都刷一次。
+let teamPulseKey = '';
+function applyTeamPulse(radar) {
+  const pulse = cockpit.trayPulse(radar);
+  const key = `${pulse.confirm}:${pulse.blocked}`;
+  teamPulse = pulse;
+  if (key === teamPulseKey) return pulse;
+  teamPulseKey = key;
+  if (tray) tray.setToolTip(pulse.tooltip);
+  updateTrayMenu();
+  return pulse;
+}
+
 function buildMenuTemplate() {
   const ap = config.data.appearance;
   const unread = state.data.notifications.filter((n) => !n.read).length;
@@ -1290,7 +1308,13 @@ function buildMenuTemplate() {
       toolItems.push({ id: 'handoff', label: '🔁 转接到其他工具…', click: () => openHandoffPicker() });
     }
   }
+  // 菜单可能被单独抽出来在无 Electron 的环境里测试；没有角标状态就不占行。
+  const pulse = typeof teamPulse === 'object' && teamPulse ? teamPulse : { total: 0 };
   return [
+    ...(pulse.total ? [
+      { id: 'team-confirm', label: `✅ ${pulse.total} 项等你确认`, click: () => openProjectPanel() },
+      { type: 'separator' },
+    ] : []),
     ...toolItems,
     { type: 'separator' },
     { label: '🔄 刷新额度', click: () => refreshAll({ force: true, reason: 'menu' }) },
@@ -2273,6 +2297,49 @@ ipcMain.on('charrail:open', (e, target) => {
   // 点额度气泡去额度页；点工单气泡/头像列表去项目进度（同一套「项目进度」入口）。
   if (target.kind === 'quota') openSettings('providers');
   else openProjectPanel();
+});
+// ---------- 团队驾驶舱（面板首屏） ----------
+// 只读雷达 + 本地验收台账；台账只写 userData/team-acks.json，不碰 .team/**。
+async function cockpitProjectRoot(directory) {
+  if (typeof directory !== 'string' || !path.isAbsolute(directory)) throw new Error('请输入项目的完整目录路径。');
+  const direct = await fs.promises.stat(path.join(directory, '.team')).catch(() => null);
+  if (direct && direct.isDirectory()) return directory;
+  const location = await require('./project-status').locateProject(directory).catch(() => null);
+  if (!location) throw new Error('此目录没有可读取的 .team，请确认项目目录。');
+  return location.root;
+}
+
+ipcMain.handle('cockpit:read', async (e, directory) => {
+  if (!panelWin || panelWin.isDestroyed() || e.sender !== panelWin.webContents) throw new Error('仅项目面板可读取驾驶舱');
+  const root = await cockpitProjectRoot(directory);
+  const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
+  applyTeamPulse(radar);
+  return cockpit.buildCockpit(radar);
+});
+ipcMain.handle('cockpit:ack', async (e, payload) => {
+  if (!panelWin || panelWin.isDestroyed() || e.sender !== panelWin.webContents) throw new Error('仅项目面板可记录验收结论');
+  const input = payload && typeof payload === 'object' ? payload : {};
+  const root = await cockpitProjectRoot(input.root);
+  const ack = await cockpit.writeAck(userData, {
+    id: input.id,
+    decision: input.decision,
+    note: input.note,
+    head: input.head,
+  });
+  // 台账每次 buildRadar 都重新读，写完立即重算即可看到条目换泳道。
+  const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
+  applyTeamPulse(radar);
+  return { ok: true, ack, model: cockpit.buildCockpit(radar) };
+});
+ipcMain.handle('cockpit:open', async (e, payload) => {
+  if (!panelWin || panelWin.isDestroyed() || e.sender !== panelWin.webContents) throw new Error('仅项目面板可打开日志或工作树');
+  const input = payload && typeof payload === 'object' ? payload : {};
+  if (typeof input.target !== 'string' || !path.isAbsolute(input.target)) return false;
+  const kind = input.kind === 'dir' ? 'dir' : 'log';
+  const info = await fs.promises.stat(input.target).catch(() => null);
+  if (!info || (kind === 'dir' ? !info.isDirectory() : !info.isFile())) return false;
+  const error = await shell.openPath(input.target);
+  return !error;
 });
 ipcMain.handle('project:workspace', (e) => {
   const fromPanel = panelWin && !panelWin.isDestroyed() && e.sender === panelWin.webContents;
