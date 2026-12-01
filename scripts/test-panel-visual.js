@@ -323,7 +323,7 @@ test('char rail window floats, follows the pet and never steals focus', () => {
   assert.match(mainSource, /charRailWin\.showInactive\(\)/);
   assert.match(mainSource, /charRailWin\.setAlwaysOnTop\(true, 'screen-saver', 2\)/);
   assert.match(mainSource, /charRailWin\.moveTop\(\)/);
-  assert.match(mainSource, /geometry\.charRailPlace\(pet, areaFor\(displayFor\(pet\)\), charRailSize, 6\)/);
+  assert.match(mainSource, /geometry\.charRailPlace\(pet, areaFor\(displayFor\(pet\)\), charRailSize, 2\)/);
   // 桌宠移动/隐藏都要带上值守条。
   assert.match(mainSource, /function movePet\(x, y\) \{[^\n]*updateCharRailPosition\(\);/);
   assert.match(mainSource, /if\(!visible&&petWin\.isVisible\(\)\)\{closePanel\(\);petWin\.hide\(\);\}\s*\n\s*applyCharRailVisibility\(\);/);

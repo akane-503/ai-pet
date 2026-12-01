@@ -1060,9 +1060,9 @@ function charRailProject() {
 function createCharRailWindow() {
   if (charRailWin && !charRailWin.isDestroyed()) return charRailWin;
   if (!petWin || petWin.isDestroyed()) return null;
-  // 贴着角色可见框（petRect）放外侧，gap 6px；窗口层级比桌宠高，透明边距不会挡住点击。
+  // 贴着角色可见框（petRect）放外侧 gap 2px、脚底对齐（向上 2px）；窗口层级比桌宠高，透明边距不会挡住点击。
   const pet = petRect();
-  const place = geometry.charRailPlace(pet, areaFor(displayFor(pet)), charRailSize, 6);
+  const place = geometry.charRailPlace(pet, areaFor(displayFor(pet)), charRailSize, 2);
   charRailWin = new BrowserWindow({
     width: place.width, height: place.height, x: place.x, y: place.y,
     transparent: true, frame: false, resizable: false, skipTaskbar: true, hasShadow: false,
@@ -1100,7 +1100,7 @@ function updateCharRailPosition(force = false) {
   if (!force && now - charRailPosAt < 16) return;
   charRailPosAt = now;
   const pet = petRect();
-  const place = geometry.charRailPlace(pet, areaFor(displayFor(pet)), charRailSize, 6);
+  const place = geometry.charRailPlace(pet, areaFor(displayFor(pet)), charRailSize, 2);
   const b = charRailWin.getBounds();
   if (b.x !== place.x || b.y !== place.y || b.width !== place.width || b.height !== place.height) {
     charRailWin.setBounds(place);

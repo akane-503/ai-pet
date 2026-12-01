@@ -71,7 +71,7 @@ test('char rail picks the opposite side of the screen from the pet', () => {
   const left = geometry.charRailPlace({ x: 200, y: 500, width: 200, height: 240 }, area, size, 8);
   assert.equal(left.side, 'right');
   assert.equal(left.x, 200 + 200 + 8);
-  assert.equal(left.y, 500 + 120 - 48);
+  assert.equal(left.y, 500 + 240 - 96 - 2);
   const right = geometry.charRailPlace({ x: 1500, y: 500, width: 200, height: 240 }, area, size, 8);
   assert.equal(right.side, 'left');
   assert.equal(right.x, 1500 - 210 - 8);
@@ -90,7 +90,7 @@ test('char rail clamps to the work area and stays beside the pet edge', () => {
   const far = geometry.charRailPlace({ x: -1300, y: 100, width: 200, height: 240 }, second, size, 8);
   assert.equal(far.side, 'right');
   assert.equal(far.x, -1300 + 200 + 8);
-  assert.equal(far.y, 100 + 120 - 50);
+  assert.equal(far.y, 100 + 240 - 100 - 2);
   assert.ok(far.x >= second.x && far.x + far.width <= second.x + second.width);
   assert.ok(far.y >= second.y && far.y + far.height <= second.y + second.height);
 });
@@ -100,14 +100,15 @@ test('char rail hugs the visible character box, not the transparent window edge'
   const size = { width: 220, height: 96 };
   // 实机：petWin 外框 x=1593..1933，角色本体 petRect.x≈1734；条要贴着角色本体外侧。
   const petBody = { x: 1734, y: 700, width: 180, height: 260 };
-  const left = geometry.charRailPlace(petBody, area, size, 6);
+  const left = geometry.charRailPlace(petBody, area, size, 2);
   assert.equal(left.side, 'left');
-  assert.equal(left.x + left.width, petBody.x - 6, 'rail.right = petRect.x - gap');
+  assert.equal(left.x + left.width, petBody.x - 2, 'rail.right = petRect.x - 2');
   assert.ok(left.x + left.width <= petBody.x);
+  assert.equal(left.y + left.height, petBody.y + petBody.height - 2, 'rail.bottom = petRect.bottom - 2');
   // 桌宠在左半屏：条贴着角色本体右侧，gap 相同。
   const leftBody = { x: 200, y: 700, width: 180, height: 260 };
-  const right = geometry.charRailPlace(leftBody, area, size, 6);
+  const right = geometry.charRailPlace(leftBody, area, size, 2);
   assert.equal(right.side, 'right');
-  assert.equal(right.x, leftBody.x + leftBody.width + 6);
+  assert.equal(right.x, leftBody.x + leftBody.width + 2);
   assert.ok(right.x >= leftBody.x + leftBody.width);
 });
