@@ -186,10 +186,6 @@ function dedupeRoster(entries, currentHost = '') {
     else if (primary.workingCount) { primary.state = 'working'; primary.stateLabel = '在做'; }
     else if (primary.confirmCount || primary.reviewCount) { primary.state = 'confirm'; primary.stateLabel = '等你确认'; }
     else { primary.state = 'idle'; primary.stateLabel = '空闲'; }
-    if (!Number.isFinite(primary.quota.percent) && !primary.quota.amountLabel) {
-      const donor = list.find((entry) => Number.isFinite(entry.quota.percent) || entry.quota.amountLabel);
-      if (donor) primary.quota = { ...donor.quota };
-    }
     out.push(primary);
   }
   return out;
@@ -225,6 +221,7 @@ function filterEnabledHosts(radar, enabledIds) {
   const relayEnabled = ids.has('relay') || ids.has('claude-oauth') || ids.has('claude');
   radar.hosts = radar.hosts.filter((host) => {
     if (host.provider) return ids.has(host.provider);
+    if (host.host === 'zcode' && host.actualModel) return true;
     if (relayEnabled) return true;
     return !/claude|relay|中转站/i.test(`${host.host} ${host.character} ${host.label}`);
   });

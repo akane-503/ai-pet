@@ -34,7 +34,7 @@ function oneLine(value, max) {
 }
 
 /**
- * modelId/providerId → 桌宠角色与额度来源。deepseek 和智谱是 ZCode 的两条主路径，
+ * modelId/providerId → 桌宠角色与模型厂商。deepseek 和智谱是 ZCode 的两条主路径，
  * 其余交给 cursor-model 的 characterForModel（ZCode 里也会用 Claude / GPT / Gemini）。
  */
 function mapModel(modelId, providerId) {
@@ -64,51 +64,26 @@ function asObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
 }
 
-/**
- * 把 radar.hosts 里的 zcode 条目换成实际模型的角色/额度来源：
- *   - 角色与 label 用映射结果；
- *   - 额度从「同 provider 的宿主」取（ZCode+DeepSeek → dsh 的 DeepSeek 余额）；
- *   - 找不到来源就置未知，绝不沿用智谱的旧额度。
- * 纯函数，返回新数组；mapping 为空时原样返回。
- */
+/** ZCode 的模型记录能确认角色，无法证明该轮与 PM 预算使用同一账户。 */
 function applyHosts(hosts, mapping) {
   const list = (Array.isArray(hosts) ? hosts : []).filter((host) => asObject(host));
   const map = asObject(mapping);
   if (!map || !map.character || !map.modelId) return list;
-  let index = list.findIndex((host) => host.host === 'zcode');
-  if (index < 0) index = list.findIndex((host) => host.provider === 'zhipu' || host.provider === 'zai');
-  if (index < 0) return list;
-  const target = list[index];
-  const donor = target.provider === map.provider
-    ? target
-    : list.find((host) => host.host !== target.host && host.provider === map.provider) || null;
-  const next = {
-    ...target,
+  return list.map((host) => host.host !== 'zcode' ? host : {
+    ...host,
     label: map.label,
     character: map.character,
-    provider: map.provider,
+    provider: '',
     model: map.modelId,
     actualModel: map.modelId,
-  };
-  if (donor) {
-    next.state = donor.state;
-    next.headroom = donor.headroom;
-    next.percent = donor.percent;
-    next.note = donor.note;
-    next.free = donor.free;
-    next.costCny = donor.costCny;
-    const balance = /余额\s*([0-9]+(?:\.[0-9]+)?)\s*(CNY|USD)/i.exec(donor.note || '');
-    next.amountLabel = balance ? (balance[2].toUpperCase() === 'USD' ? '$' : '¥') + balance[1] : '';
-  } else {
-    next.state = 'unknown';
-    next.headroom = null;
-    next.percent = null;
-    next.note = `ZCode 当前模型 ${map.modelId}`;
-    next.free = false;
-    next.costCny = null;
-    next.amountLabel = '';
-  }
-  return list.map((host, at) => (at === index ? next : host));
+    state: 'unknown',
+    headroom: null,
+    percent: null,
+    note: `ZCode 当前模型 ${map.modelId}`,
+    free: false,
+    costCny: null,
+    amountLabel: '',
+  });
 }
 
 function sqlite() {
