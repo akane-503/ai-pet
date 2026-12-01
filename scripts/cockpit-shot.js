@@ -116,10 +116,44 @@ app.disableHardwareAcceleration();
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** 100/125/150% 缩放下横向都不许溢出；面板本身只能在窗口内滚动。 */
+async function checkZoom(win, factor) {
+  win.webContents.setZoomFactor(factor);
+  await wait(350);
+  const metrics = await win.webContents.executeJavaScript(`(() => {
+    const panel = document.querySelector('.panel');
+    const scroll = document.querySelector('.cp-scroll');
+    const lanes = document.querySelector('.cp-lanes');
+    const measure = (node) => (node ? { scroll: node.scrollWidth, client: node.clientWidth } : null);
+    const rect = panel.getBoundingClientRect();
+    return {
+      viewport: { scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth },
+      panel: measure(panel),
+      scroll: measure(scroll),
+      lanes: measure(lanes),
+      rect: { right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height },
+      window: { width: window.innerWidth, height: window.innerHeight },
+    };
+  })()`);
+  const issues = [];
+  const wide = (name, size) => {
+    if (size && size.scroll > size.client + 1) issues.push(name + ' ' + size.scroll + '>' + size.client);
+  };
+  wide('document', metrics.viewport);
+  wide('panel', metrics.panel);
+  wide('cp-scroll', metrics.scroll);
+  wide('cp-lanes', metrics.lanes);
+  if (metrics.rect.right > metrics.window.width + 1) issues.push('panel right edge outside window');
+  if (metrics.rect.bottom > metrics.window.height + 1) issues.push('panel bottom edge outside window');
+  if (issues.length) throw new Error('zoom ' + factor + ' overflow: ' + issues.join(', '));
+  console.log('zoom', factor, 'ok', JSON.stringify(metrics));
+  return metrics;
+}
+
 async function main() {
   fs.mkdirSync(OUT, { recursive: true });
   const win = new BrowserWindow({
-    width: 572, height: 900, show: false, frame: false, skipTaskbar: true, transparent: true,
+    width: 572, height: 720, show: false, frame: false, skipTaskbar: true, transparent: true,
     webPreferences: {
       preload: PRELOAD, contextIsolation: false, nodeIntegration: false, sandbox: false,
       backgroundThrottling: false, spellcheck: false,
@@ -139,6 +173,10 @@ async function main() {
   await wait(200);
   await win.webContents.executeJavaScript("document.getElementById('project-view').open = true; true");
   await wait(700);
+  // 100 / 125 / 150% 三档缩放：横向都不许溢出，面板不许越出窗口。
+  for (const factor of [1, 1.25, 1.5]) await checkZoom(win, factor);
+  win.webContents.setZoomFactor(1);
+  await wait(300);
 
   const shots = [
     {
@@ -149,15 +187,17 @@ async function main() {
         if (card) card.open = true;
         const issue = document.querySelector('.cp-ack-issue');
         if (issue) issue.click();
+        const scroll = document.querySelector('.cp-scroll');
+        if (scroll) scroll.scrollTop = 0;
         return true;
       })()`,
     },
     {
       name: 'working',
       fixture: 'working',
-      after: "document.querySelectorAll('.cp-card[open]').forEach((card) => { card.open = false; }); true",
+      after: "document.querySelectorAll('.cp-card[open]').forEach((card) => { card.open = false; }); document.querySelector('.cp-scroll').scrollTop = 0; true",
     },
-    { name: 'empty', fixture: 'empty', after: '' },
+    { name: 'empty', fixture: 'empty', after: "document.querySelector('.cp-scroll').scrollTop = 0; true" },
   ];
 
   for (const shot of shots) {
@@ -173,13 +213,6 @@ async function main() {
       await win.webContents.executeJavaScript(shot.after);
       await wait(250);
     }
-    // 先按内容量出高度，再收紧窗口，避免大片空白或截断卡片。
-    await win.webContents.executeJavaScript("document.querySelector('.panel').style.maxHeight = 'none'; true");
-    await wait(120);
-    const width = 572;
-    const height = await win.webContents.executeJavaScript("Math.max(320, Math.min(2400, Math.ceil(document.querySelector('.panel').scrollHeight) + 16))");
-    win.setContentSize(width, height);
-    await wait(250);
     await win.webContents.executeJavaScript('document.fonts.ready.then(() => true)');
     win.webContents.invalidate();
     await wait(150);

@@ -20,9 +20,11 @@
   let lastProjectData = null;
   let lastCockpit = null;
   let cockpitRoot = '';
+  // 面板高度只按上限申请，内容再多也由面板内部滚动，不把窗口撑出屏幕。
+  const PANEL_MAX_H = 720;
   const applyWide = () => { try { document.querySelector('.panel').classList.toggle('pm-focus', projectWide); } catch {} };
   const resize = () => requestAnimationFrame(() => window.pet.send('panel:size', {
-    h: Math.ceil(document.querySelector('.panel').scrollHeight) + 16,
+    h: Math.min(PANEL_MAX_H, Math.ceil(document.querySelector('.panel').scrollHeight) + 16),
     w: projectWide ? 560 : 296,
   }));
   try { projectRoot.value = localStorage.getItem(projectKey) || ''; } catch {}
@@ -458,14 +460,14 @@
     }
     const cards = document.createElement('div');
     cards.className = 'cp-cards';
-    const limit = 6;
+    const limit = 5;
     for (const card of lane.items.slice(0, limit)) cards.append(cpCard(card));
     section.append(cards);
     if (lane.items.length > limit) {
       const more = document.createElement('button');
       more.type = 'button';
       more.className = 'cp-more';
-      more.textContent = '展开全部 ' + lane.count + ' 项';
+      more.textContent = '还有 ' + (lane.items.length - limit) + ' 条';
       more.addEventListener('click', () => {
         for (const card of lane.items.slice(limit)) cards.append(cpCard(card));
         more.remove();
@@ -476,12 +478,28 @@
   }
 
   function cpWorktrees(worktrees) {
-    const section = document.createElement('section');
-    section.className = 'cp-worktrees';
-    const heading = document.createElement('h2');
-    heading.className = 'cp-wt-head';
-    heading.textContent = '工作树 · 共 ' + worktrees.summary.total + ' 个 · 可清理 ' + worktrees.summary.cleanable + ' 个';
-    section.append(heading);
+    const detail = document.createElement('details');
+    detail.className = 'cp-worktrees';
+    const summary = document.createElement('summary');
+    summary.className = 'cp-wt-summary';
+    const title = document.createElement('b');
+    title.textContent = '工作树';
+    const totals = document.createElement('span');
+    totals.className = 'cp-wt-total';
+    totals.textContent = '共 ' + worktrees.summary.total + ' 个 · 可清理 ' + worktrees.summary.cleanable + ' 个';
+    const counts = document.createElement('span');
+    counts.className = 'cp-wt-counts';
+    for (const group of worktrees.groups) {
+      const chip = document.createElement('span');
+      chip.className = 'cp-wt-count';
+      chip.dataset.group = group.key;
+      chip.textContent = group.label + ' ' + group.count;
+      counts.append(chip);
+    }
+    summary.append(title, totals, counts);
+    detail.append(summary);
+    const body = document.createElement('div');
+    body.className = 'cp-wt-body';
     const grid = document.createElement('div');
     grid.className = 'cp-wt-groups';
     for (const group of worktrees.groups) {
@@ -528,12 +546,13 @@
       box.append(list);
       grid.append(box);
     }
-    section.append(grid);
+    body.append(grid);
     const hint = document.createElement('p');
     hint.className = 'cp-hint';
     hint.textContent = '只显示，不自动删除任何工作树。';
-    section.append(hint);
-    return section;
+    body.append(hint);
+    detail.append(body);
+    return detail;
   }
 
   function renderCockpit() {
@@ -546,12 +565,26 @@
     headline.className = 'cp-headline';
     headline.textContent = model.summary.headline;
     top.append(headline);
+    // 六泳道计数固定在顶部，不随下面的卡片一起滚走。
+    const counts = document.createElement('div');
+    counts.className = 'cp-counts';
+    for (const lane of model.lanes) {
+      const chip = document.createElement('span');
+      chip.className = 'cp-count cp-count-' + lane.key;
+      chip.dataset.lane = lane.key;
+      chip.textContent = lane.label + ' ' + lane.count;
+      counts.append(chip);
+    }
+    top.append(counts);
     if (model.empty) top.append(cpEmpty('现在没有任务在跑', '派工或打开一个带 .team 的项目后，六条泳道会自动更新。'));
     projectResults.append(top);
+    const scroll = document.createElement('div');
+    scroll.className = 'cp-scroll';
     const lanes = document.createElement('div');
     lanes.className = 'cp-lanes';
     for (const lane of model.lanes) lanes.append(cpLane(lane));
-    projectResults.append(lanes);
+    scroll.append(lanes);
+    projectResults.append(scroll);
     projectResults.append(cpWorktrees(model.worktrees));
     const sources = document.createElement('p');
     sources.className = 'cp-sources';

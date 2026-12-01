@@ -178,7 +178,10 @@ test('panel window, tree window and graph node sizes are unchanged', () => {
   assert.match(mainSource, /const W = 296, H = 400;/);
   assert.match(mainSource, /width: 760, height: 640, minWidth: 480, minHeight: 360/);
   assert.match(mainSource, /width: 1180, height: 800, minWidth: 780, minHeight: 560/);
-  assert.match(panelJs, /h: Math\.ceil\(document\.querySelector\('\.panel'\)\.scrollHeight\) \+ 16,[\s\S]*?w: projectWide \? 560 : 296,/);
+  assert.match(panelJs, /const PANEL_MAX_H = 720;/);
+  assert.match(panelJs, /h: Math\.min\(PANEL_MAX_H, Math\.ceil\(document\.querySelector\('\.panel'\)\.scrollHeight\) \+ 16\),[\s\S]*?w: projectWide \? 560 : 296,/);
+  assert.match(mainSource, /h = Math\.max\(80, Math\.min\(h, wa\.height - 12\)\);/);
+  assert.match(mainSource, /width = Math\.max\(296, Math\.min\(Number\(w\) \|\| b\.width, wa\.width - 12\)\);/);
   assert.match(panelCss, /\.panel \{[^}]*left: 6px;[^}]*right: 6px;[^}]*top: 6px;[^}]*max-height: calc\(100vh - 12px\);[^}]*overflow-y: auto;/);
   assert.match(moduleCss, /\.mod-tree \{[^}]*max-width: 720px;/);
   assert.match(agentCss, /\.mm-node \{[^}]*width: 280px;/);
@@ -639,6 +642,48 @@ test('cockpit renderer wires six lanes, ack buttons, worktree groups and empty s
   assert.match(panelCss, /\.cp-ack-ok/);
   assert.match(panelCss, /\.cp-ack-issue/);
   assert.match(panelHtml, /六泳道驾驶舱/);
+});
+
+test('cockpit keeps its lane body in a capped scroll area with fixed headline and counts', () => {
+  assert.match(panelCss, /\.cp-scroll \{[^}]*max-height: min\(420px, 60vh\);[^}]*overflow-y: auto;[^}]*overflow-x: hidden;/);
+  assert.match(panelJs, /counts\.className = 'cp-counts';/);
+  assert.match(panelJs, /top\.append\(counts\);/);
+  assert.match(panelJs, /scroll\.className = 'cp-scroll';/);
+  assert.match(panelJs, /projectResults\.append\(scroll\);/);
+  const topIndex = panelJs.indexOf('projectResults.append(top);');
+  const scrollIndex = panelJs.indexOf('projectResults.append(scroll);');
+  assert.ok(topIndex > 0 && scrollIndex > topIndex, '顶部一句话和计数必须在滚动区之外、之前');
+  assert.match(panelCss, /\.cp-count-confirm/);
+  assert.match(panelCss, /\.cp-count-working/);
+  assert.match(panelCss, /\.cp-count-landed/);
+  assert.match(panelCss, /\.cp-count-blocked/);
+});
+
+test('cockpit lanes show five cards then a remaining-count expander for every lane', () => {
+  assert.match(panelJs, /const limit = 5;/);
+  assert.match(panelJs, /more\.textContent = '还有 ' \+ \(lane\.items\.length - limit\) \+ ' 条';/);
+  assert.match(panelJs, /for \(const lane of model\.lanes\) lanes\.append\(cpLane\(lane\)\);/);
+  // 展开器在通用泳道逻辑里，已落地/卡住同样只显示 5 条。
+  assert.match(panelCss, /\.cp-more/);
+});
+
+test('worktree section is collapsed by default and keeps counts in its summary', () => {
+  assert.match(panelJs, /function cpWorktrees\(worktrees\) \{[\s\S]*?const detail = document\.createElement\('details'\);/);
+  assert.match(panelJs, /summary\.className = 'cp-wt-summary';/);
+  assert.match(panelJs, /'共 ' \+ worktrees\.summary\.total \+ ' 个 · 可清理 ' \+ worktrees\.summary\.cleanable \+ ' 个'/);
+  assert.match(panelJs, /body\.className = 'cp-wt-body';/);
+  assert.doesNotMatch(panelJs, /cp-worktrees[^\n]*\.open = true/);
+  assert.match(panelCss, /\.cp-wt-body \{[^}]*max-height: 180px;[^}]*overflow-y: auto;/);
+});
+
+test('cockpit stays inside the panel width at narrow and zoomed layouts', () => {
+  assert.match(panelCss, /\.cp-lanes \{[^}]*grid-template-columns: repeat\(auto-fit, minmax\(200px, 1fr\)\);/);
+  assert.match(panelCss, /\.cp-wt-groups \{[^}]*grid-template-columns: repeat\(auto-fit, minmax\(140px, 1fr\)\);/);
+  assert.match(panelCss, /\.cp-card \{[^}]*min-width: 0;[^}]*max-width: 100%;/);
+  assert.match(panelCss, /\.cp-title \{[^}]*min-width: 0;[^}]*text-overflow: ellipsis;/);
+  assert.match(panelCss, /#project-results \{[^}]*overflow-x: hidden;/);
+  assert.match(panelCss, /\.cp-meta-item \{[^}]*min-width: 0;/);
+  assert.match(panelCss, /\.cp-rail-branch \{[^}]*max-width: 100%;/);
 });
 
 test('cockpit ack writes team-acks.json and moves the item across lanes', async () => {
