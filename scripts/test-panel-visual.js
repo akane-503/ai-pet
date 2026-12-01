@@ -18,7 +18,7 @@ const alertPolicy = require('../src/main/alert-policy');
 const hostModel = require('../src/main/host-model');
 const teamRadar = require('../src/main/team-radar');
 const cockpit = require('../src/main/cockpit');
-const { defaultConfig } = require('../src/main/config');
+const { defaultConfig, JsonStore } = require('../src/main/config');
 
 const dir = path.join(__dirname, '..', 'src', 'renderer');
 const read = (name) => fs.readFileSync(path.join(dir, name), 'utf8');
@@ -1068,4 +1068,44 @@ test('summon animations, stagger and state motion degrade to static under reduce
   assert.match(charRailCss, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*animation: none !important;[\s\S]*transition: none !important;/);
   assert.match(charRailJs, /rail\.classList\.add\('in'\)/);
   assert.match(charRailJs, /rail\.classList\.add\('closing'\)/);
+});
+
+/* ---------- 移除内置中转站：默认配置 / 旧配置迁移 / 额度页折叠 ---------- */
+
+test('relay is not a built-in provider and old configs never resurrect it', () => {
+  const defaults = defaultConfig();
+  assert.ok(!defaults.providers.some((p) => p.id === 'relay' || p.type === 'newapi'), '默认配置不再包含中继站');
+  assert.ok(!JSON.stringify(defaults).includes('中转站'), '默认文案里没有中转站');
+  assert.ok(!defaults.providersSeen.includes('relay'));
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-relay-'));
+  const file = path.join(dir, 'config.json');
+  fs.writeFileSync(file, JSON.stringify({
+    version: 1,
+    providers: [
+      { id: 'relay', type: 'newapi', name: '中转站', enabled: false },
+      { id: 'deepseek', type: 'deepseek', name: 'DeepSeek', enabled: true, apiKey: 'sk-test' },
+    ],
+    providersSeen: ['relay', 'deepseek'],
+  }));
+  try {
+    const store = new JsonStore(file, defaultConfig);
+    const data = store.load();
+    assert.ok(!data.providers.some((p) => p.id === 'relay'), '旧配置遗留的 relay 被移除');
+    assert.ok(!data.providersSeen.includes('relay'), 'providersSeen 不再带 relay');
+    assert.ok(data.providers.some((p) => p.id === 'deepseek' && p.enabled));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('settings lists enabled providers first and folds disabled sources by default', () => {
+  const settingsJs = read('settings.js');
+  const settingsCss = read('settings.css');
+  assert.match(settingsJs, /const enabled = rows\.filter\(\(row\) => row\.p\.enabled\)/);
+  assert.match(settingsJs, /const disabled = rows\.filter\(\(row\) => !row\.p\.enabled\)/);
+  assert.match(settingsJs, /<details class="prov-disabled"><summary>已停用（\$\{disabled\.length\}）<\/summary>/);
+  assert.match(settingsJs, /还没有启用任何额度源/);
+  assert.match(settingsCss, /\.prov-disabled > summary/);
+  assert.match(settingsCss, /\.prov-empty/);
 });

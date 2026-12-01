@@ -206,3 +206,12 @@ body.wizard-open #nav{opacity:.45;pointer-events:none}
 .demo-edge { display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 6px; padding-left: 34px; }
 .demo-edge i { border-radius: 8px 0 0 8px; border-right: 0; text-align: center; }
 @media(max-width: 800px) { .style-cards { grid-template-columns: 1fr; } }
+
+/* 额度页默认只列已启用源；停用的收进折叠，默认不展开 */
+.prov-empty { padding: 22px 18px; margin-bottom: 12px; border: 1px dashed var(--border); border-radius: var(--r); text-align: center; }
+.prov-disabled { margin-top: 8px; }
+.prov-disabled > summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 8px 2px; list-style: none; }
+.prov-disabled > summary::-webkit-details-marker { display: none; }
+.prov-disabled > summary::before { content: '▸ '; }
+.prov-disabled[open] > summary::before { content: '▾ '; }
+.prov-disabled .prov { margin-top: 10px; }
