@@ -35,21 +35,20 @@ if (isAppPage('panel.html')) {
   });
 }
 
-// 角色值守条是只读提醒窗：只给它收发本窗口自己的通道，没有项目读取能力。
-if (isAppPage('charrail.html')) {
-  const on = (ch, fn) => {
-    const handler = (_event, payload) => { if (typeof fn === 'function') fn(payload); };
-    ipcRenderer.on(ch, handler);
-    return () => ipcRenderer.removeListener(ch, handler);
-  };
-  contextBridge.exposeInMainWorld('charRail', {
-    ready: () => ipcRenderer.send('charrail:ready'),
-    resize: (size) => ipcRenderer.send('charrail:resize', {
-      width: Math.max(1, Math.round(Number(size && size.width) || 0)),
-      height: Math.max(1, Math.round(Number(size && size.height) || 0)),
-    }),
-    ignoreMouse: (ignore) => ipcRenderer.send('charrail:ignore', !!ignore),
-    open: (target) => ipcRenderer.send('charrail:open', target && typeof target === 'object' ? target : null),
-    on: (ch, fn) => (ch === 'data' ? on(ch, fn) : () => {}),
-  });
-}
+// 角色值守条专用桥：charrail.html 只由值守条窗口加载，所以无条件暴露。
+// 通道名在这里翻译成真实的 IPC 频道——渲染端只写 'data'，避免它去猜主进程前缀。
+const charRailOn = (ch, fn) => {
+  const handler = (_event, payload) => { if (typeof fn === 'function') fn(payload); };
+  ipcRenderer.on(ch, handler);
+  return () => ipcRenderer.removeListener(ch, handler);
+};
+contextBridge.exposeInMainWorld('charRail', {
+  ready: () => ipcRenderer.send('charrail:ready'),
+  resize: (size) => ipcRenderer.send('charrail:resize', {
+    width: Math.max(1, Math.round(Number(size && size.width) || 0)),
+    height: Math.max(1, Math.round(Number(size && size.height) || 0)),
+  }),
+  ignoreMouse: (ignore) => ipcRenderer.send('charrail:ignore', !!ignore),
+  open: (target) => ipcRenderer.send('charrail:open', target && typeof target === 'object' ? target : null),
+  on: (ch, fn) => (ch === 'data' ? charRailOn('charrail:data', fn) : () => {}),
+});

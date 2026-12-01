@@ -14,6 +14,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const charrail = require('../src/main/charrail');
+const alertPolicy = require('../src/main/alert-policy');
 const teamRadar = require('../src/main/team-radar');
 const cockpit = require('../src/main/cockpit');
 const { defaultConfig } = require('../src/main/config');
@@ -46,6 +47,7 @@ const charRailHtml = read('charrail.html');
 const charRailCss = styleOf(charRailHtml);
 const charRailJs = read('charrail.js');
 const settingsHtml = read('settings.html');
+const preloadSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'preload.js'), 'utf8');
 
 const pages = [
   ['panel', panelCss],
@@ -320,12 +322,29 @@ test('char rail window floats, follows the pet and never steals focus', () => {
   assert.match(mainSource, /charRailWin\.setIgnoreMouseEvents\(true, \{ forward: true \}\);/);
   assert.match(mainSource, /charRailWin\.showInactive\(\)/);
   assert.match(mainSource, /charRailWin\.setAlwaysOnTop\(true, 'screen-saver', 1\)/);
-  assert.match(mainSource, /geometry\.charRailPlace\(petRect\(\), areaFor\(displayFor\(petRect\(\)\)\), charRailSize, 8\)/);
+  assert.match(mainSource, /geometry\.charRailPlace\(petBounds, areaFor\(displayFor\(petBounds\)\), charRailSize, 8\)/);
   // 桌宠移动/隐藏都要带上值守条。
   assert.match(mainSource, /function movePet\(x, y\) \{[^\n]*updateCharRailPosition\(\);/);
   assert.match(mainSource, /if\(!visible&&petWin\.isVisible\(\)\)\{closePanel\(\);petWin\.hide\(\);\}\s*\n\s*applyCharRailVisibility\(\);/);
   assert.match(mainSource, /ipcMain\.on\('charrail:ignore'[\s\S]*?setIgnoreMouseEvents/);
   assert.match(mainSource, /ipcMain\.on\('charrail:resize'[\s\S]*?updateCharRailPosition\(true\)/);
+  // 加载完成就显示（不等 resize），并记录 shown/hidden 原因。
+  assert.match(mainSource, /webContents\.on\('did-finish-load'[\s\S]*?charRailLoadDone = true;[\s\S]*?applyCharRailVisibility\('load'\)/);
+  assert.match(mainSource, /log\('charrail shown:', reason \|\| 'visible'\)/);
+  assert.match(mainSource, /log\('charrail hidden:', reason \|\| 'not showable'\)/);
+  assert.match(mainSource, /console-message'[\s\S]*?\[charrail\]/);
+  assert.match(mainSource, /render-process-gone'[\s\S]*?log\('charrail renderer gone'/);
+  assert.match(mainSource, /const petBounds = petWin\.getBounds\(\);/);
+});
+
+test('charrail preload bridge is unconditional and the renderer never waits on rAF to report size', () => {
+  assert.match(preloadSource, /contextBridge\.exposeInMainWorld\('charRail'/);
+  assert.doesNotMatch(preloadSource, /isAppPage\('charrail\.html'\)/);
+  assert.match(preloadSource, /ch === 'data' \? charRailOn\('charrail:data', fn\)/);
+  assert.match(charRailJs, /charrail bridge missing/);
+  assert.doesNotMatch(charRailJs, /requestAnimationFrame\(/);
+  assert.match(charRailJs, /function resizeNow\(\)/);
+  assert.match(charRailJs, /api\.ready\(\);[\s\S]*?render\(\);/);
 });
 
 test('char rail groups one host per character, sorts by doing and shows 3/6 + N', () => {
@@ -473,7 +492,7 @@ test('char rail events attach the host and stay silent on the first radar snapsh
       railItem({ id: 'T-704', host: 'zcode', character: 'zcode', lane: 'confirm', needsHuman: true }),
     ]],
     ['blocked', [railItem({ id: 'T-703', host: 'claude', character: 'claude', lane: 'blocked' })]],
-  ], [hostFact({ host: 'codex', state: 'ok', headroom: 0.9, percent: 90 }), hostFact({ host: 'zcode', character: 'zcode', state: 'exhausted', headroom: 0, percent: 0 })]);
+  ], [hostFact({ host: 'codex', state: 'ok', headroom: 0.9, percent: 90 }), hostFact({ host: 'zcode', label: 'Zcode', character: 'zcode', state: 'exhausted', headroom: 0, percent: 0 })]);
 
   const initial = charrail.collectEvents({ prev: null, next: first, seen: new Set() });
   assert.equal(initial.filter((event) => event.type === 'submitted').length, 0, '首帧不能把历史 confirm 全弹一遍');
@@ -485,7 +504,7 @@ test('char rail events attach the host and stay silent on the first radar snapsh
   assert.equal(confirmEvent.character, 'zcode');
   const quotaEvent = events.find((event) => event.type === 'quota');
   assert.equal(quotaEvent.host, 'zcode');
-  assert.equal(quotaEvent.text, '额度剩 0%');
+  assert.equal(quotaEvent.text, 'Zcode · 额度剩 0%');
   const blockedEvent = events.find((event) => event.type === 'blocked');
   assert.equal(blockedEvent.host, 'claude');
 });
@@ -667,4 +686,90 @@ test('cockpit renders an empty six-lane model without throwing', () => {
   assert.equal(model.worktrees.summary.total, 0);
   assert.doesNotThrow(() => cockpit.buildCockpit(null, { now: CP_NOW }));
   assert.equal(cockpit.buildCockpit(null, { now: CP_NOW }).empty, true);
+});
+
+/* ---------- 提醒门槛（T-018 用户反馈） ---------- */
+
+const alertEmpty = () => alertPolicy.emptyPolicy();
+
+test('alerts default to quiet: inactive hosts only update badges, active or interacting hosts may pop', () => {
+  assert.equal(defaultConfig().notify.alertMode, 'quiet');
+  assert.equal(alertPolicy.normalizeMode(undefined), 'quiet');
+  assert.equal(alertPolicy.normalizeMode('nonsense'), 'quiet');
+  assert.match(settingsHtml, /data-n="alertMode"/);
+  const inactive = alertPolicy.gate({ mode: 'quiet', host: 'codex', hostActive: false, interacting: false, now: NOW, policy: alertEmpty() });
+  assert.equal(inactive.allow, false);
+  assert.equal(inactive.channel, null);
+  assert.equal(inactive.reason, 'inactive');
+  assert.equal(inactive.policy.lastPopupAt, '', '只更新角标时不能占用冷却');
+  const active = alertPolicy.gate({ mode: 'quiet', host: 'codex', hostActive: true, interacting: false, now: NOW, policy: alertEmpty() });
+  assert.equal(active.allow, true);
+  assert.equal(active.channel, 'bubble');
+  const interacting = alertPolicy.gate({ mode: 'quiet', host: 'codex', hostActive: false, interacting: true, now: NOW, policy: alertEmpty() });
+  assert.equal(interacting.allow, true);
+  assert.equal(interacting.channel, 'bubble');
+  assert.equal(alertPolicy.gate({ mode: 'toast', host: 'codex', now: NOW, policy: alertEmpty() }).channel, 'toast');
+  assert.equal(alertPolicy.gate({ mode: 'bubble', host: 'codex', now: NOW, policy: alertEmpty() }).channel, 'bubble');
+  // 安静 + 不活跃：事件不进入气泡预算，但值守条仍有待确认角标。
+  const radar = railRadar([
+    ['confirm', [railItem({ id: 'T-801', host: 'zcode', character: 'zcode', lane: 'confirm', needsHuman: true })]],
+  ], [hostFact({ host: 'zcode', label: 'Zcode', character: 'zcode', state: 'low', headroom: 0.2 })]);
+  const model = charrail.buildRail({ radar, now: NOW });
+  assert.equal(model.entries[0].pendingCount, 1);
+  const planned = charrail.planBubbles({ events: [], ledger: charrail.emptyLedger(), now: NOW });
+  assert.equal(planned.added.length, 0);
+});
+
+test('alert cooldowns: global 10 minutes, per host 30 minutes, confirm digest once a day', () => {
+  const first = alertPolicy.gate({ mode: 'bubble', host: 'codex', now: NOW, policy: alertEmpty() });
+  assert.equal(first.allow, true);
+  const globalBlocked = alertPolicy.gate({ mode: 'bubble', host: 'zcode', now: NOW + 60000, policy: first.policy });
+  assert.equal(globalBlocked.allow, false);
+  assert.equal(globalBlocked.reason, 'global-cooldown');
+  const afterGlobal = alertPolicy.gate({ mode: 'bubble', host: 'zcode', now: NOW + alertPolicy.GLOBAL_POPUP_MS + 1, policy: first.policy });
+  assert.equal(afterGlobal.allow, true);
+  const hostFirst = alertPolicy.gate({ mode: 'bubble', host: 'codex', now: NOW, policy: alertEmpty() });
+  const hostBlocked = alertPolicy.gate({ mode: 'bubble', host: 'codex', now: NOW + 20 * 60000, policy: hostFirst.policy });
+  assert.equal(hostBlocked.allow, false);
+  assert.equal(hostBlocked.reason, 'host-cooldown');
+  const hostAfter = alertPolicy.gate({ mode: 'bubble', host: 'codex', now: NOW + alertPolicy.HOST_POPUP_MS + 1, policy: hostFirst.policy });
+  assert.equal(hostAfter.allow, true);
+  const digest = alertPolicy.gate({ mode: 'bubble', digest: true, now: NOW, policy: alertEmpty() });
+  assert.equal(digest.allow, true);
+  const digestBlocked = alertPolicy.gate({ mode: 'bubble', digest: true, now: NOW + 60 * 60000, policy: digest.policy });
+  assert.equal(digestBlocked.allow, false);
+  assert.equal(digestBlocked.reason, 'digest-cooldown');
+  const digestNextDay = alertPolicy.gate({ mode: 'bubble', digest: true, now: NOW + alertPolicy.DIGEST_POPUP_MS + 1, policy: digest.policy });
+  assert.equal(digestNextDay.allow, true);
+  // 免打扰时段一律不弹。
+  assert.equal(alertPolicy.gate({ mode: 'bubble', host: 'codex', quiet: true, now: NOW, policy: alertEmpty() }).reason, 'quiet-hours');
+});
+
+test('host activity comes from the last 15 minutes and quota alerts carry their source', () => {
+  const now = NOW;
+  assert.equal(alertPolicy.hostActiveFromItems([{ host: 'codex', lastActivityAt: new Date(now - 5 * 60000).toISOString() }], 'codex', now), true);
+  assert.equal(alertPolicy.hostActiveFromItems([{ host: 'codex', lastActivityAt: new Date(now - 20 * 60000).toISOString() }], 'codex', now), false);
+  assert.equal(alertPolicy.hostActiveFromItems([{ host: 'codex', lastActivityAt: '', run: { running: true } }], 'codex', now), true);
+  assert.equal(alertPolicy.hostForProvider({ type: 'relay' }), 'claude');
+  assert.equal(alertPolicy.hostForProvider({ type: 'zhipu' }), 'zcode');
+  assert.equal(alertPolicy.hostForTool('deepseek'), 'dsh');
+  const before = railRadar([], [hostFact({ host: 'claude', label: 'Claude', character: 'claude', state: 'ok', headroom: 0.6, percent: 60 })]);
+  const after = railRadar([], [hostFact({ host: 'claude', label: 'Claude · 中转站', character: 'claude', state: 'exhausted', headroom: 0, percent: 0 })]);
+  const events = charrail.collectEvents({ prev: before, next: after, seen: new Set() });
+  const quota = events.find((event) => event.type === 'quota');
+  assert.ok(quota);
+  assert.match(quota.text, /^Claude · 中转站 · 额度剩 0%$/);
+  assert.equal(quota.hostLabel, 'Claude · 中转站');
+});
+
+test('pet quota popups share the alert gate and the tray badge resets with the rail', () => {
+  assert.match(mainSource, /const QUOTA_POPUP_KINDS = new Set\(\['low', 'reset', 'gift'\]\)/);
+  assert.match(mainSource, /alertPolicy\.gate\(\{[\s\S]{0,240}?hostActive: hostActiveOf\(host, now\)/);
+  assert.match(mainSource, /if \(verdict\.channel === 'toast'\) notifyToast\(n\.title, n\.body\)/);
+  assert.match(mainSource, /function notifyToast[\s\S]*?new Notification\(/);
+  // 托盘 tooltip/菜单由 cockpit 的 applyTeamPulse 统一管理；值守条隐藏时清零。
+  assert.match(mainSource, /applyTeamPulse\(null\)/);
+  assert.match(mainSource, /prevConfirm !== null && model\.totals\.confirm > prevConfirm/);
+  assert.match(mainSource, /digest: true/);
+  assert.match(mainSource, /markUserInteract\(\)/);
 });

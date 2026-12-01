@@ -271,13 +271,16 @@ function quotaEvents(prev, next) {
     if (to <= from || to === 3) continue;
     const percent = Number.isFinite(host.percent) ? host.percent : null;
     const bucket = percent === null ? 'na' : Math.floor(percent / 10) * 10;
+    const label = oneLine(host.label, 40) || host.host;
     events.push({
       type: 'quota',
       id: host.host,
       source: 'quota',
       host: host.host,
       character: host.character || '',
-      text: percent === null ? '额度状态变了' : `额度剩 ${percent}%`,
+      hostLabel: label,
+      // 额度提醒必须带来源（「Claude · 中转站余额不足」），不能只写「没额度了」。
+      text: percent === null ? `${label} · 额度状态变了` : `${label} · 额度剩 ${percent}%`,
       dedupeKey: `quota:${host.host}:${host.state}:${bucket}`,
       at: next.generatedAt || '',
     });

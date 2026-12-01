@@ -6,7 +6,12 @@
  * 数据、排序、去重都在主进程 src/main/charrail.js；这里不读文件、不发网络。
  */
 (function () {
-  const api = window.charRail || { on: () => () => {}, ready() {}, resize() {}, ignoreMouse() {}, open() {} };
+  // 没有桥就直接报错：静默 no-op 会让窗口永远隐藏（T-018 实机就吃过这个亏）。
+  if (!window.charRail) {
+    console.error('charrail bridge missing: preload did not expose window.charRail');
+    throw new Error('charrail bridge missing');
+  }
+  const api = window.charRail;
   const rail = document.getElementById('rail');
   const row = document.getElementById('row');
   const bubbleBox = document.getElementById('bubbles');
@@ -228,7 +233,7 @@
         host: bubble.host,
       });
     });
-    requestAnimationFrame(() => node.classList.add('in'));
+    setTimeout(() => node.classList.add('in'), 0);
     return node;
   }
 
@@ -253,7 +258,7 @@
     }
     const next = bubbles.filter((bubble) => bubble.expiresAt > now);
     if (next.length !== bubbles.length) { bubbles = next; changed = true; }
-    if (changed) resizeSoon();
+    if (changed) render();
   }
 
   function setExpanded(value) {
@@ -262,19 +267,19 @@
     if (!value) selected = '';
   }
 
-  function resizeSoon() {
-    requestAnimationFrame(() => {
-      const width = Math.max(1, Math.round(rail.offsetWidth));
-      const height = Math.max(1, Math.round(rail.offsetHeight));
-      api.resize({ width, height });
-    });
+  // 隐藏窗口里 requestAnimationFrame 不会跑，窗口就永远等不到 resize；
+  // 直接量尺寸同步上报，不依赖可见性。
+  function resizeNow() {
+    const width = Math.max(1, Math.round(rail.offsetWidth));
+    const height = Math.max(1, Math.round(rail.offsetHeight));
+    api.resize({ width, height });
   }
 
   function render() {
     renderRow();
     renderList();
     renderBubbles();
-    resizeSoon();
+    resizeNow();
   }
 
   function apply(payload) {
@@ -317,4 +322,6 @@
 
   setInterval(expireBubbles, 250);
   api.ready();
+  // 启动就报一次尺寸（哪怕还是空条）：窗口可以按初始尺寸先显示，数据到了再长开。
+  render();
 })();

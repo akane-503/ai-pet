@@ -58,6 +58,8 @@
     <h1>通知</h1>
     <div class="card">
       <h3>通知方式</h3>
+      <label>提醒方式 <select data-n="alertMode"><option value="quiet">安静（默认：只更新角标，用桌宠时再提醒）</option><option value="toast">系统通知</option><option value="bubble">全部桌宠气泡</option></select></label>
+      <p class="hint">安静模式下，后台额度/任务变化只更新值守条状态环和托盘「N 项等你确认」；只有相关宿主最近 15 分钟有活动，或你正在用桌宠/面板/值守条时才弹气泡。全局气泡最多 10 分钟 1 条，同宿主 30 分钟 1 条。</p>
       <label><input type="checkbox" data-n="toast"> Windows 系统通知</label>
       <label><input type="checkbox" data-n="bubble"> 桌宠气泡</label>
       <label><input type="checkbox" data-n="sound"> 系统通知带声音</label>

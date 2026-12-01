@@ -33,6 +33,7 @@ const geometry = require('../shared/geometry');
 const teamRadar = require('./team-radar');
 const cockpit = require('./cockpit');
 const charrail = require('./charrail');
+const alertPolicy = require('./alert-policy');
 const EDITION = require('./edition');
 const skills = require('./skills');
 // 关闭工具转接 = 只查额度的纯享模式；首启向导或设置里可改（配置 features.handoff）
@@ -641,6 +642,8 @@ function openProjectPanel() {
 }
 
 // ---------- 通知 ----------
+// 额度类提醒和值守条共用一道门槛：宿主不活跃时只更新状态/消息中心，不弹气泡。
+const QUOTA_POPUP_KINDS = new Set(['low', 'reset', 'gift']);
 function pushNotification(ev, providerId) {
   const dupe = state.data.notifications.find((x) => ev.eventKey ? x.providerId === providerId && x.eventKey === ev.eventKey : x.title === ev.title && x.body === ev.body && Date.now() - x.ts < 86400000);
   if (dupe) return null;
@@ -650,16 +653,37 @@ function pushNotification(ev, providerId) {
   state.saveSoon();
   const nc = config.data.notify;
   const quiet = notifyEngine.inQuietHours(nc.quietHours);
-  if (nc.toast && !quiet && Notification.isSupported()) {
-    try {
-      const t = new Notification({ title: n.title, body: n.body, icon: path.join(ASSETS, 'app.ico'), silent: !nc.sound });
-      t.on('click', () => { if (n.link) shell.openExternal(n.link); else openSettings('notifications'); });
-      t.show();
-    } catch (e) { log('toast failed', e.message); }
+  if (providerId && QUOTA_POPUP_KINDS.has(ev.kind)) {
+    const now = Date.now();
+    const host = alertPolicy.hostForProvider(providerById(providerId));
+    const verdict = alertPolicy.gate({
+      mode: nc.alertMode,
+      host,
+      hostActive: hostActiveOf(host, now),
+      interacting: userInteracting(now),
+      quiet,
+      now,
+      policy: alertPolicyState(),
+    });
+    saveAlertPolicy(verdict.policy);
+    if (verdict.channel === 'toast') notifyToast(n.title, n.body);
+    else if (verdict.channel === 'bubble') {
+      if (!ev.claim) n.read = true;
+      if (petReady) sendPet('notify', n); else pendingNotices.push(n);
+    }
+    // 其余情况（quiet 且宿主不活跃 / 冷却中 / 免打扰）只留在消息中心与状态里。
+  } else {
+    if (nc.toast && !quiet && Notification.isSupported()) {
+      try {
+        const t = new Notification({ title: n.title, body: n.body, icon: path.join(ASSETS, 'app.ico'), silent: !nc.sound });
+        t.on('click', () => { if (n.link) shell.openExternal(n.link); else openSettings('notifications'); });
+        t.show();
+      } catch (e) { log('toast failed', e.message); }
+    }
+    // 气泡已经念过的就算读过，消息记录里不再堆未读红点；只有免打扰时段错过的才留未读。
+    // 送额度待领取例外：保持未读，直到用户点「已领取」（托盘未读数也是领取提醒的一部分）
+    if (nc.bubble && !quiet) { if (!ev.claim) n.read = true; if (petReady) sendPet('notify', n); else pendingNotices.push(n); }
   }
-  // 气泡已经念过的就算读过，消息记录里不再堆未读红点；只有免打扰时段错过的才留未读。
-  // 送额度待领取例外：保持未读，直到用户点「已领取」（托盘未读数也是领取提醒的一部分）
-  if (nc.bubble && !quiet) { if (!ev.claim) n.read = true; if (petReady) sendPet('notify', n); else pendingNotices.push(n); }
   sendSettings('notification', n);
   updateTrayMenu();
   return n;
@@ -969,6 +993,53 @@ let charRailTimer = null, charRailBusy = false, charRailReadyData = false;
 let charRailPrev = null, charRailBubbles = [], charRailModel = null;
 let charRailSize = { width: 220, height: 96 }, charRailPosAt = 0;
 let charRailRoot = '', charRailRootAt = 0, charRailLastError = '', charRailPrevRoot = '';
+let charRailLoadDone = false, charRailNoProject = false, charRailLastResizeLog = '';
+let charRailRadar = null, charRailPrevConfirmTotal = null;
+let userInteractAt = 0;
+
+// ---------- 提醒门槛（quiet / toast / bubble） ----------
+// 只有相关宿主最近 15 分钟有活动，或用户正在和桌宠/面板/值守条交互时才弹气泡；
+// 后台变化只更新状态环与托盘 tooltip。冷却状态存 state.data.alertPolicy。
+function markUserInteract() { userInteractAt = Date.now(); }
+function userInteracting(now = Date.now()) {
+  if (now - userInteractAt < 60000) return true;
+  return !!(panelWin && !panelWin.isDestroyed() && panelWin.isVisible());
+}
+function alertPolicyState() {
+  if (!state.data.alertPolicy) state.data.alertPolicy = alertPolicy.emptyPolicy();
+  return alertPolicy.normalizePolicy(state.data.alertPolicy);
+}
+function saveAlertPolicy(policy) {
+  state.data.alertPolicy = policy;
+  state.saveSoon();
+}
+function anyHostActive(now = Date.now()) {
+  if (alertPolicy.hostActiveFromItems(charrail.radarItems(charRailRadar), '', now)) return true;
+  return !!(lastActivity.active && lastActivity.at && now - lastActivity.at < alertPolicy.HOST_ACTIVE_MS);
+}
+function hostActiveOf(host, now = Date.now()) {
+  if (!host) return anyHostActive(now);
+  if (lastActivity.active && alertPolicy.hostForTool(lastActivity.active) === host
+    && lastActivity.at && now - lastActivity.at < alertPolicy.HOST_ACTIVE_MS) return true;
+  return alertPolicy.hostActiveFromItems(charrail.radarItems(charRailRadar), host, now);
+}
+function notifyToast(title, body) {
+  if (!Notification.isSupported()) return false;
+  try {
+    const t = new Notification({ title, body, icon: path.join(ASSETS, 'app.ico'), silent: true });
+    t.on('click', () => openSettings('notifications'));
+    t.show();
+    return true;
+  } catch (e) { log('toast failed', e.message); return false; }
+}
+function sendQuietNotice(notice) {
+  const n = {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    ts: Date.now(), kind: notice.kind || 'team', title: notice.title, body: notice.body,
+    eventKey: null, link: null, providerId: null, read: true,
+  };
+  if (petReady) sendPet('notify', n); else pendingNotices.push(n);
+}
 
 function charRailEnabled() { return config.data.appearance.charRailOn !== false; }
 function charRailOwns(e) { return !!(charRailWin && !charRailWin.isDestroyed() && e.sender === charRailWin.webContents); }
@@ -989,7 +1060,9 @@ function charRailProject() {
 function createCharRailWindow() {
   if (charRailWin && !charRailWin.isDestroyed()) return charRailWin;
   if (!petWin || petWin.isDestroyed()) return null;
-  const place = geometry.charRailPlace(petRect(), areaFor(displayFor(petRect())), charRailSize, 8);
+  // 用桌宠窗口外框（不是角色本体 petBox）整体放到外侧，透明边距也不会压住桌宠点击。
+  const petBounds = petWin.getBounds();
+  const place = geometry.charRailPlace(petBounds, areaFor(displayFor(petBounds)), charRailSize, 8);
   charRailWin = new BrowserWindow({
     width: place.width, height: place.height, x: place.x, y: place.y,
     transparent: true, frame: false, resizable: false, skipTaskbar: true, hasShadow: false,
@@ -997,12 +1070,26 @@ function createCharRailWindow() {
     title: 'AI 桌宠 · 角色值守条',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false, spellcheck: false },
   });
+  charRailLoadDone = false;
+  charRailNoProject = false;
   charRailWin.setMenu(null);
   charRailWin.setAlwaysOnTop(true, 'screen-saver', 1);
   charRailWin.setIgnoreMouseEvents(true, { forward: true });
   charRailWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
+  charRailWin.webContents.on('console-message', (ev) => {
+    const { level, message, lineNumber, sourceId } = ev;
+    if ((level !== 'info' && level !== 'debug') || process.env.AIPET_DEBUG) log('[charrail]', message, sourceId ? `(${path.basename(String(sourceId))}:${lineNumber})` : '');
+  });
+  charRailWin.webContents.on('render-process-gone', (e, details) => log('charrail renderer gone', details && details.reason));
+  charRailWin.webContents.on('did-fail-load', (e, code, description) => log('charrail load failed', code, description));
+  charRailWin.webContents.on('did-finish-load', () => {
+    charRailLoadDone = true;
+    log('charrail load done');
+    // 先按初始尺寸显示，不等 resize：隐藏窗口里渲染端的旧实现可能永远量不到尺寸。
+    applyCharRailVisibility('load');
+  });
   charRailWin.loadFile(path.join(ROOT, 'src', 'renderer', 'charrail.html'));
-  charRailWin.on('closed', () => { charRailWin = null; });
+  charRailWin.on('closed', () => { charRailWin = null; charRailLoadDone = false; });
   return charRailWin;
 }
 
@@ -1011,23 +1098,30 @@ function updateCharRailPosition(force = false) {
   const now = Date.now();
   if (!force && now - charRailPosAt < 16) return;
   charRailPosAt = now;
-  const pet = petRect();
-  const place = geometry.charRailPlace(pet, areaFor(displayFor(pet)), charRailSize, 8);
+  const petBounds = petWin.getBounds();
+  const place = geometry.charRailPlace(petBounds, areaFor(displayFor(petBounds)), charRailSize, 8);
   const b = charRailWin.getBounds();
   if (b.x !== place.x || b.y !== place.y || b.width !== place.width || b.height !== place.height) {
     charRailWin.setBounds(place);
   }
 }
 
-// 桌宠隐藏 / 全屏让位 / 设置关闭时一并隐藏；没有项目或没有角色时不显示。
-function applyCharRailVisibility() {
+// 桌宠隐藏 / 全屏让位 / 设置关闭时一并隐藏；没有项目时保持隐藏。
+// 显示条件不只认 resize：加载完成或数据到达也能显示，避免「隐藏 → 等 resize → 永不显示」死锁。
+function applyCharRailVisibility(reason = '') {
   if (!charRailWin || charRailWin.isDestroyed()) return;
-  const visible = charRailReadyData && charRailEnabled() && !!petWin && !petWin.isDestroyed() && petWin.isVisible();
-  if (visible) {
+  const petVisible = !!petWin && !petWin.isDestroyed() && petWin.isVisible();
+  const showable = charRailEnabled() && petVisible
+    && (charRailReadyData || (charRailLoadDone && !charRailNoProject));
+  if (showable) {
     updateCharRailPosition(true);
-    if (!charRailWin.isVisible()) charRailWin.showInactive();
+    if (!charRailWin.isVisible()) {
+      charRailWin.showInactive();
+      log('charrail shown:', reason || 'visible');
+    }
   } else if (charRailWin.isVisible()) {
     charRailWin.hide();
+    log('charrail hidden:', reason || 'not showable');
   }
 }
 
@@ -1038,6 +1132,8 @@ function syncCharRail() {
     stopCharRailPolling();
     if (charRailWin && !charRailWin.isDestroyed()) charRailWin.destroy();
     charRailWin = null; charRailReadyData = false; charRailPrev = null; charRailPrevRoot = ''; charRailBubbles = []; charRailModel = null;
+    charRailLoadDone = false; charRailNoProject = false; charRailRadar = null; charRailPrevConfirmTotal = null;
+    applyTeamPulse(null);
     return;
   }
   if (!petWin || petWin.isDestroyed()) return;
@@ -1059,12 +1155,21 @@ function charRailRates(radar) {
 
 function hideCharRail(reason = '') {
   charRailReadyData = false;
+  charRailNoProject = true;
   charRailModel = null;
+  charRailRadar = null;
+  charRailPrevConfirmTotal = null;
+  applyTeamPulse(null);
   if (charRailWin && !charRailWin.isDestroyed()) {
-    if (charRailWin.isVisible()) charRailWin.hide();
+    if (charRailWin.isVisible()) {
+      charRailWin.hide();
+      log('charrail hidden:', reason || 'hidden');
+    } else if (reason && reason !== charRailLastError) {
+      log('charrail hidden:', reason);
+    }
     charRailWin.webContents.send('charrail:data', null);
   }
-  if (reason && reason !== charRailLastError) { charRailLastError = reason; log('charrail hidden:', reason); }
+  if (reason) charRailLastError = reason;
 }
 
 /**
@@ -1090,13 +1195,37 @@ async function refreshCharRail(options = {}) {
     const seen = new Set(Object.keys(ledger.seen));
     const prev = charRailPrevRoot === root ? charRailPrev : null;
     const events = charrail.collectEvents({ prev, next: radar, seen });
+    charRailRadar = radar;
+    const mode = alertPolicy.normalizeMode(config.data.notify.alertMode);
+    const quietNow = notifyEngine.inQuietHours(config.data.notify.quietHours);
+    const interacting = userInteracting(now);
+    const hostLabels = new Map((Array.isArray(radar.hosts) ? radar.hosts : [])
+      .filter((host) => host && host.host).map((host) => [host.host, host.label || host.host]));
+    let policy = alertPolicyState();
+    const railEvents = [];
+    const toastEvents = [];
+    // 每个事件先过提醒门槛：quiet 下宿主不活跃且用户没在交互 → 只更新角标；toast 走系统通知。
+    for (const event of events) {
+      if (!event.host) continue;
+      const active = hostActiveOf(event.host, now);
+      const verdict = alertPolicy.gate({
+        mode, host: event.host, hostActive: active, interacting, quiet: quietNow, now, policy,
+      });
+      policy = verdict.policy;
+      if (!verdict.allow) continue;
+      if (verdict.channel === 'toast') toastEvents.push(event);
+      else railEvents.push(event);
+    }
+    saveAlertPolicy(policy);
+    for (const event of toastEvents) {
+      notifyToast(`AI 桌宠 · ${hostLabels.get(event.host) || event.host}`, charrail.bubbleText(event));
+    }
     charRailBubbles = charrail.activeBubbles(charRailBubbles, now);
     const planned = charrail.planBubbles({
-      events,
+      events: railEvents,
       active: charRailBubbles,
       ledger,
       now,
-      quiet: notifyEngine.inQuietHours(config.data.notify.quietHours),
     });
     charRailBubbles = [...charRailBubbles, ...planned.added];
     await charrail.writeEventLedger(userData, planned.ledger);
@@ -1107,10 +1236,26 @@ async function refreshCharRail(options = {}) {
     charRailRoot = root;
     charRailModel = model;
     charRailReadyData = model.entries.length > 0;
+    charRailNoProject = !charRailReadyData;
+    // 「N 项等你确认」每天最多一次；首次快照只记基线，避免启动就弹。
+    const prevConfirm = charRailPrevConfirmTotal;
+    charRailPrevConfirmTotal = model.totals.confirm;
+    if (prevConfirm !== null && model.totals.confirm > prevConfirm) {
+      const digest = alertPolicy.gate({
+        mode, host: '', hostActive: anyHostActive(now), interacting, digest: true, quiet: quietNow, now, policy: alertPolicyState(),
+      });
+      saveAlertPolicy(digest.policy);
+      if (digest.allow) {
+        const title = `${model.totals.confirm} 项等你确认`;
+        const body = '值守条和项目进度都在等你点头';
+        if (digest.channel === 'toast') notifyToast('AI 桌宠 · 等你确认', body);
+        else if (digest.channel === 'bubble') sendQuietNotice({ kind: 'confirm-digest', title, body });
+      }
+    }
     if (!charRailWin || charRailWin.isDestroyed()) return;
     charRailWin.webContents.send('charrail:data', model);
-    // 先等渲染端按内容报回真实尺寸（charrail:resize 里再显示），避免先以小窗闪一下。
-    if (charRailWin.isVisible()) applyCharRailVisibility();
+    // 数据到达也能显示（不等 resize）；随后渲染端按真实内容报尺寸再长开。
+    applyCharRailVisibility('data');
     if (charRailReadyData) charRailLastError = '';
   } catch (error) {
     const message = error && error.message ? error.message : '读取失败';
@@ -2239,11 +2384,12 @@ ipcMain.on('pet:box', (e, box) => {
 });
 ipcMain.on('mouse:ignore', (e, ignore) => {
   if (!petWin) return;
+  if (!ignore) markUserInteract();
   petWin.setIgnoreMouseEvents(!!ignore, { forward: true });
   // 鼠标进到桌宠上：趁还没点，让后台先扫会话、主进程备好工具列表
   if (!ignore && !QUOTA_ONLY && !handoffJob) setImmediate(() => { try { sessionsFor(currentHandoffSource()); launchTargets(); } catch (_) { /* 右键时再扫 */ } });
 });
-ipcMain.on('drag:start', (e, pt) => { if (!petWin) return; stopAnimation(); closePanel(); const b = petWin.getBounds(); drag = { sx: pt.x, sy: pt.y, wx: b.x, wy: b.y }; attach = null; pendingSettle = null; clearInterval(attachTimer); });
+ipcMain.on('drag:start', (e, pt) => { if (!petWin) return; markUserInteract(); stopAnimation(); closePanel(); const b = petWin.getBounds(); drag = { sx: pt.x, sy: pt.y, wx: b.x, wy: b.y }; attach = null; pendingSettle = null; clearInterval(attachTimer); });
 ipcMain.on('drag:move', (e, pt) => { if (!petWin || !drag) return; movePet(drag.wx + pt.x - drag.sx, drag.wy + pt.y - drag.sy); });
 ipcMain.on('drag:end', () => { if (!petWin) return; drag = null; settle(); });
 // 会话列表要扫 transcript（每种工具几十~上百 ms），右键按下时先建好，松开直接弹，跟左键一样跟手
@@ -2276,20 +2422,33 @@ ipcMain.on('panel:size', (e, { h, w }) => { if (!panelWin || panelWin.isDestroye
 ipcMain.on('panel:ready', () => pushData());
 ipcMain.on('charrail:ready', (e) => {
   if (!charRailOwns(e)) return;
-  if (charRailModel) e.sender.send('charrail:data', charRailModel);
-  else refreshCharRail({ force: true });
+  log('charrail ready');
+  if (charRailModel) {
+    e.sender.send('charrail:data', charRailModel);
+    applyCharRailVisibility('ready');
+  } else {
+    refreshCharRail({ force: true });
+  }
 });
 ipcMain.on('charrail:resize', (e, size) => {
   if (!charRailOwns(e) || !size) return;
-  charRailSize = {
+  const next = {
     width: Math.max(40, Math.min(900, Math.round(Number(size.width) || 0))),
     height: Math.max(20, Math.min(600, Math.round(Number(size.height) || 0))),
   };
+  const key = next.width + 'x' + next.height;
+  if (charRailSize.width !== next.width || charRailSize.height !== next.height) {
+    charRailSize = next;
+    if (key !== charRailLastResizeLog) { charRailLastResizeLog = key; log('charrail resize:', key); }
+  } else {
+    charRailSize = next;
+  }
   updateCharRailPosition(true);
-  applyCharRailVisibility();
+  applyCharRailVisibility('resize');
 });
 ipcMain.on('charrail:ignore', (e, ignore) => {
   if (!charRailOwns(e) || !charRailWin) return;
+  if (!ignore) markUserInteract();
   charRailWin.setIgnoreMouseEvents(!!ignore, { forward: true });
 });
 ipcMain.on('charrail:open', (e, target) => {

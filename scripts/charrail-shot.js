@@ -125,7 +125,7 @@ const BUBBLE = model([
 ], [
   { key: 'b1', host: 'codex', character: 'codex', kind: 'submitted', itemId: 'T-018', source: 'pm', text: 'T-018 完成，等你确认', createdAt: Date.now(), expiresAt: Date.now() + 600000 },
   { key: 'b2', host: 'zcode', character: 'zcode', kind: 'landed', itemId: 'T-038', source: 'pm', text: 'T-038 已合入 main', createdAt: Date.now(), expiresAt: Date.now() + 600000 },
-  { key: 'b3', host: 'dsh', character: 'deepseek', kind: 'quota', itemId: '', source: 'quota', text: '额度剩 12%', createdAt: Date.now(), expiresAt: Date.now() + 600000 },
+  { key: 'b3', host: 'dsh', character: 'deepseek', kind: 'quota', itemId: '', source: 'quota', text: 'DSH · 额度剩 12%', createdAt: Date.now(), expiresAt: Date.now() + 600000 },
 ]);
 
 const FIXTURES = { idle: IDLE, working: WORKING, confirm: CONFIRM, bubble: BUBBLE };
