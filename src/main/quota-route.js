@@ -203,8 +203,9 @@ function effectiveQuotaProviders(providers, routes) {
   const selected = new Set(Object.values(routes).filter((route) => route.mode === 'matched').map((route) => route.id));
   return providers.flatMap((provider) => {
     if (!provider) return [];
-    if (selected.has(provider.id)) return [provider];
+    // 停用的数据源永远不参与刷新，即使它被 quota route 选中（Gemini 旧中转站快照就是这么复活的）。
     if (!provider.enabled) return [];
+    if (selected.has(provider.id)) return [provider];
     const tool = providerTool(provider);
     const route = tool && routes[tool];
     if (!route || route.mode === 'manual') return [provider];
@@ -214,4 +215,22 @@ function effectiveQuotaProviders(providers, routes) {
   });
 }
 
-module.exports = { detectQuotaRoutes, effectiveQuotaProviders, providerTool };
+// 启动/配置变更/刷新后清理停用数据源的旧快照、模型列表与账本，避免旧文案继续被渲染。
+function pruneDisabledState(state, activeIds) {
+  if (!state || typeof state !== 'object') return false;
+  // 跨 vm realm 的 Set 不能靠 instanceof 判断，直接按可迭代对象重建。
+  const ids = new Set(activeIds && typeof activeIds[Symbol.iterator] === 'function' ? activeIds : []);
+  let changed = false;
+  for (const bucket of ['snapshots', 'models', 'announcements', 'ledgers', 'maxBalanceSeen']) {
+    const map = state[bucket];
+    if (!map || typeof map !== 'object' || Array.isArray(map)) continue;
+    for (const id of Object.keys(map)) {
+      if (ids.has(id)) continue;
+      delete map[id];
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+module.exports = { detectQuotaRoutes, effectiveQuotaProviders, providerTool, pruneDisabledState };

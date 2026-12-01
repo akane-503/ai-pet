@@ -18,6 +18,7 @@ const alertPolicy = require('../src/main/alert-policy');
 const hostModel = require('../src/main/host-model');
 const teamRadar = require('../src/main/team-radar');
 const cockpit = require('../src/main/cockpit');
+const quotaRoute = require('../src/main/quota-route');
 const { defaultConfig, JsonStore } = require('../src/main/config');
 
 const dir = path.join(__dirname, '..', 'src', 'renderer');
@@ -1108,4 +1109,53 @@ test('settings lists enabled providers first and folds disabled sources by defau
   assert.match(settingsJs, /还没有启用任何额度源/);
   assert.match(settingsCss, /\.prov-disabled > summary/);
   assert.match(settingsCss, /\.prov-empty/);
+});
+
+/* ---------- 停用源不刷新 / 旧快照清理 / 折叠卡不露旧文案 ---------- */
+
+test('disabled providers are never fetched, even when a quota route selects them', () => {
+  const gemini = { id: 'gemini', type: 'gemini', name: 'Gemini CLI', enabled: false, baseUrl: 'https://chat.ekti.cc', auth: 'relay' };
+  const deepseek = { id: 'deepseek', type: 'deepseek', enabled: true };
+  const routes = { gemini: { mode: 'matched', id: 'gemini' }, deepseek: { mode: 'matched', id: 'deepseek' } };
+  assert.deepEqual(quotaRoute.effectiveQuotaProviders([gemini, deepseek], routes).map((p) => p.id), ['deepseek']);
+  assert.deepEqual(quotaRoute.effectiveQuotaProviders([{ ...gemini, enabled: true }], routes).map((p) => p.id), ['gemini']);
+  const quotaSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'quota-route.js'), 'utf8');
+  assert.match(quotaSource, /if \(!provider\.enabled\) return \[\];[\s\S]*?if \(selected\.has\(provider\.id\)\)/);
+  assert.match(mainSource, /const list = enabledProviders\(\);/);
+});
+
+test('disabled provider snapshots, models and ledgers are pruned from state', () => {
+  const state = {
+    snapshots: {
+      gemini: { ok: true, lines: ['Gemini 走中转站 chat.ekti.cc'], source: 'relay' },
+      deepseek: { ok: true, balance: 76 },
+    },
+    models: { gemini: ['gemini-3-flash'], deepseek: ['deepseek-chat'] },
+    announcements: { gemini: [{ id: 'a' }], deepseek: [] },
+    ledgers: { gemini: { todayUsage: 1 }, deepseek: { todayUsage: 2 } },
+    maxBalanceSeen: { gemini: 100, deepseek: 80 },
+  };
+  assert.equal(quotaRoute.pruneDisabledState(state, new Set(['deepseek'])), true);
+  assert.deepEqual(Object.keys(state.snapshots), ['deepseek']);
+  assert.deepEqual(Object.keys(state.models), ['deepseek']);
+  assert.deepEqual(Object.keys(state.announcements), ['deepseek']);
+  assert.deepEqual(Object.keys(state.ledgers), ['deepseek']);
+  assert.deepEqual(Object.keys(state.maxBalanceSeen), ['deepseek']);
+  assert.ok(!JSON.stringify(state).includes('中转站'));
+  assert.match(mainSource, /function pruneDisabledProviderState\(\)/);
+  assert.match(mainSource, /pruneDisabledState\(state\.data, active\)/);
+  assert.match(mainSource, /pruneDisabledProviderState\(\);\s*\n\s*return true;/);
+  assert.match(mainSource, /pruneDisabledProviderState\(\);[\s\S]*?return false;/);
+});
+
+test('folded disabled provider cards show only name and enable toggle', () => {
+  const settingsJs = read('settings.js');
+  assert.match(settingsJs, /if \(!p\.enabled\) \{\s*\n\s*return `<div class="prov off prov-compact"/);
+  assert.match(settingsJs, /prov-compact[\s\S]*?data-f="enabled"[\s\S]*?data-f="name"/);
+  assert.match(settingsJs, /if \(!p \|\| !out\) return;/);
+  // 折叠卡不生成旧快照状态/字段，不再出现 Gemini 的中转站说明。
+  const compact = settingsJs.slice(settingsJs.indexOf('if (!p.enabled) {'), settingsJs.indexOf('const fields = m.fields'));
+  assert.ok(!compact.includes('prov-status'));
+  assert.ok(!compact.includes('baseUrl'));
+  assert.match(mainSource, /function pruneDisabledProviderState/);
 });

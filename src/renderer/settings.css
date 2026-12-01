@@ -215,3 +215,5 @@ body.wizard-open #nav{opacity:.45;pointer-events:none}
 .prov-disabled > summary::before { content: '▸ '; }
 .prov-disabled[open] > summary::before { content: '▾ '; }
 .prov-disabled .prov { margin-top: 10px; }
+.prov-compact { padding: 10px 14px; }
+.prov-compact .head { margin-bottom: 0; }

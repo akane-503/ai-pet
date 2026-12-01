@@ -170,6 +170,12 @@
   // ---------- Providers ----------
   function providerCard(p, i) {
     const m = meta.types[p.type] || { label: p.type, fields: [] };
+    // 已停用的源只露名称 + 启用开关，不渲染旧快照/字段文案（Gemini 的旧中转站说明就藏在这里）。
+    if (!p.enabled) {
+      return `<div class="prov off prov-compact" data-i="${i}">
+      <div class="head"><input type="checkbox" data-f="enabled" title="启用"><input class="name" data-f="name" value="${esc(p.name)}"></div>
+    </div>`;
+    }
     const fields = m.fields.map((f) => {
       const d = FIELD_DEFS[f] || { label: f, type: 'text' };
       if (d.type === 'checkbox') return `<label><span>${d.label}</span><input type="checkbox" data-f="${f}" ${p[f] !== false ? 'checked' : ''}></label>`;
@@ -201,6 +207,7 @@
     if (!cfg) return;
     document.querySelectorAll('.prov').forEach((card) => {
       const p = cfg.providers[+card.dataset.i], out = card.querySelector('.prov-status');
+      if (!p || !out) return;
       const s = data && data.snapshots && data.snapshots[p.id];
       if (!p.enabled) { out.textContent = '已停用'; return; }
       if (!s) { out.textContent = '等待查询'; return; }

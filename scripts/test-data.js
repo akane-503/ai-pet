@@ -2514,7 +2514,8 @@ test('quota routes follow active providers rather than the mascot or provider ca
     'base_url = "https://aicoding.2233.ai/v1"',
   ].join('\n'));
   assert.deepEqual(get().codex, { mode: 'matched', id: '0011' });
-  assert.deepEqual(ids(), ['0011', 'zcode', 'standalone']);
+  // 停用数据源即使被 route 选中也不参与刷新（T-018：Gemini 旧中转站快照不再复活）。
+  assert.deepEqual(ids(), ['zcode', 'standalone']);
   assert.equal(providers[2].enabled, false);
 
   write('.gemini/.env', 'GOOGLE_GEMINI_BASE_URL=https://relay.example\nGEMINI_API_KEY=fixture');
@@ -2528,7 +2529,7 @@ test('quota routes follow active providers rather than the mascot or provider ca
   }
   notion('https://api.anthropic.com');
   assert.equal(get().claude.mode, 'official');
-  assert.deepEqual(ids(), ['legacy', '0011', 'official', 'zcode', 'standalone']);
+  assert.deepEqual(ids(), ['legacy', 'official', 'zcode', 'standalone']);
 
   write('.gemini/settings.json', { security: { auth: { selectedType: 'gemini-api-key' } } });
   assert.deepEqual(get().gemini, { mode: 'matched', id: 'legacy' });
@@ -2544,7 +2545,7 @@ test('a quota source change discards an in-flight result and fetches the replace
   const { effectiveQuotaProviders } = require('../src/main/quota-route');
   const saved = [
     { id: 'old', type: 'newapi', character: 'claude', enabled: true },
-    { id: 'new', type: 'custom', character: 'claude', enabled: false },
+    { id: 'new', type: 'custom', character: 'claude', enabled: true },
     { id: 'other', type: 'zhipu', enabled: true },
   ];
   const state = { data: { snapshots: { old: { ok: true, balance: 101 } } }, saveSoon() {} };
@@ -2558,6 +2559,7 @@ test('a quota source change discards an in-flight result and fetches the replace
     portraitQuotaChecks: new Map(), portraitRetrySources: new Set(), claudeCredentialRevision: () => null, errorKind: require('../src/shared/usage').errorKind,
     refreshing: false, lastModelsCheck: Date.now(), lastRssCheck: Date.now(), failRetryTimer: null,
     effectiveQuotaProviders, detectQuotaRoutes: () => ({ claude: { mode: 'matched', id: selected } }),
+    pruneDisabledState: require('../src/main/quota-route').pruneDisabledState,
     config: { data: { providers: saved, refresh: {}, notify: {} } }, state,
     usageRate: require('../src/main/usage-rate').createUsageRateTracker(),
     providers: { fetchSnapshot: (p) => {
@@ -2584,7 +2586,7 @@ test('a quota source change discards an in-flight result and fetches the replace
   await done;
   assert.deepEqual(fetched, ['old', 'other', 'new', 'other']);
   assert.deepEqual(Object.keys(state.data.snapshots).sort(), ['new', 'other']);
-  assert.equal(saved[1].enabled, false);
+  assert.equal(saved[1].enabled, true);
 });
 
 test('Claude quota comes before concurrent ZCode, and changed page order resets the open bubble', () => {
