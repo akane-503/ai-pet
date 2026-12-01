@@ -928,7 +928,7 @@ test('main applies the actual model and active-host filter before rail and cockp
   assert.match(mainSource, /hostModel\.applyHosts\(radar\.hosts, mapping\)/);
   assert.match(mainSource, /function visibleRadarHosts/);
   assert.match(mainSource, /charrail\.filterHosts\(radar, \{ currentHost: currentHostName\(\), now \}\)/);
-  assert.match(mainSource, /await applyActualHostModel\(radar, root\);\s*\n\s*visibleRadarHosts\(radar/);
+  assert.match(mainSource, /await applyActualHostModel\(radar, root\);\s*\n\s*filterDisabledHosts\(radar\);\s*\n\s*visibleRadarHosts\(radar/);
   // 面板的 cockpit:read / cockpit:ack 也走同一套 override。
   assert.match(mainSource, /ipcMain\.handle\('cockpit:read'[\s\S]*?applyActualHostModel\(radar, root\);[\s\S]*?visibleRadarHosts\(radar\)/);
   assert.match(mainSource, /ipcMain\.handle\('cockpit:ack'[\s\S]*?applyActualHostModel\(radar, root\);[\s\S]*?visibleRadarHosts\(radar\)/);
@@ -939,4 +939,78 @@ test('host model reads are bounded, cached and fail closed', async () => {
   assert.equal(missing, null, '读不到 DB 就返回空，不编造模型');
   const empty = await hostModel.read({ projectRoot: '' });
   assert.equal(empty, null);
+});
+
+/* ---------- 花名册 / 禁用源 / 悬停小气泡 / 托盘提醒（T-018 收口） ---------- */
+
+const KNOWN_CHARACTERS = ['deepseek', 'zcode', 'codex', 'grok', 'gemini', 'kimi', 'qwen', 'mimo', 'hy', 'minimax', 'seed']
+  .map((id) => ({ character: id, label: id }));
+
+test('summon roster lists at least six known characters, deduped and capped at 10 + N', () => {
+  const model = charrail.buildRail({ radar: railRadar([], []), knownCharacters: KNOWN_CHARACTERS, now: NOW });
+  assert.ok(model.roster.length >= 6, '花名册不能只剩一两个');
+  assert.equal(model.roster.length, 10);
+  assert.equal(model.rosterMore, 1);
+  assert.equal(new Set(model.roster.map((entry) => entry.character)).size, model.roster.length, '按角色去重');
+  assert.ok(!model.roster.some((entry) => entry.character === 'claude'), 'relay/Claude 不出现');
+  assert.ok(model.roster.every((entry) => entry.state === 'idle' && entry.quota.state === 'unknown'));
+  // 同一角色多宿主只留一格，工单合并。
+  const merged = charrail.buildRail({
+    radar: railRadar([
+      ['working', [railItem({ id: 'T-A', host: 'zcode', character: 'deepseek' })]],
+      ['confirm', [railItem({ id: 'T-B', host: 'dsh', character: 'deepseek', lane: 'confirm', needsHuman: true })]],
+    ], [hostFact({ host: 'zcode', character: 'deepseek', provider: 'deepseek' }), hostFact({ host: 'dsh', character: 'deepseek', provider: 'deepseek' })]),
+    currentHost: 'zcode',
+    knownCharacters: KNOWN_CHARACTERS,
+    now: NOW,
+  });
+  const deepseek = merged.roster.filter((entry) => entry.character === 'deepseek');
+  assert.equal(deepseek.length, 1);
+  assert.equal(deepseek[0].tickets.length, 2);
+  assert.equal(deepseek[0].state, 'working');
+});
+
+test('disabled relay hosts disappear before rail and cockpit render', () => {
+  const radar = railRadar([], [
+    hostFact({ host: 'claude', label: 'Claude Code（中转站）', character: 'claude', provider: 'relay', state: 'exhausted', headroom: 0, percent: 0 }),
+    hostFact({ host: 'zcode', label: 'ZCode · DeepSeek', character: 'deepseek', provider: 'deepseek', state: 'ok', headroom: 0.8, percent: 80 }),
+  ]);
+  charrail.filterEnabledHosts(radar, new Set(['deepseek', 'zhipu', 'codex', 'cursor', 'gemini', 'kimi']));
+  assert.deepEqual(radar.hosts.map((host) => host.host), ['zcode']);
+  // 旧板/status 里 provider 为空的 claude 也要挡掉，避免「中转站」文案漏进来。
+  const legacy = railRadar([], [hostFact({ host: 'claude', provider: '', label: 'Claude Code（中转站）', character: 'claude' })]);
+  charrail.filterEnabledHosts(legacy, new Set(['deepseek', 'zhipu']));
+  assert.equal(legacy.hosts.length, 0);
+  const model = charrail.buildRail({ radar, currentHost: 'zcode', knownCharacters: KNOWN_CHARACTERS, now: NOW });
+  assert.ok(!JSON.stringify(model).includes('中转站'));
+  assert.ok(!model.entries.some((entry) => entry.host === 'claude'));
+  assert.ok(!model.roster.some((entry) => entry.character === 'claude'));
+  assert.match(mainSource, /function filterDisabledHosts\(radar\)/);
+  assert.match(mainSource, /charrail\.filterEnabledHosts\(radar, enabledProviderIdentity\(\)\)/);
+  assert.match(mainSource, /filterDisabledHosts\(radar\);\s*\n\s*visibleRadarHosts\(radar/);
+  assert.match(mainSource, /pruneDisabledNotifications\(\)/);
+  assert.match(mainSource, /state\.data\.notifications\.filter\(\(n\) => !n\.providerId \|\| ids\.has\(n\.providerId\)\)/);
+  assert.match(mainSource, /Object\.entries\(state\.data\.snapshots\)\.filter\(\(\[id\]\) => enabledIds\.has\(id\)\)/);
+});
+
+test('hovering an avatar shows a small quota tip and never a persistent info bar', () => {
+  assert.match(charRailHtml, /id="tip" class="tip"/);
+  assert.match(charRailCss, /\.tip \{[\s\S]*?position: absolute; top: 2px;/);
+  assert.match(charRailJs, /function tipText\(entry\)/);
+  assert.match(charRailJs, /return '已用完';/);
+  assert.match(charRailJs, /return '免费';/);
+  assert.match(charRailJs, /return '未知';/);
+  assert.match(charRailJs, /node\.addEventListener\('mouseenter', \(\) => showTip\(entry, node\)\)/);
+  assert.match(charRailJs, /node\.addEventListener\('mouseleave', hideTip\)/);
+  assert.match(preloadSource, /summon: \(\) => ipcRenderer\.send\('charrail:summon'\)/);
+});
+
+test('background quota/task changes go to the tray menu, not the pet bubble', () => {
+  assert.match(mainSource, /function quotaReminderCount\(\)/);
+  assert.match(mainSource, /quota-reminder/);
+  assert.match(mainSource, /额度提醒（\$\{quotaUnread\}）/);
+  assert.match(mainSource, /tray\.setToolTip\(quotaReminderCount\(\) \? `\$\{base\} · 额度提醒` : base\)/);
+  assert.match(mainSource, /后台额度变化不再走桌宠气泡/);
+  assert.match(mainSource, /后台工单变化只进托盘角标；只有用户正在交互时才在值守条里弹小气泡/);
+  assert.match(mainSource, /if \(providerId && !enabledProviderIdentity\(\)\.has\(providerId\)\) return null;/);
 });

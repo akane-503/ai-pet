@@ -248,6 +248,15 @@ function updateScreenAreas() {
   }, { desktopArea: true });
 }
 function enabledProviders() { return effectiveQuotaProviders(config.data.providers || [], quotaRoutes); }
+// 已禁用 provider 的宿主/额度/通知不再渲染或弹出（state.json 里的旧快照也要挡）。
+function enabledProviderIdentity() {
+  const ids = new Set();
+  for (const provider of enabledProviders()) { if (provider.id) ids.add(provider.id); if (provider.type) ids.add(provider.type); }
+  return ids;
+}
+function filterDisabledHosts(radar) {
+  return charrail.filterEnabledHosts(radar, enabledProviderIdentity());
+}
 
 function syncQuotaRoutes() {
   const next = detectQuotaRoutes(config.data);
@@ -549,12 +558,15 @@ function pushData() {
   }
   const portrait = currentPortraitState(character, sources);
   displayedClaudeSignin = portrait?.variant === 'signin';
+  // 已禁用 provider 的旧快照/通知不再下发给任何窗口（state.json 里残留也不渲染）。
+  const enabledIds = new Set(sources.map((source) => source.id));
+  const visibleNotifications = state.data.notifications.filter((n) => !n.providerId || enabledIds.has(n.providerId));
   const payload = {
-    snapshots: state.data.snapshots, ledgers: state.data.ledgers, config: publicConfig(), activity: lastActivity, character, quotaOnly: QUOTA_ONLY,
-    characters: allCharacters(), availableCharacters: menuChars, characterImages: characterImages(), notifications: state.data.notifications.slice(0, 50), maxBalanceSeen: state.data.maxBalanceSeen,
+    snapshots: Object.fromEntries(Object.entries(state.data.snapshots).filter(([id]) => enabledIds.has(id))), ledgers: state.data.ledgers, config: publicConfig(), activity: lastActivity, character, quotaOnly: QUOTA_ONLY,
+    characters: allCharacters(), availableCharacters: menuChars, characterImages: characterImages(), notifications: visibleNotifications.slice(0, 50), maxBalanceSeen: state.data.maxBalanceSeen,
     usageRates, quotaProviderIds: sources.map((p) => p.id), quotaRoute,
     portrait,
-    giftClaims: (state.data.giftClaims || []).filter((c) => !c.claimed && !c.resolved),
+    giftClaims: (state.data.giftClaims || []).filter((c) => !c.claimed && !c.resolved && (!c.providerId || enabledIds.has(c.providerId))),
     snapAvailable: winsnap.available(), refreshing, launchLabel: (launcher.resolve(launchTarget, launchCfg()) || {}).label || null,
     colors: (allCharacters().find((c) => c.id === character) || CHARACTERS[0]).colors, why: whyCharacter(), activeProviders: activeProviderIds(),
     quips: (state.data.quips && state.data.quips.byCharacter) || {},
@@ -646,6 +658,8 @@ function openProjectPanel() {
 // 额度类提醒和值守条共用一道门槛：宿主不活跃时只更新状态/消息中心，不弹气泡。
 const QUOTA_POPUP_KINDS = new Set(['low', 'reset', 'gift']);
 function pushNotification(ev, providerId) {
+  // 已停用的数据源（例如移除中转站后残留的旧快照）不再生成任何提醒。
+  if (providerId && !enabledProviderIdentity().has(providerId)) return null;
   const dupe = state.data.notifications.find((x) => ev.eventKey ? x.providerId === providerId && x.eventKey === ev.eventKey : x.title === ev.title && x.body === ev.body && Date.now() - x.ts < 86400000);
   if (dupe) return null;
   const n = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), kind: ev.kind, title: ev.title, body: ev.body, eventKey: ev.eventKey || null, link: ev.link || null, providerId: providerId || null, read: false };
@@ -668,12 +682,9 @@ function pushNotification(ev, providerId) {
       policy: alertPolicyState(),
     });
     saveAlertPolicy(verdict.policy);
+    // 后台额度变化不再走桌宠气泡；只进消息中心/托盘「额度提醒」。显式 toast 模式才弹系统通知。
     if (verdict.channel === 'toast') notifyToast(n.title, n.body);
-    else if (verdict.channel === 'bubble') {
-      if (!ev.claim) n.read = true;
-      if (petReady) sendPet('notify', n); else pendingNotices.push(n);
-    }
-    // 其余情况（quiet 且宿主不活跃 / 冷却中 / 免打扰）只留在消息中心与状态里。
+    // quiet / 冷却 / 不活跃：只更新托盘与消息中心，不弹任何气泡。
   } else {
     if (nc.toast && !quiet && Notification.isSupported()) {
       try {
@@ -695,13 +706,16 @@ function pushNotification(ev, providerId) {
 // 纯逻辑在 gifts.js：这里负责把结果落到通知、气泡和数据库
 function upsertGiftClaim(p, claim, notif) { return gifts.upsertGiftClaim(state.data.giftClaims || (state.data.giftClaims = []), p, claim, notif ? notif.id : null); }
 function checkGiftReminders() {
-  const list = state.data.giftClaims || [];
+  const enabledIds = enabledProviderIdentity();
+  const list = (state.data.giftClaims || []).filter((claim) => !claim.providerId || enabledIds.has(claim.providerId));
   if (!list.length) return;
   const nc = config.data.notify;
   const r = gifts.collectGiftReminders(list, { snapshots: state.data.snapshots, providerById, notify: nc, quiet: notifyEngine.inQuietHours(nc.quietHours) });
   for (const u of r.recordUpdates) { const rec = state.data.notifications.find((x) => x.id === u.id); if (rec) { rec.ts = u.ts; rec.body = u.body; rec.read = false; } }
   for (const id of r.readIds) { const rec = state.data.notifications.find((x) => x.id === id); if (rec && !rec.read) rec.read = true; }
-  for (const n of r.notices) { if (petReady) sendPet('notify', n); else pendingNotices.push(n); sendSettings('notification', n); }
+  // 额度类后台提醒只进托盘/消息中心，不弹桌宠气泡。
+  for (const n of r.notices) { sendSettings('notification', n); }
+  updateTrayMenu();
   const pruned = gifts.pruneGiftClaims(list);
   if (pruned.length !== list.length) state.data.giftClaims = pruned;
   if (r.dirty || pruned.length !== list.length) { state.saveSoon(); updateTrayMenu(); pushData(); }
@@ -792,7 +806,7 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
         state.data.notifications.unshift(n);
         state.data.notifications = state.data.notifications.slice(0, 300);
         ev.claim.notifId = n.id;
-        if (petReady) sendPet('notify', n); else pendingNotices.push(n);
+        // 后台额度提醒改走托盘与消息中心，不再弹桌宠气泡。
         sendSettings('notification', n);
         state.saveSoon(); updateTrayMenu();
       }
@@ -1032,6 +1046,13 @@ function currentHostName() {
   const tool = (lastActivity && lastActivity.active) || (foreground && foreground.tool) || '';
   return alertPolicy.hostForTool(tool) || '';
 }
+// 召唤花名册：所有已知模型角色（relay/Claude 被禁用时不出现），没额度也留一个灰点。
+function rosterCharacters() {
+  const ids = enabledProviderIdentity();
+  const claudeEnabled = ids.has('relay') || ids.has('claude-oauth') || ids.has('claude');
+  return CHARACTERS.filter((character) => character.id !== 'claude' || claudeEnabled)
+    .map((character) => ({ character: character.id, label: character.name }));
+}
 // ZCode 在 DB 里实际用的模型（DeepSeek/GLM/…）优先于 pm 默认的 zhipu 映射；读不到就保持原样。
 async function applyActualHostModel(radar, projectRoot) {
   if (!radar || !Array.isArray(radar.hosts)) return radar;
@@ -1068,6 +1089,16 @@ function charRailModeValue() {
   const mode = config.data.appearance.charRailMode;
   return ['summon', 'always', 'off'].includes(mode) ? mode : 'summon';
 }
+// 托盘角标：没有数字图标，用 tooltip 表达「N 项等你确认」。
+function pruneDisabledNotifications() {
+  const ids = enabledProviderIdentity();
+  const next = state.data.notifications.filter((n) => !n.providerId || ids.has(n.providerId));
+  if (next.length === state.data.notifications.length) return;
+  state.data.notifications = next;
+  state.saveSoon();
+  updateTrayMenu();
+}
+
 function charRailEnabled() { return charRailModeValue() !== 'off'; }
 function charRailOwns(e) { return !!(charRailWin && !charRailWin.isDestroyed() && e.sender === charRailWin.webContents); }
 
@@ -1281,8 +1312,9 @@ async function refreshCharRail(options = {}) {
   try {
     const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
     const now = Date.now();
-    // ZCode 的 zhipu 默认映射先按 DB 实际模型改掉，再过滤掉不活跃的耗尽源；面板/值守条共用。
+    // ZCode 的 zhipu 默认映射先按 DB 实际模型改掉，再挡掉已禁用 provider 与不活跃耗尽源。
     await applyActualHostModel(radar, root);
+    filterDisabledHosts(radar);
     visibleRadarHosts(radar, now);
     // 托盘角标和值守条共用这一次雷达结果；不再单独起第二个定时器。
     applyTeamPulse(radar);
@@ -1311,7 +1343,8 @@ async function refreshCharRail(options = {}) {
       policy = verdict.policy;
       if (!verdict.allow) continue;
       if (verdict.channel === 'toast') toastEvents.push(event);
-      else railEvents.push(event);
+      // 后台工单变化只进托盘角标；只有用户正在交互时才在值守条里弹小气泡。
+      else if (interacting) railEvents.push(event);
     }
     saveAlertPolicy(policy);
     for (const event of toastEvents) {
@@ -1326,7 +1359,7 @@ async function refreshCharRail(options = {}) {
     });
     charRailBubbles = [...charRailBubbles, ...planned.added];
     await charrail.writeEventLedger(userData, planned.ledger);
-    const model = charrail.buildRail({ radar, rates: charRailRates(radar), now, currentHost });
+    const model = charrail.buildRail({ radar, rates: charRailRates(radar), now, currentHost, knownCharacters: rosterCharacters() });
     model.bubbles = charRailBubbles;
     model.mode = charRailModeValue();
     charRailPrev = radar;
@@ -1529,9 +1562,16 @@ function applyTeamPulse(radar) {
   return pulse;
 }
 
+// 后台额度变化只进托盘：菜单「额度提醒」+ tooltip，不再弹桌宠气泡。
+function quotaReminderCount() {
+  const ids = enabledProviderIdentity();
+  return state.data.notifications.filter((n) => !n.read && n.providerId && ids.has(n.providerId) && QUOTA_POPUP_KINDS.has(n.kind)).length;
+}
+
 function buildMenuTemplate() {
   const ap = config.data.appearance;
   const unread = state.data.notifications.filter((n) => !n.read).length;
+  const quotaUnread = typeof quotaReminderCount === 'function' ? quotaReminderCount() : 0;
   // 角色子菜单跟随工具真实存在性（判定口径与 launchTargets 的 menuAvailable 一致）：
   // 没装/没接入的内置角色不再出现，用户自加的动态角色保持现状不参与过滤；「自动」永远在列。
   // 清单与「隐藏选中安全回退」由 menuCharacters 统一提供，快捷面板「角色」下拉共用同一口径。
@@ -1556,6 +1596,10 @@ function buildMenuTemplate() {
   return [
     ...(pulse.total ? [
       { id: 'team-confirm', label: `✅ ${pulse.total} 项等你确认`, click: () => openProjectPanel() },
+      { type: 'separator' },
+    ] : []),
+    ...(quotaUnread ? [
+      { id: 'quota-reminder', label: `⚠️ 额度提醒（${quotaUnread}）`, click: () => openSettings('providers') },
       { type: 'separator' },
     ] : []),
     ...toolItems,
@@ -1640,7 +1684,12 @@ function petMenuTemplate() {
     { label: '隐藏桌宠（托盘图标可唤回）', click: () => setPetVisible(false) },
   ];
 }
-function updateTrayMenu() { if (tray) tray.setContextMenu(Menu.buildFromTemplate(buildMenuTemplate())); }
+function updateTrayMenu() {
+  if (!tray) return;
+  tray.setContextMenu(Menu.buildFromTemplate(buildMenuTemplate()));
+  const base = teamPulse && teamPulse.total ? `AI 桌宠 · ${teamPulse.total} 项等你确认` : 'AI 桌宠';
+  tray.setToolTip(quotaReminderCount() ? `${base} · 额度提醒` : base);
+}
 function createTray() {
   try {
     const img = nativeImage.createFromPath(path.join(ASSETS, 'app.ico'));
@@ -2590,6 +2639,7 @@ ipcMain.handle('cockpit:read', async (e, directory) => {
   const root = await cockpitProjectRoot(directory);
   const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
   await applyActualHostModel(radar, root);
+  filterDisabledHosts(radar);
   visibleRadarHosts(radar);
   applyTeamPulse(radar);
   return cockpit.buildCockpit(radar);
@@ -2607,6 +2657,7 @@ ipcMain.handle('cockpit:ack', async (e, payload) => {
   // 台账每次 buildRadar 都重新读，写完立即重算即可看到条目换泳道。
   const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
   await applyActualHostModel(radar, root);
+  filterDisabledHosts(radar);
   visibleRadarHosts(radar);
   applyTeamPulse(radar);
   return { ok: true, ack, model: cockpit.buildCockpit(radar) };
@@ -2732,6 +2783,7 @@ ipcMain.handle('config:set', (e, next) => {
   if (next.features) { QUOTA_ONLY = config.data.features?.handoff === false; updateTrayMenu(); }
   if (next.agents) { updateTrayMenu(); launcher.discover(agents()); }
   const routesChanged = syncQuotaRoutes();
+  if (next.providers || routesChanged) pruneDisabledNotifications();
   if ((next.providers || routesChanged) && !refreshing) refreshAll({ force: true, reason: 'config' });
   else pushData();
   return config.data;
@@ -2780,6 +2832,7 @@ app.whenReady().then(() => {
   const firstRun = !config.data.setupWizardDone;
   if (firstRun) { config.data.firstRunDone = true; config.save(); }
   syncQuotaRoutes();
+  pruneDisabledNotifications();
   createTray();
   createPetWindow();
   syncCharRail();

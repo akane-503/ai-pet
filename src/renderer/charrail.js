@@ -16,6 +16,7 @@
   const row = document.getElementById('row');
   const bubbleBox = document.getElementById('bubbles');
   const listBox = document.getElementById('host-list');
+  const tipBox = document.getElementById('tip');
 
   // 与 module-tree-view 的 CHARS 同口径：deepseek 的立绘文件叫 deepseek-classic.png。
   const FACE_FILE = {
@@ -52,6 +53,33 @@
     if (Number.isFinite(quota.percent)) return quota.percent + '%';
     if (quota.free) return '免费';
     return '';
+  }
+
+  // 悬停头像顶部的一行小气泡：余额 / 百分比 / 免费 / 已用完 / 未知。
+  function tipText(entry) {
+    const quota = entry.quota || {};
+    if (quota.state === 'exhausted' || (Number.isFinite(quota.percent) && quota.percent <= 0 && quota.state !== 'unknown')) return '已用完';
+    if (quota.amountLabel) return quota.amountLabel;
+    if (Number.isFinite(quota.percent)) return quota.percent + '%';
+    if (quota.free) return '免费';
+    return '未知';
+  }
+
+  function showTip(entry, node) {
+    if (!compact || !tipBox) return;
+    tipBox.textContent = tipText(entry);
+    tipBox.dataset.tone = quotaTone(entry.quota);
+    const center = node.offsetLeft + node.offsetWidth / 2;
+    const max = Math.max(30, rail.offsetWidth - 30);
+    tipBox.style.left = Math.round(Math.max(30, Math.min(center, max))) + 'px';
+    tipBox.hidden = false;
+    setTimeout(() => { if (!tipBox.hidden) tipBox.classList.add('in'); }, 0);
+  }
+
+  function hideTip() {
+    if (!tipBox) return;
+    tipBox.classList.remove('in');
+    setTimeout(() => { if (!tipBox.classList.contains('in')) tipBox.hidden = true; }, 150);
   }
 
   function hostNode(entry) {
@@ -143,6 +171,8 @@
       qtext.textContent = text;
       node.append(qtext);
     }
+    node.addEventListener('mouseenter', () => showTip(entry, node));
+    node.addEventListener('mouseleave', hideTip);
     node.addEventListener('click', (event) => {
       event.stopPropagation();
       selected = selected === entry.host ? '' : entry.host;
@@ -157,9 +187,8 @@
   function renderRow() {
     row.replaceChildren();
     if (!model) return;
-    const wide = compact || expanded;
-    const hosts = wide ? model.expanded : model.collapsed;
-    const more = wide ? model.more.expanded : model.more.collapsed;
+    const hosts = compact ? (model.roster || model.expanded) : (expanded ? model.expanded : model.collapsed);
+    const more = compact ? (model.rosterMore || 0) : (expanded ? model.more.expanded : model.more.collapsed);
     for (const entry of hosts) row.append(hostNode(entry));
     if (more > 0) {
       const button = document.createElement('button');
@@ -286,6 +315,7 @@
   }
 
   function render() {
+    hideTip();
     renderRow();
     renderList();
     renderBubbles();
