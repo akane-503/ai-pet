@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const { JsonStore, defaultConfig, defaultState, deepMerge, AGENT_PRESETS } = require('./config');
 const providers = require('./providers');
-const { detectQuotaRoutes, effectiveQuotaProviders, providerTool } = require('./quota-route');
+const { detectQuotaRoutes, effectiveQuotaProviders, providerTool, pruneDisabledState } = require('./quota-route');
 const notifyEngine = require('./notify');
 const { errorKind } = require('../shared/usage');
 const portraitState = require('../shared/portrait-state');
@@ -258,9 +258,17 @@ function filterDisabledHosts(radar) {
   return charrail.filterEnabledHosts(radar, enabledProviderIdentity());
 }
 
+// 停用 provider 的旧快照/模型/账本一律清掉（Gemini 停用后就不再出现旧中转站文案）。
+function pruneDisabledProviderState() {
+  const active = new Set(enabledProviders().map((provider) => provider.id));
+  if (pruneDisabledState(state.data, active)) state.saveSoon();
+  for (const id of portraitQuotaChecks.keys()) if (!active.has(id)) portraitQuotaChecks.delete(id);
+  return active;
+}
+
 function syncQuotaRoutes() {
   const next = detectQuotaRoutes(config.data);
-  if (JSON.stringify(next) === JSON.stringify(quotaRoutes)) return false;
+  if (JSON.stringify(next) === JSON.stringify(quotaRoutes)) { pruneDisabledProviderState(); return false; }
   const priorIds = new Set(enabledProviders().map((p) => p.id));
   const geminiOfficialChanged = (next.gemini?.mode === 'official') !== (quotaRoutes.gemini?.mode === 'official');
   quotaRoutes = next;
@@ -275,6 +283,7 @@ function syncQuotaRoutes() {
     delete state.data.snapshots[provider.id];
     usageRate.sample(provider, { ok: false }, config.data.refresh.intervalSec);
   }
+  pruneDisabledProviderState();
   return true;
 }
 
@@ -804,6 +813,7 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
       delete state.data.snapshots[id];
       portraitQuotaChecks.delete(id);
     }
+    pruneDisabledProviderState();
     // 额度用完给出路提示：ZCode 端内重置机会 / Codex credits / 等自动重置
     if (config.data.notify.stuckTips) {
       for (const ev of gifts.scanStuckClaims(state.data.giftClaims || (state.data.giftClaims = []), { snapshots: state.data.snapshots, providers: active })) {
