@@ -186,7 +186,14 @@
     </div>`;
   }
   function renderProviders() {
-    $('#providers').innerHTML = cfg.providers.map(providerCard).join('');
+    const rows = (cfg.providers || []).map((p, i) => ({ p, i }));
+    const enabled = rows.filter((row) => row.p.enabled);
+    const disabled = rows.filter((row) => !row.p.enabled);
+    const empty = '<div class="prov-empty hint">还没有启用任何额度源。点上方「添加」选择数据源。</div>';
+    const folded = disabled.length
+      ? `<details class="prov-disabled"><summary>已停用（${disabled.length}）</summary>${disabled.map((row) => providerCard(row.p, row.i)).join('')}</details>`
+      : '';
+    $('#providers').innerHTML = (enabled.length ? enabled.map((row) => providerCard(row.p, row.i)).join('') : empty) + folded;
     $('#add-type').innerHTML = Object.entries(meta.types).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
     renderProviderStatus();
   }

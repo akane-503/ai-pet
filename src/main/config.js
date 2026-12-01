@@ -51,7 +51,6 @@ function defaultConfig() {
       { id: 'cursor', type: 'cursor', name: 'Cursor / Grok Bot', enabled: false, warnPercent: 90, character: 'grok' },
       { id: 'deepseek', type: 'deepseek', name: 'DeepSeek', enabled: false, apiKey: '', lowBalance: 5, character: 'deepseek' },
       { id: 'codex', type: 'codex', name: 'Codex / ChatGPT', enabled: false, authPath: path.join(WIN_HOME, '.codex', 'auth.json'), codexHome: path.join(WIN_HOME, '.codex'), warnPercent: 90, character: 'codex' },
-      { id: 'relay', type: 'newapi', name: '中转站', enabled: false, baseUrl: '', apiKey: '', accessToken: '', userId: '', lowBalance: 1, character: 'claude', announcements: true },
       { id: 'zhipu', type: 'zhipu', name: '智谱 GLM / Z.ai Coding Plan', enabled: false, baseUrl: 'https://api.z.ai', apiKey: '', warnPercent: 90, character: 'zcode' },
       { id: 'claude-oauth', type: 'claude-oauth', name: 'Claude 订阅', enabled: false, credentialsPath: path.join(WIN_HOME, '.claude', '.credentials.json'), warnPercent: 90, character: 'claude' },
       { id: 'gemini', type: 'gemini', name: 'Gemini CLI', enabled: false, baseUrl: '', apiKey: '', accessToken: '', userId: '', credentialsPath: path.join(WIN_HOME, '.gemini', 'oauth_creds.json'), project: '', auth: 'auto', warnPercent: 90, character: 'gemini' },
@@ -127,10 +126,12 @@ class JsonStore {
         const d = defs.find((x) => x.id === p.id) || defs.find((x) => x.type === p.type) || {};
         return { ...d, ...p };
       });
+      // 中继站不再是内置源：老配置里遗留的默认 relay 条目移除，用户真要时在设置里显式添加。
+      this.data.providers = this.data.providers.filter((p) => !(p && p.id === 'relay' && p.type === 'newapi'));
       // providersSeen 记录已合入过的 id；用户删除过的内置项不会在这里复活
-      const seen = Array.isArray(this.data.providersSeen) ? this.data.providersSeen : [];
+      const seen = (Array.isArray(this.data.providersSeen) ? this.data.providersSeen : []).filter((id) => id !== 'relay');
       for (const d of defs) if (!seen.includes(d.id) && !this.data.providers.some((p) => p.id === d.id)) this.data.providers.push({ ...d });
-      this.data.providersSeen = [...new Set([...seen, ...defs.map((x) => x.id)])];
+      this.data.providersSeen = [...new Set([...seen, ...defs.map((x) => x.id)])].filter((id) => id !== 'relay');
     }
     return this.data;
   }
