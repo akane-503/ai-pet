@@ -266,12 +266,13 @@ function trayPulse(radar) {
   const confirm = countOf(counts.confirm);
   const blocked = countOf(counts.blocked);
   const total = confirm + blocked;
+  const label = [confirm ? confirm + ' 项等你确认' : '', blocked ? blocked + ' 项卡住' : ''].filter(Boolean).join(' · ');
   return {
     confirm,
     blocked,
     total,
-    label: total ? `${total} 项等你确认` : '',
-    tooltip: total ? `AI 桌宠 · ${total} 项等你确认` : 'AI 桌宠',
+    label,
+    tooltip: label ? 'AI 桌宠 · ' + label : 'AI 桌宠',
   };
 }
 
@@ -282,8 +283,16 @@ function ackLedgerPath(dir) {
   return path.join(dir, ACK_FILE);
 }
 
-function emptyAckLedger() {
-  return { version: 1, acks: {} };
+function ackProjectKey(root) {
+  if (typeof root !== 'string' || !path.isAbsolute(root)) return '';
+  let resolved;
+  try { resolved = fs.realpathSync.native(root); }
+  catch { resolved = path.resolve(root); }
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function ackKey(projectKey, id, head) {
+  return JSON.stringify([projectKey, id, head.toLowerCase()]);
 }
 
 function normalizeAck(record) {
@@ -298,76 +307,69 @@ function normalizeAck(record) {
   };
 }
 
-/** 读台账只做展示用：坏文件当成空台账，不抛错。 */
+/** 保留历史记录，即使原字段不足以确认它属于哪个项目。 */
 function readAckLedger(dir) {
   const file = ackLedgerPath(dir);
-  if (!file) return emptyAckLedger();
-  try {
-    const info = fs.statSync(file);
-    if (!info.isFile() || info.size > ACK_MAX_BYTES) return emptyAckLedger();
-    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const acks = asObject(data) && asObject(data.acks);
-    if (!acks) return emptyAckLedger();
-    const out = {};
-    for (const [id, ack] of Object.entries(acks)) {
-      const record = normalizeAck(ack);
-      if (record) out[oneLine(id, ID_MAX)] = record;
-    }
-    return { version: 1, acks: out };
-  } catch {
-    return emptyAckLedger();
+  if (file) {
+    try {
+      const info = fs.statSync(file);
+      if (info.isFile() && info.size <= ACK_MAX_BYTES) {
+        const data = asObject(JSON.parse(fs.readFileSync(file, 'utf8')));
+        if (data) return data;
+      }
+    } catch { /* 不可读时没有可用于显示的结论。 */ }
   }
+  return { version: 2, acks: {}, scopedAcks: {} };
 }
 
-async function readAckLedgerAsync(dir) {
-  const file = ackLedgerPath(dir);
-  if (!file) return emptyAckLedger();
-  try {
-    const info = await fsp.stat(file);
-    if (!info.isFile() || info.size > ACK_MAX_BYTES) return emptyAckLedger();
-    const data = JSON.parse(await fsp.readFile(file, 'utf8'));
-    const acks = asObject(data) && asObject(data.acks);
-    if (!acks) return emptyAckLedger();
-    const out = {};
-    for (const [id, ack] of Object.entries(acks)) {
-      const record = normalizeAck(ack);
-      if (record) out[oneLine(id, ID_MAX)] = record;
-    }
-    return { version: 1, acks: out };
-  } catch {
-    return emptyAckLedger();
-  }
+function ackForTicket(ledger, projectKey, { id, head }) {
+  if (!projectKey || !head) return null;
+  const scoped = asObject(ledger.scopedAcks);
+  const exact = scoped && scoped[ackKey(projectKey, id, head)];
+  if (exact) return normalizeAck(exact);
+
+  // 原版仅存 ID 和提交号，跨项目复用同一提交时也不能推断归属。
+  const legacy = asObject(ledger.acks);
+  const record = legacy && asObject(legacy[id]);
+  return record && ackProjectKey(record.projectRoot) === projectKey
+    && oneLine(record.head, 64).toLowerCase() === head.toLowerCase() ? normalizeAck(record) : null;
 }
 
-/**
- * 写一条验收结论。decision=ok 让条目离开「等你确认」；issue 归入「卡住」，
- * 必须带一行原因（note）。用临时文件 + rename 原子落盘。
- *
- * @param {string} dir Electron userData 目录（测试传临时目录）
- * @param {{ id: string, decision: 'ok'|'issue', note?: string, head?: string, by?: string, at?: string }} input
- */
+const ackWrites = new Map();
+
+/** 将一条结论绑定到项目和任务版本。等待同一台账的先前写入，避免并发覆盖。 */
 async function writeAck(dir, input) {
   const file = ackLedgerPath(dir);
   if (!file) throw new Error('验收台账目录不可用。');
   const source = asObject(input) || {};
+  const projectKey = ackProjectKey(source.projectRoot);
   const id = oneLine(source.id, ID_MAX);
+  const head = oneLine(source.head, 64);
   if (!id) throw new Error('缺少工单编号。');
+  if (!projectKey || !head) throw new Error('缺少项目或工单提交版本，请刷新后再验收。');
   if (source.decision !== 'ok' && source.decision !== 'issue') throw new Error('请选择「通过」或「有问题」。');
   const note = oneLine(source.note, NOTE_MAX);
   if (source.decision === 'issue' && !note) throw new Error('有问题必须填一行原因。');
   const record = {
     decision: source.decision,
     at: isoOf(source.at) || new Date().toISOString(),
-    head: oneLine(source.head, 64),
+    head,
     note,
     by: oneLine(source.by, 40) || 'sponsor',
   };
-  const ledger = await readAckLedgerAsync(dir);
-  ledger.acks[id] = record;
-  await fsp.mkdir(path.dirname(file), { recursive: true });
-  const tmp = file + '.tmp';
-  await fsp.writeFile(tmp, JSON.stringify({ version: 1, acks: ledger.acks }, null, 2), 'utf8');
-  await fsp.rename(tmp, file);
+
+  const preceding = ackWrites.get(file) || Promise.resolve();
+  const pending = preceding.catch(() => {}).then(async () => {
+    const ledger = readAckLedger(dir);
+    const scopedAcks = { ...asObject(ledger.scopedAcks), [ackKey(projectKey, id, head)]: record };
+    await fsp.mkdir(path.dirname(file), { recursive: true });
+    const tmp = file + '.tmp';
+    await fsp.writeFile(tmp, JSON.stringify({ ...ledger, version: 2, scopedAcks }, null, 2), 'utf8');
+    await fsp.rename(tmp, file);
+  });
+  ackWrites.set(file, pending);
+  try { await pending; }
+  finally { if (ackWrites.get(file) === pending) ackWrites.delete(file); }
   return { id, ...record };
 }
 
@@ -381,6 +383,8 @@ module.exports = {
   activityLabel,
   landedLabel,
   ackLedgerPath,
+  ackProjectKey,
+  ackForTicket,
   readAckLedger,
   writeAck,
   shortName,

@@ -16,6 +16,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 
 const { samePath, cliPath } = require('./project-status');
+const { readAckLedger, ackProjectKey, ackForTicket } = require('./cockpit');
 
 const exec = promisify(execFile);
 
@@ -177,29 +178,10 @@ function sanitizeRun(raw) {
   };
 }
 
-/** 本地验收台账：radar 只读，坏文件当成没有台账。 */
+/** 兼容只读历史台账查询，阶段归位使用完整项目与版本标识。 */
 function readAcks(userDataDir) {
-  const out = {};
-  if (typeof userDataDir !== 'string' || !path.isAbsolute(userDataDir)) return out;
-  const file = path.join(userDataDir, 'team-acks.json');
-  try {
-    const info = fs.statSync(file);
-    if (!info.isFile() || info.size > 2 * 1024 * 1024) return out;
-    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const acks = asObject(data) && asObject(data.acks);
-    if (!acks) return out;
-    for (const [id, ack] of Object.entries(acks)) {
-      const record = asObject(ack);
-      if (!record || (record.decision !== 'ok' && record.decision !== 'issue')) continue;
-      out[id] = {
-        decision: record.decision,
-        at: isoOf(record.at),
-        note: oneLine(record.note, 160),
-        head: oneLine(record.head, 64),
-      };
-    }
-  } catch { /* 没有台账或台账损坏都按未确认处理。 */ }
-  return out;
+  return Object.fromEntries(Object.entries(asObject(readAckLedger(userDataDir).acks) || {})
+    .filter(([, ack]) => asObject(ack) && (ack.decision === 'ok' || ack.decision === 'issue')));
 }
 
 function branchFact(gitFacts, branch) {
@@ -250,7 +232,7 @@ function activityOf({ run, runLog, tree, now }) {
 }
 
 function pmItem(ticket, context) {
-  const { now, workers, modules, worktrees, gitFacts, runLogs, acks, leases } = context;
+  const { now, workers, modules, worktrees, gitFacts, runLogs, leases } = context;
   const assignment = asObject(ticket.assignment) || {};
   const workerId = oneLine(assignment.workerId, 80);
   const worker = workers.find((item) => asObject(item) && (item.ticketId === ticket.id
@@ -299,14 +281,13 @@ function pmItem(ticket, context) {
     gap: oneLine(last && last.gap, 200),
     deliverable: oneLine(last && last.deliverable, 300),
     evidenceAt: oneLine(last && last.at, 40),
-    ack: acks[ticket.id] || null,
     run,
     legacy: null,
   };
 }
 
 function legacyItem(id, task, context) {
-  const { now, worktrees, gitFacts, runLogs, acks } = context;
+  const { now, worktrees, gitFacts, runLogs } = context;
   const key = oneLine(task.id || id, 40);
   const dispatch = asObject(task.dispatch) || {};
   const evidence = Array.isArray(task.evidence) ? task.evidence.filter((item) => asObject(item)) : [];
@@ -355,7 +336,6 @@ function legacyItem(id, task, context) {
     gap: oneLine(task.blockedReason, 200) || (exit !== null && exit !== 0 ? oneLine(last && last.command, 80) : ''),
     deliverable: oneLine(Array.isArray(task.write) ? task.write.join(', ') : '', 300),
     evidenceAt: oneLine(last && last.at, 40),
-    ack: acks[key] || null,
     run: null,
     legacy: null,
   };
@@ -488,7 +468,10 @@ function mergeSources(items) {
       if (twin && twin.title && twin.title === item.title) {
         twin.legacy = item;
         // 旧板说是需要人看的，就不能被 PM 的完成状态盖掉。
-        if (item.needsHuman) twin.needsHuman = true;
+        if (item.needsHuman) {
+          twin.needsHuman = true;
+          twin.head = item.head;
+        }
         if (item.landed === 'ancestor' || item.landed === 'content') {
           if (twin.landed !== 'ancestor' && twin.landed !== 'content') twin.landed = item.landed;
         }
@@ -570,7 +553,7 @@ function classifyWorktrees(trees, items) {
  *
  * @param {{ projectRoot?: string, userDataDir?: string, status?: object, tickets?: object[],
  *   legacyBoard?: object, worktrees?: object[], gitFacts?: object, runLogs?: Map<string, object>,
- *   acks?: object, now?: number }} input
+ *   now?: number }} input
  */
 function buildRadar(input = {}) {
   const now = Number.isFinite(input.now) ? input.now : Date.now();
@@ -581,7 +564,8 @@ function buildRadar(input = {}) {
   const worktrees = Array.isArray(input.worktrees) && input.worktrees.length
     ? input.worktrees
     : (gitFacts && Array.isArray(gitFacts.worktrees) ? gitFacts.worktrees : []);
-  const acks = asObject(input.acks) || readAcks(input.userDataDir);
+  const ackLedger = readAckLedger(input.userDataDir);
+  const projectKey = ackProjectKey(input.projectRoot);
   const modules = {};
   for (const mod of (status && Array.isArray(status.modules) ? status.modules : [])) {
     if (!asObject(mod)) continue;
@@ -596,7 +580,6 @@ function buildRadar(input = {}) {
     worktrees,
     gitFacts,
     runLogs: input.runLogs instanceof Map ? input.runLogs : new Map(),
-    acks,
   };
   const items = [];
   for (const ticket of tickets) if (ticket.id) items.push(pmItem(ticket, context));
@@ -605,9 +588,11 @@ function buildRadar(input = {}) {
   const merged = mergeSources(items);
 
   for (const item of merged) {
+    item.ack = item.needsHuman ? ackForTicket(ackLedger, projectKey, item) : null;
     item.lane = laneOf(item);
     item.badges = badgesOf(item, item.lane);
     if (item.legacy) {
+      item.legacy.ack = item.legacy.needsHuman ? item.ack : null;
       item.legacy.lane = laneOf(item.legacy);
       item.legacy.badges = badgesOf(item.legacy, item.legacy.lane);
     }
