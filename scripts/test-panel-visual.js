@@ -872,7 +872,7 @@ test('zcode maps its real model from the DB instead of always claiming GLM', () 
   assert.equal(hostModel.mapModel('mystery-model', 'mystery-provider'), null);
 });
 
-test('zcode+deepseek shows DeepSeek quota and never the exhausted GLM free plan', () => {
+test('zcode keeps its real character without borrowing quota by model family', () => {
   const hosts = [
     hostFact({ host: 'zcode', label: 'Zcode（智谱 GLM）', character: 'zcode', provider: 'zhipu', state: 'exhausted', headroom: 0, percent: 0, free: true }),
     hostFact({ host: 'dsh', label: 'DSH（DeepSeek）', character: 'deepseek', provider: 'deepseek', state: 'ok', headroom: 0.81, percent: 81, note: '余额 81.34 CNY', model: 'deepseek-chat' }),
@@ -882,21 +882,27 @@ test('zcode+deepseek shows DeepSeek quota and never the exhausted GLM free plan'
   const zcode = overridden.find((host) => host.host === 'zcode');
   assert.equal(zcode.character, 'deepseek');
   assert.equal(zcode.label, 'ZCode · DeepSeek');
-  assert.equal(zcode.provider, 'deepseek');
+  assert.equal(zcode.provider, '', '未知账户没有额度来源或速率');
   assert.equal(zcode.model, 'deepseek-flash');
-  assert.equal(zcode.percent, 81, 'ZCode+DS 必须显示 DeepSeek 余额');
-  assert.match(zcode.note, /81\.34/);
-  assert.equal(zcode.amountLabel, '¥81.34');
-  assert.notEqual(zcode.percent, 0, '不能沿用智谱已用完的免费额度');
+  assert.equal(zcode.state, 'unknown');
+  assert.equal(zcode.percent, null);
+  assert.equal(zcode.note, 'ZCode 当前模型 deepseek-flash');
+  assert.equal(zcode.amountLabel, '');
+  assert.deepEqual(overridden.slice(1), hosts.slice(1));
+  assert.deepEqual(hostModel.applyHosts([hosts[1], { ...hosts[0], host: 'other' }], ZCODE_DB_MAPPING),
+    [hosts[1], { ...hosts[0], host: 'other' }], '实际模型只归属于 ZCode 宿主');
   const model = charrail.buildRail({
     radar: railRadar([['working', [railItem({ id: 'T-018', host: 'zcode', character: 'zcode' })]]], overridden),
     currentHost: 'zcode', now: NOW,
   });
   const entry = model.entries.find((item) => item.host === 'zcode');
   assert.equal(entry.character, 'deepseek');
-  assert.equal(entry.quota.percent, 81);
-  assert.equal(entry.quota.amountLabel, '¥81.34');
+  assert.equal(entry.quota.percent, null);
+  assert.equal(entry.quota.amountLabel, '');
   assert.equal(entry.label, 'ZCode · DeepSeek');
+  const onClaude = hostModel.applyHosts(hosts, hostModel.mapModel('claude-sonnet-4', 'anthropic'));
+  assert.deepEqual(charrail.filterEnabledHosts(railRadar([], onClaude), new Set()).hosts.map((host) => host.host), ['zcode'],
+    '没有启用匹配额度时仍能显示 ZCode 的真实模型角色');
   // 映射为空时保持原样，不冒充 DeepSeek。
   assert.deepEqual(hostModel.applyHosts(hosts, null), hosts);
   assert.equal(hostModel.applyHosts(hosts, null).find((host) => host.host === 'zcode').character, 'zcode');
@@ -963,7 +969,10 @@ test('summon roster lists at least six known characters, deduped and capped at 1
     radar: railRadar([
       ['working', [railItem({ id: 'T-A', host: 'zcode', character: 'deepseek' })]],
       ['confirm', [railItem({ id: 'T-B', host: 'dsh', character: 'deepseek', lane: 'confirm', needsHuman: true })]],
-    ], [hostFact({ host: 'zcode', character: 'deepseek', provider: 'deepseek' }), hostFact({ host: 'dsh', character: 'deepseek', provider: 'deepseek' })]),
+    ], [
+      hostFact({ host: 'zcode', character: 'deepseek', provider: '', state: 'unknown', headroom: null, percent: null }),
+      hostFact({ host: 'dsh', character: 'deepseek', provider: 'other-account', amountLabel: '¥31' }),
+    ]),
     currentHost: 'zcode',
     knownCharacters: KNOWN_CHARACTERS,
     now: NOW,
@@ -972,6 +981,10 @@ test('summon roster lists at least six known characters, deduped and capped at 1
   assert.equal(deepseek.length, 1);
   assert.equal(deepseek[0].tickets.length, 2);
   assert.equal(deepseek[0].state, 'working');
+  assert.equal(deepseek[0].host, 'zcode');
+  assert.equal(deepseek[0].quota.state, 'unknown');
+  assert.equal(deepseek[0].quota.percent, null);
+  assert.equal(deepseek[0].quota.amountLabel, '');
 });
 
 test('disabled relay hosts disappear before rail and cockpit render', () => {

@@ -165,10 +165,11 @@ function matchRoute(route, providers, home) {
     const matching = providers.filter((p) => p?.adapter === 'codeswitch0011');
     return matching.length === 1 ? { mode: 'matched', id: matching[0].id } : UNMATCHED;
   }
-  if (local) return UNMATCHED;
+  // 普通中转站可以有多个账户，域名一致只能确认站点。
+  if (local || typeof route.key !== 'string' || !route.key.trim()) return UNMATCHED;
   const matching = providers.filter((p) => p && RELAY_TYPES.includes(p.type) && p.adapter !== 'codeswitch0011'
     && !(p.type === 'gemini' && p.auth === 'oauth')
-    && urlFor(p.baseUrl)?.origin === url.origin && (!route.key || route.key === p.apiKey));
+    && urlFor(p.baseUrl)?.origin === url.origin && route.key === p.apiKey);
   return matching.length === 1 ? { mode: 'matched', id: matching[0].id } : UNMATCHED;
 }
 

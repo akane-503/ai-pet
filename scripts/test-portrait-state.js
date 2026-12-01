@@ -140,6 +140,7 @@ test('network retry is scheduled across a busy refresh and clears on auth failur
     ...clock,
     quotaRouteRevision: 0, quotaProviderRevisions: new Map(),
     enabledProviders: () => [zhipu], syncQuotaRoutes() {},
+    pruneDisabledProviderState: () => new Set([zhipu.id]),
     providers: { fetchSnapshot: async () => response },
     lastModelsCheck: now, lastRssCheck: 0, failRetryTimer: null, refreshing: false,
     usageRate: { sample() {} }, notifyEngine: { diffSnapshots: () => [] },

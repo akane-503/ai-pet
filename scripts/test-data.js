@@ -2501,6 +2501,15 @@ test('quota routes follow active providers rather than the mascot or provider ca
   notion('https://unknown.example');
   assert.deepEqual(get().claude, { mode: 'unmatched' });
 
+  const single = { providers: [providers[0]] };
+  write('.claude/settings.json', { env: { ANTHROPIC_BASE_URL: 'https://relay.example' } });
+  const withoutKey = detectQuotaRoutes(single, { home, env: { ZCODE_BASE_URL: 'https://relay.example' } });
+  assert.deepEqual(withoutKey.claude, { mode: 'unmatched' });
+  assert.deepEqual(withoutKey.zcode, { mode: 'unmatched' });
+  assert.deepEqual(detectQuotaRoutes(single, { home, env: {
+    ZCODE_BASE_URL: 'https://relay.example', ZCODE_API_KEY: 'fixture',
+  } }).zcode, { mode: 'matched', id: 'legacy' });
+
   notion(proxy);
   write('.claude/cc-studio.proxy.marker.json', { hosting_state: 'active_proxy', transaction_state: 'committed', relay_base_url: proxy });
   assert.deepEqual(get().claude, { mode: 'unmatched' });
