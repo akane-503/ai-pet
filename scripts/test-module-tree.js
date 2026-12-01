@@ -6,6 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { buildModuleTree } = require('../src/main/module-tree');
 const { readModuleProgress, buildTeamboard } = require('../src/main/module-status');
+const { buildRadar, diffRadar, readAcks, cherryVerdict } = require('../src/main/team-radar');
 
 test('module tree is the project goal, then modules, with one gap line', () => {
   const long = '缺口'.repeat(90);
@@ -164,4 +165,391 @@ test('teamboard truncates long copy and handles empty data', () => {
   assert.deepEqual(empty.hosts, []);
   assert.equal(empty.progress.total, 0);
   assert.equal(empty.progress.estimatedMinutes, null);
+});
+
+/* ---------- 团队驾驶舱数据层（m-team-radar） ---------- */
+
+const RADAR_NOW = Date.parse('2026-12-01T12:00:00.000Z');
+
+function radarLanes(radar) {
+  const out = {};
+  for (const lane of radar.lanes) out[lane.key] = lane;
+  return out;
+}
+
+function legacyNeedsHuman(index, extra = {}) {
+  const id = 'T-' + String(index).padStart(3, '0');
+  return [id, {
+    id,
+    title: '旧任务 ' + index,
+    module: 'm-ui',
+    status: '待验收',
+    needsHuman: true,
+    dispatch: { branch: 'task/' + id, worktree: 'D:/ai-pet.wt/' + id },
+    evidence: [{
+      at: '2026-11-30T10:00:00.000Z', head: 'head' + index, command: 'npm test', exit: 0, needsHuman: true,
+    }],
+    ...extra,
+  }];
+}
+
+test('radar puts the 21 legacy needsHuman items in confirm with landing badges', () => {
+  const tasks = {};
+  const branches = {};
+  for (let index = 1; index <= 21; index += 1) {
+    const [id, task] = legacyNeedsHuman(index);
+    tasks[id] = task;
+    branches['task/' + id] = { landed: index <= 13 ? 'ancestor' : false, changedFiles: 2 };
+  }
+  const radar = buildRadar({
+    projectRoot: 'D:/ai-pet',
+    legacyBoard: { tasks },
+    gitFacts: { main: 'abc1234', branches, merged: [] },
+    now: RADAR_NOW,
+  });
+  const lanes = radarLanes(radar);
+  assert.equal(radar.counts.confirm, 21);
+  assert.equal(lanes.confirm.items.length, 21);
+  assert.ok(lanes.confirm.items.every((item) => item.lane === 'confirm' && item.source === 'legacy'));
+  assert.equal(lanes.confirm.items.filter((item) => item.badges.includes('已合入 main')).length, 13);
+  assert.equal(lanes.confirm.items.filter((item) => item.badges.includes('未合入')).length, 8);
+  // 等你确认只放需要人看屏幕的项，不和待管理员验收混在一起。
+  assert.equal(radar.counts.review, 0);
+  assert.equal(radar.counts.landed, 0);
+});
+
+test('radar never shows a finished PM ticket as review or working', () => {
+  const radar = buildRadar({
+    projectRoot: 'D:/ai-pet',
+    status: {
+      schemaVersion: 1,
+      repo: { name: 'ai-pet', root: 'D:/ai-pet' },
+      charter: { goal: '做出桌宠' },
+      modules: [],
+      workers: [],
+      hosts: [],
+    },
+    tickets: [
+      { id: 'T-003', title: '项目进度面板与模块树', status: 'done', reports: [{ conclusion: '做完了', at: '2026-11-22T00:00:00.000Z' }] },
+      { id: 'T-017', title: '团队驾驶舱·数据层', status: 'working', reports: [] },
+    ],
+    gitFacts: { main: 'abc1234', branches: {}, merged: [] },
+    now: RADAR_NOW,
+  });
+  const lanes = radarLanes(radar);
+  assert.ok(!lanes.review.items.some((item) => item.id === 'T-003'));
+  assert.ok(!lanes.working.items.some((item) => item.id === 'T-003'));
+  assert.ok(lanes.landed.items.some((item) => item.id === 'T-003'));
+  assert.ok(lanes.working.items.some((item) => item.id === 'T-017'));
+  const done = lanes.landed.items.find((item) => item.id === 'T-003');
+  assert.equal(done.source, 'pm');
+  assert.equal(done.stageLabel, '完成');
+});
+
+test('radar treats a cherry-picked branch as landed content', () => {
+  // 用「待验收」而不是「进行中」：已明确在做的票按泳道优先级留在进行中，
+  // 见下面「will not land a branch whose head is still main」那条测试。
+  const radar = buildRadar({
+    projectRoot: 'D:/ai-pet',
+    legacyBoard: {
+      tasks: {
+        'T-040': {
+          id: 'T-040', title: '重做进 main', status: '待验收',
+          dispatch: { branch: 'task/T-040' }, evidence: [],
+        },
+      },
+    },
+    gitFacts: { main: 'abc1234', branches: { 'task/T-040': { landed: 'content', changedFiles: 1 } }, merged: [] },
+    now: RADAR_NOW,
+  });
+  const lanes = radarLanes(radar);
+  assert.equal(lanes.landed.items.length, 1);
+  assert.equal(lanes.landed.items[0].landed, 'content');
+  assert.ok(lanes.landed.items[0].badges.includes('已合入 main'));
+});
+
+test('radar reads git cherry output as landed content only with zero pending patches', () => {
+  assert.equal(cherryVerdict('- 1111111 一\n- 2222222 二\n'), 'content');
+  assert.equal(cherryVerdict('- 1111111 一\n+ 3333333 三\n'), false);
+  assert.equal(cherryVerdict('+ 4444444 四\n'), false);
+  assert.equal(cherryVerdict(''), false);
+});
+
+test('radar lands archived tickets even when they need a human look or carry a blocked reason', () => {
+  const radar = buildRadar({
+    projectRoot: 'D:/ai-pet',
+    legacyBoard: {
+      tasks: {
+        'T-022': { id: 'T-022', title: '关闭但带原因', status: '关闭', needsHuman: true, blockedReason: '由 T-027 继续' },
+        'T-023': { id: 'T-023', title: '关闭但等人看', status: '关闭', evidence: [{ needsHuman: true }] },
+        'T-024': { id: 'T-024', title: '还在改', status: '进行中' },
+      },
+    },
+    gitFacts: { main: 'abc1234', branches: {}, merged: [] },
+    now: RADAR_NOW,
+  });
+  const lanes = radarLanes(radar);
+  assert.deepEqual(lanes.landed.items.map((item) => item.id), ['T-022', 'T-023']);
+  assert.equal(radar.counts.confirm, 0);
+  assert.equal(radar.counts.blocked, 0);
+  // 归档票的历史 blockedReason 不再进「需要留意」。
+  assert.deepEqual(radar.attention, []);
+});
+
+test('radar will not land a branch whose head is still main', () => {
+  const radar = buildRadar({
+    projectRoot: 'D:/ai-pet',
+    status: {
+      schemaVersion: 1, repo: { root: 'D:/ai-pet' }, modules: [], workers: [], hosts: [],
+    },
+    tickets: [{
+      id: 'T-017', title: '团队驾驶舱·数据层', status: 'assigned',
+      assignment: { branch: 'team/m-team-radar' },
+    }],
+    gitFacts: {
+      main: 'abc1234',
+      branches: { 'team/m-team-radar': { landed: 'ancestor', head: 'abc1234', changedFiles: 0 } },
+      merged: [],
+    },
+    now: RADAR_NOW,
+  });
+  const lanes = radarLanes(radar);
+  const item = lanes.working.items.find((entry) => entry.id === 'T-017');
+  assert.ok(item);
+  assert.equal(item.landed, false);
+  assert.equal(radar.counts.landed, 0);
+  assert.equal(radar.live.length, 1);
+});
+
+test('radar reserves the confirm lane for acceptance-stage items that need a human', () => {
+  const radar = buildRadar({
+    projectRoot: 'D:/ai-pet',
+    legacyBoard: {
+      tasks: {
+        'T-031': { id: 'T-031', title: '在改但要人看', status: '进行中', needsHuman: true },
+        'T-032': { id: 'T-032', title: '排队等看', status: '待认领', needsHuman: true },
+        'T-033': { id: 'T-033', title: '待验收要人看', status: '待验收', needsHuman: true },
+        'T-034': { id: 'T-034', title: '待验收不用人看', status: '待验收' },
+      },
+    },
+    gitFacts: { main: 'abc1234', branches: {}, merged: [] },
+    now: RADAR_NOW,
+  });
+  const lanes = radarLanes(radar);
+  assert.deepEqual(lanes.confirm.items.map((item) => item.id), ['T-033']);
+  assert.deepEqual(lanes.working.items.map((item) => item.id), ['T-031']);
+  assert.deepEqual(lanes.queued.items.map((item) => item.id), ['T-032']);
+  assert.deepEqual(lanes.review.items.map((item) => item.id), ['T-034']);
+});
+
+test('radar only keeps trees of running work active and parks confirm trees by landing state', () => {
+  const radar = buildRadar({
+    projectRoot: 'D:/ai-pet',
+    legacyBoard: {
+      tasks: {
+        'T-110': { id: 'T-110', title: '在改', status: '进行中', dispatch: { worktree: 'D:/wt/T-110', branch: 'task/T-110' } },
+        'T-111': {
+          id: 'T-111', title: '待看且已合入', status: '待验收', needsHuman: true,
+          dispatch: { worktree: 'D:/wt/T-111', branch: 'task/T-111' },
+        },
+        'T-112': {
+          id: 'T-112', title: '待看还没合', status: '待验收', needsHuman: true,
+          dispatch: { worktree: 'D:/wt/T-112', branch: 'task/T-112' },
+        },
+      },
+    },
+    worktrees: [
+      { path: 'D:/wt/T-110', branch: 'task/T-110', dirty: 4, head: 'aaa1111' },
+      { path: 'D:/wt/T-111', branch: 'task/T-111', dirty: 0, head: 'bbb2222' },
+      { path: 'D:/wt/T-112', branch: 'task/T-112', dirty: 0, head: 'ccc3333' },
+    ],
+    gitFacts: {
+      main: 'abc1234',
+      branches: {
+        'task/T-110': { landed: false },
+        'task/T-111': { landed: 'ancestor' },
+        'task/T-112': { landed: false },
+      },
+      merged: [],
+    },
+    now: RADAR_NOW,
+  });
+  assert.deepEqual(radar.worktrees.active.map((tree) => tree.name), ['T-110']);
+  assert.deepEqual(radar.worktrees.landed.map((tree) => tree.name), ['T-111']);
+  assert.deepEqual(radar.worktrees.orphan.map((tree) => tree.name), ['T-112']);
+  assert.equal(radar.worktrees.summary.cleanable, 1);
+});
+
+test('radar takes the PM branch from modules.ticketId and the worktree from launch.cwd', () => {
+  const radar = buildRadar({
+    projectRoot: 'D:/ai-pet',
+    status: {
+      schemaVersion: 1,
+      repo: { root: 'D:/ai-pet' },
+      modules: [{ id: 'm-team-radar', ticketId: 'T-017', workerId: 'w-m-team-radar', branch: 'team/m-team-radar' }],
+      workers: [],
+      hosts: [],
+    },
+    tickets: [{
+      id: 'T-017', title: '团队驾驶舱·数据层', status: 'working',
+      launch: { cwd: 'D:/ai-pet.wt/w-m-team-radar' },
+    }],
+    worktrees: [{ path: 'D:/ai-pet.wt/w-m-team-radar', branch: 'team/m-team-radar', dirty: 2, head: 'abc9999' }],
+    gitFacts: { main: 'abc1111', branches: { 'team/m-team-radar': { landed: false, changedFiles: 4 } }, merged: [] },
+    now: RADAR_NOW,
+  });
+  const lanes = radarLanes(radar);
+  const item = lanes.working.items.find((entry) => entry.id === 'T-017');
+  assert.ok(item);
+  assert.equal(item.branch, 'team/m-team-radar');
+  assert.equal(item.worktreeRegistered, true);
+  assert.equal(radar.worktrees.active.length, 1);
+  assert.equal(radar.worktrees.active[0].name, 'w-m-team-radar');
+  assert.equal(radar.live.length, 1);
+});
+
+test('radar honours the local ack ledger: ok lands, issue blocks', () => {
+  const radar = buildRadar({
+    projectRoot: 'D:/ai-pet',
+    legacyBoard: {
+      tasks: {
+        'T-050': { id: 'T-050', title: '看好的样子', status: '待验收', needsHuman: true, evidence: [] },
+        'T-051': { id: 'T-051', title: '有问题的样子', status: '待验收', needsHuman: true, evidence: [] },
+      },
+    },
+    acks: {
+      'T-050': { decision: 'ok', at: '2026-12-01T11:00:00.000Z', note: '' },
+      'T-051': { decision: 'issue', at: '2026-12-01T11:00:00.000Z', note: '气泡挡住按钮' },
+    },
+    gitFacts: { main: 'abc1234', branches: {}, merged: [] },
+    now: RADAR_NOW,
+  });
+  const lanes = radarLanes(radar);
+  assert.equal(lanes.confirm.items.length, 0);
+  assert.ok(lanes.landed.items.some((item) => item.id === 'T-050'));
+  const issue = lanes.blocked.items.find((item) => item.id === 'T-051');
+  assert.ok(issue);
+  assert.equal(issue.ack.note, '气泡挡住按钮');
+  assert.ok(issue.badges.includes('你说有问题'));
+});
+
+test('radar ranks a blocked ticket above confirm', () => {
+  const radar = buildRadar({
+    projectRoot: 'D:/ai-pet',
+    legacyBoard: {
+      tasks: {
+        'T-060': { id: 'T-060', title: '既等你又卡住', status: '待验收', needsHuman: true, blockedReason: '等待 CR 裁决' },
+        'T-061': { id: 'T-061', title: '仲裁中', status: '待仲裁', needsHuman: true },
+      },
+    },
+    gitFacts: { main: 'abc1234', branches: {}, merged: [] },
+    now: RADAR_NOW,
+  });
+  const lanes = radarLanes(radar);
+  assert.equal(lanes.confirm.items.length, 0);
+  assert.deepEqual(lanes.blocked.items.map((item) => item.id).sort(), ['T-060', 'T-061']);
+  assert.equal(radar.counts.blocked, 2);
+});
+
+test('radar keeps PM and legacy items apart when only the id collides', () => {
+  const radar = buildRadar({
+    projectRoot: 'D:/ai-pet',
+    status: { schemaVersion: 1, repo: { root: 'D:/ai-pet' }, modules: [], workers: [], hosts: [] },
+    tickets: [{ id: 'T-010', title: 'PM 的十号票', status: 'open' }],
+    legacyBoard: { tasks: { 'T-010': { id: 'T-010', title: '旧板的十号票', status: '待验收', needsHuman: true } } },
+    now: RADAR_NOW,
+  });
+  const all = radar.lanes.flatMap((lane) => lane.items).filter((item) => item.id === 'T-010');
+  assert.equal(all.length, 2);
+  assert.deepEqual(all.map((item) => item.source).sort(), ['legacy', 'pm']);
+});
+
+test('radar diff emits a lane change once, then dedupes on its key', () => {
+  const before = buildRadar({
+    projectRoot: 'D:/ai-pet',
+    legacyBoard: { tasks: { 'T-070': { id: 'T-070', title: '待验收的活', status: '进行中' } } },
+    now: RADAR_NOW,
+  });
+  const after = buildRadar({
+    projectRoot: 'D:/ai-pet',
+    legacyBoard: { tasks: { 'T-070': { id: 'T-070', title: '待验收的活', status: '待验收' } } },
+    now: RADAR_NOW + 60000,
+  });
+  const seen = new Set();
+  const first = diffRadar(before, after, { seen });
+  assert.equal(first.length, 1);
+  assert.equal(first[0].type, 'submitted');
+  assert.equal(first[0].fromLane, 'working');
+  assert.equal(first[0].toLane, 'review');
+  assert.match(first[0].dedupeKey, /^T-070:working->review:/);
+  assert.deepEqual(diffRadar(before, after, { seen }), []);
+});
+
+test('radar diff only fires confirm-needed when the confirm count grows', () => {
+  const one = buildRadar({
+    projectRoot: 'D:/ai-pet',
+    legacyBoard: { tasks: { 'T-080': { id: 'T-080', title: '等看一', status: '待验收', needsHuman: true } } },
+    now: RADAR_NOW,
+  });
+  const two = buildRadar({
+    projectRoot: 'D:/ai-pet',
+    legacyBoard: {
+      tasks: {
+        'T-080': { id: 'T-080', title: '等看一', status: '待验收', needsHuman: true },
+        'T-081': { id: 'T-081', title: '等看二', status: '待验收', needsHuman: true },
+      },
+    },
+    now: RADAR_NOW + 60000,
+  });
+  const events = diffRadar(one, two, { seen: new Set() });
+  assert.deepEqual(events.map((event) => event.type), ['confirm-needed']);
+  assert.equal(events[0].title, '2 项等你确认');
+});
+
+test('radar classifies worktrees into active, landed, scratch and orphan', () => {
+  const radar = buildRadar({
+    projectRoot: 'D:/ai-pet',
+    legacyBoard: {
+      tasks: {
+        'T-101': { id: 'T-101', title: '在改', status: '进行中', dispatch: { worktree: 'D:/wt/T-101', branch: 'task/T-101' } },
+        'T-102': {
+          id: 'T-102', title: '已集成', status: '已完成',
+          dispatch: { worktree: 'D:/wt/T-102', branch: 'task/T-102' }, integration: { mergeSha: 'ffff5555' },
+        },
+      },
+    },
+    worktrees: [
+      { path: 'D:/wt/T-101', branch: 'task/T-101', dirty: 3, head: 'aaa1111' },
+      { path: 'D:/wt/T-102', branch: 'task/T-102', dirty: 0, head: 'bbb2222' },
+      { path: 'D:/wt/product-shot', branch: '', dirty: 0, head: 'ccc3333' },
+      { path: 'D:/wt/random-tree', branch: '', dirty: 0, head: 'ddd4444' },
+    ],
+    gitFacts: { main: 'ffff5555', branches: {}, merged: ['ffff5555'] },
+    now: RADAR_NOW,
+  });
+  assert.equal(radar.worktrees.active.length, 1);
+  assert.equal(radar.worktrees.active[0].name, 'T-101');
+  assert.equal(radar.worktrees.landed.length, 1);
+  assert.equal(radar.worktrees.landed[0].name, 'T-102');
+  assert.equal(radar.worktrees.scratch[0].name, 'product-shot');
+  assert.equal(radar.worktrees.orphan[0].name, 'random-tree');
+  assert.deepEqual(radar.worktrees.summary, {
+    total: 4, active: 1, landed: 1, scratch: 1, orphan: 1, cleanable: 1,
+  });
+});
+
+test('radar reads the local ack ledger and ignores unknown decisions', () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-acks-'));
+  fs.writeFileSync(path.join(folder, 'team-acks.json'), JSON.stringify({
+    version: 1,
+    acks: {
+      'T-090': { decision: 'ok', at: '2026-12-01T10:00:00.000Z', head: 'abc', note: '' },
+      'T-091': { decision: 'maybe', at: '2026-12-01T10:00:00.000Z' },
+    },
+  }));
+  const acks = readAcks(folder);
+  assert.equal(acks['T-090'].decision, 'ok');
+  assert.equal(acks['T-091'], undefined);
+  assert.deepEqual(readAcks(path.join(folder, 'missing')), {});
+  fs.rmSync(folder, { recursive: true, force: true });
 });
