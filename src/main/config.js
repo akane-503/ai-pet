@@ -60,6 +60,7 @@ function defaultConfig() {
     features: { handoff: true }, // 工具转接总开关；关闭 = 只查额度的纯享模式（首启向导或设置里可改）
     notify: {
       toast: false, bubble: true, sound: false,
+      alertMode: 'quiet',       // quiet(默认：仅角标 + 使用时气泡) | toast(系统通知) | bubble(全部气泡)
       resets: true, gifts: true, newModels: true, lowBalance: true, announcements: false, rss: false,
       toolNews: false, toolNewsIntervalMin: 10,
       giftRemindMin: 30,        // 送额度待领取的重复提醒间隔（分钟，0 = 只提醒一次）
@@ -172,6 +173,7 @@ function defaultState() {
     lastActiveAt: 0,
     codexModels: [],      // codex models_cache 里的 slug 列表
     maxBalanceSeen: {},   // providerId -> 观测过的最大余额（用于体型）
+    alertPolicy: { version: 1, lastPopupAt: '', lastPopupByHost: {}, lastDigestAt: '' }, // 提醒冷却（全局/同宿主/每日汇总）
     quips: { updatedAt: 0, byCharacter: {}, lastError: null },
   };
 }

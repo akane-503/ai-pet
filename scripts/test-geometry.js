@@ -94,3 +94,20 @@ test('char rail clamps to the work area and stays beside the pet edge', () => {
   assert.ok(far.x >= second.x && far.x + far.width <= second.x + second.width);
   assert.ok(far.y >= second.y && far.y + far.height <= second.y + second.height);
 });
+
+test('char rail sits outside the whole pet window, not just the character body', () => {
+  const area = { x: 0, y: 0, width: 1920, height: 1032 };
+  const size = { width: 220, height: 96 };
+  // 实机桌宠窗口 x=1593..1933：条放在窗口外左侧，留 8px，绝不压住透明窗的点击区。
+  const petWindow = { x: 1593, y: 700, width: 340, height: 300 };
+  const left = geometry.charRailPlace(petWindow, area, size, 8);
+  assert.equal(left.side, 'left');
+  assert.equal(left.x + left.width, petWindow.x - 8);
+  assert.ok(left.x + left.width <= petWindow.x);
+  // 桌宠在左半屏：条放在窗口外右侧。
+  const leftPet = { x: 200, y: 700, width: 340, height: 300 };
+  const right = geometry.charRailPlace(leftPet, area, size, 8);
+  assert.equal(right.side, 'right');
+  assert.equal(right.x, leftPet.x + leftPet.width + 8);
+  assert.ok(right.x >= leftPet.x + leftPet.width);
+});
