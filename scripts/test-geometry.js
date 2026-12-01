@@ -95,19 +95,19 @@ test('char rail clamps to the work area and stays beside the pet edge', () => {
   assert.ok(far.y >= second.y && far.y + far.height <= second.y + second.height);
 });
 
-test('char rail sits outside the whole pet window, not just the character body', () => {
+test('char rail hugs the visible character box, not the transparent window edge', () => {
   const area = { x: 0, y: 0, width: 1920, height: 1032 };
   const size = { width: 220, height: 96 };
-  // 实机桌宠窗口 x=1593..1933：条放在窗口外左侧，留 8px，绝不压住透明窗的点击区。
-  const petWindow = { x: 1593, y: 700, width: 340, height: 300 };
-  const left = geometry.charRailPlace(petWindow, area, size, 8);
+  // 实机：petWin 外框 x=1593..1933，角色本体 petRect.x≈1734；条要贴着角色本体外侧。
+  const petBody = { x: 1734, y: 700, width: 180, height: 260 };
+  const left = geometry.charRailPlace(petBody, area, size, 6);
   assert.equal(left.side, 'left');
-  assert.equal(left.x + left.width, petWindow.x - 8);
-  assert.ok(left.x + left.width <= petWindow.x);
-  // 桌宠在左半屏：条放在窗口外右侧。
-  const leftPet = { x: 200, y: 700, width: 340, height: 300 };
-  const right = geometry.charRailPlace(leftPet, area, size, 8);
+  assert.equal(left.x + left.width, petBody.x - 6, 'rail.right = petRect.x - gap');
+  assert.ok(left.x + left.width <= petBody.x);
+  // 桌宠在左半屏：条贴着角色本体右侧，gap 相同。
+  const leftBody = { x: 200, y: 700, width: 180, height: 260 };
+  const right = geometry.charRailPlace(leftBody, area, size, 6);
   assert.equal(right.side, 'right');
-  assert.equal(right.x, leftPet.x + leftPet.width + 8);
-  assert.ok(right.x >= leftPet.x + leftPet.width);
+  assert.equal(right.x, leftBody.x + leftBody.width + 6);
+  assert.ok(right.x >= leftBody.x + leftBody.width);
 });

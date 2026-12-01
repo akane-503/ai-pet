@@ -321,8 +321,9 @@ test('char rail window floats, follows the pet and never steals focus', () => {
   assert.match(mainSource, /transparent: true, frame: false, resizable: false, skipTaskbar: true, hasShadow: false,\s*\n\s*alwaysOnTop: true, show: false, focusable: false/);
   assert.match(mainSource, /charRailWin\.setIgnoreMouseEvents\(true, \{ forward: true \}\);/);
   assert.match(mainSource, /charRailWin\.showInactive\(\)/);
-  assert.match(mainSource, /charRailWin\.setAlwaysOnTop\(true, 'screen-saver', 1\)/);
-  assert.match(mainSource, /geometry\.charRailPlace\(petBounds, areaFor\(displayFor\(petBounds\)\), charRailSize, 8\)/);
+  assert.match(mainSource, /charRailWin\.setAlwaysOnTop\(true, 'screen-saver', 2\)/);
+  assert.match(mainSource, /charRailWin\.moveTop\(\)/);
+  assert.match(mainSource, /geometry\.charRailPlace\(pet, areaFor\(displayFor\(pet\)\), charRailSize, 6\)/);
   // 桌宠移动/隐藏都要带上值守条。
   assert.match(mainSource, /function movePet\(x, y\) \{[^\n]*updateCharRailPosition\(\);/);
   assert.match(mainSource, /if\(!visible&&petWin\.isVisible\(\)\)\{closePanel\(\);petWin\.hide\(\);\}\s*\n\s*applyCharRailVisibility\(\);/);
@@ -334,7 +335,7 @@ test('char rail window floats, follows the pet and never steals focus', () => {
   assert.match(mainSource, /log\('charrail hidden:', reason \|\| 'not showable'\)/);
   assert.match(mainSource, /console-message'[\s\S]*?\[charrail\]/);
   assert.match(mainSource, /render-process-gone'[\s\S]*?log\('charrail renderer gone'/);
-  assert.match(mainSource, /const petBounds = petWin\.getBounds\(\);/);
+  assert.match(mainSource, /const pet = petRect\(\);/);
 });
 
 test('charrail preload bridge is unconditional and the renderer never waits on rAF to report size', () => {

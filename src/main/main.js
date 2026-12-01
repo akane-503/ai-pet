@@ -1060,9 +1060,9 @@ function charRailProject() {
 function createCharRailWindow() {
   if (charRailWin && !charRailWin.isDestroyed()) return charRailWin;
   if (!petWin || petWin.isDestroyed()) return null;
-  // 用桌宠窗口外框（不是角色本体 petBox）整体放到外侧，透明边距也不会压住桌宠点击。
-  const petBounds = petWin.getBounds();
-  const place = geometry.charRailPlace(petBounds, areaFor(displayFor(petBounds)), charRailSize, 8);
+  // 贴着角色可见框（petRect）放外侧，gap 6px；窗口层级比桌宠高，透明边距不会挡住点击。
+  const pet = petRect();
+  const place = geometry.charRailPlace(pet, areaFor(displayFor(pet)), charRailSize, 6);
   charRailWin = new BrowserWindow({
     width: place.width, height: place.height, x: place.x, y: place.y,
     transparent: true, frame: false, resizable: false, skipTaskbar: true, hasShadow: false,
@@ -1073,7 +1073,8 @@ function createCharRailWindow() {
   charRailLoadDone = false;
   charRailNoProject = false;
   charRailWin.setMenu(null);
-  charRailWin.setAlwaysOnTop(true, 'screen-saver', 1);
+  // 比桌宠窗口（screen-saver 0 级）更高，并在显示时 moveTop，避免透明边距区域压住桌宠点击。
+  charRailWin.setAlwaysOnTop(true, 'screen-saver', 2);
   charRailWin.setIgnoreMouseEvents(true, { forward: true });
   charRailWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
   charRailWin.webContents.on('console-message', (ev) => {
@@ -1098,8 +1099,8 @@ function updateCharRailPosition(force = false) {
   const now = Date.now();
   if (!force && now - charRailPosAt < 16) return;
   charRailPosAt = now;
-  const petBounds = petWin.getBounds();
-  const place = geometry.charRailPlace(petBounds, areaFor(displayFor(petBounds)), charRailSize, 8);
+  const pet = petRect();
+  const place = geometry.charRailPlace(pet, areaFor(displayFor(pet)), charRailSize, 6);
   const b = charRailWin.getBounds();
   if (b.x !== place.x || b.y !== place.y || b.width !== place.width || b.height !== place.height) {
     charRailWin.setBounds(place);
@@ -1117,6 +1118,7 @@ function applyCharRailVisibility(reason = '') {
     updateCharRailPosition(true);
     if (!charRailWin.isVisible()) {
       charRailWin.showInactive();
+      charRailWin.moveTop();
       log('charrail shown:', reason || 'visible');
     }
   } else if (charRailWin.isVisible()) {
