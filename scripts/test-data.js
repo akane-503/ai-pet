@@ -4844,3 +4844,115 @@ test('legacy config migration preserves handoff preference but not model without
   assert.equal(merged.components.modelApi, false);
   assert.equal(merged.features.handoff, true);
 });
+
+/* ---------- T-058：Harness 观察模型 / 同模型多 Harness / HY 立绘登记 ---------- */
+
+test('harness model reads the latest DSH session model without inventing one', (t) => {
+  const harnessModel = require('../src/main/harness-model');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-dsh-model-'));
+  t.after(() => { harnessModel.clearCache(); fs.rmSync(home, { recursive: true, force: true }); });
+  const root = path.join(home, 'project');
+  const dir = path.join(home, '.dsh', 'sessions', harnessModel.sessionDirName(root), 'session-fixture');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'session.v4.jsonl');
+  const write = (models) => fs.writeFileSync(file, [
+    { type: 'session', data: { cwd: root } },
+    ...models.map((model, i) => ({ type: 'assistant/message', data: { message: { source: { kind: 'model', model, provider: 'deepseek-official' } } }, time: 1000 + i })),
+  ].map(JSON.stringify).join('\n') + '\n');
+  write(['deepseek-chat', 'deepseek-flash']);
+  harnessModel.clearCache();
+  const first = harnessModel.read({ harness: 'dsh', projectRoot: root, home, now: Date.now() });
+  assert.equal(first.model, 'deepseek-flash');
+  assert.equal(first.character, 'deepseek');
+  assert.equal(first.source, 'dsh-session');
+  assert.equal(first.label, 'DeepSeek Flash');
+
+  // 同一 Harness 切模型：最新一条 assistant 消息决定角色，不是宿主默认。
+  write(['deepseek-flash', 'hunyuan-turbo']);
+  harnessModel.clearCache();
+  const switched = harnessModel.read({ harness: 'dsh', projectRoot: root, home, now: Date.now() });
+  assert.equal(switched.model, 'hunyuan-turbo');
+  assert.equal(switched.character, 'hy');
+  assert.equal(switched.label, 'Hunyuan Turbo');
+
+  // 读不到就是未知；applyHosts 显式写未知而不是拿 host.model 冒充观察模型。
+  fs.rmSync(dir, { recursive: true, force: true });
+  harnessModel.clearCache();
+  assert.equal(harnessModel.read({ harness: 'dsh', projectRoot: root, home, now: Date.now() }), null);
+  const [host] = harnessModel.applyHosts([{ host: 'dsh', label: 'DSH', character: 'deepseek', model: 'deepseek' }], []);
+  assert.equal(host.harness, 'dsh');
+  assert.equal(host.harnessModel, 'deepseek');
+  assert.equal(host.observedModel, '');
+  assert.equal(host.observedModelLabel, '未知');
+  assert.equal(host.character, 'deepseek', '没有观察证据时保留 Harness 自己的兜底头像');
+});
+
+test('harness model parses Claude and Codex transcript model switches', () => {
+  const harnessModel = require('../src/main/harness-model');
+  assert.deepEqual(harnessModel.modelOfClaude([
+    { type: 'attachment', attachment: { type: 'model', identity: { modelId: 'claude-opus-5' } } },
+    { type: 'api-request', params: { model: 'claude-sonnet-4' } },
+  ]), { model: 'claude-sonnet-4' });
+  assert.deepEqual(harnessModel.modelOfCodex([
+    { type: 'session_meta', payload: { cwd: 'D:/p' } },
+    { type: 'turn_context', payload: { cwd: 'D:/p', model: 'gpt-6.2-sol' } },
+    { type: 'turn_context', payload: { cwd: 'D:/p', model: 'glm-5' } },
+  ]), { model: 'glm-5', cwd: 'D:/p' });
+});
+
+test('watch rail keeps harness, observed model and quota source separate for the same model', () => {
+  const charrail = require('../src/main/charrail');
+  const now = Date.parse('2026-12-02T10:00:00.000Z');
+  const ticket = (id, host) => ({
+    id, source: 'pm', host, character: 'deepseek', title: id, lane: 'working',
+    hostLabel: host, lastActivityAt: new Date(now - 60000).toISOString(),
+  });
+  const radar = {
+    generatedAt: new Date(now).toISOString(),
+    project: { name: 'ai-pet' },
+    lanes: [{ key: 'working', label: '进行中', items: [ticket('T-A', 'dsh'), ticket('T-B', 'zcode')] }],
+    live: [],
+    hosts: [
+      { host: 'dsh', label: 'DSH', character: 'deepseek', provider: 'deepseek', state: 'ok', headroom: 0.8,
+        model: 'deepseek-chat', harnessModel: 'deepseek-chat', observedModel: 'deepseek-flash',
+        observedModelLabel: 'DeepSeek Flash', observedModelSource: 'dsh-session', observedAt: new Date(now - 60000).toISOString() },
+      { host: 'zcode', label: 'ZCode', character: 'deepseek', provider: 'deepseek', state: 'ok', headroom: 0.5,
+        model: 'GLM-5', harnessModel: 'GLM-5', observedModel: 'deepseek-flash', observedModelLabel: 'DeepSeek Flash',
+        observedModelSource: 'zcode-db', observedAt: new Date(now - 60000).toISOString() },
+    ],
+  };
+  const model = charrail.buildRail({ radar, now, currentHost: 'dsh', sourceLabels: { deepseek: 'DeepSeek 官方' } });
+  assert.equal(model.entries.length, 2, '两个 Harness 各自一条');
+  const dsh = model.entries.find((entry) => entry.host === 'dsh');
+  const zcode = model.entries.find((entry) => entry.host === 'zcode');
+  assert.equal(dsh.harnessLabel, 'DSH');
+  assert.equal(dsh.observedModel, 'deepseek-flash');
+  assert.equal(dsh.quota.model, 'deepseek-flash');
+  assert.equal(dsh.quota.harnessModel, 'deepseek-chat');
+  assert.equal(dsh.quota.sourceLabel, 'DeepSeek 官方');
+  assert.equal(dsh.session, '');
+  assert.equal(zcode.harnessLabel, 'ZCode');
+  assert.equal(zcode.observedModel, 'deepseek-flash');
+  assert.equal(zcode.quota.harnessModel, 'GLM-5');
+  // 召唤花名册按角色合并成一张头像，但保留两家 Harness 的独立字段。
+  const deepseek = model.roster.filter((entry) => entry.character === 'deepseek');
+  assert.equal(deepseek.length, 1);
+  assert.equal(deepseek[0].harnesses.length, 2);
+  assert.deepEqual(deepseek[0].harnesses.map((item) => item.harnessLabel), ['DSH', 'ZCode']);
+  assert.ok(deepseek[0].harnesses.every((item) => item.observedModel === 'deepseek-flash'));
+  assert.ok(deepseek[0].harnesses.every((item) => item.quotaSourceLabel === 'DeepSeek 官方'));
+});
+
+test('portrait resolver covers HY and other approved portraits without a static whitelist', () => {
+  const charrailSource = fs.readFileSync(path.join(__dirname, '../src/renderer/charrail.js'), 'utf8');
+  const treeSource = fs.readFileSync(path.join(__dirname, '../src/renderer/module-tree-view.js'), 'utf8');
+  for (const source of [charrailSource, treeSource]) {
+    assert.match(source, /FACE_FILE|CHARS/);
+    assert.match(source, /a-z0-9_-/i);
+    assert.doesNotMatch(source, /hy:\s*'hy'/, '新立绘不再需要逐张登记');
+  }
+  assert.match(charrailSource, /model\.characterImages/);
+  assert.match(charrailSource, /addEventListener\('load'[\s\S]*?delete node\.dataset\.mono/);
+  assert.match(charrailSource, /addEventListener\('error'[\s\S]*?node\.dataset\.mono = '1'/);
+});
+

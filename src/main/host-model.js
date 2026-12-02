@@ -69,11 +69,21 @@ function asObject(value) {
 function applyHosts(hosts, mapping) {
   const list = (Array.isArray(hosts) ? hosts : []).filter((host) => asObject(host));
   const map = asObject(mapping);
-  if (!map || !map.character || !map.modelId) return list;
+  if (!map || !map.modelId) return list;
   return list.map((host) => host.host !== 'zcode' ? host : {
     ...host,
+    // label 保留旧的「Harness · 模型」复合值给现有消费者；harnessLabel 单独保存 Harness 身份。
     label: map.label,
-    character: map.character,
+    harness: host.host,
+    harnessLabel: host.harnessLabel || host.label || host.host,
+    harnessModel: host.harnessModel || host.model || '',
+    observedModel: map.modelId,
+    // 悬停卡里的「模型」只放模型名，不能把「ZCode · …」这种 Harness 前缀混进去。
+    observedModelLabel: prettyModel(map.modelId).replace(/^Deepseek\b/, 'DeepSeek'),
+    observedModelSource: map.source || 'zcode-db',
+    observedAt: map.at || '',
+    observedCharacter: map.character || '',
+    character: map.character || '',
     provider: '',
     model: map.modelId,
     actualModel: map.modelId,

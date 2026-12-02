@@ -76,11 +76,24 @@ function hostFields(info) {
 }
 
 // 只覆盖 Cursor 宿主的模型与角色；额度仍归 Cursor 订阅，不因模型切换换额度来源。
+// label 继续是 Harness 身份（Cursor），实际模型放 observedModel/observedModelLabel。
 function applyHostFields(hosts, info) {
   const fields = hostFields(info);
   return (Array.isArray(hosts) ? hosts : []).map((host) => {
     if (!host || typeof host !== 'object' || String(host.host || '').toLowerCase() !== 'cursor') return host;
-    return { ...host, character: fields.character, model: fields.model };
+    return {
+      ...host,
+      harness: host.host,
+      harnessLabel: host.harnessLabel || host.label || host.host,
+      harnessModel: host.harnessModel || host.model || '',
+      observedModel: fields.known ? fields.model : '',
+      observedModelLabel: fields.known ? fields.label : '未知',
+      observedModelSource: fields.known ? 'cursor-db' : '',
+      observedAt: fields.known && info && info.at ? new Date(info.at).toISOString() : '',
+      observedCharacter: fields.character || '',
+      character: fields.character,
+      model: fields.model,
+    };
   });
 }
 

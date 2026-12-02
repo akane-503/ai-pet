@@ -95,11 +95,18 @@ function hostFacts(radar) {
   const map = new Map();
   for (const host of (radar && Array.isArray(radar.hosts) ? radar.hosts : [])) {
     if (!asObject(host) || !host.host) continue;
+    const label = oneLine(host.label, 40) || host.host;
+    const observedModel = oneLine(host.observedModel, 60);
     map.set(host.host, {
       host: host.host,
-      label: oneLine(host.label, 40) || host.host,
-      character: oneLine(host.character, 24) || host.host,
+      harness: oneLine(host.harness, 24) || host.host,
+      label,
+      harnessLabel: oneLine(host.harnessLabel, 40) || label,
+      // 观察到了模型但映射不到角色时留空（显示首字母），不要借 Harness 默认立绘；
+      // 完全没有观察证据时才用宿主自己的兜底头像。
+      character: oneLine(host.character, 24) || (observedModel ? '' : host.host),
       provider: oneLine(host.provider, 40),
+      quotaSource: oneLine(host.quotaSource, 40) || oneLine(host.provider, 40),
       state: ['ok', 'low', 'exhausted'].includes(host.state) ? host.state : 'unknown',
       headroom: Number.isFinite(host.headroom) ? Math.max(0, Math.min(1, host.headroom)) : null,
       percent: Number.isFinite(host.headroom) ? Math.round(Math.max(0, Math.min(1, host.headroom)) * 100) : null,
@@ -107,6 +114,12 @@ function hostFacts(radar) {
       quotaReason: oneLine(host.quotaReason, 40) || (host.provider ? '额度暂不可用' : '未匹配额度源'),
       free: !!host.free,
       model: oneLine(host.model, 60),
+      harnessModel: oneLine(host.harnessModel, 60),
+      observedModel: oneLine(host.observedModel, 60),
+      observedModelLabel: oneLine(host.observedModelLabel, 60) || '未知',
+      observedModelSource: oneLine(host.observedModelSource, 40),
+      observedAt: oneLine(host.observedAt, 40),
+      observedCharacter: oneLine(host.observedCharacter, 24),
       costCny: Number.isFinite(host.costCny) ? host.costCny : null,
       amountLabel: oneLine(host.amountLabel, 12),
     });
@@ -125,8 +138,21 @@ function compareTickets(a, b) {
 function rosterPlaceholder(character, label) {
   return {
     host: character,
+    harness: character,
     label: oneLine(label, 40) || character,
+    harnessLabel: oneLine(label, 40) || character,
     character,
+    project: '',
+    session: '',
+    sessionLabel: '',
+    parentSession: '',
+    observedModel: '',
+    observedModelLabel: '未知',
+    observedModelSource: '',
+    observedAt: '',
+    harnessModel: '',
+    quotaSource: '',
+    quotaSourceLabel: '',
     state: 'idle',
     stateLabel: '未检测到活动',
     placeholder: true,
@@ -141,7 +167,8 @@ function rosterPlaceholder(character, label) {
     lastActivityLabel: '',
     quota: {
       state: 'unknown', percent: null, headroom: null, free: false,
-      note: '', model: '', ratePerHour: null, rateLabel: '', amountLabel: '', availability: '',
+      note: '', model: '', modelLabel: '未知', observedModel: '', observedModelSource: '',
+      harnessModel: '', source: '', sourceLabel: '', ratePerHour: null, rateLabel: '', amountLabel: '', availability: '',
     },
     tickets: [],
     workingCount: 0,
@@ -150,12 +177,18 @@ function rosterPlaceholder(character, label) {
   };
 }
 
-/** 花名册按角色去重：同一角色多宿主合并工单，优先当前/有工单/有额度的那个。 */
+/**
+ * 花名册按角色去重：同一模型可以被多个 Harness 使用（DSH、ZCode 都跑 DeepSeek），
+ * 合并成一张头像但保留 harnesses[]，悬停卡里逐个列出 Harness / 观察模型 / 额度源，
+ * 既不会把同一模型画成好几张脸，也不会把两个工具的信息串成一个。
+ */
 function dedupeRoster(entries, currentHost = '') {
   const groups = new Map();
   for (const entry of entries) {
-    if (!groups.has(entry.character)) groups.set(entry.character, []);
-    groups.get(entry.character).push(entry);
+    // 观察到了模型但映射不到角色（character 为空）时按 Harness 分开，不能把所有「未知」并成一张脸。
+    const key = entry.character || 'host:' + entry.host;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(entry);
   }
   const score = (entry) => (entry.host === currentHost ? 8 : 0) + (entry.recentActivity ? 5 : 0) + (entry.count > 0 ? 4 : 0)
     + ((Number.isFinite(entry.quota.percent) || entry.quota.amountLabel) ? 2 : 0);
@@ -176,6 +209,21 @@ function dedupeRoster(entries, currentHost = '') {
     primary.tickets = tickets;
     primary.count = tickets.length;
     primary.extra = Math.max(0, tickets.length - 1);
+    // 同模型多 Harness：头像可以共用，但每个 Harness 的观察模型/额度源/会话要各自保留。
+    primary.harnesses = list.map((entry) => ({
+      host: entry.host,
+      harness: entry.harness || entry.host,
+      harnessLabel: entry.harnessLabel || entry.label,
+      observedModel: entry.observedModel || '',
+      observedModelLabel: entry.observedModelLabel || '未知',
+      observedAt: entry.observedAt || '',
+      quotaSource: entry.quotaSource || '',
+      quotaSourceLabel: entry.quotaSourceLabel || entry.quotaSource || '',
+      session: entry.sessionLabel || entry.session || '',
+      project: entry.project || '',
+      state: entry.state,
+      count: entry.count,
+    }));
     primary.confirmCount = tickets.filter((ticket) => ticket.lane === 'confirm').length;
     primary.pendingCount = tickets.filter((ticket) => ticket.lane === 'confirm' || ticket.lane === 'review').length;
     primary.workingCount = tickets.filter((ticket) => ticket.lane === 'working').length;
@@ -254,11 +302,14 @@ function buildRail(options = {}) {
     grouped.get(host).push(item);
   }
   const projectName = oneLine(radar.project && radar.project.name, 80);
+  const sourceLabels = asObject(options.sourceLabels) || {};
   const entries = [];
   for (const [host, tickets] of grouped) if (host && !hosts.has(host)) {
     hosts.set(host, {
-      host, label: host, character: host, provider: '', state: 'unknown', headroom: null,
-      percent: null, note: '', free: false, model: '', costCny: null, amountLabel: '',
+      host, harness: host, label: host, harnessLabel: host, character: host, provider: '', quotaSource: '',
+      state: 'unknown', headroom: null, percent: null, note: '', free: false, model: '', harnessModel: '',
+      observedModel: '', observedModelLabel: '未知', observedModelSource: '', observedAt: '', observedCharacter: '',
+      costCny: null, amountLabel: '',
     });
   }
   for (const host of hosts.values()) {
@@ -284,11 +335,26 @@ function buildRail(options = {}) {
       .sort((a, b) => b - a)[0] || 0;
     const idleMinutes = firstAt ? Math.max(0, Math.round((now - firstAt) / 60000)) : null;
     const rate = rateOf(rates, host.host);
+    const quotaSourceLabel = host.quotaSource
+      ? (oneLine(sourceLabels[host.quotaSource], 40) || host.quotaSource) : '';
     const entry = {
       host: host.host,
+      harness: host.harness || host.host,
       label: host.label,
+      harnessLabel: host.harnessLabel || host.label,
       character: host.character,
       project: projectName,
+      // 项目 / 会话 / Harness / 观察模型 / 额度源各自独立；没有证据就写「未知」，不互相顶替。
+      session: first ? oneLine(first.sessionLabel, 80) : '',
+      sessionLabel: first ? oneLine(first.sessionLabel, 80) : '',
+      parentSession: first ? oneLine(first.parentSession || first.parentSessionId || '', 80) : '',
+      observedModel: host.observedModel || '',
+      observedModelLabel: host.observedModelLabel || '未知',
+      observedModelSource: host.observedModelSource || '',
+      observedAt: host.observedAt || '',
+      harnessModel: host.harnessModel || host.model || '',
+      quotaSource: host.quotaSource || '',
+      quotaSourceLabel,
       state,
       stateLabel,
       recentActivity,
@@ -310,7 +376,13 @@ function buildRail(options = {}) {
         note: host.quotaReason === '未绑定额度源' ? '' : host.note,
         availability: host.state === 'unknown' && !host.free
           ? host.quotaReason || '未匹配额度源' : '',
-        model: host.model,
+        model: host.observedModel || '未知',
+        modelLabel: host.observedModelLabel || '未知',
+        observedModel: host.observedModel || '',
+        observedModelSource: host.observedModelSource || '',
+        harnessModel: host.harnessModel || host.model || '',
+        source: host.quotaSource || '',
+        sourceLabel: quotaSourceLabel,
         ratePerHour: rate,
         rateLabel: rate === null ? '' : `↓${rate}%/h`,
         amountLabel: host.amountLabel || '',
@@ -323,9 +395,18 @@ function buildRail(options = {}) {
         laneLabel: laneLabel(item.lane),
         needsHuman: !!item.needsHuman,
         host: host.host,
+        harness: host.host,
         hostLabel: host.label,
+        harnessLabel: host.harnessLabel || host.label,
         character: host.character,
         project: projectName,
+        session: oneLine(item.sessionLabel, 80),
+        sessionLabel: oneLine(item.sessionLabel, 80),
+        parentSession: oneLine(item.parentSession || item.parentSessionId || '', 80),
+        observedModel: host.observedModel || '',
+        observedModelLabel: host.observedModelLabel || '未知',
+        quotaSource: host.quotaSource || '',
+        quotaSourceLabel,
         worktree: worktreeLabel(item.worktree),
         lastActivityAt: item.lastActivityAt || '',
       })),
