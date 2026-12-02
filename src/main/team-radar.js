@@ -130,17 +130,29 @@ function hostFact(raw, hostConfig) {
   // 由主进程读到本机当前 composer 后再覆盖（见 cursor-model.applyHostFields）。
   const fixedModel = oneLine(source.model, 60) || oneLine(modelCfg && modelCfg.id, 60);
   const pinned = cursorModel.isPinnedHost(host, fixedModel);
+  const provider = oneLine(source.provider, 40) || oneLine(cfg && cfg.provider, 40);
+  const label = oneLine(source.label, 40) || oneLine(cfg && cfg.label, 40) || hostLabelOf(host);
   return {
     host,
-    label: oneLine(source.label, 40) || oneLine(cfg && cfg.label, 40) || hostLabelOf(host),
+    harness: host,
+    label,
+    harnessLabel: label,
     character: pinned ? '' : (oneLine(source.character, 24) || hostCharacter(host)),
-    provider: oneLine(source.provider, 40) || oneLine(cfg && cfg.provider, 40),
+    provider,
+    quotaSource: provider,
     state: HOST_STATES.has(source.state) ? source.state : 'unknown',
     headroom,
     percent: headroom === null ? null : Math.round(headroom * 100),
     note: oneLine(source.note, 120),
     free: !!source.free,
+    // model 是宿主/配置默认（旧字段，保留兼容）；observedModel 只由本机会话证据填写。
     model: pinned ? '' : fixedModel,
+    harnessModel: pinned ? '' : fixedModel,
+    observedModel: '',
+    observedModelLabel: '未知',
+    observedModelSource: '',
+    observedAt: '',
+    observedCharacter: '',
     costCny: Number.isFinite(source.costCny) ? source.costCny : null,
   };
 }

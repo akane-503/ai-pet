@@ -177,6 +177,15 @@ codexConfirm.chip.title = LONG_TITLE;
 const fish = ENTRY('dsh', { tickets: [], percent: null, model: 'deepseek-flash' });
 fish.host = 'zcode';
 fish.label = 'ZCode · DeepSeek';
+fish.harness = 'zcode';
+fish.harnessLabel = 'ZCode';
+fish.observedModel = 'deepseek-flash';
+fish.observedModelLabel = 'DeepSeek Flash';
+fish.observedModelSource = 'zcode-db';
+fish.observedAt = new Date(NOW - 120000).toISOString();
+fish.harnessModel = 'deepseek-flash';
+fish.quotaSource = '';
+fish.quotaSourceLabel = '';
 fish.stateLabel = '最近活跃';
 fish.recentActivity = true;
 fish.recentActivityLabel = '2 分钟前';
@@ -372,6 +381,8 @@ async function main() {
         assert.ok(info.text.includes(LONG_TITLE) && info.taskLines >= 2);
       } else if (name === 'hover-deepseek') {
         assert.ok(info.text.includes('最近活跃') && info.text.includes('deepseek-flash') && info.text.includes('未绑定额度源'));
+        assert.ok(info.text.includes('Harness · ZCode') && info.text.includes('DeepSeek Flash'),
+          'Harness 与真实观察模型分开显示：' + info.text);
         assert.equal(info.filter, 'none');
       } else {
         assert.ok(info.text.includes('展开其余 11 个角色'));
@@ -709,6 +720,26 @@ async function main() {
   assert.deepEqual(collapsedState, { hidden: true, listSpace: '', railMin: '' }, '收起后工单卡和车道一起消失');
   await win.webContents.executeJavaScript("document.getElementById('rail').click(); true");
   await wait(160);
+
+  // T-058：HY 等新立绘不再靠静态白名单；展开花名册后要能真正解码出包内 hy.png。
+  await win.setContentSize(470, 240);
+  await win.loadFile(path.join(ROOT, 'src', 'renderer', 'charrail.html'));
+  await wait(240);
+  await win.webContents.executeJavaScript(`window.__event('data', ${JSON.stringify({ ...SUMMON, mode: 'summon' })}); true`);
+  await wait(260);
+  await win.webContents.executeJavaScript("document.querySelector('.more')?.click(); true");
+  await wait(360);
+  const hyFace = await win.webContents.executeJavaScript(`(() => {
+    const host = document.querySelector('.host[data-character="hy"]');
+    const img = host && host.querySelector('.face');
+    return { shown: !!host, loaded: !!img && img.complete && img.naturalWidth > 0,
+      naturalWidth: img ? img.naturalWidth : 0, mono: host ? host.dataset.mono : '' };
+  })()`);
+  assert.ok(hyFace.shown, '花名册里必须有 HY');
+  assert.ok(hyFace.loaded && hyFace.naturalWidth > 0, 'HY 立绘必须能从 assets/characters/hy.png 解码：' + JSON.stringify(hyFace));
+  assert.notEqual(hyFace.mono, '1', 'HY 立绘加载成功后不能继续显示首字母');
+  const hyImage = await win.webContents.capturePage();
+  fs.writeFileSync(path.join(OUT, 'charrail-roster-hy.png'), hyImage.toPNG());
 
   await dbg.sendCommand('Emulation.clearDeviceMetricsOverride');
   win.setContentSize(560, 700);

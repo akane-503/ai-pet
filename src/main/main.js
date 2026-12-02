@@ -29,6 +29,7 @@ const teamRadar = require('./team-radar');
 const cockpit = require('./cockpit');
 const charrail = require('./charrail');
 const hostModel = require('./host-model');
+const harnessModel = require('./harness-model');
 const alertPolicy = require('./alert-policy');
 const EDITION = require('./edition');
 const components = require('./components');
@@ -1224,11 +1225,19 @@ async function focusHostTool(host, character) {
   openProjectPanel();
   return { ok: false, tool, reason: match ? 'activate-failed' : 'no-window' };
 }
-// ZCode 在 DB 里实际用的模型（DeepSeek/GLM/…）优先于 pm 默认的 zhipu 映射；读不到就保持原样。
-// Cursor 同理：PM status 把宿主固定成 grok / cursor-auto，这里换成 state.vscdb 里的当前模型；
-// 读不到时角色/模型写未知，不借用别家宿主。
+// ZCode / Cursor / DSH / Claude Code / Codex 各自可能切模型：PM 的 host.model 只是配置默认。
+// 这里用本机会话记录补「真实观察模型」，与 Harness 身份、额度源分开；读不到就显式未知。
 async function applyActualHostModel(radar, projectRoot) {
   if (!radar || !Array.isArray(radar.hosts)) return radar;
+  try {
+    const observations = [];
+    for (const harness of ['dsh', 'claude', 'codex']) {
+      if (!radar.hosts.some((host) => host && host.host === harness)) continue;
+      const observation = harnessModel.read({ harness, projectRoot, home: app.getPath('home') });
+      if (observation) observations.push(observation);
+    }
+    radar.hosts = harnessModel.applyHosts(radar.hosts, observations);
+  } catch (_) { /* 只读探测失败：不冒充模型 */ }
   try {
     const mapping = await hostModel.read({ projectRoot });
     if (mapping) radar.hosts = hostModel.applyHosts(radar.hosts, mapping);
@@ -1565,7 +1574,13 @@ async function refreshCharRail(options = {}) {
     const interacting = userInteracting(now);
     const currentHost = currentHostName();
     const railMode = charRailModeValue();
-    const model = charrail.buildRail({ radar, rates: charRailRates(radar), now, currentHost, activityByHost, knownCharacters: rosterCharacters() });
+    const model = charrail.buildRail({
+      radar, rates: charRailRates(radar), now, currentHost, activityByHost,
+      knownCharacters: rosterCharacters(),
+      sourceLabels: Object.fromEntries(enabledProviders().map((provider) => [provider.id, provider.name || provider.label || provider.id])),
+    });
+    // 角色立绘路径由主进程统一给出（含 asar 包内路径与用户自定义图），渲染层不再维护易漏的白名单。
+    model.characterImages = characterImages();
     const visibleHosts = new Set();
     if (petWin && !petWin.isDestroyed() && petWin.isVisible() && (railMode === 'always' || charRailSummoned)) {
       const shown = railMode === 'summon' ? model.relevant : model.collapsed;

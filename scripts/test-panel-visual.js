@@ -546,9 +546,11 @@ test('radar exposes hosts and only badges lease expiry on working or queued item
   });
   const codex = radar.hosts.find((host) => host.host === 'codex');
   assert.deepEqual(codex, {
-    host: 'codex', label: 'Codex', character: 'codex', provider: 'codex',
-    state: 'low', headroom: 0.28, percent: 28, note: '7天已用 72%', free: false,
-    model: 'gpt-5-codex', costCny: 1.5,
+    host: 'codex', harness: 'codex', label: 'Codex', harnessLabel: 'Codex', character: 'codex', provider: 'codex',
+    quotaSource: 'codex', state: 'low', headroom: 0.28, percent: 28, note: '7天已用 72%', free: false,
+    model: 'gpt-5-codex', harnessModel: 'gpt-5-codex',
+    observedModel: '', observedModelLabel: '未知', observedModelSource: '', observedAt: '', observedCharacter: '',
+    costCny: 1.5,
   });
   const claude = radar.hosts.find((host) => host.host === 'claude');
   assert.equal(claude.state, 'unknown');

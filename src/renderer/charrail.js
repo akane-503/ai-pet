@@ -19,16 +19,31 @@
   const tipBox = document.getElementById('tip');
 
   // 与 module-tree-view 的 CHARS 同口径：deepseek 的立绘文件叫 deepseek-classic.png。
+  // 静态表只保留「文件名 ≠ 角色 id」的特例；其余角色按 id 解析，新增立绘不用再改这里。
   const FACE_FILE = {
-    codex: 'codex', claude: 'claude', deepseek: 'deepseek-classic', dsh: 'deepseek-classic',
-    zcode: 'zcode', grok: 'grok', gemini: 'gemini', kimi: 'kimi', qwen: 'qwen', seed: 'seed',
+    deepseek: 'deepseek-classic', dsh: 'deepseek-classic',
   };
   const assetsDir = (window.pet && window.pet.assetsDir ? window.pet.assetsDir : '').replace(/\\/g, '/');
+  const warmedFaces = new Set();
   const faceUrl = (character) => {
-    const file = FACE_FILE[character] || FACE_FILE[String(character || '').toLowerCase()];
-    if (!file || !assetsDir) return '';
-    return encodeURI('file:///' + assetsDir + '/characters/' + file + '.png');
+    const id = String(character || '').toLowerCase();
+    // 主进程下发的 characterImages 是唯一权威：包含 asar 包内路径和用户自定义图。
+    const mapped = model && model.characterImages
+      ? (model.characterImages[id] || model.characterImages[character]) : '';
+    const file = mapped || (FACE_FILE[id] ? assetsDir + '/characters/' + FACE_FILE[id] + '.png'
+      : (/^[a-z0-9_-]+$/i.test(id) ? assetsDir + '/characters/' + id + '.png' : ''));
+    return file ? encodeURI('file:///' + String(file).replace(/^\/+/, '')) : '';
   };
+  function warmFaces(entries) {
+    for (const entry of entries || []) {
+      const url = faceUrl(entry.character);
+      if (!url || warmedFaces.has(url)) continue;
+      warmedFaces.add(url);
+      const pre = new Image();
+      pre.decoding = 'async';
+      pre.src = url;
+    }
+  }
   const initial = (label, character) => (String(label || character || '?').trim().charAt(0) || '?');
 
   let model = null;
@@ -58,6 +73,16 @@
     if (Number.isFinite(quota.percent)) return quota.percent + '%';
     if (quota.free) return '免费';
     return '';
+  }
+
+  // 观察时间超过 15 分钟就标出来：这是「最近一次看到」，不是保证此刻仍在用。
+  function observedAge(at) {
+    const ms = Date.parse(at);
+    if (!Number.isFinite(ms)) return '';
+    const age = Date.now() - ms;
+    if (age < 15 * 60 * 1000) return '';
+    if (age < 60 * 60 * 1000) return Math.max(1, Math.round(age / 60000)) + ' 分钟前观察';
+    return Math.max(1, Math.round(age / 3600000)) + ' 小时前观察';
   }
 
   // 悬停卡：指针停留 160ms 才出现/换人，离开 260ms 后才收起；
@@ -98,6 +123,8 @@
   function previewTarget(key) {
     const entry = key ? tipNode(key)?.tipEntry : null;
     if (!entry || !entry.character) return null;
+    // cursor 只是「模型未知」的占位符，不是模型娘；不能拿它去借别家立绘。
+    if (String(entry.character).toLowerCase() === 'cursor' && !entry.observedModel) return null;
     return { host: entry.host, character: entry.character, label: entry.label };
   }
 
@@ -127,9 +154,15 @@
     if (!entry) {
       tipBox.append(tipPart('div', 'tip-meta', node.getAttribute('aria-label')));
     } else {
+      const harness = entry.harnessLabel || entry.harness || entry.label;
+      const modelText = entry.observedModelLabel || entry.observedModel || '未知';
+      const rawModel = entry.observedModel && entry.observedModel !== modelText ? `（${entry.observedModel}）` : '';
+      const age = entry.observedModel ? observedAge(entry.observedAt) : '';
+      const source = entry.quotaSourceLabel || entry.quotaSource || '未匹配';
+      const session = entry.sessionLabel || entry.session || '';
       if (entry.chip) {
         tipBox.append(
-          tipPart('div', 'tip-meta', [entry.project, entry.chip.id, entry.lastActivityLabel].filter(Boolean).join(' · ')),
+          tipPart('div', 'tip-meta', [entry.project, session, entry.chip.id, entry.lastActivityLabel].filter(Boolean).join(' · ')),
           tipPart('div', 'tip-task', entry.chip.title),
         );
         if (entry.reason && entry.reason !== entry.chip.title) {
@@ -137,14 +170,31 @@
         }
       } else if (!entry.placeholder) {
         tipBox.append(tipPart('div', 'tip-meta',
-          entry.recentActivityLabel ? '上次活动 ' + entry.recentActivityLabel : '暂无进行中的工单'));
+          [entry.project, session, entry.recentActivityLabel ? '上次活动 ' + entry.recentActivityLabel : '暂无进行中的工单']
+            .filter(Boolean).join(' · ')));
       }
 
       if (!entry.placeholder) {
+        // Harness / 观察模型 / 额度源是三件事：不能把宿主默认模型当成当前模型，也不能拿额度源顶替。
+        // 同一模型被多个 Harness 用时，合并卡里逐个列出，避免只看见其中一家的信息。
+        const harnesses = Array.isArray(entry.harnesses) && entry.harnesses.length > 1 ? entry.harnesses : null;
+        if (harnesses) {
+          for (const item of harnesses) {
+            tipBox.append(tipPart('div', 'tip-model',
+              'Harness · ' + (item.harnessLabel || item.host)
+              + ' · 模型 ' + (item.observedModelLabel || '未知')
+              + ' · 额度源 ' + (item.quotaSourceLabel || item.quotaSource || '未匹配')));
+          }
+        } else {
+          tipBox.append(
+            tipPart('div', 'tip-model', 'Harness · ' + harness),
+            tipPart('div', 'tip-model', '模型 · ' + modelText + rawModel + (age ? ' · ' + age : '')),
+            tipPart('div', 'tip-model', '额度源 · ' + source),
+          );
+        }
         const details = tipPart('div', 'tip-details', '');
         const value = tipPart('span', 'tip-quota', tipQuota(entry));
         value.dataset.tone = quotaTone(entry.quota);
-        if (entry.quota?.model) details.append(tipPart('span', 'tip-model', entry.quota.model));
         details.append(value);
         tipBox.append(details);
         const note = entry.quota?.note;
@@ -269,12 +319,17 @@
     const ring = document.createElement('span');
     ring.className = 'ring';
     const url = faceUrl(entry.character);
-    if (!url) node.dataset.mono = '1';
+    // 图片解码前先显示首字母，避免慢加载/坏图时头像框空白或露出破图图标；load 后自动换图。
+    node.dataset.mono = '1';
     const img = document.createElement('img');
     img.className = 'face';
     img.alt = '';
     img.draggable = false;
-    img.addEventListener('error', () => { node.dataset.mono = '1'; });
+    img.decoding = 'async';
+    img.loading = 'eager';
+    img.hidden = !url;
+    img.addEventListener('load', () => { img.hidden = false; delete node.dataset.mono; });
+    img.addEventListener('error', () => { img.hidden = true; node.dataset.mono = '1'; });
     if (url) img.src = url;
     const mono = document.createElement('span');
     mono.className = 'mono';
@@ -313,7 +368,8 @@
       id.textContent = entry.chip.id;
       chip.append(id);
     } else {
-      chip.textContent = entry.quota && entry.quota.model ? entry.quota.model : entry.stateLabel;
+      chip.textContent = entry.quota?.observedModel
+        ? (entry.quota.modelLabel || entry.quota.observedModel) : entry.stateLabel;
     }
     node.append(chip);
 
@@ -366,6 +422,7 @@
     const more = compact
       ? (rosterOpen ? (model.rosterMore || 0) : (model.relevantMore ?? model.rosterMore ?? 0))
       : (expanded ? model.more.expanded : model.more.collapsed);
+    warmFaces(hosts);
     hosts.forEach((entry, index) => row.append(hostNode(entry, index)));
     if (more > 0) {
       const button = document.createElement('button');

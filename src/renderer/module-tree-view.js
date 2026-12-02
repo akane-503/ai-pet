@@ -74,10 +74,9 @@
 
   // ---------- 协作看板 ----------
   // 只画 status --json 里已经人话化过的 teamboard 数据；不碰 ticketId / 日志正文。
-  const CHARS = {
-    claude: 'claude', codex: 'codex', deepseek: 'deepseek-classic', dsh: 'deepseek-classic',
-    gemini: 'gemini', grok: 'grok', kimi: 'kimi', qwen: 'qwen', seed: 'seed', zcode: 'zcode',
-  };
+  // 只保留「文件名 ≠ 角色 id」的特例；HY / MiMo / MiniMax 等新立绘按 id 直接解析，
+  // 不再需要每加一张图就往这里登记一次（漏登记就是 HY 头像不显示）。
+  const CHARS = { deepseek: 'deepseek-classic', dsh: 'deepseek-classic' };
 
   function assetsDir() {
     const pet = (typeof window !== 'undefined' && window.pet) || root.pet;
@@ -85,8 +84,9 @@
   }
 
   function characterUrl(character) {
-    // 未知角色不借用 Claude 立绘：没有对应文件就只显示首字母/问号。
-    const file = CHARS[character] || CHARS[String(character || '').toLowerCase()] || '';
+    // 未知角色不借用 Claude 立绘：没有对应文件就只显示首字母/问号；加载失败同样回落。
+    const id = String(character || '').toLowerCase();
+    const file = CHARS[id] || (/^[a-z0-9_-]+$/i.test(id) ? id : '');
     if (!file) return '';
     const base = assetsDir();
     if (!base) return '';
