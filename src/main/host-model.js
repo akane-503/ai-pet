@@ -80,6 +80,7 @@ function applyHosts(hosts, mapping) {
     headroom: null,
     percent: null,
     note: `ZCode 当前模型 ${map.modelId}`,
+    quotaReason: '未绑定额度源',
     free: false,
     costCny: null,
     amountLabel: '',

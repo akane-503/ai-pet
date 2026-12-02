@@ -104,6 +104,7 @@ function hostFacts(radar) {
       headroom: Number.isFinite(host.headroom) ? Math.max(0, Math.min(1, host.headroom)) : null,
       percent: Number.isFinite(host.headroom) ? Math.round(Math.max(0, Math.min(1, host.headroom)) * 100) : null,
       note: oneLine(host.note, 120),
+      quotaReason: oneLine(host.quotaReason, 40) || (host.provider ? '额度暂不可用' : '未匹配额度源'),
       free: !!host.free,
       model: oneLine(host.model, 60),
       costCny: Number.isFinite(host.costCny) ? host.costCny : null,
@@ -127,7 +128,8 @@ function rosterPlaceholder(character, label) {
     label: oneLine(label, 40) || character,
     character,
     state: 'idle',
-    stateLabel: '空闲',
+    stateLabel: '未检测到活动',
+    placeholder: true,
     reason: '',
     count: 0,
     extra: 0,
@@ -139,7 +141,7 @@ function rosterPlaceholder(character, label) {
     lastActivityLabel: '',
     quota: {
       state: 'unknown', percent: null, headroom: null, free: false,
-      note: '', model: '', ratePerHour: null, rateLabel: '', amountLabel: '',
+      note: '', model: '', ratePerHour: null, rateLabel: '', amountLabel: '', availability: '',
     },
     tickets: [],
     workingCount: 0,
@@ -155,7 +157,7 @@ function dedupeRoster(entries, currentHost = '') {
     if (!groups.has(entry.character)) groups.set(entry.character, []);
     groups.get(entry.character).push(entry);
   }
-  const score = (entry) => (entry.host === currentHost ? 8 : 0) + (entry.count > 0 ? 4 : 0)
+  const score = (entry) => (entry.host === currentHost ? 8 : 0) + (entry.recentActivity ? 5 : 0) + (entry.count > 0 ? 4 : 0)
     + ((Number.isFinite(entry.quota.percent) || entry.quota.amountLabel) ? 2 : 0);
   const out = [];
   for (const list of groups.values()) {
@@ -182,7 +184,7 @@ function dedupeRoster(entries, currentHost = '') {
     if (primary.blockedCount) { primary.state = 'blocked'; primary.stateLabel = '可能卡住'; }
     else if (primary.workingCount) { primary.state = 'working'; primary.stateLabel = '在做'; }
     else if (primary.confirmCount || primary.reviewCount) { primary.state = 'confirm'; primary.stateLabel = '等你确认'; }
-    else { primary.state = 'idle'; primary.stateLabel = '空闲'; }
+    else { primary.state = 'idle'; primary.stateLabel = primary.recentActivity ? '最近活跃' : '空闲'; }
     out.push(primary);
   }
   return out;
@@ -240,6 +242,10 @@ function buildRail(options = {}) {
   const rates = asObject(options.rates) || {};
   const now = Number.isFinite(options.now) ? options.now : Date.now();
   const hosts = hostFacts(radar);
+  const activityByHost = asObject(options.activityByHost) || {};
+  const recentHosts = new Map(Object.entries(activityByHost).filter(([, at]) =>
+    Number.isFinite(at) && at <= now && now - at <= HOST_ACTIVE_MS));
+  const activeHosts = [...recentHosts.keys(), ...(Array.isArray(options.activeHosts) ? options.activeHosts : [])];
   const grouped = new Map();
   for (const item of radarItems(radar)) {
     const host = oneLine(item.host, 24);
@@ -261,7 +267,9 @@ function buildRail(options = {}) {
     const confirm = tickets.filter((item) => item.lane === 'confirm');
     const review = tickets.filter((item) => item.lane === 'review');
     let state = 'idle';
-    let stateLabel = '空闲';
+    const recentAt = recentHosts.get(host.host);
+    const recentActivity = Number.isFinite(recentAt);
+    let stateLabel = recentActivity ? '最近活跃' : '空闲';
     if (blocked.length) { state = 'blocked'; stateLabel = '可能卡住'; }
     else if (working.length) { state = 'working'; stateLabel = '在做'; }
     else if (confirm.length) { state = 'confirm'; stateLabel = '等你确认'; }
@@ -281,12 +289,14 @@ function buildRail(options = {}) {
       character: host.character,
       state,
       stateLabel,
+      recentActivity,
+      recentActivityLabel: recentActivity ? agoText((now - recentAt) / 60000) : '',
       reason,
       count: tickets.length,
       extra: Math.max(0, tickets.length - 1),
       confirmCount,
       pendingCount: confirm.length + review.length,
-      chip: first ? { id: first.id, source: first.source, title: oneLine(first.title, 12) } : null,
+      chip: first ? { id: first.id, source: first.source, title: oneLine(first.title, 100) } : null,
       worktree: first ? worktreeLabel(first.worktree) : '',
       lastActivityAt: firstAt ? iso(firstAt) : '',
       lastActivityLabel: agoText(idleMinutes),
@@ -295,7 +305,9 @@ function buildRail(options = {}) {
         percent: host.percent,
         headroom: host.headroom,
         free: host.free,
-        note: host.note,
+        note: host.quotaReason === '未绑定额度源' ? '' : host.note,
+        availability: host.state === 'unknown' && !host.free
+          ? host.quotaReason || '未匹配额度源' : '',
         model: host.model,
         ratePerHour: rate,
         rateLabel: rate === null ? '' : `↓${rate}%/h`,
@@ -318,7 +330,7 @@ function buildRail(options = {}) {
     entries.push(entry);
   }
   // 只显示活跃或有活儿的宿主；不活跃的耗尽源（claude/中转站、Cursor 等）不进条。
-  const keep = activeHostSet(radar, now, [options.currentHost, ...(Array.isArray(options.activeHosts) ? options.activeHosts : [])]);
+  const keep = activeHostSet(radar, now, [options.currentHost, ...activeHosts]);
   const visible = entries.filter((entry) => keep.has(entry.host));
   entries.length = 0;
   entries.push(...visible);
