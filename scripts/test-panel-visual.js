@@ -317,7 +317,8 @@ test('char rail defaults to summon, keeps always as an option and off destroys i
   assert.match(settingsHtml, /data-a="charRailMode"/);
   assert.match(settingsHtml, /value="summon"[\s\S]*?value="always"[\s\S]*?value="off"/);
   assert.match(mainSource, /function charRailModeValue\(\) \{[\s\S]*?\['summon', 'always', 'off'\]/);
-  assert.match(mainSource, /function charRailEnabled\(\) \{ return charRailModeValue\(\) !== 'off'; \}/);
+  // 值守条属于 PM 扩展：基础包没启用 PM 时整条不建。
+  assert.match(mainSource, /function charRailEnabled\(\) \{ return canUsePm\(\) && charRailModeValue\(\) !== 'off'; \}/);
   // 关闭时销毁窗口并停掉轮询；召唤态默认隐藏。
   assert.match(mainSource, /if \(!charRailEnabled\(\)\) \{[\s\S]*?stopCharRailPolling\(\);[\s\S]*?charRailWin\.destroy\(\);[\s\S]*?return;/);
   assert.match(mainSource, /if \(patch\.charRailOn !== undefined \|\| patch\.charRailMode !== undefined\) syncCharRail\(\);/);
@@ -740,6 +741,18 @@ test('worktree section is collapsed by default and keeps counts in its summary',
   assert.match(panelJs, /body\.className = 'cp-wt-body';/);
   assert.doesNotMatch(panelJs, /cp-worktrees[^\n]*\.open = true/);
   assert.match(panelCss, /\.cp-wt-body \{[^}]*max-height: 180px;[^}]*overflow-y: auto;/);
+});
+
+test('acceptance cards put decisions and approved deliverables ahead of optional evidence', () => {
+  const card = panelJs.slice(panelJs.indexOf('  function cpCard(card)'), panelJs.indexOf('  function cpEvidence(card)'));
+  assert.match(card, /cpFact\(outcome, '结论', card\.summary\)/);
+  assert.match(card, /cpFact\(outcome, '缺口', card\.gap\)/);
+  assert.match(card, /card\.deliverablePath && window\.cockpit\?\.openAcceptanceDeliverable/);
+  assert.match(card, /openAcceptanceDeliverable\(\{\s*root: cockpitRoot, id: card\.id, source: card\.source, head: card\.head,\s*\}\)/);
+  assert.ok(card.indexOf('body.append(cpAckBox(card))') < card.indexOf('body.append(evidence)'));
+  assert.match(card, /evidence\.className = 'cp-evidence'/);
+  assert.doesNotMatch(card, /evidence\.open\s*=/);
+  assert.match(panelJs, /card\.source === 'legacy'\) cpFact\(body, '涉及文件', card\.deliverable\)/);
 });
 
 test('cockpit stays inside the panel width at narrow and zoomed layouts', () => {

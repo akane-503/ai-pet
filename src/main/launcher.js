@@ -5,7 +5,7 @@ const { shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const winsnap = require('./winsnap');
-const { toWslPath } = require('./handoff');
+const { toWslPath } = require('../shared/launch');
 
 const HOME = process.env.USERPROFILE || '';
 const exists = (p) => { try { return !!p && fs.existsSync(p); } catch (_) { return false; } };
@@ -223,10 +223,11 @@ function workspaceDirectory(value) {
 }
 
 // 返回 { ok, message }
-async function launch(characterId, userLaunch, { cwd = '', prompt = '', session = null, model = '' } = {}) {
+async function launch(characterId, userLaunch, { cwd = '', prompt = '', session = null, model = '', resumeSupport = null } = {}) {
   const spec = resolve(characterId, userLaunch);
   if (!spec) return { ok: false, message: '这个角色还没配置启动方式' };
-  const resume = session && require('./handoff-return').UUID.test(session.id || '') && session.tool === characterId;
+  const returnSupport = session && (resumeSupport || (fs.existsSync(path.join(__dirname, 'handoff-return.js')) ? require('./handoff-return') : null));
+  const resume = returnSupport && returnSupport.UUID.test(session.id || '') && session.tool === characterId;
   if ((spec.kind === 'cli' || spec.kind === 'wsl-cli') && !String(spec.command || '').trim()) return { ok: false, message: '请在设置中填写启动命令' };
   // null 表示来源工作区待目标 AI 定位，不能误用另一个项目的启动覆盖目录。
   const configured = cwd === null ? '' : cwd || spec.cwd || '';
@@ -291,7 +292,7 @@ async function launch(characterId, userLaunch, { cwd = '', prompt = '', session 
         return { ok: true, message: '已请求应用打开 ' + spec.label, route: spec.script && exists(spec.script) ? 'configured-script' : 'windows-app-activation' };
       case 'wsl-cli': {
         const distro = spec.distro || '';
-        const cmd = require('./handoff-return').cliResume(characterId, spec, session) || spec.command;
+        const cmd = returnSupport?.cliResume(characterId, spec, session) || spec.command;
         const cwd = ws ? toWslPath(ws) : (configured || '~');
         const wt = path.join(HOME, 'AppData', 'Local', 'Microsoft', 'WindowsApps', 'wt.exe');
         // 登录 shell 里跑，保证 PATH（nvm/.local/bin）和 settings.json 生效
@@ -304,7 +305,7 @@ async function launch(characterId, userLaunch, { cwd = '', prompt = '', session 
         const wt = path.join(HOME, 'AppData', 'Local', 'Microsoft', 'WindowsApps', 'wt.exe');
         // 转接时可带启动模型（id 已在上游按白名单校验，这里再过一次正则防注入）
         const picked = /^[\w][\w.\/:@+-]{0,120}$/.test(String(model || '')) ? String(model) : '';
-        const line = (require('./handoff-return').cliResume(characterId, spec, session) || spec.command || '') + (picked ? ' --model ' + picked : '');
+        const line = (returnSupport?.cliResume(characterId, spec, session) || spec.command || '') + (picked ? ' --model ' + picked : '');
         if (exists(wt)) await run(wt, ['-w', 'new', ...(ws ? ['-d', ws] : []), 'cmd.exe', '/k', line]);
         else await run('cmd.exe', ['/c', 'start', '""', ...(ws ? ['/d', ws] : []), 'cmd.exe', '/k', line]);
         return { ok: true, message: '正在打开 ' + spec.label };
