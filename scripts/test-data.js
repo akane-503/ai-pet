@@ -2733,6 +2733,92 @@ test('zcode quota route follows model switches recorded in the local ZCode DB', 
   assert.deepEqual(detectQuotaRoutes({ providers }, { home, env }).zcode, { mode: 'matched', id: 'zhipu-app' });
 });
 
+test('zcode role keeps its own Zhipu plan for rest and card while a deepseek role uses the model balance', () => {
+  const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const portraitState = require('../src/shared/portrait-state');
+  const { providerTool } = require('../src/main/quota-route');
+  const { errorKind } = require('../src/shared/usage');
+  const now = Date.parse('2026-12-03T00:00:00.000Z');
+  const deepseek = { id: 'deepseek', type: 'deepseek', name: 'DeepSeek', character: 'deepseek', enabled: true };
+  const zhipu = { id: 'zhipu', type: 'zhipu', name: 'Z.ai Coding Plan', character: 'zcode', enabled: true };
+  const providers = [deepseek, zhipu];
+  // 真实快照：ZCode 计划的 5 小时窗口还剩，但每周窗口已经 100%。
+  const exhaustedWeek = { ok: true, windows: [
+    { key: 'primary', label: '5小时 积分', usedPercent: 0, resetsAt: null },
+    { key: 'weekly', label: '每周 积分', usedPercent: 100, resetsAt: now / 1000 + 30 },
+  ] };
+  const healthyWeek = { ok: true, windows: [{ key: 'weekly', usedPercent: 0, resetsAt: null }] };
+  const zero = { ok: true, balance: 0, currency: 'CNY' };
+  const low = { ok: true, balance: 17.82, currency: 'CNY' };
+  const deepseekRoute = { mode: 'matched', id: 'deepseek' };
+  const zhipuRoute = { mode: 'matched', id: 'zhipu' };
+
+  const context = ({ character = 'zcode', tool = 'zcode', route = deepseekRoute, snapshots = {}, checks = true } = {}) => {
+    const ctx = vm.createContext({
+      Date: { now: () => now },
+      foreground: { character, tool, quotaTool: tool, at: now },
+      recent: {},
+      quotaRoutes: route ? { [tool]: route } : {},
+      portraitOnly: () => false,
+      enabledProviders: () => providers,
+      portraitState, providerTool, errorKind,
+      portraitQuotaChecks: new Map(),
+      portraitRetrySources: new Set(),
+      config: { data: { appearance: {}, refresh: { intervalSec: 300 }, notify: {} } },
+      state: { data: { snapshots, ledgers: {}, models: {}, maxBalanceSeen: {} }, saveSoon() {} },
+      lastActivity: { details: { zcode: now } },
+      currentCharacter: character, mascotOf: (id) => id,
+    });
+    if (checks) for (const provider of providers) {
+      if (!snapshots[provider.id]) continue;
+      ctx.portraitQuotaChecks.set(provider.id, { snapshot: snapshots[provider.id], source: JSON.stringify(provider), at: now });
+    }
+    vm.runInContext(main.slice(main.indexOf('function characterFocus('), main.indexOf('function providerById(')), ctx);
+    vm.runInContext(main.slice(main.indexOf('function focusedQuotaRoute('), main.indexOf('function characterFocus(')), ctx);
+    vm.runInContext(main.slice(main.indexOf('function activeProviderIds('), main.indexOf('// ---------- 台词生成')), ctx);
+    return ctx;
+  };
+  const portrait = (ctx, character) => {
+    ctx.character = character; ctx.sources = providers;
+    const value = vm.runInContext('currentPortraitState(character, sources)', ctx);
+    return value && { ...value };
+  };
+  const card = (ctx, character) => ({ ...vm.runInContext(`focusedQuotaRoute(${JSON.stringify(character)})`, ctx) });
+
+  // zcode→deepseek：实际模型走 DeepSeek，但 zcode 角色仍用 ZCode 自己的 Zhipu 计划。
+  const routedDeepseek = context({ snapshots: { zhipu: exhaustedWeek, deepseek: low } });
+  assert.deepEqual(card(routedDeepseek, 'zcode'), { tool: 'zcode', mode: 'matched', id: 'zhipu' });
+  assert.deepEqual(portrait(routedDeepseek, 'zcode'), { variant: 'rest', providerId: 'zhipu', expiresAt: now + 30000 });
+  assert.deepEqual(Array.from(vm.runInContext('activeProviderIds()', routedDeepseek)), ['zhipu', 'deepseek'],
+    '额度卡先把 zcode 角色自己的计划排在最前');
+
+  // zcode→deepseek 且 DeepSeek 余额为 0：不能拿 DeepSeek 的耗尽去触发 zcode 眼罩。
+  const healthyPlan = context({ snapshots: { zhipu: healthyWeek, deepseek: zero } });
+  assert.equal(portrait(healthyPlan, 'zcode'), null);
+  assert.deepEqual(card(healthyPlan, 'zcode'), { tool: 'zcode', mode: 'matched', id: 'zhipu' });
+
+  // zcode→GLM：同一口径，仍然是 Zhipu 计划；100% 时出 rest。
+  const routedGlm = context({ route: zhipuRoute, snapshots: { zhipu: exhaustedWeek, deepseek: low } });
+  assert.deepEqual(card(routedGlm, 'zcode'), { tool: 'zcode', mode: 'matched', id: 'zhipu' });
+  assert.deepEqual(portrait(routedGlm, 'zcode'), { variant: 'rest', providerId: 'zhipu', expiresAt: now + 30000 });
+
+  // 按实际模型切成 deepseek 角色：同一条 zcode→deepseek 路由改用 DeepSeek 余额。
+  const switchedZero = context({ character: 'deepseek', snapshots: { zhipu: exhaustedWeek, deepseek: zero } });
+  assert.deepEqual(card(switchedZero, 'deepseek'), { tool: 'zcode', mode: 'matched', id: 'deepseek' });
+  assert.deepEqual(portrait(switchedZero, 'deepseek'), { variant: 'rest', providerId: 'deepseek', expiresAt: now + 600000 });
+  const switchedLow = context({ character: 'deepseek', snapshots: { zhipu: exhaustedWeek, deepseek: low } });
+  assert.equal(portrait(switchedLow, 'deepseek'), null, 'deepseek 还有 17.82 时，zhipu 100% 不能串到 deepseek 角色');
+
+  // DSH 原生 deepseek 角色：没有 zcode 路由，走唯一的 DeepSeek 源。
+  const nativeDeepseek = context({ character: 'deepseek', tool: 'deepseek', route: null, snapshots: { deepseek: zero } });
+  assert.deepEqual(portrait(nativeDeepseek, 'deepseek'), { variant: 'rest', providerId: 'deepseek', expiresAt: now + 600000 });
+
+  // 没有经过本轮核验的 zhipu 快照（或根本没有快照）时，zcode 角色不出 rest。
+  const unverified = context({ snapshots: { zhipu: exhaustedWeek, deepseek: low }, checks: false });
+  assert.equal(portrait(unverified, 'zcode'), null);
+  assert.equal(portrait(context({ snapshots: { deepseek: low } }), 'zcode'), null);
+});
+
 test('a quota route change keeps every enabled source and its in-flight result', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const { effectiveQuotaProviders } = require('../src/main/quota-route');
