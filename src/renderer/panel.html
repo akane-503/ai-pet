@@ -6,7 +6,9 @@
 <style>
 * { box-sizing: border-box; user-select: none; }
 html, body { margin: 0; background: transparent; font-family: var(--font-sans); font-size: var(--font-size-sm); color: var(--panel-ink); overflow: hidden; }
-.panel { position: absolute; left: 6px; right: 6px; top: 6px; max-height: calc(100vh - 12px); overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--panel-line-strong) transparent; background: var(--panel-surface); border: 1.5px solid var(--line); border-radius: var(--radius-xl); padding: 12px; box-shadow: var(--shadow-lg), inset 0 1px 0 var(--panel-sheen-strong); animation: panel-in var(--dur-panel-in) var(--ease-spring); }
+.panel { position: absolute; left: 6px; right: 6px; top: 6px; max-height: calc(100vh - 12px); overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--panel-line-strong) transparent; background: var(--panel-surface); border: 1.5px solid var(--line); border-radius: var(--radius-xl); padding: 12px; box-shadow: var(--shadow-lg), inset 0 1px 0 var(--panel-sheen-strong); }
+/* 入场动画不绑在首帧：窗口在内容就绪前保持隐藏，由渲染脚本在正式显示前补上 .panel-in 重新起播。 */
+.panel.panel-in { animation: panel-in var(--dur-panel-in) var(--ease-spring); }
 @keyframes panel-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } to { opacity: 1; transform: none; } }
 
 /* —— 额度状态卡：有效 / 过期 / 缺字段 / 失效 / 限流 / 网络失败各有层次 —— */

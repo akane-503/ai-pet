@@ -646,25 +646,54 @@ function panelPlace(W, H) {
   return { x: Math.round(x), y: Math.round(y) };
 }
 let panelShown = false, panelFallback = null, panelTween = null;
-function togglePanel() {
+let panelReduceMotion = false, panelWanted = { h: 400, w: 296 }, pendingProjectTarget = null;
+// 面板先按最终尺寸摆好、内容落地后再 show()；入场动画由渲染层在 reveal 前重新起播。
+function panelReveal() {
+  if (!panelWin || panelWin.isDestroyed() || panelShown) return;
+  clearTimeout(panelFallback);
+  panelShown = true;
+  panelWin.show();
+  panelWin.moveTop();
+  panelWin.focus();
+}
+function togglePanel(options = {}) {
   if(transferDialog && !transferDialog.win.isDestroyed())transferDialog.win.close();
   if (panelWin && !panelWin.isDestroyed()) { closePanel(); return; }
   if (!petWin) return;
   const W = 296, H = 400;
-  const { x, y } = panelPlace(W, H);
+  const project = !!(options && options.project);
+  const target = options && options.target;
+  const { x, y } = panelPlace(project ? 560 : W, H);
   panelShown = false;
-  panelWin = new BrowserWindow({ width: W, height: H, x, y, transparent: true, frame: false, resizable: false, skipTaskbar: true, hasShadow: false, alwaysOnTop: true, show: false, parent: petWin,
+  panelReduceMotion = false;
+  pendingProjectTarget = null;
+  panelWanted = { h: H, w: project ? 560 : W };
+  panelWin = new BrowserWindow({ width: W, height: H, x, y, transparent: true, frame: false, resizable: false, skipTaskbar: true, hasShadow: false, alwaysOnTop: true, show: false, parent: petWin, backgroundColor: '#00000000',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false, spellcheck: false } });
   panelWin.setMenu(null); panelWin.setAlwaysOnTop(true, 'screen-saver', 1);
-  panelWin.loadFile(path.join(ROOT, 'src', 'renderer', 'panel.html'));
-  // 等渲染进程报了真实高度再显示，避免先出来再跳
-  clearTimeout(panelFallback); panelFallback = setTimeout(() => showPanelAt(H), 800);
+  // 菜单打开项目面板时把意图放进 query：首帧就按 560 宽/项目展开布局，避免先出 296 再追尺寸。
+  const query = project ? {
+    project: '1',
+    root: target && target.root ? target.root : '',
+    id: target && target.id ? target.id : '',
+    source: target && target.source ? target.source : '',
+  } : undefined;
+  panelWin.loadFile(path.join(ROOT, 'src', 'renderer', 'panel.html'), query ? { query } : undefined);
+  // 等渲染进程报了真实尺寸、内容也落地后再显示；项目面板首屏读取慢一点时多留一点时间，避免先露骨架再跳。
+  clearTimeout(panelFallback); panelFallback = setTimeout(() => showPanelAt(panelWanted.h, panelWanted.w, true), project ? 5000 : 800);
   panelWin.once('closed', () => clearTimeout(panelFallback));
+  // 首次加载期间又点了别的工单：只保留最后一个目标，加载完补发一次，不叠加多个 did-finish-load。
+  panelWin.webContents.once('did-finish-load', () => {
+    if (!pendingProjectTarget) return;
+    const next = pendingProjectTarget;
+    pendingProjectTarget = null;
+    sendPanel('project:open', next);
+  });
   panelWin.on('blur', () => setTimeout(() => { if (panelWin && !panelWin.isDestroyed() && !panelWin.isFocused()) closePanel(); }, 120));
   panelWin.on('closed', () => { panelWin = null; sendPet('cmd', { name: 'menu-open', on: false }); });
   sendPet('cmd', { name: 'menu-open', on: true });
 }
-function showPanelAt(h, w) {
+function showPanelAt(h, w, reveal = false) {
   if (!panelWin || panelWin.isDestroyed()) return;
   clearTimeout(panelFallback);
   const b = panelWin.getBounds();
@@ -679,13 +708,19 @@ function showPanelAt(h, w) {
   } else {
     ({ x, y } = panelPlace(width, h));
   }
+  panelWanted = { h: Math.round(h), w: width };
   const to = { x, y, width, height: Math.round(h) };
   if (!panelShown || width === b.width) {
     panelWin.setBounds(to);
-    if (!panelShown) { panelShown = true; panelWin.show(); panelWin.moveTop(); panelWin.focus(); }
+    if (!panelShown && reveal) panelReveal();
     return;
   }
-  // 拉开/收起做尺寸补间，窗口不瞬间跳变
+  if (panelReduceMotion) {
+    panelWin.setBounds(to);
+    if (reveal) panelReveal();
+    return;
+  }
+  // 拉开/收起做尺寸补间，窗口不瞬间跳变；减动效时上面已直接落位。
   if (panelTween) clearInterval(panelTween);
   const from = { ...b }, steps = 9;
   let i = 0;
@@ -697,26 +732,39 @@ function showPanelAt(h, w) {
       x: Math.round(from.x + (to.x - from.x) * e), y: Math.round(from.y + (to.y - from.y) * e),
       width: Math.round(from.width + (to.width - from.width) * e), height: Math.round(from.height + (to.height - from.height) * e),
     });
-    if (i >= steps) { clearInterval(panelTween); panelTween = null; }
+    if (i >= steps) { clearInterval(panelTween); panelTween = null; if (reveal) panelReveal(); }
   }, 16);
 }
-function closePanel() { if (panelTween) { clearInterval(panelTween); panelTween = null; } if (panelWin && !panelWin.isDestroyed()) panelWin.close(); panelWin = null; }
+function closePanel() {
+  if (panelTween) { clearInterval(panelTween); panelTween = null; }
+  clearTimeout(panelFallback);
+  pendingProjectTarget = null;
+  panelShown = false;
+  panelWanted = { h: 400, w: 296 };
+  if (panelWin && !panelWin.isDestroyed()) panelWin.close();
+  panelWin = null;
+}
 function openProjectPanel(target) {
   if (!canUsePm()) return;
   if (!petWin || petWin.isDestroyed()) return;
   if (!petWin.isVisible()) setPetVisible(true);
   if (panelWin && !panelWin.isDestroyed()) {
+    // 首次加载已经带着项目意图：重复点击只合并目标，不再叠加 project:open 或重播入场。
     if (panelWin.webContents.isLoadingMainFrame()) {
-      panelWin.webContents.once('did-finish-load', () => sendPanel('project:open', target));
-    } else {
-      sendPanel('project:open', target);
+      if (target) pendingProjectTarget = target;
+      return;
     }
-    panelWin.show();
+    if (!panelShown) {
+      // 页面已加载但项目读取还没落地：把新目标交给渲染层，显示仍等 reveal。
+      if (target) sendPanel('project:open', target);
+      return;
+    }
+    sendPanel('project:open', target);
+    if (!panelWin.isVisible()) panelWin.show();
     panelWin.focus();
     return;
   }
-  togglePanel();
-  if (panelWin && !panelWin.isDestroyed()) panelWin.webContents.once('did-finish-load', () => sendPanel('project:open', target));
+  togglePanel({ project: true, target });
 }
 
 // ---------- 通知 ----------
@@ -2752,7 +2800,16 @@ ipcMain.on('panel:project', (e, payload) => {
   else if (!panelWin || panelWin.isDestroyed()) togglePanel();
 });
 ipcMain.on('panel:close', () => closePanel());
-ipcMain.on('panel:size', (e, { h, w }) => { if (!panelWin || panelWin.isDestroyed()) return; const b = panelWin.getBounds(); if (panelShown && Math.abs(b.height - h) < 2 && (Number(w) || b.width) === b.width) return; showPanelAt(h, w); });
+ipcMain.on('panel:size', (e, { h, w, reveal, reduce } = {}) => {
+  if (!panelWin || panelWin.isDestroyed()) return;
+  if (reduce !== undefined) panelReduceMotion = !!reduce;
+  const b = panelWin.getBounds();
+  if (panelShown && Math.abs(b.height - h) < 2 && (Number(w) || b.width) === b.width) {
+    if (reveal) panelReveal();
+    return;
+  }
+  showPanelAt(h, w, !!reveal);
+});
 ipcMain.on('panel:ready', () => pushData());
 ipcMain.on('charrail:ready', (e) => {
   if (!charRailOwns(e)) return;
@@ -3178,7 +3235,7 @@ app.whenReady().then(() => {
     }
   }
   if (!app.isPackaged && process.env.AIPET_DEBUG_SCRIPT) {
-    try { require(process.env.AIPET_DEBUG_SCRIPT)({ app, petWin: () => petWin, settingsWin: () => settingsWin, setAppearance, refreshAll, sendPet, checkWindows, currentSelection: characterSelection, openSettings, openHandoffPicker, updatePetFullscreenVisibility, setPetVisible, settle, log, ROOT, emit: (ch, payload) => ipcMain.emit(ch, {}, payload), petBox: () => petBox, refreshQuips, shot: async (file, x, y, w, h) => { const { desktopCapturer } = require('electron'); const d = screen.getPrimaryDisplay(); const sf = d.scaleFactor; const srcs = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: Math.round(d.size.width * sf), height: Math.round(d.size.height * sf) } }); const src = srcs.find((s) => String(s.display_id) === String(d.id)) || srcs[0]; const img = src.thumbnail.crop({ x: Math.round(x * sf), y: Math.round(y * sf), width: Math.round(w * sf), height: Math.round(h * sf) }); fs.writeFileSync(path.join(ROOT, file), img.toPNG()); log('shot', file); }, capture: async (win, file) => { const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(ROOT, file), img.toPNG()); log('captured', file, win.getBounds()); } }); } catch (e) { log('debug script failed', e); }
+    try { require(process.env.AIPET_DEBUG_SCRIPT)({ app, petWin: () => petWin, settingsWin: () => settingsWin, setAppearance, refreshAll, sendPet, checkWindows, currentSelection: characterSelection, openSettings, openHandoffPicker, updatePetFullscreenVisibility, setPetVisible, settle, log, ROOT, emit: (ch, payload) => ipcMain.emit(ch, {}, payload), petBox: () => petBox, buildMenuTemplate, openProjectPanel, closePanel, panel: () => panelWin, panelShown: () => panelShown, refreshQuips, shot: async (file, x, y, w, h) => { const { desktopCapturer } = require('electron'); const d = screen.getPrimaryDisplay(); const sf = d.scaleFactor; const srcs = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: Math.round(d.size.width * sf), height: Math.round(d.size.height * sf) } }); const src = srcs.find((s) => String(s.display_id) === String(d.id)) || srcs[0]; const img = src.thumbnail.crop({ x: Math.round(x * sf), y: Math.round(y * sf), width: Math.round(w * sf), height: Math.round(h * sf) }); fs.writeFileSync(path.join(ROOT, file), img.toPNG()); log('shot', file); }, capture: async (win, file) => { const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(ROOT, file), img.toPNG()); log('captured', file, win.getBounds()); } }); } catch (e) { log('debug script failed', e); }
   }
   if (process.argv.includes('--smoke-test') && dataDirArg) {
     require('./smoke-test')({ app, petWin: () => petWin, settingsWin: () => settingsWin, setAppearance, config, state, pushData, userData, ROOT, CHARACTERS, winsnap, liveCapabilities, componentStatus });
