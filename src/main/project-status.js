@@ -29,6 +29,16 @@ function cliPath() {
   return '';
 }
 
+function pmCliAvailable() {
+  const cli = cliPath();
+  if (!cli) return false;
+  try {
+    return fsSync.statSync(cli).isFile();
+  } catch {
+    return false;
+  }
+}
+
 async function projectLocation(directory) {
   const selected = await fs.realpath(directory);
   if (!(await fs.stat(selected)).isDirectory()) throw new Error();
@@ -233,4 +243,4 @@ async function readProjectStatus(directory) {
   return view;
 }
 
-module.exports = { readProjectStatus, locateProject, samePath, cliPath, readLegacyProject };
+module.exports = { readProjectStatus, locateProject, samePath, cliPath, pmCliAvailable, readLegacyProject };

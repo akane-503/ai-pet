@@ -57,11 +57,12 @@ function defaultConfig() {
       { id: 'kimi', type: 'kimi', name: 'Kimi', enabled: false, agentDir: '', warnPercent: 90, character: 'kimi' },
     ],
     providersSeen: [],         // 合入过配置的内置服务商 id；新版本新增项据此补进老配置，删除过的不会复活
-    features: { handoff: true }, // 工具转接总开关；关闭 = 只查额度的纯享模式（首启向导或设置里可改）
+    features: { handoff: false }, // 兼容旧版配置的交接偏好
+    components: { modelApi: false, handoff: false, pm: false },
     notify: {
       toast: false, bubble: true, sound: false,
       alertMode: 'quiet',       // quiet(默认：仅角标 + 使用时气泡) | toast(系统通知) | bubble(全部气泡)
-      resets: true, gifts: true, newModels: true, lowBalance: true, announcements: false, rss: false,
+      resets: true, gifts: true, newModels: false, lowBalance: true, announcements: false, rss: false,
       toolNews: false, toolNewsIntervalMin: 10,
       giftRemindMin: 30,        // 送额度待领取的重复提醒间隔（分钟，0 = 只提醒一次）
       stuckTips: true,          // 额度用完时提示出路（ZCode 重置机会 / Codex credits / 等自动重置）
@@ -79,7 +80,7 @@ function defaultConfig() {
       kimiDir: path.join(process.env.APPDATA || path.join(WIN_HOME, 'AppData', 'Roaming'), 'kimi-desktop', 'kimi-agent'),
       claudeSettingsPath: '',
     },
-    quips: { enabled: false, apiKey: '', baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', intervalHours: 24, perCharacter: 25, keep: 80 },   // 用户主动启用后，使用自己的 DeepSeek Key 生成台词
+    quips: { enabled: false, reuseQuotaKey: false, apiKey: '', baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', intervalHours: 24, perCharacter: 25, keep: 80 },   // 用户主动启用后，使用自己的 DeepSeek Key 生成台词
     agents: null,               // null = 首次启动时按本机已装的 AGENT_PRESETS 自动填
     launch: {},                 // characterId -> { kind: app|store|wsl-cli|cli|url, label, target, match, distro, command, cwd }
     layout: { x: null, y: null, snapped: null },
@@ -118,6 +119,8 @@ class JsonStore {
       try { raw = JSON.parse(fs.readFileSync(this.file + '.bak', 'utf8')); } catch (_) { raw = null; }
     }
     this.data = deepMerge(this.defaults(), raw || {});
+    // 组件选择只认真实存盘值：旧版配置按当时生效的行为迁移，全新配置保持全部关闭。
+    if (this.data.components) require('./components').applyComponentMigration(this.data, raw || {});
     normalizeHandoffStyle(this.data);
     // providers 数组：补齐默认项缺失字段，并把新版本新增的内置服务商补进老配置
     if (Array.isArray(this.data.providers)) {

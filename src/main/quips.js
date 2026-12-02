@@ -1,6 +1,5 @@
 'use strict';
 // 用 DeepSeek API 定期给每个角色生成新梗（台词），存到 state.quips
-const { request } = require('./http');
 
 const PERSONA = {
   deepseek: '鲸鱼娘（DeepSeek 拟人，B站梗“蓝色大肥鱼”）：吃白饭的蓝色大肥鱼、服务器繁忙请稍后再试、缓存命中省钱、峰谷时段（谷价随便造/峰价省着用）、幻方量化家的大小姐、哦鲸鲸、DeepSleep、便宜又大碗、DSH 大烧货。',
@@ -26,6 +25,7 @@ ${avoid && avoid.length ? '- 避免和这些已有台词雷同：' + avoid.slice
 
 let thinkingSupported = null; // 是否接受 thinking:{type:'disabled'}（关掉推理，省 token 也快）
 async function generateFor(cfg, charId, avoid = [], attempt = 0) {
+  const request = cfg.request || require('./http').request;
   const base = String(cfg.baseUrl || 'https://api.deepseek.com').replace(/\/+$/, '');
   const count = Math.max(5, Math.min(60, Math.round((Number(cfg.perCharacter) || 25) / (attempt + 1))));
   const payload = { model: cfg.model || 'deepseek-flash', temperature: 1.3, max_tokens: 8000, response_format: { type: 'json_object' }, messages: [{ role: 'user', content: buildPrompt(charId, count, avoid) }] };

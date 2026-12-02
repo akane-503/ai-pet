@@ -275,6 +275,7 @@
     issue.className = 'cp-ack-issue';
     issue.dataset.ack = 'issue';
     issue.textContent = '有问题';
+    issue.setAttribute('aria-expanded', 'false');
     const reason = document.createElement('div');
     reason.className = 'cp-reason';
     reason.hidden = true;
@@ -294,11 +295,29 @@
     cancel.className = 'cp-reason-cancel';
     cancel.textContent = '取消';
     input.addEventListener('input', () => { send.disabled = !input.value.trim(); });
-    issue.addEventListener('click', () => { reason.hidden = false; input.focus(); });
-    cancel.addEventListener('click', () => {
+    const closeReason = () => {
       reason.hidden = true;
+      issue.setAttribute('aria-expanded', 'false');
       input.value = '';
       send.disabled = true;
+      issue.focus();
+    };
+    issue.addEventListener('click', () => {
+      reason.hidden = false;
+      issue.setAttribute('aria-expanded', 'true');
+      input.focus();
+    });
+    cancel.addEventListener('click', closeReason);
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.isComposing && !send.disabled) {
+        event.preventDefault();
+        send.click();
+      }
+      if (event.key === 'Escape' && !cancel.disabled) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeReason();
+      }
     });
     ok.addEventListener('click', () => { void cpSubmitAck(card, 'ok', '', box); });
     send.addEventListener('click', () => {
@@ -312,12 +331,15 @@
 
   async function cpSubmitAck(card, decision, note, box) {
     if (!window.cockpit || !cockpitRoot) return;
-    const buttons = box.querySelectorAll('button');
+    const buttons = [...box.querySelectorAll('button')];
+    const wasDisabled = buttons.map((button) => button.disabled);
+    const focus = box.contains(document.activeElement) ? document.activeElement : null;
     for (const button of buttons) button.disabled = true;
     let error = box.querySelector('.cp-ack-error');
     if (!error) {
       error = document.createElement('p');
       error.className = 'cp-ack-error';
+      error.setAttribute('role', 'status');
       box.append(error);
     }
     error.textContent = decision === 'ok' ? '正在记录…' : '正在提交…';
@@ -328,10 +350,15 @@
       renderCockpit();
       resize();
       projectMessage.textContent = decision === 'ok'
-        ? '已通过 ' + card.id + '，它已离开「等你确认」'
+        ? '已通过 ' + card.id
         : '已记下 ' + card.id + ' 的问题';
+      if (focus) {
+        const next = projectResults.querySelector('.cp-confirm > summary');
+        (next || projectMessage).focus();
+      }
     } catch (caught) {
-      for (const button of buttons) button.disabled = false;
+      buttons.forEach((button, index) => { button.disabled = wasDisabled[index]; });
+      if (focus && document.activeElement === document.body) focus.focus();
       error.textContent = String((caught && caught.message) || '写入失败')
         .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
     }
@@ -343,7 +370,9 @@
     detail.dataset.id = card.id;
     detail.dataset.source = card.source;
     const summary = document.createElement('summary');
-    summary.append((() => { const dot = document.createElement('span'); dot.className = 'cp-dot'; return dot; })());
+    const dot = document.createElement('span');
+    dot.className = 'cp-dot';
+    summary.append(dot);
     const id = document.createElement('span');
     id.className = 'cp-id';
     id.textContent = card.id;
@@ -351,27 +380,80 @@
     const title = document.createElement('span');
     title.className = 'cp-title';
     title.textContent = card.title;
-    title.title = card.id + ' · ' + card.title;
     summary.append(title);
-    for (const badge of card.badges) {
-      summary.append(cpChip(badge, badge.includes('main') ? 'cp-badge-ok' : ''));
+    const isReview = card.lane === 'confirm' || card.lane === 'review' || !!card.ack;
+    if (!isReview) {
+      title.title = card.id + ' · ' + card.title;
+      for (const badge of card.badges) {
+        summary.append(cpChip(badge, badge.includes('main') ? 'cp-badge-ok' : ''));
+      }
+      const meta = document.createElement('span');
+      meta.className = 'cp-meta';
+      meta.append(cpMeta(card.hostLabel));
+      meta.append(cpMeta('最后动作 · ' + card.lastActivityLabel));
+      if (card.worktreeName) meta.append(cpMeta('工作树 · ' + card.worktreeName));
+      if (card.stageLabel) meta.append(cpMeta(card.stageLabel));
+      summary.append(meta);
     }
-    const meta = document.createElement('span');
-    meta.className = 'cp-meta';
-    meta.append(cpMeta(card.hostLabel));
-    meta.append(cpMeta('最后动作 · ' + card.lastActivityLabel));
-    if (card.worktreeName) meta.append(cpMeta('工作树 · ' + card.worktreeName));
-    if (card.stageLabel) meta.append(cpMeta(card.stageLabel));
-    summary.append(meta);
     detail.append(summary);
+
     const body = document.createElement('div');
     body.className = 'cp-body';
+    const outcome = document.createElement('div');
+    outcome.className = 'cp-outcome';
+    cpFact(outcome, '结论', card.summary);
+    cpFact(outcome, '缺口', card.gap);
+    if (card.ack?.decision === 'issue') cpFact(outcome, '验收问题', card.ack.note);
+    if (card.ack?.decision === 'ok') cpFact(outcome, '验收通过', card.ack.at || '已记录');
+    if (card.source === 'pm' || card.deliverablePath) cpFact(outcome, '交付物', card.deliverablePath || card.deliverable);
+    if (card.deliverablePath && window.cockpit?.openAcceptanceDeliverable) {
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'cp-deliverable-open';
+      open.textContent = '打开交付物';
+      const notice = document.createElement('span');
+      notice.setAttribute('role', 'status');
+      open.addEventListener('click', async () => {
+        notice.textContent = '';
+        open.disabled = true;
+        try {
+          const result = await window.cockpit.openAcceptanceDeliverable({
+            root: cockpitRoot, id: card.id, source: card.source, head: card.head,
+          });
+          if (!result) notice.textContent = '交付物打不开，请刷新后重试。';
+        } catch {
+          notice.textContent = '交付物打不开，请刷新后重试。';
+        } finally {
+          open.disabled = false;
+        }
+      });
+      outcome.append(open, notice);
+    }
+    if (outcome.childElementCount) body.append(outcome);
+    if (card.canAck) body.append(cpAckBox(card));
+    if (isReview) {
+      const evidence = document.createElement('details');
+      evidence.className = 'cp-evidence';
+      const heading = document.createElement('summary');
+      heading.textContent = '查看证据';
+      evidence.append(heading, cpEvidence(card));
+      body.append(evidence);
+    } else {
+      body.append(cpEvidence(card));
+    }
+    detail.append(body);
+    return detail;
+  }
+
+  function cpEvidence(card) {
+    const body = document.createElement('div');
+    body.className = 'cp-evidence-body';
     // 血统轨：分支 tip → main 上的合入点。只画雷达给的事实，不猜提交号。
     const lineage = document.createElement('div');
     lineage.className = 'cp-lineage';
     const railLabel = document.createElement('span');
     railLabel.className = 'cp-lineage-label';
-    railLabel.textContent = '血统';
+    railLabel.textContent = '合入记录';
     const rail = document.createElement('span');
     rail.className = 'cp-rail';
     const branch = document.createElement('b');
@@ -409,11 +491,7 @@
     } else cpFact(body, '最后动作', '还没有运行记录');
     if (card.evidenceAt) cpFact(body, '最近证据', card.evidenceAt);
     cpFact(body, '工作树', card.worktreeName ? card.worktreeName + (card.worktree ? ' · ' + card.worktree : '') : '');
-    cpFact(body, '最近报告', card.summary);
-    cpFact(body, '缺口', card.gap);
-    cpFact(body, '交付物', card.deliverable);
-    if (card.ack && card.ack.decision === 'issue') cpFact(body, '你说有问题', card.ack.note || '（没有写原因）');
-    if (card.ack && card.ack.decision === 'ok') cpFact(body, '你已确认', card.ack.at || '');
+    if (card.source === 'legacy') cpFact(body, '涉及文件', card.deliverable);
     const actions = document.createElement('div');
     actions.className = 'cp-actions';
     if (card.run && card.run.log) {
@@ -433,9 +511,7 @@
     }
     appendReference(actions, card.id);
     if (actions.childElementCount) body.append(actions);
-    if (card.canAck) body.append(cpAckBox(card));
-    detail.append(body);
-    return detail;
+    return body;
   }
 
   function cpLane(lane) {
@@ -952,13 +1028,16 @@
     $('[data-cfg=sound]').value = ap.sound; $('[data-cfg=volume]').value = ap.volume; $('[data-cfg=peakMode]').value = ap.peakMode;
     for (const k of ['bubbleOn', 'quipsOn', 'snapWindows', 'alwaysOnTop']) $(`[data-cfg=${k}]`).checked = !!ap[k];
     // 启动按钮独占一行，正常长度都能完整显示；名字特别长时先省掉「打开」，再不行才省略号 + 悬停看全称
-    $('#transfer-btn').hidden = !!d.quotaOnly;
-    projectView.hidden = !!d.quotaOnly || !window.projectPanel;
+    const handoffEnabled = d.capabilities?.handoff ?? !d.quotaOnly;
+    const pmEnabled = d.capabilities?.pm ?? !d.quotaOnly;
+    $('#transfer-btn').hidden = !handoffEnabled;
+    projectView.hidden = !pmEnabled || !window.projectPanel;
+    if (projectView.hidden && projectView.open) projectView.open = false;
     if (cockpitTarget && !projectView.hidden && !projectView.open) projectView.open = true;
     const lb = $('#launch-btn');
     if (lb) {
-      lb.hidden = !!d.quotaOnly;
-      lb.style.display = d.quotaOnly ? 'none' : '';
+      lb.hidden = !handoffEnabled;
+      lb.style.display = handoffEnabled ? '' : 'none';
       const name = d.launchLabel || '工具';
       lb.textContent = '打开 ' + name;
       if (lb.scrollWidth > lb.clientWidth) lb.textContent = name;

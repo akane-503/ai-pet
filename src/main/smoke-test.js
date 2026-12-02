@@ -11,9 +11,18 @@ module.exports = async function smoke(ctx) {
     await delay(1800);
     assert.ok(ctx.config.data.providers.every(p => !p.enabled && !p.apiKey && !p.accessToken));
     assert.equal(ctx.config.data.quips.enabled, false);
+    assert.deepEqual(ctx.config.data.components, { modelApi: false, handoff: false, pm: false });
+    assert.deepEqual(ctx.liveCapabilities(), { modelApi: false, handoff: false, pm: false });
+    if (ctx.app.isPackaged) {
+      assert.equal(ctx.componentStatus.modelApi.installed, false);
+      assert.equal(ctx.componentStatus.handoff.installed, false);
+    }
     assert.deepEqual(ctx.state.data.snapshots, {});
     checks.push('Fresh profile: no keys, enabled providers, quota history or paid quip requests');
     assert.ok(ctx.settingsWin() && !ctx.settingsWin().isDestroyed());
+    const onboarding = await ctx.settingsWin().webContents.executeJavaScript(
+      '({ quota: !!document.querySelector("#guide-source"), handoff: !!document.querySelector("#wizard-handoff") })');
+    assert.deepEqual(onboarding, { quota: true, handoff: false });
     assert.ok(ctx.winsnap.available());
     checks.push('First-run settings and Windows native window integration loaded');
     for (const character of ctx.CHARACTERS) {

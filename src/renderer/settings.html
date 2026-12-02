@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; script-src 'self'">
-<title>AI 桌宠 · 设置</title>
+<title>ToolPerch · 设置</title>
 <link rel="stylesheet" href="settings.css">
 </head>
 <body>
 <aside id="nav">
-  <div class="brand">AI 桌宠<small id="brand-who">额度 · 角色 · 提醒</small></div>
+  <div class="brand">ToolPerch<small id="brand-who">额度 · 角色 · 提醒</small></div>
   <div class="nav-label">日常</div>
   <a href="#appearance" data-tab="appearance">外观</a>
   <a href="#notifications" data-tab="notifications">消息中心 <span id="unread" class="pill hidden"></span></a>
@@ -17,14 +17,15 @@
   <a href="#providers" data-tab="providers">账号与额度</a>
   <div class="nav-label">可选功能</div>
   <a href="#notify" data-tab="notify">通知</a>
-  <a href="#takeover" data-tab="takeover">接手与转接</a>
+  <a href="#components" data-tab="components">扩展组件</a>
+  <a href="#takeover" data-tab="takeover" data-capability="handoff" class="hidden">接手与转接</a>
   <a href="#activity" data-tab="activity">检测规则</a>
   <a href="#launch" data-tab="launch">启动覆盖</a>
   <div class="nav-foot"><a href="#about" data-tab="about">关于</a><button id="save" class="primary">保存设置</button><div id="save-msg"></div></div>
 </aside>
 <main>
   <section id="tab-tools" class="tab">
-    <div class="page-heading"><div><h1>这台机器上的 AI 工具</h1><p class="hint">启动、额度、模型跟随和接手能力，放在一起核对。</p></div><button id="environment-scan">重新检测</button></div>
+    <div class="page-heading"><div><h1>这台机器上的 AI 工具</h1><p class="hint">启动入口、额度和模型跟随，放在一起核对。</p></div><button id="environment-scan">重新检测</button></div>
     <div id="environment-status" class="hint" role="status">正在读取本机环境…</div>
     <div class="tool-controls"><input id="tool-search" type="search" placeholder="搜索工具、路径或能力" aria-label="搜索工具"><select id="tool-filter" aria-label="工具范围"><option value="local">本机与已配置</option><option value="all">全部支持的工具</option><option value="attention">需要配置</option></select></div>
     <div id="environment-list"></div>
@@ -35,9 +36,30 @@
     <div class="toolbar"><select id="agent-preset" aria-label="Agent 预设"><option value="">自定义…</option></select><button id="add-agent">＋ 添加 Agent</button></div>
     </details>
   </section>
+  <section id="tab-components" class="tab hidden">
+    <h1>扩展组件</h1>
+    <div class="card">
+      <label><input type="checkbox" data-component="modelApi"> 启用模型 API</label>
+      <p class="hint" data-component-status="modelApi" role="status"></p>
+      <label><input type="checkbox" data-component="handoff"> 启用 Handoff / Takeover</label>
+      <p class="hint" data-component-status="handoff" role="status"></p>
+      <label><input type="checkbox" data-component="pm"> 连接 Project Team PM</label>
+      <p class="hint" data-component-status="pm" role="status"></p>
+      <div class="toolbar"><button type="button" id="component-packs">下载扩展包</button><button type="button" id="component-pm">下载独立 PM</button></div>
+    </div>
+    <div class="card hidden" data-capability="modelApi">
+      <h3>台词生成（DeepSeek API）</h3>
+      <p class="hint">生成的台词和内置台词一起随机出现。配置用于模型请求的密钥后可手动生成，或选用自动生成。</p>
+      <label><input type="checkbox" data-q="enabled"> 自动生成</label>
+      <label>模型 API Key <input type="password" data-q="apiKey" autocomplete="off"></label>
+      <label><input type="checkbox" data-q="reuseQuotaKey"> 允许模型请求复用 DeepSeek 额度凭据</label>
+      <label>接口地址 <input type="text" data-q="baseUrl"></label>
+      <label>模型 <input type="text" data-q="model" style="width:160px"> 每 <input type="number" min="1" data-q="intervalHours" style="width:60px"> 小时一次，每个角色 <input type="number" min="5" max="60" data-q="perCharacter" style="width:60px"> 句，最多保留 <input type="number" min="20" max="500" data-q="keep" style="width:60px"> 句</label>
+      <div style="display:flex;gap:8px;align-items:center"><button id="quips-gen">现在生成</button><span id="quips-msg" class="hint" style="margin:0"></span></div>
+    </div>
+  </section>
   <section id="tab-takeover" class="tab hidden">
     <h1>接手与转接</h1>
-    <div class="card"><label><input id="feature-handoff" type="checkbox"> 启用工具转接</label><p class="hint">保存后更新桌宠的转接入口。关闭时仍可查看额度、角色和工具配置。</p></div>
     <div class="card"><h3>接手技能</h3><p class="hint">把 handoff / takeover 两个技能装进本机 AI 工具的 skills 目录（例如 ~/.claude/skills）。只写这两个文件夹，不动其他技能；装完再装新工具，回来补一次即可，不用重装桌宠。</p><div id="skill-tools"><p class="hint">正在读取本机工具…</p></div><div class="toolbar"><button id="skills-all">全部部署到已检测到的工具</button><span id="skill-msg" class="hint"></span></div></div>
     <p class="hint">直接转接传递本地会话引用，目标 AI 只读取指定会话的尾部，再核对项目现场。读取器不调用模型，也不上传会话。</p>
     <div class="card"><h3>接手来源校验</h3><label class="reference-field">来源会话<input id="takeover-ref" type="text" placeholder="粘贴 zcode:、cursor: 引用或会话文件绝对路径"></label><button id="takeover-check">只读校验</button><pre id="takeover-result" role="status">尚未校验。这里只显示会话信息，不展示聊天正文。</pre></div>
@@ -59,7 +81,7 @@
     <div class="card">
       <h3>通知方式</h3>
       <label>提醒方式 <select data-n="alertMode"><option value="quiet">安静（默认：只更新角标，用桌宠时再提醒）</option><option value="toast">系统通知</option><option value="bubble">全部桌宠气泡</option></select></label>
-      <p class="hint">安静模式下，后台额度/任务变化只更新值守条状态环和托盘「N 项等你确认」；只有相关宿主最近 15 分钟有活动，或你正在用桌宠/面板/值守条时才弹气泡。全局气泡最多 10 分钟 1 条，同宿主 30 分钟 1 条。</p>
+      <p class="hint">安静模式下，后台额度变化只更新提醒记录。近期使用过相关工具，或正在用桌宠、面板时，才弹出气泡。</p>
       <label><input type="checkbox" data-n="toast"> Windows 系统通知</label>
       <label><input type="checkbox" data-n="bubble"> 桌宠气泡</label>
       <label><input type="checkbox" data-n="sound"> 系统通知带声音</label>
@@ -106,12 +128,12 @@
       <label><input type="checkbox" data-a="quipsOn"> 随机台词</label>
       <label>闲置时每隔几分钟说一句 <input type="number" min="0" max="120" data-a="idleQuipMin" style="width:70px"> <span class="hint">0 = 不主动说</span></label>
       <label><input type="checkbox" data-a="alwaysOnTop"> 始终置顶</label>
-      <label>角色值守条 <select data-a="charRailMode"><option value="summon">召喚式（默认：鼠标靠近或点桌宠才展开）</option><option value="always">常显完整信息</option><option value="off">关闭</option></select></label>
+      <label class="hidden" data-capability="pm">角色值守条 <select data-a="charRailMode"><option value="summon">召喚式（默认：鼠标靠近或点桌宠才展开）</option><option value="always">常显完整信息</option><option value="off">关闭</option></select></label>
       <label><input type="checkbox" data-a="showOverFullscreen"> 其他应用全屏时仍显示桌宠</label>
       <label><input type="checkbox" data-a="snapScreen"> 靠近屏幕边缘时吸附</label>
       <label><input type="checkbox" data-a="snapWindows"> 吸附到其他窗口（坐在窗口顶上、贴窗口两侧，并跟随窗口移动）</label>
     </div>
-    <div class="card">
+    <div class="card hidden" data-capability="handoff">
       <h3>交接操作样式</h3>
       <p class="hint">转接气泡里「复制指令 / 取消」这些按钮的摆法。点卡片切换预览，保存后应用到桌宠。</p>
       <div id="handoff-style-cards" class="style-cards">
@@ -136,15 +158,6 @@
       <label><input type="checkbox" id="autostart"> 开机自启</label>
       <label>刷新间隔（秒） <input type="number" min="60" id="interval" style="width:90px"></label>
       <label>模型/公告/RSS 检查间隔（分钟） <input type="number" min="5" id="news-interval" style="width:90px"></label>
-    </div>
-    <div class="card">
-      <h3>台词生成（DeepSeek API）</h3>
-      <p class="hint">定期让 DeepSeek 按每个角色的名梗写新台词（GPT 看额度、Claude 骂 A 社、鲸鱼娘吃白饭……），和内置台词一起随机出现。API Key 留空时用「数据源」里 DeepSeek 的 key。</p>
-      <label><input type="checkbox" data-q="enabled"> 自动生成</label>
-      <label>API Key <input type="password" data-q="apiKey" placeholder="留空 = 用 DeepSeek 数据源的 key"></label>
-      <label>接口地址 <input type="text" data-q="baseUrl"></label>
-      <label>模型 <input type="text" data-q="model" style="width:160px"> 每 <input type="number" min="1" data-q="intervalHours" style="width:60px"> 小时一次，每个角色 <input type="number" min="5" max="60" data-q="perCharacter" style="width:60px"> 句，最多保留 <input type="number" min="20" max="500" data-q="keep" style="width:60px"> 句</label>
-      <div style="display:flex;gap:8px;align-items:center"><button id="quips-gen">现在生成</button><span id="quips-msg" class="hint" style="margin:0"></span></div>
     </div>
     <div class="card">
       <h3>角色立绘</h3>
@@ -173,7 +186,7 @@
   <section id="tab-about" class="tab hidden">
     <h1>关于</h1>
     <div class="card">
-      <p><b>AI 桌宠</b> — 参考「大肥鱼 / DeepSeek 余额小鲸鱼」做的桌面版，加上 Codex、中转站、GLM 等多家额度显示，以及重置/送额度/上新提醒。</p>
+      <p><b>ToolPerch</b> — 参考「大肥鱼 / DeepSeek 余额小鲸鱼」做的桌面版，加上 Codex、中转站、GLM 等多家额度显示，以及重置/送额度/上新提醒。</p>
       <p id="about-meta"></p>
       <h3>操作</h3>
       <ul>
