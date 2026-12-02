@@ -1122,7 +1122,10 @@
       const geminiOfficial = p.type === 'gemini' && !s.relay && s.windows?.length;
       if (!geminiOfficial && window.PetUsage.isRelay(p, s)) {
         const metric = window.PetUsage.relayMetric(s, led);
-        rows.push(`<div class="row ${s.stale ? 'q-stale' : 'q-ok'}"><span class="k">${esc(p.name)}</span><span class="v${s.stale ? ' stale' : ''}" title="${esc(metric.hint)}">${metric.label} ${fmtMoney(metric.value, metric.currency)}</span></div>`);
+        const known = Number.isFinite(metric.value);
+        const used = metric.kind === 'used';
+        const detail = used ? [window.PetUsage.providerHostname(p), metric.hint].filter(Boolean).join(' · ') : '';
+        rows.push(`<div class="row ${s.stale ? 'q-stale' : 'q-ok'}"><span class="k">${esc(p.name)}</span><span class="v${s.stale ? ' stale' : ''}" title="${esc(metric.hint)}">${known ? `${metric.label} ${fmtMoney(metric.value, metric.currency)}` : '余额不可查询'}${detail ? ` <span class="k">${esc(detail)}</span>` : ''}</span></div>`);
       }
       else if (s.balance !== null && s.balance !== undefined) rows.push(`<div class="row ${s.stale ? 'q-stale' : 'q-ok'}"><span class="k">${esc(p.name)}</span><span class="v${s.stale ? ' stale' : ''}">${fmtMoney(s.balance, s.currency)}${led && led.todayUsage ? ` <span class="k">今 -${fmtMoney(led.todayUsage, s.currency)}</span>` : ''}</span></div>`);
       else for (const w of (geminiOfficial && s.geminiModelWindows?.length ? s.geminiModelWindows : s.windows) || []) {

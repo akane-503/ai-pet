@@ -239,12 +239,7 @@
   }
   function amountStyle(t) { return t.length > 9 ? 'S' : t.length > 6 ? 'P' : 'B'; }
   function shortName(p) { const n = String(p.name || '').replace(/\s*\/.*$/, '').replace(/^中转站\s*/, '').replace(/^https?:\/\//, '').trim(); return n.length > 13 ? n.slice(0, 12) + '…' : n; }
-  function quotaHostname(provider) {
-    try {
-      const url = new URL(provider.baseUrl);
-      return ['http:', 'https:'].includes(url.protocol) ? url.hostname : '';
-    } catch (_) { return ''; }
-  }
+  function quotaHostname(provider) { return window.PetUsage.providerHostname(provider); }
 
   function geminiQuotaLines(s, warnPercent, staleText) {
     const models = s.geminiModelWindows || [];
@@ -310,16 +305,22 @@
       }
       if (current && (route.mode === 'matched' || window.PetUsage.isRelay(p, s))) {
         const metric = window.PetUsage.relayMetric(s, led);
-        const total = !Number.isFinite(metric.value) && Number.isFinite(s.usedTotal);
-        const value = total ? s.usedTotal : metric.value;
+        const value = metric.value, used = metric.kind === 'used';
         const t = Number.isFinite(value) ? fmtMoney(value, metric.currency) : '余额不可查询';
-        const hint = [total ? '累计已用' : Number.isFinite(value) ? metric.hint : '', quotaHostname(p), staleText].filter(Boolean).join(' · ');
+        const hint = [
+          used ? metric.label : Number.isFinite(value) ? metric.hint : '',
+          quotaHostname(p),
+          used ? metric.hint : '',
+          staleText,
+        ].filter(Boolean).join(' · ');
         out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, { t, s: Number.isFinite(value) ? amountStyle(t) : 'S', roll: Number.isFinite(value) ? value : undefined, cur: metric.currency }, { t: hint || metric.hint, s: 'C', w: true }] });
         continue;
       }
       if (window.PetUsage.isRelay(p, s)) {
         const metric = window.PetUsage.relayMetric(s, led), t = fmtMoney(metric.value, metric.currency);
-        out.push({ pid: p.id, lines: [{ t: shortName(p) + ' ' + metric.label, s: 'A', w: true }, { t, s: amountStyle(t), roll: Number.isFinite(metric.value) ? metric.value : undefined, cur: metric.currency }, { t: staleText || metric.hint, s: 'C', w: true }] });
+        const used = metric.kind === 'used';
+        const note = used ? [quotaHostname(p), metric.hint].filter(Boolean).join(' · ') : metric.hint;
+        out.push({ pid: p.id, lines: [{ t: shortName(p) + ' ' + metric.label, s: 'A', w: true }, { t, s: amountStyle(t), roll: Number.isFinite(metric.value) ? metric.value : undefined, cur: metric.currency }, { t: staleText || note, s: 'C', w: true }] });
       } else if (s.balance !== null && s.balance !== undefined) {
         const t = fmtMoney(s.balance, s.currency);
         out.push({ pid: p.id, lines: [{ t: shortName(p) + ' 余额', s: 'A' }, { t, s: amountStyle(t), roll: s.balance, cur: s.currency }, { t: staleText || (led && Number.isFinite(led.todayUsage) ? '今日已用 ' + fmtMoney(led.todayUsage, s.currency) : ''), s: 'C' }] });
