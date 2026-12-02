@@ -53,6 +53,37 @@ function characterForModel(model, vendor) {
   return VENDOR[String(vendor || '').toLowerCase()] || null;
 }
 
+// PM status / .team/hosts.json 按「宿主」把 Cursor 固定成 grok / cursor-auto。
+// 那不是用户当前 composer 的模型，不能拿来当角色或模型展示。
+const PINNED_MODEL = /^cursor-auto$/i;
+function isPinnedHost(host, model) {
+  if (String(host || '').toLowerCase() !== 'cursor') return false;
+  const id = bareModel(model);
+  return !id || PINNED_MODEL.test(id);
+}
+
+// 本机实际模型 → 值守条/面板/主气泡可用的展示字段。
+// Auto、读库失败、未识别的 Cursor 自家模型都没有别人家的角色可借：模型写「未知」，角色留空，
+// 渲染层只画 Cursor 的首字母，不会冒出 Grok/Claude 的立绘。
+function hostFields(info) {
+  const known = !!(info && info.ok && !info.auto && bareModel(info.model));
+  return {
+    known,
+    character: known ? (info.character || '') : '',
+    model: known ? bareModel(info.model) : '未知',
+    label: known ? (info.label || prettyModel(bareModel(info.model))) : '未知',
+  };
+}
+
+// 只覆盖 Cursor 宿主的模型与角色；额度仍归 Cursor 订阅，不因模型切换换额度来源。
+function applyHostFields(hosts, info) {
+  const fields = hostFields(info);
+  return (Array.isArray(hosts) ? hosts : []).map((host) => {
+    if (!host || typeof host !== 'object' || String(host.host || '').toLowerCase() !== 'cursor') return host;
+    return { ...host, character: fields.character, model: fields.model };
+  });
+}
+
 function openDb(dbPath) {
   const { DatabaseSync } = require('node:sqlite');
   return new DatabaseSync(dbPath, { readOnly: true });
@@ -180,4 +211,10 @@ function character(dbPath = DEFAULT_DB) {
 }
 function resetCache() { cache.clear(); lastGood.clear(); catalogCache.clear(); }
 
-module.exports = { DEFAULT_DB, read, info, character, characterForModel, prettyModel, resetCache };
+// 主气泡的文字：只认本机实际模型，Auto/读不到就是「未知」，不回退到 Cursor 的预设模型娘。
+function displayLabel(info) { return hostFields(info).label; }
+
+module.exports = {
+  DEFAULT_DB, read, info, character, characterForModel, prettyModel, displayLabel,
+  isPinnedHost, hostFields, applyHostFields, resetCache,
+};

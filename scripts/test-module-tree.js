@@ -146,6 +146,34 @@ test('teamboard turns workers and hosts into human progress', () => {
   assert.ok(!text.includes('t16.log'));
 });
 
+test('teamboard never borrows a host role for Cursor when the model is unknown', () => {
+  const status = {
+    charter: { goal: 'Cursor 会话按实际模型显示角色' },
+    modules: [],
+    workers: [{
+      ticketId: 'T-044', title: 'Cursor 会话', stage: 'in-progress', host: 'cursor', character: 'grok',
+      hostHistory: ['cursor'], conclusion: '正在核对模型', gap: '',
+      run: { running: true, idleSec: 5, changedFiles: 1, lastLine: '核对模型' },
+    }],
+    hosts: [{
+      host: 'cursor', label: 'Cursor', character: 'grok', model: 'cursor-auto', provider: 'cursor',
+      state: 'exhausted', headroom: 0, note: '共享周额度已用 100%', free: false,
+    }],
+  };
+  const unknown = buildTeamboard(status);
+  assert.equal(unknown.workers[0].character, '', '模型未知时工作票不借用 Grok 角色');
+  assert.deepEqual(unknown.workers[0].history.map((item) => item.character), ['']);
+  assert.equal(unknown.hosts[0].character, '');
+  assert.equal(unknown.hosts[0].model, '未知');
+  assert.equal(unknown.hosts[0].stateLabel, '额度用尽', '模型未知不影响 Cursor 订阅额度');
+  const claudeInfo = { ok: true, auto: false, model: 'claude-opus-4-7', label: 'Claude Opus 4.7', character: 'claude' };
+  const known = buildTeamboard(status, { cursorInfo: claudeInfo });
+  assert.equal(known.workers[0].character, 'claude', 'Cursor 用 Claude 时看板显示 Claude');
+  assert.deepEqual(known.workers[0].history.map((item) => item.character), ['claude']);
+  assert.equal(known.hosts[0].character, 'claude');
+  assert.equal(known.hosts[0].model, 'claude-opus-4-7');
+});
+
 test('teamboard truncates long copy and handles empty data', () => {
   const long = '进度'.repeat(100);
   const board = buildTeamboard({

@@ -17,6 +17,7 @@ const { promisify } = require('node:util');
 
 const { samePath, cliPath } = require('./project-status');
 const { readAckLedger, ackProjectKey, ackForTicket } = require('./cockpit');
+const cursorModel = require('./cursor-model');
 
 const exec = promisify(execFile);
 
@@ -66,7 +67,7 @@ const STAGE_LABELS = Object.freeze({
 });
 
 const HOST_CHARACTER = Object.freeze({
-  codex: 'codex', cursor: 'grok', zcode: 'zcode', dsh: 'deepseek', deepseek: 'deepseek',
+  codex: 'codex', zcode: 'zcode', dsh: 'deepseek', deepseek: 'deepseek',
   claude: 'claude', gemini: 'gemini', kimi: 'kimi',
 });
 
@@ -125,17 +126,21 @@ function hostFact(raw, hostConfig) {
   const cfg = hostConfig && asObject(hostConfig.hosts) ? asObject(hostConfig.hosts[host]) : null;
   const modelCfg = cfg && asObject(cfg.model) ? cfg.model : null;
   const headroom = Number.isFinite(source.headroom) ? Math.max(0, Math.min(1, source.headroom)) : null;
+  // Cursor 是多模型工具：PM status 只按宿主写死 grok / cursor-auto，先当未知，
+  // 由主进程读到本机当前 composer 后再覆盖（见 cursor-model.applyHostFields）。
+  const fixedModel = oneLine(source.model, 60) || oneLine(modelCfg && modelCfg.id, 60);
+  const pinned = cursorModel.isPinnedHost(host, fixedModel);
   return {
     host,
     label: oneLine(source.label, 40) || oneLine(cfg && cfg.label, 40) || hostLabelOf(host),
-    character: oneLine(source.character, 24) || hostCharacter(host),
+    character: pinned ? '' : (oneLine(source.character, 24) || hostCharacter(host)),
     provider: oneLine(source.provider, 40) || oneLine(cfg && cfg.provider, 40),
     state: HOST_STATES.has(source.state) ? source.state : 'unknown',
     headroom,
     percent: headroom === null ? null : Math.round(headroom * 100),
     note: oneLine(source.note, 120),
     free: !!source.free,
-    model: oneLine(source.model, 60) || oneLine(modelCfg && modelCfg.id, 60),
+    model: pinned ? '' : fixedModel,
     costCny: Number.isFinite(source.costCny) ? source.costCny : null,
   };
 }

@@ -16,6 +16,7 @@ const os = require('node:os');
 const charrail = require('../src/main/charrail');
 const alertPolicy = require('../src/main/alert-policy');
 const hostModel = require('../src/main/host-model');
+const cursorModel = require('../src/main/cursor-model');
 const teamRadar = require('../src/main/team-radar');
 const cockpit = require('../src/main/cockpit');
 const quotaRoute = require('../src/main/quota-route');
@@ -1020,6 +1021,40 @@ test('main applies the actual model and active-host filter before rail and cockp
   // 面板的 cockpit:read / cockpit:ack 也走同一套 override。
   assert.match(mainSource, /ipcMain\.handle\('cockpit:read'[\s\S]*?applyActualHostModel\(radar, root\);[\s\S]*?visibleRadarHosts\(radar\)/);
   assert.match(mainSource, /ipcMain\.handle\('cockpit:ack'[\s\S]*?applyActualHostModel\(radar, root\);[\s\S]*?visibleRadarHosts\(radar\)/);
+});
+
+test('cursor hosts never inherit the PM grok mapping and follow the local composer model', () => {
+  const status = {
+    schemaVersion: 1,
+    hosts: [{
+      host: 'cursor', label: 'Cursor', character: 'grok', model: 'cursor-auto', provider: 'cursor',
+      state: 'exhausted', headroom: 0, percent: 0, note: '共享周额度已用 100%',
+    }],
+  };
+  const radar = teamRadar.buildRadar({ status, now: NOW });
+  const fixed = radar.hosts.find((host) => host.host === 'cursor');
+  assert.equal(fixed.character, '', 'PM status 固定映射的 grok 不是当前角色');
+  assert.equal(fixed.model, '', 'PM status 固定映射的 cursor-auto 不是当前模型');
+  const claude = { ok: true, auto: false, model: 'claude-opus-4-7', label: 'Claude Opus 4.7', character: 'claude' };
+  const known = charrail.buildRail({
+    radar: railRadar([], cursorModel.applyHostFields(radar.hosts, claude)),
+    currentHost: 'cursor', now: NOW,
+  }).entries.find((entry) => entry.host === 'cursor');
+  assert.equal(known.character, 'claude', 'Cursor 用 Claude 时值守条显示 Claude');
+  assert.equal(known.quota.model, 'claude-opus-4-7');
+  const unknown = charrail.buildRail({
+    radar: railRadar([], cursorModel.applyHostFields(radar.hosts, { ok: false, auto: true, character: null })),
+    currentHost: 'cursor', now: NOW,
+  }).entries.find((entry) => entry.host === 'cursor');
+  assert.notEqual(unknown.character, 'grok');
+  assert.notEqual(unknown.character, 'claude');
+  assert.equal(unknown.quota.model, '未知');
+  // 主进程在雷达后、值守条前应用本机 Cursor 模型；面板与主气泡共享同一份字段。
+  assert.match(mainSource, /cursorModel\.applyHostFields\(radar\.hosts, cursorInfo\(\)\)/);
+  assert.match(mainSource, /function applyActualHostModel[\s\S]*?cursorModel\.applyHostFields\(radar\.hosts, cursorInfo\(\)\)/);
+  assert.match(mainSource, /cursorModel\.displayLabel\(info\)/);
+  // 未知角色不借用 Claude 立绘。
+  assert.doesNotMatch(moduleView, /const file = CHARS\[character\][^\n]*\|\| 'claude'/);
 });
 
 test('host model reads are bounded, cached and fail closed', async () => {
