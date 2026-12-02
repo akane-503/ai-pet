@@ -1313,7 +1313,7 @@ test('disabled providers are never fetched, even when a quota route selects them
   assert.deepEqual(quotaRoute.effectiveQuotaProviders([gemini, deepseek], routes).map((p) => p.id), ['deepseek']);
   assert.deepEqual(quotaRoute.effectiveQuotaProviders([{ ...gemini, enabled: true }], routes).map((p) => p.id), ['gemini']);
   const quotaSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'quota-route.js'), 'utf8');
-  assert.match(quotaSource, /if \(!provider\.enabled\) return \[\];[\s\S]*?if \(selected\.has\(provider\.id\)\)/);
+  assert.match(quotaSource, /filter\(\(provider\) => provider && provider\.enabled\)/);
   assert.match(mainSource, /const list = enabledProviders\(\);/);
 });
 

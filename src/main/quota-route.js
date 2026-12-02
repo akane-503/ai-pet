@@ -241,9 +241,11 @@ function zcodeRoute(home, env, model) {
  * 最后在只有唯一启用源时兜底。没有厂商标识就不猜，交回 MANUAL。
  */
 function zcodeSelection(route, providers, home) {
-  // 读到模型时只认模型；模型厂商不认识（Claude/GPT 等）不拿配置顺序去猜。
-  const vendor = zcodeVendor(route.model?.provider)
-    || (route.model ? null : (zcodeVendorForUrl(route.baseUrl) || zcodeConfiguredVendor(home)));
+  // 读到模型时只认模型；模型厂商不认识（Claude/GPT 等）不拿配置顺序去猜，
+  // 交回 MANUAL，免得把 DeepSeek/GLM 的余额冒充成当前工具的额度。
+  const modelVendor = zcodeVendor(route.model?.provider);
+  if (route.model && !modelVendor) return { vendor: null, provider: null };
+  const vendor = modelVendor || (route.model ? null : (zcodeVendorForUrl(route.baseUrl) || zcodeConfiguredVendor(home)));
   const candidates = providers.filter((p) => p && p.enabled
     && (vendor ? p.type === ZCODE_TYPES[vendor] : p.type === 'deepseek' || p.type === 'zhipu'));
   const hasKey = (p) => typeof p.apiKey === 'string' && !!p.apiKey.trim();
@@ -303,20 +305,11 @@ function providerTool(provider) {
   return null;
 }
 
-function effectiveQuotaProviders(providers, routes) {
-  const selected = new Set(Object.values(routes).filter((route) => route.mode === 'matched').map((route) => route.id));
-  return providers.flatMap((provider) => {
-    if (!provider) return [];
-    // 停用的数据源永远不参与刷新，即使它被 quota route 选中（Gemini 旧中转站快照就是这么复活的）。
-    if (!provider.enabled) return [];
-    if (selected.has(provider.id)) return [provider];
-    const tool = providerTool(provider);
-    const route = tool && routes[tool];
-    if (!route || route.mode === 'manual') return [provider];
-    if (route.mode === 'official' && provider.type === NATIVE_TYPES[tool]
-      && !(tool === 'gemini' && provider.auth === 'relay')) return [provider];
-    return [];
-  });
+// 额度路由只回答「当前工具用哪个源」，不再决定哪些源可以刷新/出现在余额页。
+// 所有启用源都照常刷新并显示自己的余额或窗口；停用源仍在这里被挡掉，由
+// pruneDisabledState 清掉旧快照（Gemini 旧中转站快照不会因此复活）。
+function effectiveQuotaProviders(providers) {
+  return (Array.isArray(providers) ? providers : []).filter((provider) => provider && provider.enabled);
 }
 
 // 启动/配置变更/刷新后清理停用数据源的旧快照、模型列表与账本，避免旧文案继续被渲染。
