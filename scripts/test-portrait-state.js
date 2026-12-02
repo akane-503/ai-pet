@@ -463,3 +463,44 @@ test('new rest images retain custom artwork and fall back to the original when m
   }
   assert.equal(portraitState.supportsQuotaRest('constructor'), false);
 });
+
+test('approved standalone portraits can be selected from the character menu without an installed tool', () => {
+  const appearance = { character: 'auto' };
+  const saved = [];
+  const context = vm.createContext({
+    ASSETS: path.join(root, 'assets'), fs, path,
+    config: { data: { appearance }, saveSoon: () => saved.push(appearance.character) },
+    state: { data: { notifications: [] } },
+    foreground: {}, recent: {}, lastActivity: {},
+    activity: require('../src/main/activity'), mascotOf: (id) => id,
+    launchCfg: () => ({}),
+    launcher: { resolve: (id) => id, menuAvailable: (id) => id === 'codex' },
+    QUOTA_ONLY: false, currentCharacter: null, launchCharacterFor: (id) => id, launchTargets: () => [],
+    petWin: null, winsnap: { available: () => false },
+    updateTrayMenu: () => {}, pushData: () => {},
+  });
+  evaluateBlock(main, 'const CHARACTERS =', 'function agentLaunch(', context);
+  evaluateBlock(main, 'function characterImages(', 'let petWin =', context);
+  evaluateBlock(main, 'function characterSelection(', 'function activeProviderIds(', context);
+  evaluateBlock(main, 'function buildMenuTemplate(', 'function petMenuTemplate(', context);
+  evaluateBlock(main, 'function setAppearance(', 'function startupLnk(', context);
+
+  const roles = vm.runInContext('menuCharacters()', context);
+  assert.equal(roles.some(({ id }) => id === 'codex'), true);
+  assert.equal(roles.some(({ id }) => id === 'kimi'), false, 'unavailable tool-backed roles stay hidden');
+  const images = vm.runInContext('characterImages()', context);
+  const menu = () => vm.runInContext('buildMenuTemplate()', context).find(({ label }) => label === '🎭 角色').submenu;
+  const approvedRoles = ['mimo', 'hy', 'minimax', 'llama', 'mistral'];
+  for (const id of approvedRoles) {
+    const role = roles.find((character) => character.id === id);
+    assert.ok(role, id + ' is available in the shared character picker');
+    menu().find(({ label }) => label === role.name).click();
+    assert.equal(vm.runInContext('resolveCharacter()', context), id);
+    assert.equal(menu().find(({ label }) => label === role.name).checked, true);
+
+    const expected = path.join(root, 'assets', 'characters', id + '.png').replace(/\\/g, '/');
+    const image = portraitState.selectImage({ character: id, appearance, images, now });
+    assert.equal(image.src, expected);
+  }
+  assert.deepEqual(saved, approvedRoles);
+});
