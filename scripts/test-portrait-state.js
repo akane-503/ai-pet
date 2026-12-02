@@ -475,7 +475,8 @@ test('approved standalone portraits can be selected from the character menu with
     activity: require('../src/main/activity'), mascotOf: (id) => id,
     launchCfg: () => ({}),
     launcher: { resolve: (id) => id, menuAvailable: (id) => id === 'codex' },
-    QUOTA_ONLY: false, currentCharacter: null, launchCharacterFor: (id) => id, launchTargets: () => [],
+    canUseHandoff: () => true, canUsePm: () => true, canUseModelApi: () => true,
+    currentCharacter: null, launchCharacterFor: (id) => id, launchTargets: () => [],
     petWin: null, winsnap: { available: () => false },
     updateTrayMenu: () => {}, pushData: () => {},
   });

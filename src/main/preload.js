@@ -14,9 +14,8 @@ contextBridge.exposeInMainWorld('pet', {
 const isAppPage = (file) => process.isMainFrame
   && window.location.href.startsWith(pathToFileURL(path.resolve(__dirname, '..', 'renderer', file)).href);
 if (isAppPage('panel.html') || isAppPage('agentmap.html')) {
-  const { readProjectStatus } = require('./project-status');
   contextBridge.exposeInMainWorld('projectPanel', {
-    read: readProjectStatus,
+    read: (directory) => ipcRenderer.invoke('project:read', directory),
     copyReference(id) {
       if (typeof id !== 'string' || !/^[TE]-[a-z0-9-]{1,48}$/i.test(id)) return false;
       clipboard.writeText(id);
@@ -32,6 +31,7 @@ if (isAppPage('panel.html')) {
     read: (directory) => ipcRenderer.invoke('cockpit:read', directory),
     ack: (payload) => ipcRenderer.invoke('cockpit:ack', payload && typeof payload === 'object' ? payload : {}),
     open: (payload) => ipcRenderer.invoke('cockpit:open', payload && typeof payload === 'object' ? payload : {}),
+    openAcceptanceDeliverable: (payload) => ipcRenderer.invoke('cockpit:deliverable', payload && typeof payload === 'object' ? payload : {}),
   });
 }
 

@@ -14,7 +14,15 @@
   function parseWslList(text) {
     return String(text || '').replace(/\0/g, '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   }
-  const launch = { judgeKind, parseWslList };
+  function toWslPath(p) {
+    const s = String(p);
+    const unc = /^\\\\wsl(?:\.localhost|\$)\\[^\\]+(\\.*)?$/i.exec(s);
+    if (unc) return (unc[1] || '\\').replace(/\\/g, '/');
+    const drive = /^([A-Za-z]):[\\/](.*)$/.exec(s);
+    if (drive) return `/mnt/${drive[1].toLowerCase()}/${drive[2].replace(/\\/g, '/')}`;
+    return s;
+  }
+  const launch = { judgeKind, parseWslList, toWslPath };
   if (typeof module === 'object' && module.exports) module.exports = launch;
   else root.LaunchFind = launch;
 })(typeof globalThis === 'object' ? globalThis : this);

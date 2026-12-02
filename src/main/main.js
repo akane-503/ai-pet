@@ -18,17 +18,12 @@ const importers = require('./importers');
 const news = require('./news');
 const winsnap = require('./winsnap');
 const launcher = require('./launcher');
-const quipsGen = require('./quips');
-const handoff = require('./handoff');
-const handoffReturn = require('./handoff-return');
 const handoffEstimate = require('./handoff-estimate');
 const handoffApi = require('./handoff-api');
 const projectTarget = require('./project-target');
-const handoffExternal = require('./handoff-external');
 const cursorModel = require('./cursor-model');
 const agentModel = require('./agent-model');
 const http = require('./http');
-const desktopDraft = require('./desktop-draft');
 const geometry = require('../shared/geometry');
 const teamRadar = require('./team-radar');
 const cockpit = require('./cockpit');
@@ -36,28 +31,69 @@ const charrail = require('./charrail');
 const hostModel = require('./host-model');
 const alertPolicy = require('./alert-policy');
 const EDITION = require('./edition');
-const skills = require('./skills');
-// 关闭工具转接 = 只查额度的纯享模式；首启向导或设置里可改（配置 features.handoff）
-let QUOTA_ONLY = false;
+const components = require('./components');
+const projectStatus = require('./project-status');
+let handoff, handoffReturn, handoffExternal, desktopDraft, skills, quipsGen, handoffModel;
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const ASSETS = path.join(ROOT, 'assets');
-// 技能随 extraResources 放在 resources\skills；开发时用仓库里的 skills
-const SKILLS_SRC = app.isPackaged ? path.join(process.resourcesPath, 'skills') : path.join(ROOT, 'skills');
 const IS_WIN = process.platform === 'win32';
 const dataDirArg = process.argv.find((arg) => arg.startsWith('--data-dir='));
 if (dataDirArg) app.setPath('userData', path.resolve(dataDirArg.slice('--data-dir='.length)));
+else app.setPath('userData', path.join(app.getPath('appData'), EDITION.oldName));
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 if (IS_WIN) app.setAppUserModelId(app.isPackaged ? EDITION.id : process.execPath);
 app.on('browser-window-created', (_event, win) => {
   // 设置是普通窗口：要能最小化到任务栏。桌宠、面板、转接菜单仍不占任务栏。
-  if (win.getTitle() === 'AI 桌宠 · 设置') return;
+  if (win.getTitle() === 'ToolPerch · 设置') return;
   require('./window-policy').keepOffTaskbar(win);
 });
 
 const userData = app.getPath('userData');
+let componentRoots = {};
+let componentStatus = components.describeComponents(componentRoots, {}, false);
+function canUseModelApi() { return componentStatus.modelApi.available; }
+function canUseHandoff() { return componentStatus.handoff.available; }
+function canUsePm() { return componentStatus.pm.available; }
+function liveCapabilities() {
+  return { modelApi: canUseModelApi(), handoff: canUseHandoff(), pm: canUsePm() };
+}
+
+function refreshComponentStatus() {
+  componentRoots = components.componentRoots({
+    packaged: app.isPackaged, sourceRoot: ROOT, userData, resources: process.resourcesPath, version: app.getVersion(),
+  });
+  const componentFile = (id, name) => path.join(componentRoots[id], 'src', 'main', name + '.js');
+  const selected = config.data.components;
+  if (selected.modelApi && componentRoots['model-api']) {
+    try {
+      quipsGen = require(componentFile('model-api', 'quips'));
+      handoffModel = require(componentFile('model-api', 'handoff-model'));
+    } catch {
+      delete componentRoots['model-api'];
+    }
+  }
+  if (selected.handoff && componentRoots.handoff) {
+    try {
+      handoff = require(componentFile('handoff', 'handoff'));
+      handoffReturn = require(componentFile('handoff', 'handoff-return'));
+      handoffExternal = require(componentFile('handoff', 'handoff-external'));
+      desktopDraft = require(componentFile('handoff', 'desktop-draft'));
+      skills = require(componentFile('handoff', 'skills'));
+    } catch {
+      delete componentRoots.handoff;
+    }
+  }
+  componentStatus = components.describeComponents(componentRoots, config.data, selected.pm && projectStatus.pmCliAvailable());
+  for (const [key, id] of [['modelApi', 'model-api'], ['handoff', 'handoff']]) {
+    const status = componentStatus[key];
+    if (!status.installed) {
+      status.reason = fs.existsSync(path.join(userData, 'components', id)) ? '版本不匹配或文件校验失败' : '尚未安装扩展';
+    }
+  }
+}
 const config = new JsonStore(path.join(userData, 'config.json'), defaultConfig);
 const state = new JsonStore(path.join(userData, 'state.json'), defaultState);
 config.load(); state.load();
@@ -98,16 +134,19 @@ try {
   const key = fs.readFileSync(seed, 'utf8').replace(/^\uFEFF/, '').trim();
   fs.unlinkSync(seed);
   // Key 只会是可见 ASCII；NSIS 按 ANSI 写中文会变乱码，进了请求头直接报 ByteString 错
-  if (/^sk-[\x21-\x7e]+$/.test(key)) { Object.assign(config.data.quips, { apiKey: key, enabled: true }); config.save(); }
+  if (/^sk-[\x21-\x7e]+$/.test(key)) { config.data.quips.apiKey ||= key; config.save(); }
 } catch (_) { /* 没有就是没填 */ }
 // 安装器把「启用工具转接」的选择留在 install-features.txt（handoff=1/0）；每次启动读走并入配置——重装时改选项即生效
 try {
   const fseed = path.join(userData, 'install-features.txt');
   const fv = fs.readFileSync(fseed, 'utf8').replace(/^\uFEFF/, '').trim();
   fs.unlinkSync(fseed);
-  if (/^handoff=(0|1)$/m.test(fv)) { config.data.features = { ...(config.data.features || {}), handoff: /handoff=1/.test(fv) }; config.save(); }
+  if (/^handoff=0$/m.test(fv)) {
+    config.data.features.handoff = false;
+    config.data.components.handoff = false;
+    config.save();
+  }
 } catch (_) { /* 没有就是沿用现状 */ }
-QUOTA_ONLY = config.data.features.handoff === false;
 
 // colors: [描边/主色, 正文, 提示]
 const CHARACTERS = [
@@ -406,9 +445,13 @@ function activeProviderIds() {
 // ---------- 台词生成（DeepSeek API） ----------
 let quipsBusy = false;
 function codexHome() { const p = (config.data.providers || []).find((x) => x.type === 'codex' && x.codexHome); return (p && p.codexHome) || (config.data.activity || {}).codexDir || path.join(app.getPath('home'), '.codex'); }
-function quipsKey() { const q = config.data.quips || {}; if (q.apiKey) return q.apiKey; const ds = (config.data.providers || []).find((p) => p.type === 'deepseek' && p.apiKey); return ds ? ds.apiKey : ''; }
+function quipsKey() { return canUseModelApi() ? components.modelKey(config.data) : ''; }
+function modelRequest(url, options) {
+  if (!quipsKey()) throw new Error('模型 API 已停用');
+  return http.request(url, options);
+}
 async function refreshQuips({ force = false } = {}) {
-  if (QUOTA_ONLY) return { ok: false, message: '当前是只查额度的纯享模式' };
+  if (!canUseModelApi()) return { ok: false, message: '请在设置中启用模型 API 扩展' };
   const q = config.data.quips || {};
   if (quipsBusy) return { ok: false, message: '正在生成中' };
   if (!q.enabled && !force) return { ok: false, message: '已关闭' };
@@ -420,7 +463,7 @@ async function refreshQuips({ force = false } = {}) {
   quipsBusy = true; sendSettings('quips:progress', { text: '开始生成…' });
   try {
     const keep = Number(q.keep) || 80;
-    const r = await quipsGen.generateAll({ ...q, apiKey: key }, due, st.byCharacter, (id, n, err) => { log('quips', id, n, err || ''); sendSettings('quips:progress', { text: `${id}: ${err ? '失败 ' + err : n + ' 句'}` }); });
+    const r = await quipsGen.generateAll({ ...q, apiKey: key, request: modelRequest }, due, st.byCharacter, (id, n, err) => { log('quips', id, n, err || ''); sendSettings('quips:progress', { text: `${id}: ${err ? '失败 ' + err : n + ' 句'}` }); });
     for (const [id, lines] of Object.entries(r.quips)) {
       const prev = (st.byCharacter[id] || []).filter((x) => !lines.includes(x));
       st.byCharacter[id] = [...lines, ...prev].slice(0, keep);
@@ -578,14 +621,14 @@ function pushData() {
   const enabledIds = new Set(sources.map((source) => source.id));
   const visibleNotifications = state.data.notifications.filter((n) => !n.providerId || enabledIds.has(n.providerId));
   const payload = {
-    snapshots: Object.fromEntries(Object.entries(state.data.snapshots).filter(([id]) => enabledIds.has(id))), ledgers: state.data.ledgers, config: publicConfig(), activity: lastActivity, character, quotaOnly: QUOTA_ONLY,
+    snapshots: Object.fromEntries(Object.entries(state.data.snapshots).filter(([id]) => enabledIds.has(id))), ledgers: state.data.ledgers, config: publicConfig(), activity: lastActivity, character, capabilities: liveCapabilities(),
     characters: allCharacters(), availableCharacters: menuChars, characterImages: characterImages(), notifications: visibleNotifications.slice(0, 50), maxBalanceSeen: state.data.maxBalanceSeen,
     usageRates, quotaProviderIds: sources.map((p) => p.id), quotaRoute,
     portrait,
     giftClaims: (state.data.giftClaims || []).filter((c) => !c.claimed && !c.resolved && (!c.providerId || enabledIds.has(c.providerId))),
     snapAvailable: winsnap.available(), refreshing, launchLabel: (launcher.resolve(launchTarget, launchCfg()) || {}).label || null,
     colors: (allCharacters().find((c) => c.id === character) || CHARACTERS[0]).colors, why: whyCharacter(), activeProviders: activeProviderIds(),
-    quips: (state.data.quips && state.data.quips.byCharacter) || {},
+    quips: canUseModelApi() ? state.data.quips?.byCharacter || {} : {},
   };
   sendPet('data', payload);
   sendSettings('data', payload);
@@ -658,6 +701,7 @@ function showPanelAt(h, w) {
 }
 function closePanel() { if (panelTween) { clearInterval(panelTween); panelTween = null; } if (panelWin && !panelWin.isDestroyed()) panelWin.close(); panelWin = null; }
 function openProjectPanel(target) {
+  if (!canUsePm()) return;
   if (!petWin || petWin.isDestroyed()) return;
   if (!petWin.isVisible()) setPetVisible(true);
   if (panelWin && !panelWin.isDestroyed()) {
@@ -751,7 +795,7 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
   const routeRevision = quotaRouteRevision;
   refreshing = true; pushData();
   const now = Date.now();
-  const wantModels = force || (now - lastModelsCheck > (Number(config.data.refresh.newsIntervalMin) || 60) * 60000);
+  const wantModels = config.data.notify.newModels && (force || (now - lastModelsCheck > (Number(config.data.refresh.newsIntervalMin) || 60) * 60000));
   if (wantModels) lastModelsCheck = now;
   try {
     const list = enabledProviders();
@@ -942,7 +986,7 @@ function createPetWindow() {
     width, height, x: Math.round(x), y: Math.round(y),
     transparent: true, frame: false, resizable: false, movable: false, minimizable: false, maximizable: false,
     skipTaskbar: true, hasShadow: false, alwaysOnTop: !!config.data.appearance.alwaysOnTop, show: false, focusable: true,
-    title: 'AI 桌宠', icon: path.join(ASSETS, 'app.ico'), backgroundColor: '#00000000',
+    title: 'ToolPerch', icon: path.join(ASSETS, 'app.ico'), backgroundColor: '#00000000',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false, spellcheck: false },
   });
   petWin.setMenu(null);
@@ -991,7 +1035,7 @@ function ensureOnScreen() {
 function openSettings(tab) {
   if (settingsWin && !settingsWin.isDestroyed()) { if(settingsWin.isMinimized())settingsWin.restore();settingsWin.show(); settingsWin.focus(); if (tab) sendSettings('goto', tab); return; }
   settingsWin = new BrowserWindow({
-    width: 960, height: 700, minWidth: 760, minHeight: 520, skipTaskbar: false, minimizable: true, title: 'AI 桌宠 · 设置', icon: path.join(ASSETS, 'app.ico'), autoHideMenuBar: true, backgroundColor: '#f6f7fb',
+    width: 960, height: 700, minWidth: 760, minHeight: 520, skipTaskbar: false, minimizable: true, title: 'ToolPerch · 设置', icon: path.join(ASSETS, 'app.ico'), autoHideMenuBar: true, backgroundColor: '#f6f7fb',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false, spellcheck: false },
   });
   settingsWin.setMenu(null);
@@ -1003,9 +1047,10 @@ function openSettings(tab) {
 
 // Agent 架构思维导图：独立窗口，从桌宠右键/托盘菜单进入
 function openAgentMap() {
+  if (!canUsePm()) return;
   if (agentMapWin && !agentMapWin.isDestroyed()) { if (agentMapWin.isMinimized()) agentMapWin.restore(); agentMapWin.show(); agentMapWin.focus(); return; }
   agentMapWin = new BrowserWindow({
-    width: 1180, height: 800, minWidth: 780, minHeight: 560, skipTaskbar: false, minimizable: true, title: 'AI 桌宠 · Agent 架构', icon: path.join(ASSETS, 'app.ico'), autoHideMenuBar: true, backgroundColor: '#f2f5fa',
+    width: 1180, height: 800, minWidth: 780, minHeight: 560, skipTaskbar: false, minimizable: true, title: 'ToolPerch · Agent 架构', icon: path.join(ASSETS, 'app.ico'), autoHideMenuBar: true, backgroundColor: '#f2f5fa',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false, spellcheck: false },
   });
   agentMapWin.setMenu(null);
@@ -1015,9 +1060,10 @@ function openAgentMap() {
 }
 
 function openModuleTree() {
+  if (!canUsePm()) return;
   if (moduleTreeWin && !moduleTreeWin.isDestroyed()) { if (moduleTreeWin.isMinimized()) moduleTreeWin.restore(); moduleTreeWin.show(); moduleTreeWin.focus(); return; }
   moduleTreeWin = new BrowserWindow({
-    width: 760, height: 640, minWidth: 480, minHeight: 360, skipTaskbar: true, title: 'AI 桌宠 · 模块进度', icon: path.join(ASSETS, 'app.ico'), autoHideMenuBar: true, backgroundColor: '#f2f5fa',
+    width: 760, height: 640, minWidth: 480, minHeight: 360, skipTaskbar: true, title: 'ToolPerch · 模块进度', icon: path.join(ASSETS, 'app.ico'), autoHideMenuBar: true, backgroundColor: '#f2f5fa',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false, spellcheck: false },
   });
   moduleTreeWin.setMenu(null);
@@ -1174,12 +1220,12 @@ function pruneDisabledNotifications() {
   updateTrayMenu();
 }
 
-function charRailEnabled() { return charRailModeValue() !== 'off'; }
+function charRailEnabled() { return canUsePm() && charRailModeValue() !== 'off'; }
 function charRailOwns(e) { return !!(charRailWin && !charRailWin.isDestroyed() && e.sender === charRailWin.webContents); }
 
 // 和快捷面板同一套「当前项目」判定：没有 .team 项目就整条隐藏。
 function charRailProject() {
-  if (QUOTA_ONLY) return '';
+  if (!canUsePm()) return '';
   const now = Date.now();
   if (charRailRoot && now - charRailRootAt < 3 * 60000) return charRailRoot;
   charRailRootAt = now;
@@ -1200,7 +1246,7 @@ function createCharRailWindow() {
     width: place.width, height: place.height, x: place.x, y: place.y,
     transparent: true, frame: false, resizable: false, skipTaskbar: true, hasShadow: false,
     alwaysOnTop: true, show: false, focusable: false, backgroundColor: '#00000000',
-    title: 'AI 桌宠 · 角色值守条',
+    title: 'ToolPerch · 角色值守条',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false, spellcheck: false },
   });
   charRailLoadDone = false;
@@ -1430,6 +1476,7 @@ async function refreshCharRail(options = {}) {
     const now = Date.now();
     // ZCode 的 zhipu 默认映射先按 DB 实际模型改掉，再挡掉已禁用 provider 与不活跃耗尽源。
     await applyActualHostModel(radar, root);
+    if (!canUsePm()) return;
     filterDisabledHosts(radar);
     const activityByHost = recentCharRailActivity();
     visibleRadarHosts(radar, now, Object.keys(activityByHost).filter((host) =>
@@ -1437,6 +1484,7 @@ async function refreshCharRail(options = {}) {
     // 托盘角标和值守条共用这一次雷达结果；不再单独起第二个定时器。
     applyTeamPulse(radar);
     const ledger = await charrail.readEventLedger(userData);
+    if (!canUsePm()) return;
     const sameProject = charRailPrevRoot === root;
     const events = charrail.collectEvents({ prev: sameProject ? charRailPrev : null, next: radar });
     charRailRadar = radar;
@@ -1479,7 +1527,7 @@ async function refreshCharRail(options = {}) {
     saveAlertPolicy(policy);
     if (planned.toast) {
       const event = planned.toast;
-      notifyToast(`AI 桌宠 · ${event.hostLabel || event.host}`, charrail.bubbleText(event));
+      notifyToast(`ToolPerch · ${event.hostLabel || event.host}`, charrail.bubbleText(event));
     }
     charRailBubbles = planned.active;
     model.bubbles = charRailBubbles;
@@ -1503,7 +1551,7 @@ async function refreshCharRail(options = {}) {
       if (digest.allow) {
         const title = `${model.totals.confirm} 项等你确认`;
         const body = '值守条和项目进度都在等你点头';
-        if (digest.channel === 'toast') notifyToast('AI 桌宠 · 等你确认', body);
+        if (digest.channel === 'toast') notifyToast('ToolPerch · 等你确认', body);
         else if (digest.channel === 'bubble') sendQuietNotice({ kind: 'confirm-digest', title, body });
       }
     }
@@ -1706,19 +1754,19 @@ function buildMenuTemplate() {
   // （与 launchTargets 同一判定）。没装/没接入的工具不占菜单行，免得点进去只剩「打不开...」。
   // id 供右键菜单按语义挑选条目，别依赖数组下标（下面的行会随工具存在性增减）。
   const toolItems = [];
-  if (!QUOTA_ONLY) {
+  if (canUseHandoff() || canUsePm()) {
     const spec = launcher.resolve(launchCharacterFor(currentCharacter || resolveCharacter()), launchCfg());
     if (launcher.menuAvailable(spec)) toolItems.push({ id: 'launch-current', label: `🚀 打开 ${spec.label || '对应工具'}`, click: () => launchCurrent() });
     const targets = launchTargets();
     if (targets.length) {
       toolItems.push({ id: 'launch-others', label: '🚀 打开其他…', submenu: targets.map((t) => ({ label: t.spec.label, click: () => launchFor(t.id, t.spec) })) });
-      toolItems.push({ id: 'handoff', label: '🔁 转接到其他工具…', click: () => openHandoffPicker() });
+      if (canUseHandoff()) toolItems.push({ id: 'handoff', label: '🔁 转接到其他工具…', click: () => openHandoffPicker() });
     }
   }
   // 菜单可能被单独抽出来在无 Electron 的环境里测试；没有角标状态就不占行。
   const pulse = typeof teamPulse === 'object' && teamPulse ? teamPulse : { total: 0 };
   return [
-    ...(pulse.total ? [
+    ...(canUsePm() && pulse.total ? [
       { id: 'team-confirm', label: '📊 ' + pulse.label, click: () => openProjectPanel() },
       { type: 'separator' },
     ] : []),
@@ -1747,10 +1795,10 @@ function buildMenuTemplate() {
     { label: '开机自启', type: 'checkbox', checked: !!config.data.autostart, click: (m) => setAutostart(m.checked) },
     { type: 'separator' },
     // 项目相关入口收进一个子菜单：托盘和右键都只占一行，两个页面按固定顺序排列
-    { label: '📊 项目', submenu: [
+    ...(canUsePm() ? [{ label: '📊 项目', submenu: [
       { label: '项目进度…', click: () => openProjectPanel() },
       { label: '模块进度…', click: () => openModuleTree() },
-    ] },
+    ] }] : []),
     { label: '⚙️ 设置…', click: () => openSettings('tools') },
     { label: petWin && petWin.isVisible() ? '隐藏桌宠' : '显示桌宠', click: () => { if (petWin) setPetVisible(!petWin.isVisible()); } },
     { label: '退出', click: () => { quitting = true; app.quit(); } },
@@ -1783,9 +1831,9 @@ function menuCharacters() {
 // 宠物右键只放快捷动作；外观 / 开关在右上角面板，完整列表留给托盘
 function petMenuTemplate() {
   const all = buildMenuTemplate();
-  if (QUOTA_ONLY) return all;
-  const job = handoffJob;
-  const parked = !job && lastHandoffJob && lastHandoffJob.canMarkReturned && !lastHandoffJob.returned && !lastHandoffJob.closed ? lastHandoffJob : null;
+  if (!canUseHandoff() && !canUsePm()) return all;
+  const job = canUseHandoff() ? handoffJob : null;
+  const parked = canUseHandoff() && !job && lastHandoffJob && lastHandoffJob.canMarkReturned && !lastHandoffJob.returned && !lastHandoffJob.closed ? lastHandoffJob : null;
   const pick = (id) => all.find((m) => m.id === id);
   const launchOthers = pick('launch-others'), handoffEntry = pick('handoff');
   return [
@@ -1811,14 +1859,14 @@ function petMenuTemplate() {
 function updateTrayMenu() {
   if (!tray) return;
   tray.setContextMenu(Menu.buildFromTemplate(buildMenuTemplate()));
-  const base = teamPulse?.tooltip || 'AI 桌宠';
+  const base = teamPulse?.tooltip || 'ToolPerch';
   tray.setToolTip(quotaReminderCount() ? `${base} · 额度提醒` : base);
 }
 function createTray() {
   try {
     const img = nativeImage.createFromPath(path.join(ASSETS, 'app.ico'));
     tray = new Tray(img);
-    tray.setToolTip('AI 桌宠');
+    tray.setToolTip('ToolPerch');
   tray.on('click', () => { setPetVisible(true); sendPet('cmd', { name: 'bubble' }); });
   tray.on('double-click', () => openSettings('providers'));
     updateTrayMenu();
@@ -1839,7 +1887,8 @@ function launchTargets() {
 }
 let launchCache = null;
 async function launchFor(characterId, spec = null, opts = {}) {
-  const r = await launcher.launch(characterId, spec ? { ...launchCfg(), [characterId]: spec } : launchCfg(), opts);
+  const options = opts.session && canUseHandoff() ? { ...opts, resumeSupport: handoffReturn } : opts;
+  const r = await launcher.launch(characterId, spec ? { ...launchCfg(), [characterId]: spec } : launchCfg(), options);
   if (r.ok) {
     const mascot = mascotOf(characterId);
     recent = { character: portraitOnly(mascot) ? mascot : characterId, tool: characterId, at: Date.now(), reason: 'launch' };
@@ -2002,14 +2051,14 @@ function modelCatalogFor(agent) {
 const MODEL_ID_RE = /^[\w][\w.\/:@+-]{0,120}$/;
 
 function openHandoffPicker(source) {
-  if (QUOTA_ONLY) return;
+  if (!canUseHandoff()) return;
   if (handoffJob) { lastSaid=''; pushHandoff(); return; }
   if (transferDialog && !transferDialog.win.isDestroyed()) {placeTransferMenu();transferDialog.win.focus();return;}
   closePanel();
-  const win = new BrowserWindow({width:300,height:380,frame:false,transparent:true,resizable:false,skipTaskbar:true,alwaysOnTop:true,show:false,hasShadow:false,parent:petWin,title:'AI 桌宠：工具转接',
+  const win = new BrowserWindow({width:300,height:380,frame:false,transparent:true,resizable:false,skipTaskbar:true,alwaysOnTop:true,show:false,hasShadow:false,parent:petWin,title:'ToolPerch：工具转接',
     webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:false,spellcheck:false}});
   transferDialog={win,source:source===undefined?currentHandoffSource():source,targets:launchTargets(),allowedSessions:new Map(),openPoint:screen.getCursorScreenPoint(),anchor:null,workspaceProbe:null};
-  win.setMenu(null);win.setAlwaysOnTop(true,'screen-saver',1);win.loadFile(path.join(ROOT,'src','renderer','transfer.html'));
+  win.setMenu(null);win.setAlwaysOnTop(true,'screen-saver',1);win.loadFile(path.join(componentRoots.handoff,'src','renderer','transfer.html'));
   const fallback=setTimeout(()=>{if(transferDialog?.win===win&&!win.isVisible())placeTransferMenu(380);},800);
   win.on('blur',()=>setTimeout(()=>{
     if(win.isDestroyed()||win.isFocused())return;
@@ -2021,7 +2070,7 @@ function openHandoffPicker(source) {
   sendPet('cmd',{name:'menu-open',on:true});
   win.on('closed',()=>{clearTimeout(fallback);if(transferDialog?.win===win)transferDialog=null;sendPet('cmd',{name:'menu-open',on:false});});
 }
-function transferAccess(e) {return transferDialog && !transferDialog.win.isDestroyed() && e.sender===transferDialog.win.webContents?transferDialog:null;}
+function transferAccess(e) {return canUseHandoff() && transferDialog && !transferDialog.win.isDestroyed() && e.sender===transferDialog.win.webContents?transferDialog:null;}
 function registerTransferIpc() {
 ipcMain.on('transfer:size',(e,size)=>{if(transferAccess(e)&&Number.isFinite(size?.height))placeTransferMenu(size.height);});
 ipcMain.handle('transfer:data', e=>{
@@ -2058,7 +2107,7 @@ ipcMain.handle('transfer:workspace',(e,request)=>{
 });
 ipcMain.handle('transfer:start',(e,request)=>{
   const dialog=transferAccess(e);if(!dialog)throw new Error('仅转接窗口可启动接手');
-  if(QUOTA_ONLY||handoffJob)return {ok:false,error:'当前不可开始新的转接'};
+  if(!canUseHandoff()||handoffJob)return {ok:false,error:'当前不可开始新的转接'};
   const target=Number.isInteger(request?.target)?dialog.targets[request.target]:null;
   if(!target||!['direct','summary','file'].includes(request.mode))return {ok:false,error:'请选择目标工具和接手方式'};
   if(dialog.source&&target.id===handoffSourceKey(dialog.source))return {ok:false,error:'目标工具就是来源工具，请换一个再接'};
@@ -2188,7 +2237,7 @@ function handoffAction({ action, id } = {}) {
       lastSaid = JSON.stringify(view);
       setPetVisible(true);
       sendPet('handoff', view);
-      if (tray) tray.setToolTip(`AI 桌宠 · 已交回：${job.engageId}`);
+      if (tray) tray.setToolTip(`ToolPerch · 已交回：${job.engageId}`);
       updateTrayMenu();
       log('engage return receipt', receipt.handoffFile, receipt.returnedMarker || '(no repo marker)');
     } catch (e) {
@@ -2207,6 +2256,7 @@ function announceExternalHandoff(latest) {
     return;
   }
   const decision = handoffExternal.decideAnnounce(latest, externalHandoffMemory);
+  if (['sponsor-gate', 'deliverable-ready'].includes(decision.phase) && !canUsePm()) return;
   externalHandoffMemory = handoffExternal.rememberAnnounce(externalHandoffMemory, decision, latest);
   if (decision.channel === 'skip') return;
 
@@ -2243,7 +2293,7 @@ function announceExternalHandoff(latest) {
     setPetVisible(true);
     lastSaid = JSON.stringify(view);
     sendPet('handoff', view);
-    if (tray) tray.setToolTip(`AI 桌宠 · 交接更新：${note.body}`);
+    if (tray) tray.setToolTip(`ToolPerch · 交接更新：${note.body}`);
     updateTrayMenu();
     log('external handoff bubble', decision.reason, latest.file, 'host', tool);
     return;
@@ -2277,23 +2327,13 @@ function announceExternalHandoff(latest) {
   setPetVisible(true);
   lastSaid = JSON.stringify(view);
   sendPet('handoff', view);
-  if (tray) tray.setToolTip(`AI 桌宠 · 新交接：${note.body}`);
+  if (tray) tray.setToolTip(`ToolPerch · 新交接：${note.body}`);
   updateTrayMenu();
   log('external handoff', decision.reason, latest.file, 'host', tool, view.canMarkReturned ? 'can-return' : '', up.merged ? 'merged' : 'new');
 }
 
-function pruneExternalHandoffInbox() {
-  const before = (state.data.notifications || []).length;
-  const pruned = handoffExternal.pruneHandoffInbox(state.data.notifications);
-  if (!pruned.removed) return 0;
-  state.data.notifications = pruned.list;
-  state.saveSoon();
-  log('pruned handoff inbox', pruned.removed, 'of', before, 'kept handoff', pruned.kept);
-  return pruned.removed;
-}
-
 function pollExternalHandoff() {
-  if (QUOTA_ONLY) return;
+  if (!canUseHandoff()) return;
   const latest = handoff.latest();
   if (!handoffExternal.shouldAnnounce(latest, {
     lastAt: externalHandoffAt,
@@ -2342,7 +2382,7 @@ function watchReceived(job, targetId, spec) {
 
 // 一键交接：让来源 AI 写 HANDOFF → 等 latest.txt 更新 → 在项目目录打开目标工具 → 粘贴接手指令
 async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnly = false, model = '' } = {}) {
-  if (QUOTA_ONLY) return;
+  if (!canUseHandoff()) return;
   if (handoffJob) { lastSaid = ''; pushHandoff(); return; }
   // 终端能自动粘贴。Codex / Cursor 用官方深链预填，等人确认后才发送。其余桌面应用打开工作区后由用户粘贴。
   const cli = /cli$/.test(spec.kind);
@@ -2416,7 +2456,10 @@ async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnl
       let tick = null;
       try {
         const q = config.data.quips || {};
-        file = await handoffApi.run({ kind: srcKind, dirs: transcriptDirs(srcKind), winTitle: src.title, session: pin && pin.kind === srcKind ? pin.file : undefined, api: { apiKey: quipsKey(), baseUrl: q.baseUrl, model: q.model }, request: http.request,
+        file = await handoffApi.run({ kind: srcKind, dirs: transcriptDirs(srcKind), winTitle: src.title, session: pin && pin.kind === srcKind ? pin.file : undefined, api: { apiKey: quipsKey(), baseUrl: q.baseUrl, model: q.model }, chat: handoffModel.chat, request: (url, options) => {
+            if (!canUseHandoff()) throw new Error('交接扩展已停用');
+            return modelRequest(url, options);
+          },
           history: state.data.handoffTimings,
           onTiming: sample => { if (!job.cancelled) { state.data.handoffTimings = [...(state.data.handoffTimings || []), sample].slice(-24); state.saveSoon(); } },
           onPhase: phase => { job.phase = phase; },
@@ -2575,7 +2618,7 @@ async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnl
     if (!job.cancelled && !job.error && !job.sent && job.handoffPath && !job.steps.some((x) => x.s === 'fail')) watchReceived(job, targetId, spec);
   }
 }
-function launchCurrent() { if (QUOTA_ONLY) return openSettings('providers'); launchFor(launchCharacterFor(currentCharacter || resolveCharacter())); }
+function launchCurrent() { if (!canUseHandoff() && !canUsePm()) return openSettings('providers'); launchFor(launchCharacterFor(currentCharacter || resolveCharacter())); }
 
 function setAppearance(patch) {
   const before = { ...config.data.appearance };
@@ -2598,7 +2641,7 @@ function setAppearance(patch) {
   pushData();
 }
 
-function startupLnk() { return path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', EDITION.name + '.lnk'); }
+function startupLnk() { return path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', EDITION.oldName + '.lnk'); }
 function setAutostart(on) {
   config.data.autostart = !!on; config.saveSoon();
   try {
@@ -2658,7 +2701,7 @@ ipcMain.on('mouse:ignore', (e, ignore) => {
   if (!ignore) markUserInteract();
   petWin.setIgnoreMouseEvents(!!ignore, { forward: true });
   // 鼠标进到桌宠上：趁还没点，让后台先扫会话、主进程备好工具列表
-  if (!ignore && !QUOTA_ONLY && !handoffJob) setImmediate(() => { try { sessionsFor(currentHandoffSource()); launchTargets(); } catch (_) { /* 右键时再扫 */ } });
+  if (!ignore && canUseHandoff() && !handoffJob) setImmediate(() => { try { sessionsFor(currentHandoffSource()); launchTargets(); } catch (_) { /* 右键时再扫 */ } });
 });
 ipcMain.on('drag:start', (e, pt) => { if (!petWin) return; markUserInteract(); stopAnimation(); closePanel(); const b = petWin.getBounds(); drag = { sx: pt.x, sy: pt.y, wx: b.x, wy: b.y }; attach = null; pendingSettle = null; clearInterval(attachTimer); });
 ipcMain.on('drag:move', (e, pt) => { if (!petWin || !drag) return; movePet(drag.wx + pt.x - drag.sx, drag.wy + pt.y - drag.sy); });
@@ -2686,7 +2729,7 @@ ipcMain.on('context-menu', (_e, pt) => {
   ready.popup({ window: petWin, ...at });
 });
 registerTransferIpc();
-ipcMain.on('handoff:action', (e, action) => { if (petWin && e.sender === petWin.webContents) handoffAction(action); });
+ipcMain.on('handoff:action', (e, action) => { if (canUseHandoff() && petWin && e.sender === petWin.webContents) handoffAction(action); });
 ipcMain.on('panel:toggle', () => togglePanel());
 ipcMain.on('panel:close', () => closePanel());
 ipcMain.on('panel:size', (e, { h, w }) => { if (!panelWin || panelWin.isDestroyed()) return; const b = panelWin.getBounds(); if (panelShown && Math.abs(b.height - h) < 2 && (Number(w) || b.width) === b.width) return; showPanelAt(h, w); });
@@ -2763,28 +2806,51 @@ async function cockpitProjectRoot(directory) {
   if (typeof directory !== 'string' || !path.isAbsolute(directory)) throw new Error('请输入项目的完整目录路径。');
   const direct = await fs.promises.stat(path.join(directory, '.team')).catch(() => null);
   if (direct && direct.isDirectory()) return directory;
-  const location = await require('./project-status').locateProject(directory).catch(() => null);
+  const location = await projectStatus.locateProject(directory).catch(() => null);
   if (!location) throw new Error('此目录没有可读取的 .team，请确认项目目录。');
   return location.root;
 }
 
+async function buildAcceptanceView(radar, root) {
+  const model = cockpit.buildCockpit(radar);
+  const cards = model.lanes.filter((lane) => ['confirm', 'review'].includes(lane.key)).flatMap((lane) => lane.items);
+  await Promise.all(cards.filter((item) => item.source === 'pm').map(async (item) => {
+    const candidate = await components.resolveDeliverable(root, item.deliverable);
+    if (candidate) item.deliverablePath = candidate;
+  }));
+  return model;
+}
+
+function assertPmPanel(event) {
+  if (!canUsePm() || !panelWin || panelWin.isDestroyed() || event.sender !== panelWin.webContents) {
+    throw new Error('仅启用了 PM 的项目面板可执行此操作');
+  }
+}
+
+ipcMain.handle('project:read', (e, directory) => {
+  const isProjectWindow = [panelWin, agentMapWin].some((window) => window && !window.isDestroyed() && e.sender === window.webContents);
+  if (!canUsePm() || !isProjectWindow) throw new Error('请在设置中连接 Project Team PM');
+  return projectStatus.readProjectStatus(directory);
+});
+
 ipcMain.handle('cockpit:read', async (e, directory) => {
-  if (!panelWin || panelWin.isDestroyed() || e.sender !== panelWin.webContents) throw new Error('仅项目面板可读取驾驶舱');
+  assertPmPanel(e);
   const root = await cockpitProjectRoot(directory);
   const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
   await applyActualHostModel(radar, root);
   filterDisabledHosts(radar);
   visibleRadarHosts(radar);
   applyTeamPulse(radar);
-  return cockpit.buildCockpit(radar);
+  return buildAcceptanceView(radar, root);
 });
 ipcMain.handle('cockpit:ack', async (e, payload) => {
-  if (!panelWin || panelWin.isDestroyed() || e.sender !== panelWin.webContents) throw new Error('仅项目面板可记录验收结论');
+  assertPmPanel(e);
   const input = payload && typeof payload === 'object' ? payload : {};
   const root = await cockpitProjectRoot(input.root);
   const currentRadar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
   const confirm = currentRadar.lanes.find((lane) => lane.key === 'confirm');
-  const item = confirm?.items.find((item) => item.id === input.id && item.head === input.head);
+  const item = confirm?.items.find((item) => item.id === input.id && item.head === input.head &&
+    (!input.source || item.source === input.source));
   if (!item?.head) throw new Error('工单已更新或缺少提交版本，请刷新后再验收。');
   const ack = await cockpit.writeAck(userData, {
     projectRoot: root,
@@ -2799,10 +2865,10 @@ ipcMain.handle('cockpit:ack', async (e, payload) => {
   filterDisabledHosts(radar);
   visibleRadarHosts(radar);
   applyTeamPulse(radar);
-  return { ok: true, ack, model: cockpit.buildCockpit(radar) };
+  return { ok: true, ack, model: await buildAcceptanceView(radar, root) };
 });
 ipcMain.handle('cockpit:open', async (e, payload) => {
-  if (!panelWin || panelWin.isDestroyed() || e.sender !== panelWin.webContents) throw new Error('仅项目面板可打开日志或工作树');
+  assertPmPanel(e);
   const input = payload && typeof payload === 'object' ? payload : {};
   if (typeof input.target !== 'string' || !path.isAbsolute(input.target)) return false;
   const kind = input.kind === 'dir' ? 'dir' : 'log';
@@ -2811,13 +2877,22 @@ ipcMain.handle('cockpit:open', async (e, payload) => {
   const error = await shell.openPath(input.target);
   return !error;
 });
+ipcMain.handle('cockpit:deliverable', async (e, payload) => {
+  assertPmPanel(e);
+  const { root: location } = payload || {};
+  const root = await cockpitProjectRoot(location);
+  const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
+  const card = components.acceptanceCard(radar, payload);
+  if (!card?.deliverable) return false;
+  return components.openDeliverable({ project: root, value: card.deliverable, shell });
+});
 ipcMain.handle('project:workspace', (e) => {
   const fromPanel = panelWin && !panelWin.isDestroyed() && e.sender === panelWin.webContents;
   const fromSettings = settingsWin && !settingsWin.isDestroyed() && e.sender === settingsWin.webContents;
   const fromAgentMap = agentMapWin && !agentMapWin.isDestroyed() && e.sender === agentMapWin.webContents;
   const fromModuleTree = moduleTreeWin && !moduleTreeWin.isDestroyed() && e.sender === moduleTreeWin.webContents;
   if (!fromPanel && !fromSettings && !fromAgentMap && !fromModuleTree) throw new Error('仅项目窗口或设置页可定位工作区');
-  if (QUOTA_ONLY) return { project: '' };
+  if (!canUsePm()) return { project: '' };
   try {
     // 只影响「项目进度读哪个项目」：转接仍用 currentHandoffSource/lastAgentWin。
     return currentProjectWorkspace();
@@ -2828,7 +2903,11 @@ ipcMain.handle('project:workspace', (e) => {
 ipcMain.on('cmd:pet', (e, c) => sendPet('cmd', c));
 ipcMain.on('open-settings', (e, tab) => openSettings(tab));
 ipcMain.on('open-agent-map', () => openAgentMap());
-ipcMain.on('launch', (e, id) => (QUOTA_ONLY ? openSettings('providers') : id ? launchFor(id) : launchCurrent()));
+ipcMain.on('launch', (e, id) => {
+  const fromSettings = settingsWin && !settingsWin.isDestroyed() && e.sender === settingsWin.webContents;
+  if (!(fromSettings || canUseHandoff() || canUsePm())) return openSettings('providers');
+  return id ? launchFor(id) : launchCurrent();
+});
 ipcMain.handle('agents:presets', async () => { await launcher.discover(AGENT_PRESETS); return AGENT_PRESETS.map((a) => ({ ...a, installed: launcher.agentSpec(a).kind === 'app' })); });
 ipcMain.handle('launch:defaults', async () => { await launcher.discover(agents()); return { ...launcher.defaults(), ...agentLaunch() }; });
 ipcMain.handle('environment:scan', async (e, draft) => {
@@ -2844,18 +2923,23 @@ ipcMain.handle('environment:scan', async (e, draft) => {
 // 接手技能：安装器不再拷技能，由首启向导和设置页按工具部署/移除
 ipcMain.handle('skills:list', (e) => {
   if (!settingsWin || settingsWin.isDestroyed() || e.sender !== settingsWin.webContents) throw new Error('仅设置窗口可查看技能部署');
-  return { source: SKILLS_SRC, tools: skills.list({ source: SKILLS_SRC }) };
+  if (!canUseHandoff()) return { tools: [] };
+  const source = path.join(componentRoots.handoff, 'skills');
+  return { source, tools: skills.list({ source }) };
 });
 ipcMain.handle('skills:set', (e, patch) => {
   if (!settingsWin || settingsWin.isDestroyed() || e.sender !== settingsWin.webContents) throw new Error('仅设置窗口可部署技能');
+  if (!canUseHandoff()) throw new Error('请在设置中启用交接扩展');
+  const source = path.join(componentRoots.handoff, 'skills');
   const tools = Array.isArray(patch && patch.tools) ? patch.tools.filter((id) => typeof id === 'string') : [];
   if (!tools.length) throw new Error('请先选择要部署技能的工具');
   const action = patch && patch.action === 'remove' ? 'remove' : 'install';
-  const result = action === 'remove' ? skills.remove({ tools }) : skills.deploy({ tools, source: SKILLS_SRC });
-  return { ...result, action, tools: skills.list({ source: SKILLS_SRC }) };
+  const result = action === 'remove' ? skills.remove({ tools }) : skills.deploy({ tools, source });
+  return { ...result, action, tools: skills.list({ source }) };
 });
 ipcMain.handle('takeover:inspect', (e, ref) => {
   if (!settingsWin || settingsWin.isDestroyed() || e.sender !== settingsWin.webContents) throw new Error('仅设置窗口可校验接手来源');
+  if (!canUseHandoff()) return { ok: false, error: '请在设置中启用交接扩展' };
   try {
     const r = require('./session-reader').readSession(ref);
     return {ok:true,ref:r.ref,kind:r.kind,project:handoffApi.sessionWorkspace(r),title:r.title,messages:r.messages.length,truncated:r.truncated,repaired:r.repaired};
@@ -2881,7 +2965,12 @@ ipcMain.handle('wsl:distros', async () => {
   wslDistroCache = { at: Date.now(), list };
   return list;
 });
-ipcMain.handle('quips:generate', () => refreshQuips({ force: true }));
+ipcMain.handle('quips:generate', (e) => {
+  if (!settingsWin || settingsWin.isDestroyed() || e.sender !== settingsWin.webContents) {
+    throw new Error('仅设置窗口可生成台词');
+  }
+  return refreshQuips({ force: true });
+});
 ipcMain.handle('quips:state', () => ({ updatedAt: (state.data.quips || {}).updatedAt || 0, lastError: (state.data.quips || {}).lastError || null, counts: Object.fromEntries(Object.entries((state.data.quips || {}).byCharacter || {}).map(([k, v]) => [k, v.length])), hasKey: !!quipsKey() }));
 ipcMain.on('open-external', (e, url) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); });
 ipcMain.on('refresh', () => refreshAll({ force: true, reason: 'ui' }));
@@ -2914,13 +3003,21 @@ ipcMain.handle('config:set', (e, next) => {
   const appearance = next.appearance;
   const rest = { ...next }; delete rest.appearance;
   config.data = deepMerge(config.data, rest);
+  if (next.features && typeof next.features.handoff === 'boolean' && !next.components) {
+    config.data.components.handoff = next.features.handoff;
+  }
+  config.data.components = components.componentSettings(config.data);
+  config.data.features.handoff = config.data.components.handoff;
   // 先保留原外观，让 setAppearance 能比较前后值并真正改变窗口大小。
   if (appearance) setAppearance(appearance);
   if (!config.save()) throw new Error('设置未能写入，请检查本机文件是否可写');
-  if (next.autostart !== undefined) setAutostart(next.autostart);
+  if (next.autostart !== undefined && !dataDirArg) setAutostart(next.autostart);
   if (next.refresh) scheduleRefresh();
   if (next.notify && charRailBubbles.length) { clearCharRailConversation(); sendCharRailData(); }
-  if (next.features) { QUOTA_ONLY = config.data.features?.handoff === false; updateTrayMenu(); }
+  if (next.components || next.quips || next.features || next.providers) {
+    updateComponentServices();
+    updateTrayMenu();
+  }
   if (next.agents) { updateTrayMenu(); launcher.discover(agents()); }
   const routesChanged = syncQuotaRoutes();
   if (next.providers || routesChanged) pruneDisabledNotifications();
@@ -2928,9 +3025,9 @@ ipcMain.handle('config:set', (e, next) => {
   else pushData();
   return config.data;
 });
-ipcMain.handle('provider:test', async (e, p) => providers.fetchSnapshot(p, { wantModels: !QUOTA_ONLY }));
+ipcMain.handle('provider:test', async (e, p) => providers.fetchSnapshot(p, { wantModels: false }));
 ipcMain.handle('importers:scan', async () => importers.scan());
-ipcMain.handle('meta', () => ({ types: providers.TYPE_META, characters: allCharacters(), characterImages: characterImages(), userData, root: ROOT, quotaOnly: QUOTA_ONLY, setupNeeded: !config.data.setupWizardDone, snapAvailable: winsnap.available(), version: app.getVersion(), electron: process.versions.electron }));
+ipcMain.handle('meta', () => ({ types: providers.TYPE_META, characters: allCharacters(), characterImages: characterImages(), userData, root: ROOT, components: componentStatus, setupNeeded: !config.data.setupWizardDone, snapAvailable: winsnap.available(), version: app.getVersion(), electron: process.versions.electron }));
 ipcMain.handle('state:get', () => state.data);
 ipcMain.handle('notifications:list', () => state.data.notifications);
 ipcMain.handle('news:check', async (e, cfg) => {
@@ -2941,12 +3038,12 @@ ipcMain.handle('news:check', async (e, cfg) => {
 ipcMain.handle('pick-file', async () => { const r = await dialog.showOpenDialog({ properties: ['openFile', 'showHiddenFiles'] }); return r.canceled ? null : r.filePaths[0]; });
 ipcMain.handle('pick-directory', async () => { const r = await dialog.showOpenDialog({ properties: ['openDirectory'] }); return r.canceled ? null : r.filePaths[0]; });
 ipcMain.handle('module-tree:read', async (e, directory) => {
-  if (!moduleTreeWin || moduleTreeWin.isDestroyed() || e.sender !== moduleTreeWin.webContents) throw new Error('仅模块进度窗口可读取');
+  if (!canUsePm() || !moduleTreeWin || moduleTreeWin.isDestroyed() || e.sender !== moduleTreeWin.webContents) throw new Error('仅模块进度窗口可读取');
   const { readModuleProgress } = require('./module-status');
   return readModuleProgress(directory);
 });
 ipcMain.handle('module-tree:open', async (e, request) => {
-  if (!moduleTreeWin || moduleTreeWin.isDestroyed() || e.sender !== moduleTreeWin.webContents) throw new Error('仅协作看板窗口可打开路径');
+  if (!canUsePm() || !moduleTreeWin || moduleTreeWin.isDestroyed() || e.sender !== moduleTreeWin.webContents) throw new Error('仅协作看板窗口可打开路径');
   const kind = request && request.kind;
   const target = request && request.target;
   if (kind !== 'log' && kind !== 'dir') throw new Error('只能打开日志或工作树目录');
@@ -2962,6 +3059,47 @@ ipcMain.handle('module-tree:open', async (e, request) => {
 ipcMain.handle('pick-dir', async () => { const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'showHiddenFiles'] }); return r.canceled ? null : r.filePaths[0]; });
 ipcMain.handle('activity:now', () => { checkActivity(); return lastActivity; });
 
+// 组件切换后撤销入口和后台服务；已经写入的设置与历史记录留在用户目录。
+let quipsTimer = null, quipsInitial = null;
+function updateComponentServices({ refresh = true } = {}) {
+  const hadPm = canUsePm();
+  if (refresh) refreshComponentStatus();
+  if (canUseHandoff()) {
+    if (!externalHandoffTimer) {
+      markExternalHandoffBaseline();
+      externalHandoffTimer = setInterval(pollExternalHandoff, 2000);
+    }
+  } else if (externalHandoffTimer) {
+    clearInterval(externalHandoffTimer);
+    externalHandoffTimer = null;
+    if (transferDialog && !transferDialog.win.isDestroyed()) transferDialog.win.close();
+    if (handoffJob) {
+      handoffJob.cancelled = true;
+      handoffJob.draftController?.abort();
+      finishJob(handoffJob);
+    }
+    if (sessionWorker) sessionWorker.kill();
+    sessionWorker = null;
+    sessionPending = '';
+  }
+  if (componentStatus.modelApi.ready && config.data.quips.enabled) {
+    if (!quipsTimer) {
+      quipsInitial = setTimeout(() => { quipsInitial = null; refreshQuips(); }, 20000);
+      quipsTimer = setInterval(refreshQuips, 10 * 60000);
+    }
+  } else {
+    clearTimeout(quipsInitial);
+    clearInterval(quipsTimer);
+    quipsInitial = null;
+    quipsTimer = null;
+  }
+  if (hadPm !== canUsePm() || !refresh) syncCharRail();
+  if (!canUsePm() && hadPm) {
+    if (agentMapWin && !agentMapWin.isDestroyed()) agentMapWin.close();
+    if (moduleTreeWin && !moduleTreeWin.isDestroyed()) moduleTreeWin.close();
+  }
+}
+
 // ---------- 生命周期 ----------
 app.on('second-instance', () => { setPetVisible(true); sendPet('cmd', { name: 'bubble' }); });
 app.on('window-all-closed', (e) => { /* 托盘常驻 */ });
@@ -2973,14 +3111,13 @@ app.whenReady().then(() => {
   if (firstRun) { config.data.firstRunDone = true; config.save(); }
   syncQuotaRoutes();
   pruneDisabledNotifications();
+  refreshComponentStatus();
   createTray();
   createPetWindow();
   syncCharRail();
-  if (firstRun) openSettings('tools');
+  updateComponentServices({ refresh: false });
+  if (firstRun) openSettings('providers');
   checkActivity();
-  pruneExternalHandoffInbox();
-  markExternalHandoffBaseline();
-  if (!externalHandoffTimer) externalHandoffTimer = setInterval(pollExternalHandoff, 2000);
   // 首次：只把本机装了的预设 agent 加进来
   launcher.discover([...agents(), ...AGENT_PRESETS]).then(() => {
     if (config.data.agents) {
@@ -3008,16 +3145,22 @@ app.whenReady().then(() => {
   setInterval(() => { updateScreenAreas(); checkWindows(); }, 1000); checkWindows();
   setInterval(checkQuotaResets, 15000);
   setInterval(checkGiftReminders, 60000);
-  if (!QUOTA_ONLY) { setTimeout(() => refreshQuips(), 20000); setInterval(() => refreshQuips(), 10 * 60000); }
   powerMonitor.on('resume', () => setTimeout(() => refreshAll({ force: true, reason: 'resume' }), 5000));
   screen.on('display-metrics-changed', () => setTimeout(() => { updateScreenAreas(); ensureOnScreen(); updateCharRailPosition(true); }, 500));
   // 旧版（1.0.4 及以前，散装 electron.exe）留下的自启快捷方式指向已卸载的目录：安装版每次启动按当前 exe 重写
-  if (app.isPackaged && fs.existsSync(startupLnk())) { try { fs.unlinkSync(startupLnk()); } catch (_) { /* 删不掉就沿用旧的 */ } setAutostart(true); }
-  else { config.data.autostart = fs.existsSync(startupLnk()); updateTrayMenu(); }
+  if (!dataDirArg) {
+    if (app.isPackaged && fs.existsSync(startupLnk())) {
+      try { fs.unlinkSync(startupLnk()); } catch (_) { /* 删不掉就沿用旧的 */ }
+      setAutostart(true);
+    } else {
+      config.data.autostart = fs.existsSync(startupLnk());
+      updateTrayMenu();
+    }
+  }
   if (!app.isPackaged && process.env.AIPET_DEBUG_SCRIPT) {
     try { require(process.env.AIPET_DEBUG_SCRIPT)({ app, petWin: () => petWin, settingsWin: () => settingsWin, setAppearance, refreshAll, sendPet, checkWindows, currentSelection: characterSelection, openSettings, openHandoffPicker, updatePetFullscreenVisibility, setPetVisible, settle, log, ROOT, emit: (ch, payload) => ipcMain.emit(ch, {}, payload), petBox: () => petBox, refreshQuips, shot: async (file, x, y, w, h) => { const { desktopCapturer } = require('electron'); const d = screen.getPrimaryDisplay(); const sf = d.scaleFactor; const srcs = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: Math.round(d.size.width * sf), height: Math.round(d.size.height * sf) } }); const src = srcs.find((s) => String(s.display_id) === String(d.id)) || srcs[0]; const img = src.thumbnail.crop({ x: Math.round(x * sf), y: Math.round(y * sf), width: Math.round(w * sf), height: Math.round(h * sf) }); fs.writeFileSync(path.join(ROOT, file), img.toPNG()); log('shot', file); }, capture: async (win, file) => { const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(ROOT, file), img.toPNG()); log('captured', file, win.getBounds()); } }); } catch (e) { log('debug script failed', e); }
   }
   if (process.argv.includes('--smoke-test') && dataDirArg) {
-    require('./smoke-test')({ app, petWin: () => petWin, settingsWin: () => settingsWin, setAppearance, config, state, pushData, userData, ROOT, CHARACTERS, winsnap });
+    require('./smoke-test')({ app, petWin: () => petWin, settingsWin: () => settingsWin, setAppearance, config, state, pushData, userData, ROOT, CHARACTERS, winsnap, liveCapabilities, componentStatus });
   }
 });

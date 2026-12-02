@@ -19,7 +19,10 @@
     const patch = configDiff(baseline, cfg);
     cfg = await window.pet.invoke('config:set', patch);
     baseline = clone(cfg);
-    if (patch.features) meta = await window.pet.invoke('meta');
+    if (patch.components || patch.quips || patch.providers) {
+      meta = await window.pet.invoke('meta');
+      renderComponents();
+    }
     if (patch.agents) { meta = await window.pet.invoke('meta'); launchDefaults = await window.pet.invoke('launch:defaults'); renderProviders(); renderAgents(); }
     renderAppearance(); renderNotify(); renderLaunch(); renderEnvironment();
     return cfg;
@@ -67,7 +70,8 @@
     if (!providersReady) pendingDestination = destination;
     const [name, query] = String(destination || '').split('?', 2);
     let tab = name;
-    if (!document.getElementById('tab-' + tab)) tab = 'tools';
+    if (!document.getElementById('tab-' + tab)) tab = 'providers';
+    if (tab === 'takeover' && !meta?.components?.handoff?.available) tab = 'components';
     document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== 'tab-' + tab));
     if (tab === 'providers' && query && cfg) {
@@ -83,6 +87,7 @@
     }
     if (tab === 'notifications') renderNotifications();
     if (tab === 'appearance') renderPreview();
+    if (tab === 'components' && cfg) renderComponents();
     if (tab === 'takeover' && cfg) loadSkills();
     if (tab === 'tools' && !environment && cfg) scanEnvironment();
   }
@@ -110,10 +115,10 @@
     const tools = environment.tools.filter(t => (filter === 'all' || filter === 'attention' ? filter !== 'attention' || ((t.installed||t.configured||t.dataFound)&&(!t.launchAvailable||!t.dataFound)) : t.installed||t.configured||t.dataFound) && `${t.name} ${t.entry} ${t.dataPath} ${t.model?.label||''}`.toLowerCase().includes(query));
     $('#environment-list').innerHTML = tools.map(t=>`<article class="tool-row" data-tool="${esc(t.id)}">
       <div class="tool-heading"><h2>${esc(t.name)}</h2><span class="status ${t.installed?'available':''}">${t.installed?'入口可用':t.dataFound?'发现本地数据':t.configured?'已配置，待检查':'未发现本机入口'}</span></div>
-      <div class="tool-capabilities"><span>额度：${t.providers.some(p=>p.enabled)?'已关联':t.providers.length?'未启用':'可手动关联'}</span><span>模型：${esc(t.model?.ok?(t.model.auto?`${t.model.label || '自动'}（未公开实际模型）`:t.model.label):t.modelSupported?'读取失败':'未提供读取器')}</span><span>直接转接来源：${t.handoffReadable?'可读取':t.transcript?'未找到会话位置':'暂不支持'}</span></div>
+      <div class="tool-capabilities"><span>额度：${t.providers.some(p=>p.enabled)?'已关联':t.providers.length?'未启用':'可手动关联'}</span><span>模型：${esc(t.model?.ok?(t.model.auto?`${t.model.label || '自动'}（未公开实际模型）`:t.model.label):t.modelSupported?'读取失败':'未提供读取器')}</span>${meta?.components?.handoff?.available ? `<span>直接转接来源：${t.handoffReadable?'可读取':t.transcript?'未找到会话位置':'暂不支持'}</span>` : ''}</div>
       <p class="entry-path">${esc(t.entry || '可在启动覆盖中设置入口')}</p>
       <div class="tool-actions"><button data-tool-action="launch">启动设置</button>${t.activityKey?'<button data-tool-action="activity">检测规则</button>':''}<button data-tool-action="providers">账号与额度</button>${t.preset?'<button data-tool-action="add">添加识别规则</button>':''}</div>
-      <details><summary>能力与路径详情</summary><dl><dt>本地数据</dt><dd>${esc(t.dataPath || '未配置')}（${t.dataFound?'存在':'未找到'}）</dd><dt>接手技能</dt><dd>${t.skillInstalled?'已发现技能文件；实际调用仍需目标工具支持':'未发现技能文件，转接时使用文字指令'}</dd><dt>模型说明</dt><dd>${esc(t.model?.error || t.modelNote || '模型不可识别或使用 Auto 时保留默认形象。可为自定义工具指定本地状态文件。')}</dd></dl></details>
+      <details><summary>能力与路径详情</summary><dl><dt>本地数据</dt><dd>${esc(t.dataPath || '未配置')}（${t.dataFound?'存在':'未找到'}）</dd>${meta?.components?.handoff?.available ? `<dt>接手技能</dt><dd>${t.skillInstalled?'已发现技能文件；实际调用仍需目标工具支持':'未发现技能文件，转接时使用文字指令'}</dd>` : ''}<dt>模型说明</dt><dd>${esc(t.model?.error || t.modelNote || '模型不可识别或使用 Auto 时保留默认形象。可为自定义工具指定本地状态文件。')}</dd></dl></details>
     </article>`).join('') || '<p class="empty-state">没有匹配的工具。可查看全部支持的工具，或在下方添加自定义工具。</p>';
     $('#takeover-capabilities').innerHTML = environment.tools.filter(t=>t.transcript).map(t=>`<div class="capability-line"><b>${esc(t.name)}</b><span>${t.handoffReadable?'发现来源数据':'来源路径未就绪'}</span><span>${t.skillInstalled?'已发现接手技能':'使用文字指令接手'}</span></div>`).join('');
   }
@@ -130,12 +135,43 @@
     if(action==='launch') { $('#launch-search').value=t.name; $('#launch-show-all').checked=true; renderLaunch(); }
     if(action==='activity') document.querySelector(`[data-act="${t.activityKey}"]`)?.focus();
   });
-  $('#feature-handoff').addEventListener('change', e => { cfg.features = { ...(cfg.features || {}), handoff:e.target.checked }; $('#save-msg').textContent='有未保存的更改'; });
+  const componentNames = ['modelApi', 'handoff', 'pm'];
+  function renderComponents() {
+    if (!cfg || !meta?.components) return;
+    for (const name of componentNames) {
+      const info = meta.components[name];
+      const selected = !!cfg.components?.[name];
+      const input = document.querySelector('[data-component="' + name + '"]');
+      input.checked = selected;
+      input.disabled = name !== 'pm' && !info.installed && !selected;
+      const status = document.querySelector('[data-component-status="' + name + '"]');
+      if (name === 'pm' && !info.enabled) {
+        status.textContent = '安装独立版后启用并保存。';
+      } else if (!info.installed) {
+        status.textContent = name === 'pm' ? '未找到 PM CLI。安装后重启 ToolPerch。' : (info.reason || '尚未安装扩展') + '。安装同版本扩展后重启 ToolPerch。';
+      } else if (name === 'modelApi' && info.available && !info.ready) {
+        status.textContent = '已启用。填写模型 API Key 后即可生成。';
+      } else {
+        status.textContent = info.available ? '已启用' : '已安装，未启用';
+      }
+    }
+    document.querySelectorAll('[data-capability]').forEach((element) => {
+      element.classList.toggle('hidden', !meta.components[element.dataset.capability]?.available);
+    });
+    if (!meta.components.handoff.available && !$('#tab-takeover').classList.contains('hidden')) goto('components');
+    if (meta.components.modelApi.available) renderQuips();
+  }
+  document.querySelectorAll('[data-component]').forEach((input) => input.addEventListener('change', () => {
+    cfg.components = { ...(cfg.components || {}), [input.dataset.component]: input.checked };
+    $('#save-msg').textContent = '有未保存的更改';
+  }));
+  $('#component-packs').addEventListener('click', () => window.pet.send('open-external', 'https://github.com/akane-503/ai-pet/releases'));
+  $('#component-pm').addEventListener('click', () => window.pet.send('open-external', 'https://github.com/akane-503/project-team-pm/releases'));
 
   // ---------- 接手技能：只管各工具 skills 目录下的 handoff / takeover ----------
   let skillsState = null, skillsLoading = false;
   async function loadSkills() {
-    if (skillsLoading) return;
+    if (skillsLoading || !meta?.components?.handoff?.available) return;
     skillsLoading = true;
     const host = $('#skill-tools');
     if (!skillsState) host.textContent = '正在读取本机工具…';
@@ -366,6 +402,7 @@
 
   // ---------- Quips ----------
   function renderQuips() {
+    if (!meta?.components?.modelApi?.available) return;
     cfg.quips = cfg.quips || {};
     document.querySelectorAll('[data-q]').forEach((el) => { const k = el.dataset.q; if (el.type === 'checkbox') el.checked = !!cfg.quips[k]; else el.value = cfg.quips[k] ?? ''; });
     window.pet.invoke('quips:state').then((st) => { const n = Object.values(st.counts || {}).reduce((a, b) => a + b, 0); $('#quips-msg').textContent = (st.updatedAt ? `上次 ${new Date(st.updatedAt).toLocaleString()}，已有 ${n} 句` : '还没生成过') + (st.hasKey ? '' : '（没有 DeepSeek Key）') + (st.lastError ? ' · 上次有错误' : ''); });
@@ -526,24 +563,23 @@
     applyTheme(data && data.colors ? data : { character: cfg.appearance.character === 'auto' ? (data && data.character) || cfg.appearance.favorite : cfg.appearance.character });
     $('#userdata').textContent = meta.userData;
     $('#about-meta').textContent = `版本 ${meta.version} · Electron ${meta.electron} · 窗口吸附 ${meta.snapAvailable ? '可用' : '不可用（koffi 未加载）'} · 程序目录 ${meta.root}`;
-    $('#feature-handoff').checked = cfg.features?.handoff !== false;
+    renderComponents();
     // 向导先挂上：本机扫描（launch:defaults）可能要几秒，不能让首启先看见半张设置页
     if (meta.setupNeeded) {
       window.PetOnboarding.mount({
         cfg, meta,
         invoke: (name, p) => window.pet.invoke(name, p),
-        apply: async (patch) => { cfg = await window.pet.invoke('config:set', patch); baseline = clone(cfg); meta = await window.pet.invoke('meta'); $('#feature-handoff').checked = cfg.features?.handoff !== false; renderProviders(); },
-        done: () => { $('#feature-handoff').checked = cfg.features?.handoff !== false; renderProviders(); loadSkills(); window.pet.send('refresh'); },
+        apply: async (patch) => { cfg = await window.pet.invoke('config:set', patch); baseline = clone(cfg); meta = await window.pet.invoke('meta'); renderComponents(); renderProviders(); },
+        done: () => { renderProviders(); window.pet.send('refresh'); },
       });
     }
     const st = await window.pet.invoke('state:get');
     data = { ...(data || {}), snapshots: st.snapshots, ledgers: st.ledgers, notifications: st.notifications, newsStatus: st.newsStatus, giftClaims: st.giftClaims };
-    renderProviders(); renderNotify(); renderAppearance(); renderQuips(); renderActivity(); renderAgents(); renderNotifications();
+    renderProviders(); renderNotify(); renderAppearance(); renderActivity(); renderAgents(); renderNotifications();
     // 渲染时会把 null 的默认值补成空数组/对象；吸收进 baseline，保存时才不会带上无关 diff
     baseline = clone(cfg);
-    goto(pendingDestination || (location.hash || '#tools').slice(1));
+    goto(pendingDestination || (location.hash || '#providers').slice(1));
     pendingDestination = '';
-    scanEnvironment();
     // 启动覆盖依赖本机扫描结果，放到最后填，不挡首启和额度设置
     launchDefaults = await window.pet.invoke('launch:defaults');
     renderLaunch();

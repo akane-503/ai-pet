@@ -422,6 +422,7 @@ function publicItem(item) {
     landed: item.landed,
     summary: item.summary,
     gap: item.gap,
+    deliverable: item.deliverable,
     evidenceAt: item.evidenceAt,
     ack: item.ack ? { decision: item.ack.decision, at: item.ack.at, note: item.ack.note } : null,
     badges: item.badges,

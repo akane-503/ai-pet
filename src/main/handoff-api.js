@@ -6,7 +6,7 @@ const path = require('path');
 const os = require('os');
 const zlib = require('zlib');
 const { execFileSync } = require('child_process');
-const { LATEST } = require('./handoff');
+const LATEST = path.join(os.homedir(), '.handoff', 'latest.txt');
 const cursorModel = require('./cursor-model');
 
 // 角色 → 记录格式；deepseek 角色也包括网页版，run 里再用窗口标题确认是 DSH
@@ -1157,20 +1157,7 @@ const PROMPT = `你是交接整理员。根据下面的 AI 编程对话（可能
 const COMPACT_PROMPT = '你在压缩一段较早的 AI 对话记录，供交接文档使用。保留：用户目标与关键原话、已完成的改动、被否决的方案、踩过的坑与报错原文。丢弃寒暄与重复。输出简体中文，不超过 1200 字，不要 Markdown 标题。';
 const COMPACT_AT = DIGEST_CHARS * 2.5;
 
-async function chat({ api, request, system, user, maxTokens = 8000, temperature = 0.2 }) {
-  const base = String(api.baseUrl || 'https://api.deepseek.com').replace(/\/+$/, '');
-  const payload = { model: api.model || 'deepseek-flash', temperature, max_tokens: maxTokens, thinking: { type: 'disabled' }, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] };
-  // 粘贴来的 Key 带乱码/全角字符时 fetch 只报 ByteString，这里先给出能看懂的错
-  if (/[^\x21-\x7e]/.test(String(api.apiKey || '').trim())) throw new Error('DeepSeek Key 含非 ASCII 字符（多半是复制时带了乱码或全角符号），请在设置里重新粘贴');
-  const send = () => request(base + '/chat/completions', { method: 'POST', timeoutMs: 180000, headers: { Authorization: 'Bearer ' + String(api.apiKey || '').trim(), 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-  let r = await send();
-  if (r.status === 400 && /thinking|unknown|invalid/i.test(r.text || '')) { delete payload.thinking; r = await send(); }
-  const out = r.data && r.data.choices && r.data.choices[0] && r.data.choices[0].message && r.data.choices[0].message.content;
-  if (!r.ok || !out) throw new Error(`DeepSeek ${r.status} ${String(r.text || '').slice(0, 120)}`);
-  return out.trim();
-}
-
-async function digestFor(items, { api, request, onPhase }) {
+async function digestFor(items, { api, request, onPhase, chat = require('./handoff-model').chat }) {
   const recent = buildDigest(items);
   const total = items.reduce((n, it) => n + String(it.t || '').length, 0);
   if (total <= COMPACT_AT) return { digest: recent, compacted: 0 };
@@ -1186,7 +1173,7 @@ async function digestFor(items, { api, request, onPhase }) {
   } catch (_) { return { digest: recent, compacted: 0 }; }
 }
 
-async function summarize({ digest, gitInfo, api, request }) {
+async function summarize({ digest, gitInfo, api, request, chat = require('./handoff-model').chat }) {
   const ctx = gitInfo && gitInfo.head ? `\n\n【git 实测】HEAD ${gitInfo.head}\n${gitInfo.status}\n${gitInfo.stat}` : '';
   return chat({ api, request, system: PROMPT, user: digest + ctx });
 }
@@ -1224,7 +1211,7 @@ function pruneOldHandoffs(dir, keep = 10) {
   } catch (_) { return []; }
 }
 // 全流程：找记录 → 整理 → 写 HANDOFF.md（旧文件先备份）→ 追加 latest.txt；返回 HANDOFF 路径
-async function run({ kind, dirs, winTitle, api, request, session, onRead, onWrite, onPhase, onTiming, history }) {
+async function run({ kind, dirs, winTitle, api, request, chat, session, latestFile = LATEST, onRead, onWrite, onPhase, onTiming, history }) {
   if (!api || !api.apiKey) throw new Error('没有可用的 DeepSeek Key');
   if (kind === 'dsh' && !/DeepSeek Harness|DSH/i.test(winTitle || '')) throw new Error('来源不是 DSH 桌面版');
   // 菜单里选定了会话就用它，没选才按「最近更新的」猜
@@ -1248,19 +1235,19 @@ async function run({ kind, dirs, winTitle, api, request, session, onRead, onWrit
   if (onRead) onRead(root, { transcript, label, cwd, estimate });
   const started = Date.now();
   // 超长会话先压缩旧片段，别让最早的上下文白白丢掉
-  const { digest, compacted } = await digestFor(items, { api, request, onPhase });
+  const { digest, compacted } = await digestFor(items, { api, request, onPhase, chat });
   if (onPhase) onPhase('整理交接');
-  const body = await summarize({ digest, gitInfo, api, request });
+  const body = await summarize({ digest, gitInfo, api, request, chat });
   if (onTiming) onTiming({ model: api.model || 'deepseek-flash', work: estimate.work, seconds: Math.max(0.001, (Date.now() - started) / 1000) });
   // 交接文件默认落 ~/.handoff/cache：仓库根目录不再堆 HANDOFF；文件里已带 ai-pet-project 标记，工作区照常识别
-  const dir = path.join(path.dirname(LATEST), 'cache');
+  const dir = path.join(path.dirname(latestFile), 'cache');
   // 同目录换了会话就另存，避免两个项目互相顶掉对方的交接文件
   const file = root ? pickFile({ dir, transcript, label, root }) : path.join(dir, `HANDOFF-${Date.now()}.md`);
   let backup = null, prevLines = 0;
   if (fs.existsSync(file)) {
     const prev = fs.readFileSync(file, 'utf8');
     prevLines = prev ? prev.split('\n').length : 0;
-    const bak = path.join(path.dirname(LATEST), 'backups'); fs.mkdirSync(bak, { recursive: true });
+    const bak = path.join(path.dirname(latestFile), 'backups'); fs.mkdirSync(bak, { recursive: true });
     backup = path.join(bak, `${Date.now()}-${path.basename(dir)}-HANDOFF.md`);
     fs.copyFileSync(file, backup);
   }
@@ -1271,8 +1258,8 @@ async function run({ kind, dirs, winTitle, api, request, session, onRead, onWrit
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, compose({ body, user, kind, transcript, root, sessionCwd: cwd, gitInfo, compacted, previous: backup ? { lines: prevLines, backup } : null }), 'utf8');
   fs.renameSync(tmp, file);
-  fs.mkdirSync(path.dirname(LATEST), { recursive: true });
-  fs.appendFileSync(LATEST, file + os.EOL, 'utf8');
+  fs.mkdirSync(path.dirname(latestFile), { recursive: true });
+  fs.appendFileSync(latestFile, file + os.EOL, 'utf8');
   return file;
 }
 
