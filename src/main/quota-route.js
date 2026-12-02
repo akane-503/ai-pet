@@ -51,13 +51,17 @@ function readClaude(activity, home, env) {
     if (settings === undefined) continue;
     if (!settings) return UNMATCHED;
     const selected = settings.env || {};
-    const baseUrl = selected.ANTHROPIC_BASE_URL ?? env.ANTHROPIC_BASE_URL;
+    const configured = selected.ANTHROPIC_BASE_URL;
+    const baseUrl = configured ?? env.ANTHROPIC_BASE_URL;
+    const key = selected.ANTHROPIC_AUTH_TOKEN || selected.ANTHROPIC_API_KEY
+      || env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY;
     if (!baseUrl || urlFor(baseUrl)?.origin === 'https://api.anthropic.com') return OFFICIAL;
-    return { baseUrl, key: selected.ANTHROPIC_AUTH_TOKEN || selected.ANTHROPIC_API_KEY
-      || env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY, dir: path.dirname(file), switchFile: 'claude-code.json' };
+    const route = { baseUrl, key, dir: path.dirname(file), switchFile: 'claude-code.json' };
+    // 环境变量里的地址只是候选：本机没有对应源时仍按官方登录，不能把原生工具判成中转站。
+    return configured == null ? { ...route, native: OFFICIAL } : route;
   }
   return env.ANTHROPIC_BASE_URL
-    ? { baseUrl: env.ANTHROPIC_BASE_URL, key: env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY }
+    ? { baseUrl: env.ANTHROPIC_BASE_URL, key: env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY, native: MANUAL }
     : MANUAL;
 }
 
@@ -88,11 +92,17 @@ function readCodex(activity, providers, home, env) {
   const profile = root.profile ? manifest.get('profiles.' + root.profile) : null;
   const id = profile?.model_provider || root.model_provider || 'openai';
   const selected = manifest.get('model_providers.' + id);
-  const baseUrl = selected?.base_url || (id === 'openai' && env.OPENAI_BASE_URL);
+  // 只有 config.toml 自己写了 base_url 才算显式指定中转站；OPENAI_BASE_URL 只是候选，
+  // 本机没有匹配源时仍按 Codex 原生配置走，不能把 native 工具判成中转站。
+  const configuredBaseUrl = selected?.base_url;
+  const envOnly = !configuredBaseUrl && id === 'openai' && !!env.OPENAI_BASE_URL;
+  const baseUrl = configuredBaseUrl || (envOnly ? env.OPENAI_BASE_URL : undefined);
   if (!baseUrl) return id === 'openai' ? (text === undefined ? MANUAL : OFFICIAL) : UNMATCHED;
   if (urlFor(baseUrl)?.origin === 'https://api.openai.com') return OFFICIAL;
-  const key = selected?.env_key ? env[selected.env_key] : selected?.experimental_bearer_token;
-  return { baseUrl, key, dir, switchFile: 'codex.json' };
+  const key = selected?.env_key ? env[selected.env_key]
+    : selected?.experimental_bearer_token || (envOnly ? env.OPENAI_API_KEY : undefined);
+  const route = { baseUrl, key, dir, switchFile: 'codex.json' };
+  return envOnly ? { ...route, native: text === undefined ? MANUAL : OFFICIAL } : route;
 }
 
 function readGemini(activity, providers, home, env) {
@@ -224,16 +234,12 @@ function zcodeConfiguredVendor(home) {
 
 function zcodeRoute(home, env, model) {
   const baseUrl = env.ZCODE_BASE_URL;
-  if (baseUrl) {
-    const url = urlFor(baseUrl);
-    // 非客户端地址仍按显式中转站匹配，不必读模型。
-    if (!url || !ZCODE_CLIENT_ORIGINS.has(url.origin)) {
-      return { zcode: true, baseUrl, key: env.ZCODE_API_KEY, native: false, model: null };
-    }
-  }
+  const url = urlFor(baseUrl);
+  // 环境变量地址只用来找本机匹配的额度源；客户端地址本身不是中转站。
+  const relayCandidate = !!url && !ZCODE_CLIENT_ORIGINS.has(url.origin);
   let mapping = model;
   if (!mapping) { try { mapping = hostModel.latest({ home }); } catch (_) { mapping = null; } }
-  return { zcode: true, baseUrl, key: env.ZCODE_API_KEY, native: true, model: mapping };
+  return { zcode: true, baseUrl, key: env.ZCODE_API_KEY, native: true, relayCandidate, model: mapping };
 }
 
 /**
@@ -268,14 +274,16 @@ function zcodeSelection(route, providers, home) {
 function matchRoute(route, providers, home) {
   if (route.mode) return route;
   if (route.zcode) {
-    const relay = matchRelayRoute(route, providers, home);
-    if (relay.mode === 'matched' || !route.native) return relay;
+    const relay = route.relayCandidate === false ? UNMATCHED : matchRelayRoute(route, providers, home);
+    if (relay.mode === 'matched') return relay;
     const { vendor, provider } = zcodeSelection(route, providers, home);
     if (provider) return { mode: 'matched', id: provider.id };
     // 已经知道该用哪一家却没有启用源：如实报未匹配，不能拿别家额度冒充。
     return vendor ? UNMATCHED : MANUAL;
   }
-  return matchRelayRoute(route, providers, home);
+  const relay = matchRelayRoute(route, providers, home);
+  if (relay.mode === 'matched') return relay;
+  return route.native || relay;
 }
 
 function detectQuotaRoutes(config, { home = os.homedir(), env = process.env, zcodeModel = null } = {}) {
