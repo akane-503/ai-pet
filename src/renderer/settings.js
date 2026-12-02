@@ -61,10 +61,26 @@
   };
 
   // ---------- Tabs ----------
-  function goto(tab) {
+  let pendingDestination = '';
+  let providersReady = false;
+  function goto(destination) {
+    if (!providersReady) pendingDestination = destination;
+    const [name, query] = String(destination || '').split('?', 2);
+    let tab = name;
     if (!document.getElementById('tab-' + tab)) tab = 'tools';
     document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== 'tab-' + tab));
+    if (tab === 'providers' && query && cfg) {
+      const id = new URLSearchParams(query).get('source');
+      const index = cfg.providers.findIndex((provider) => provider.id === id);
+      const card = index < 0 ? null : document.querySelector('.prov[data-i="' + index + '"]');
+      if (card) {
+        const disabled = card.closest('.prov-disabled');
+        if (disabled) disabled.open = true;
+        card.scrollIntoView({ block: 'center' });
+        card.querySelector('.name')?.focus({ preventScroll: true });
+      }
+    }
     if (tab === 'notifications') renderNotifications();
     if (tab === 'appearance') renderPreview();
     if (tab === 'takeover' && cfg) loadSkills();
@@ -202,6 +218,7 @@
     $('#providers').innerHTML = (enabled.length ? enabled.map((row) => providerCard(row.p, row.i)).join('') : empty) + folded;
     $('#add-type').innerHTML = Object.entries(meta.types).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
     renderProviderStatus();
+    providersReady = true;
   }
   function renderProviderStatus() {
     if (!cfg) return;
@@ -524,7 +541,8 @@
     renderProviders(); renderNotify(); renderAppearance(); renderQuips(); renderActivity(); renderAgents(); renderNotifications();
     // 渲染时会把 null 的默认值补成空数组/对象；吸收进 baseline，保存时才不会带上无关 diff
     baseline = clone(cfg);
-    goto((location.hash || '#tools').slice(1));
+    goto(pendingDestination || (location.hash || '#tools').slice(1));
+    pendingDestination = '';
     scanEnvironment();
     // 启动覆盖依赖本机扫描结果，放到最后填，不挡首启和额度设置
     launchDefaults = await window.pet.invoke('launch:defaults');

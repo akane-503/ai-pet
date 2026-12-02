@@ -2,7 +2,7 @@
 /*
  * 角色值守条渲染（charrail.html）。
  *
- * 只做表现：头像 + 四态环 + 工单 chip + 额度细环 + 每个角色自己的小气泡。
+ * 只做表现：头像 + 四态环 + 工单 chip + 额度细环 + 单条会话气泡。
  * 数据、排序、去重都在主进程 src/main/charrail.js；这里不读文件、不发网络。
  */
 (function () {
@@ -32,7 +32,7 @@
   const initial = (label, character) => (String(label || character || '?').trim().charAt(0) || '?');
 
   let model = null;
-  let bubbles = [];
+  let bubble = null;
   let expanded = false;
   let compact = false;
   let rosterOpen = false;
@@ -68,20 +68,20 @@
   }
 
   function showTip(entry, node) {
-    if (!compact || !tipBox) return;
+    if (!compact || !tipBox || bubbleBox.firstElementChild) return;
     tipBox.textContent = tipText(entry);
     tipBox.dataset.tone = quotaTone(entry.quota);
-    const center = node.offsetLeft + node.offsetWidth / 2;
-    const max = Math.max(30, rail.offsetWidth - 30);
-    tipBox.style.left = Math.round(Math.max(30, Math.min(center, max))) + 'px';
+    const center = anchorCenter(node);
     tipBox.hidden = false;
+    const half = tipBox.offsetWidth / 2 + 2;
+    tipBox.style.left = Math.round(Math.max(half, Math.min(center, bubbleBox.offsetWidth - half))) + 'px';
     setTimeout(() => { if (!tipBox.hidden) tipBox.classList.add('in'); }, 0);
   }
 
   function hideTip() {
     if (!tipBox) return;
     tipBox.classList.remove('in');
-    setTimeout(() => { if (!tipBox.classList.contains('in')) tipBox.hidden = true; }, 150);
+    tipBox.hidden = true;
   }
 
   function hostNode(entry, index = 0) {
@@ -180,6 +180,7 @@
     node.addEventListener('mouseleave', hideTip);
     node.addEventListener('click', (event) => {
       event.stopPropagation();
+      if (bubble && bubble.host !== entry.host) dismissBubble();
       if (compact) {
         // 召唤态点头像 = 切到该工具：主进程负责激活窗口/打开面板并让桌宠换角色。
         selected = entry.host;
@@ -267,59 +268,68 @@
     }
   }
 
-  function bubbleNode(bubble) {
-    const node = document.createElement('div');
+  function bubbleNode(message, anchor) {
+    const node = document.createElement('button');
+    node.type = 'button';
     node.className = 'bubble';
-    node.dataset.key = bubble.key;
-    node.dataset.host = bubble.host;
-    node.dataset.character = bubble.character;
-    node.setAttribute('role', 'button');
-    node.title = bubble.text;
-    const dot = document.createElement('span');
-    dot.className = 'dot';
-    dot.textContent = initial(bubble.character || bubble.host, bubble.character);
-    const text = document.createElement('span');
-    text.className = 'txt';
-    text.textContent = bubble.text;
-    node.append(dot, text);
+    node.dataset.key = message.key;
+    node.dataset.host = message.host;
+    node.dataset.tone = message.kind === 'quota' ? 'quota' : message.kind === 'submitted' ? 'confirm' : 'blocked';
+    const headline = document.createElement('span');
+    headline.className = 'msg';
+    headline.textContent = message.label || message.text;
+    node.append(headline);
+    if (message.title) {
+      const detail = document.createElement('span');
+      detail.className = 'detail';
+      detail.textContent = message.title;
+      node.append(detail);
+    }
+    node.title = [anchor.getAttribute('aria-label')?.split(' · ')[0], headline.textContent, message.title].filter(Boolean).join(' · ');
+    node.setAttribute('aria-label', node.title);
     node.addEventListener('click', (event) => {
       event.stopPropagation();
       api.open({
-        kind: bubble.kind === 'quota' ? 'quota' : 'item',
-        id: bubble.itemId,
-        source: bubble.source,
-        host: bubble.host,
+        kind: message.kind === 'quota' ? 'quota' : 'item',
+        id: message.itemId,
+        source: message.source,
+        host: message.host,
+        providerId: message.providerId,
       });
+      dismissBubble();
     });
-    setTimeout(() => node.classList.add('in'), 0);
     return node;
   }
 
-  function renderBubbles() {
-    const now = Date.now();
-    const live = bubbles
-      .filter((bubble) => bubble.expiresAt > now)
-      // 召唤态默认只露头像；点开某个宿主的详情后才显示它自己的气泡。
-      .filter((bubble) => !compact || (selected && bubble.host === selected));
-    bubbleBox.replaceChildren(...live.map(bubbleNode));
+  function anchorCenter(node) {
+    const ring = node.querySelector('.ring');
+    // offsetWidth/offsetLeft 不受头像的悬停、呼吸或入场动画影响。
+    return row.offsetLeft + node.offsetLeft + ring.offsetLeft + ring.offsetWidth / 2
+      - bubbleBox.parentElement.offsetLeft;
   }
 
-  function expireBubbles() {
-    const now = Date.now();
-    let changed = false;
-    for (const node of bubbleBox.querySelectorAll('.bubble')) {
-      const bubble = bubbles.find((item) => item.key === node.dataset.key);
-      if (!bubble || bubble.expiresAt <= now) {
-        node.classList.remove('in');
-        if (!node.dataset.out) {
-          node.dataset.out = '1';
-          setTimeout(() => node.remove(), 150);
-        }
-      }
+  function renderBubble() {
+    const anchor = bubble && Array.from(row.querySelectorAll('.host')).find((node) => node.dataset.host === bubble.host);
+    if (!anchor) { bubbleBox.replaceChildren(); return; }
+    let node = bubbleBox.firstElementChild;
+    if (node?.dataset.key !== bubble.key) {
+      node = bubbleNode(bubble, anchor);
+      bubbleBox.replaceChildren(node);
     }
-    const next = bubbles.filter((bubble) => bubble.expiresAt > now);
-    if (next.length !== bubbles.length) { bubbles = next; changed = true; }
-    if (changed) render();
+    hideTip();
+    const center = anchorCenter(anchor);
+    const left = Math.max(0, Math.min(center - node.offsetWidth / 2, bubbleBox.offsetWidth - node.offsetWidth));
+    node.style.setProperty('--bubble-x', Math.round(left) + 'px');
+    node.style.setProperty('--tail-x', Math.round(Math.max(10, Math.min(center - left, node.offsetWidth - 10))) + 'px');
+  }
+
+  let dismissedKey = '';
+  let expiryTimer;
+  function dismissBubble() {
+    clearTimeout(expiryTimer);
+    if (bubble) dismissedKey = bubble.key;
+    bubble = null;
+    bubbleBox.replaceChildren();
   }
 
   function setExpanded(value) {
@@ -340,7 +350,7 @@
     hideTip();
     renderRow();
     renderList();
-    renderBubbles();
+    renderBubble();
     resizeNow();
   }
 
@@ -348,8 +358,12 @@
     model = payload && payload.entries ? payload : null;
     compact = !!(payload && payload.mode === 'summon');
     rail.classList.toggle('compact', compact);
+    rail.dataset.side = payload?.side === 'left' ? 'left' : 'right';
     if (model && payload.currentCharacter) currentActive = payload.currentCharacter;
-    bubbles = model && Array.isArray(model.bubbles) ? model.bubbles.slice() : [];
+    clearTimeout(expiryTimer);
+    const next = model && model.bubbles?.[0];
+    bubble = next && next.expiresAt > Date.now() && next.key !== dismissedKey ? next : null;
+    if (bubble) expiryTimer = setTimeout(dismissBubble, bubble.expiresAt - Date.now());
     if (compact && model && !(Array.isArray(model.relevant) ? model.relevant : model.entries).length) rosterOpen = false;
     rail.classList.toggle('roster-open', compact && rosterOpen);
     if (selected && model) {
@@ -367,11 +381,13 @@
     rail.classList.add('in');
   });
   api.on('closing', () => {
+    dismissBubble();
     rail.classList.remove('in');
     rail.classList.add('closing');
   });
   api.on('active', (character) => {
     if (typeof character !== 'string' || !character) return;
+    if (bubble && currentActive !== character && bubble.character !== character) dismissBubble();
     currentActive = character;
     render();
   });
@@ -419,7 +435,6 @@
     if (api.leave) api.leave();
   });
 
-  setInterval(expireBubbles, 250);
   api.ready();
   // 启动就报一次尺寸（哪怕还是空条）：窗口可以按初始尺寸先显示，数据到了再长开。
   render();

@@ -7,8 +7,7 @@
  *   - 把 radar.lanes / radar.hosts 折成「一个宿主 = 一个角色」的值守条模型
  *     （排序、3/6 收起展开、状态环四态、额度细环、工单 chip）。
  *   - 把雷达跃迁、额度变化、3 小时无动作、租约过期变成每个角色自己的小气泡，
- *     并守住「同角色最多 1 个 / 全局最多 3 个 / 5 分钟同 dedupeKey 不重复 /
- *     静默时段只更新角标」这几条硬规则。
+ *     只给可见角色显示一条重要事件。同批其他事件只更新状态，避免补弹。
  *   - 读写事件台账 `%APPDATA%/AI 桌宠/team-radar-events.json`（去重与冷却）。
  *
  * 不创建窗口、不读 Electron、不发网络请求；窗口与轮询在 main.js，渲染在 charrail.html。
@@ -26,8 +25,7 @@ const ROSTER_LIMIT = 10;
 const TEXT_MAX = 24;
 const BUBBLE_MS = 6000;
 const BUBBLE_DEDUPE_MS = 5 * 60 * 1000;
-const MAX_PER_HOST = 1;
-const MAX_GLOBAL = 3;
+const MAX_GLOBAL = 1;
 const LEDGER_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const STUCK_IDLE_MINUTES = 180;
 const HOST_ACTIVE_MS = 15 * 60 * 1000;
@@ -36,8 +34,7 @@ const EVENT_FILE = 'team-radar-events.json';
 const ACTIVE_LANES = new Set(['working', 'confirm', 'review', 'blocked']);
 const LANE_ORDER = { working: 0, blocked: 1, confirm: 2, review: 3, landed: 4, queued: 5 };
 const EVENT_PRIORITY = {
-  blocked: 0, stale: 0, 'lease-expired': 0,
-  submitted: 1, quota: 2, landed: 3, recovered: 4, 'confirm-needed': 5,
+  blocked: 0, 'lease-expired': 0, quota: 1, submitted: 2, stale: 3,
 };
 const QUOTA_RANK = { ok: 0, low: 1, exhausted: 2, unknown: 3 };
 
@@ -397,7 +394,9 @@ function quotaEvents(prev, next) {
     if (!old) continue;
     const from = QUOTA_RANK[old.state] ?? 3;
     const to = QUOTA_RANK[host.state] ?? 3;
-    if (to <= from || to === 3) continue;
+    if (to === 3 || to === from || (to < from && from !== 3)) continue;
+    const providerId = host.provider || '';
+    if (!providerId || old.provider !== providerId) continue;
     const percent = Number.isFinite(host.percent) ? host.percent : null;
     const bucket = percent === null ? 'na' : Math.floor(percent / 10) * 10;
     const label = oneLine(host.label, 40) || host.host;
@@ -405,12 +404,14 @@ function quotaEvents(prev, next) {
       type: 'quota',
       id: host.host,
       source: 'quota',
+      providerId,
+      quotaState: host.state,
       host: host.host,
       character: host.character || '',
       hostLabel: label,
       // 额度提醒必须带来源（「Claude · 中转站余额不足」），不能只写「没额度了」。
       text: percent === null ? `${label} · 额度状态变了` : `${label} · 额度剩 ${percent}%`,
-      dedupeKey: `quota:${host.host}:${host.state}:${bucket}`,
+      dedupeKey: `quota:${providerId}:${host.host}:${host.state}:${bucket}`,
       at: next.generatedAt || '',
     });
   }
@@ -421,32 +422,31 @@ function quotaEvents(prev, next) {
  * 收集本轮该提醒的事件：雷达跃迁 + confirm 新增 + 3 小时无动作 + 租约过期 + 额度变差。
  * 每条事件都尽量带上 host/character，气泡才能挂在对应角色头上。
  */
-function collectEvents({ prev, next, seen } = {}) {
+function collectEvents({ prev, next } = {}) {
   const items = itemMap(next);
   const events = [];
   const keys = new Set();
-  const hasPrev = !!asObject(prev);
+  if (!asObject(prev)) return [];
   const push = (event) => {
-    if (!event || !event.dedupeKey || keys.has(event.dedupeKey)) return;
-    keys.add(event.dedupeKey);
+    if (!event || !event.dedupeKey) return;
+    const key = JSON.stringify([event.source, event.dedupeKey]);
+    if (keys.has(key)) return;
+    keys.add(key);
     events.push(event);
   };
-  // 首帧没有对比基线：36 条历史「已合入」不该在首次启动时一起弹出来。
-  if (hasPrev) {
-    for (const event of diffRadar(prev, next, { seen })) {
-      const item = items.get(`${event.source}:${event.id}`);
-      push({ ...event, host: hostOf(item), character: item ? item.character : '', needsHuman: !!(item && item.needsHuman) });
-    }
+  for (const event of diffRadar(prev, next, { scopeBySource: true })) {
+    const item = items.get(`${event.source}:${event.id}`);
+    push({ ...event, host: hostOf(item), character: item ? item.character : '', needsHuman: !!(item && item.needsHuman) });
   }
   // confirm 泳道在 diffRadar 里只做聚合；值守条要的是「哪个角色完成了」，逐条补。
   // 首帧没有对比基线，21 条历史待确认不能一次全弹，直接跳过。
   const before = new Set();
-  for (const lane of (hasPrev && Array.isArray(prev.lanes) ? prev.lanes : [])) {
+  for (const lane of (Array.isArray(prev.lanes) ? prev.lanes : [])) {
     if (!lane || lane.key !== 'confirm') continue;
     for (const item of (Array.isArray(lane.items) ? lane.items : [])) if (asObject(item)) before.add(itemKey(item));
   }
   for (const item of items.values()) {
-    if (!hasPrev || item.lane !== 'confirm' || before.has(itemKey(item))) continue;
+    if (item.lane !== 'confirm' || before.has(itemKey(item))) continue;
     push({
       type: 'submitted',
       id: item.id,
@@ -461,11 +461,12 @@ function collectEvents({ prev, next, seen } = {}) {
       dedupeKey: `${item.id}:->confirm:${item.head || ''}`,
     });
   }
+  const previousItems = itemMap(prev);
   for (const item of items.values()) {
     if (item.lane === 'landed') continue;
-    if (['working', 'confirm', 'review'].includes(item.lane)
-      && Number.isFinite(item.idleMinutes) && item.idleMinutes > STUCK_IDLE_MINUTES) {
-      const bucket = Math.floor(item.idleMinutes / 60);
+    const old = previousItems.get(itemKey(item));
+    if (item.lane === 'working' && item.idleMinutes > STUCK_IDLE_MINUTES
+      && old?.lane === 'working' && Number.isFinite(old.idleMinutes) && old.idleMinutes <= STUCK_IDLE_MINUTES) {
       push({
         type: 'stale',
         id: item.id,
@@ -474,11 +475,11 @@ function collectEvents({ prev, next, seen } = {}) {
         host: hostOf(item),
         character: item.character || '',
         at: next && next.generatedAt || '',
-        dedupeKey: `${item.id}:stale:${bucket}`,
+        dedupeKey: `${item.id}:stale:${item.lastActivityAt || item.head || ''}`,
       });
     }
     // 租约过期只对进行中/排队项有意义；待确认的历史票挂这个提醒是噪音。
-    if ((item.lane === 'working' || item.lane === 'queued') && item.leaseExpired) {
+    if ((item.lane === 'working' || item.lane === 'queued') && item.leaseExpired && old && !old.leaseExpired) {
       push({
         type: 'lease-expired',
         id: item.id,
@@ -530,53 +531,63 @@ function pruneLedger(ledger, now = Date.now(), keepMs = LEDGER_KEEP_MS) {
   return out;
 }
 
+function bubblePriority(event) {
+  if (event.type === 'submitted' && !event.needsHuman) return Infinity;
+  if (event.type === 'quota' && event.quotaState !== 'exhausted') return Infinity;
+  return EVENT_PRIORITY[event.type] ?? Infinity;
+}
+
 /**
- * 预算气泡：静默时段只记台账不弹；同角色最多 1 个、全局最多 3 个、
- * 同一 dedupeKey 5 分钟内不重复。事件即使没弹也会记进 seen，避免下一轮补弹旧消息。
+ * 每轮最多出一条。所有候选先记账，再按优先级决定实际投递。
+ * 没有可见头像、静默、其余并发项都不排队，也不占用提醒冷却。
  */
 function planBubbles(options = {}) {
   const now = Number.isFinite(options.now) ? options.now : Date.now();
-  const ledger = normalizeLedger(options.ledger);
-  const next = { version: 1, seen: { ...ledger.seen }, bubbles: { ...ledger.bubbles } };
-  const active = Array.isArray(options.active) ? options.active.filter((bubble) => asObject(bubble)) : [];
-  const usedHosts = new Set(active.map((bubble) => bubble.host));
-  let global = active.length;
-  const maxPerHost = Number.isFinite(options.maxPerHost) ? options.maxPerHost : MAX_PER_HOST;
-  const maxGlobal = Number.isFinite(options.maxGlobal) ? options.maxGlobal : MAX_GLOBAL;
-  const dedupeMs = Number.isFinite(options.dedupeMs) ? options.dedupeMs : BUBBLE_DEDUPE_MS;
-  const ttl = Number.isFinite(options.ttlMs) ? options.ttlMs : BUBBLE_MS;
-  const quiet = !!options.quiet;
-  const events = (Array.isArray(options.events) ? options.events : [])
-    .filter((event) => asObject(event) && event.host && event.dedupeKey)
-    .sort((a, b) => (EVENT_PRIORITY[a.type] ?? 9) - (EVENT_PRIORITY[b.type] ?? 9));
-  const added = [];
-  for (const event of events) {
-    const key = event.dedupeKey;
-    if (next.seen[key]) continue;
-    next.seen[key] = iso(now);
-    const last = next.bubbles[key];
-    if (last && now - Date.parse(last) < dedupeMs) continue;
-    if (quiet) { next.bubbles[key] = iso(now); continue; }
-    const perHost = active.filter((bubble) => bubble.host === event.host).length;
-    if (perHost >= maxPerHost || usedHosts.has(event.host)) continue;
-    if (global >= maxGlobal) continue;
+  const ledger = pruneLedger(options.ledger, now);
+  const visible = options.visibleHosts;
+  const valid = (host) => !visible || visible.has(host);
+  const active = options.quiet ? [] : activeBubbles(options.active, now).filter((bubble) => valid(bubble.host)).slice(0, MAX_GLOBAL);
+  const ttl = options.ttlMs ?? BUBBLE_MS;
+  const root = options.project ? path.resolve(options.project) : '';
+  const scope = process.platform === 'win32' ? root.toLowerCase() : root;
+  const candidates = [];
+  for (const event of options.events || []) {
+    if (!event || !event.host || !event.dedupeKey) continue;
+    const key = JSON.stringify([scope, event.source || '', event.dedupeKey]);
+    const last = ledger.seen[key];
+    ledger.seen[key] = iso(now);
+    if (last && now - Date.parse(last) < BUBBLE_DEDUPE_MS) continue;
+    const priority = bubblePriority(event);
+    if (Number.isFinite(priority) && !options.quiet) candidates.push({ event, key, priority });
+  }
+  candidates.sort((a, b) => a.priority - b.priority
+    || Number(b.event.host === options.currentHost) - Number(a.event.host === options.currentHost));
+  for (const { event, key, priority } of candidates) {
+    if (active.length && active[0].priority <= priority) continue;
+    if (!options.toast && !valid(event.host)) continue;
+    const channel = options.deliver ? options.deliver(event) : 'bubble';
+    if (channel === 'toast') return { added: [], active, ledger, toast: event };
+    if (channel !== 'bubble') continue;
     const bubble = {
       key,
       host: event.host,
       character: event.character || '',
       kind: event.type,
+      priority,
       itemId: event.type === 'quota' ? '' : oneLine(event.id, 40),
       source: event.source || '',
+      providerId: event.providerId || '',
       text: bubbleText(event),
+      title: oneLine(event.type === 'quota' ? event.providerLabel : event.title, 80),
+      label: { blocked: '需要处理', 'lease-expired': '租约已过期', stale: '可能卡住',
+        submitted: '等你确认', quota: '额度已用完' }[event.type],
       createdAt: now,
       expiresAt: now + ttl,
     };
-    added.push(bubble);
-    usedHosts.add(event.host);
-    global += 1;
-    next.bubbles[key] = iso(now);
+    ledger.bubbles[key] = iso(now);
+    return { added: [bubble], active: [bubble], ledger };
   }
-  return { added, ledger: pruneLedger(next, now) };
+  return { added: [], active, ledger };
 }
 
 /** 把已经过期的气泡过滤掉（渲染端也做，但主进程要能算出活跃数量）。 */
@@ -636,7 +647,6 @@ module.exports = {
   TEXT_MAX,
   BUBBLE_MS,
   BUBBLE_DEDUPE_MS,
-  MAX_PER_HOST,
   MAX_GLOBAL,
   EVENT_FILE,
   buildRail,

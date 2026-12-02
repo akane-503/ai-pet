@@ -10,11 +10,14 @@
   body { font-family: var(--font-sans); color: var(--panel-ink); }
   .rail {
     display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
-    padding: 6px; width: max-content; max-width: 460px; position: relative;
+    padding: 6px; width: max-content; min-width: min(178px, 100vw); max-width: 460px; position: relative;
   }
-  /* 悬停小气泡：只在该头像上方露一行额度，不铺信息条。 */
+  .rail[data-side="left"] { align-items: flex-end; }
+  /* 状态切换和到期共享同一透明留白，头像不会跟着上下跳动。 */
+  .bubbles { position: relative; width: 100%; height: 52px; pointer-events: none; }
+  /* 悬停小气泡：有会话提醒时让出头像上方位置。 */
   .tip {
-    position: absolute; top: 2px; transform: translateX(-50%) scale(.92);
+    position: absolute; bottom: 6px; transform: translateX(-50%) scale(.92);
     padding: 2px 7px; border-radius: var(--radius-pill);
     background: var(--panel-surface); border: 1px solid var(--panel-line);
     box-shadow: var(--panel-shadow); color: var(--panel-ink);
@@ -26,24 +29,38 @@
   .tip[data-tone="exhausted"] { color: var(--panel-danger-ink); }
   .tip[data-tone="low"] { color: var(--panel-warn-ink); }
   .tip[data-tone="ok"] { color: var(--panel-ok-ink); }
-  .bubbles { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+  #bubbles { position: absolute; inset: 0; }
   .bubble {
-    display: flex; align-items: center; gap: 6px; min-height: 24px; max-width: 300px;
-    padding: 3px 9px 3px 6px; border-radius: var(--radius-pill);
-    background: var(--panel-surface); border: 1px solid var(--panel-line);
-    box-shadow: var(--panel-shadow-lift); cursor: pointer;
-    opacity: 0; transform: translateY(4px); transition: opacity var(--dur-quick) var(--ease-out-soft), transform var(--dur-quick) var(--ease-out-soft);
+    position: absolute; bottom: 5px; left: var(--bubble-x, 0px);
+    width: max-content; max-width: min(190px, 100%); min-height: 27px;
+    padding: 5px 10px; text-align: left; font-family: inherit;
+    border: 1px solid var(--panel-line); border-radius: 12px;
+    background: var(--panel-surface); color: var(--panel-ink-strong);
+    box-shadow: 0 3px 9px var(--panel-line-strong);
+    cursor: pointer; pointer-events: auto;
+    animation: bubble-in var(--dur-quick) var(--ease-out-soft) both;
   }
-  .bubble.in { opacity: 1; transform: translateY(0); }
-  .bubble .dot {
-    width: 16px; height: 16px; border-radius: 50%; flex: none;
-    background: var(--bubble-tone, var(--color-text)); color: var(--color-surface);
-    font-size: var(--font-size-2xs); line-height: 16px; text-align: center; font-weight: 700;
+  .bubble:hover { border-color: var(--panel-line-strong); }
+  .bubble:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+  .bubble::after {
+    content: ""; position: absolute; left: var(--tail-x, 50%); bottom: -5px;
+    width: 7px; height: 7px; box-sizing: border-box;
+    background: var(--panel-surface);
+    border-right: 1px solid var(--panel-line); border-bottom: 1px solid var(--panel-line);
+    border-bottom-right-radius: 2px; transform: translateX(-50%) rotate(45deg);
+    pointer-events: none;
   }
-  .bubble .txt { font-size: var(--font-size-xs); line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .row { display: flex; align-items: flex-start; gap: 4px; }
+  @keyframes bubble-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+  .bubble .msg { display: block; font-size: var(--font-size-xs); line-height: 16px; font-weight: 650; }
+  .bubble .detail {
+    display: block; font-size: var(--font-size-2xs); line-height: 15px;
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--panel-ink-soft);
+  }
+  .bubble[data-tone="blocked"] .msg, .bubble[data-tone="quota"] .msg { color: var(--panel-danger-ink); }
+  .bubble[data-tone="confirm"] .msg { color: var(--panel-warn-ink); }
+  .row { position: relative; display: flex; align-items: flex-start; gap: 4px; }
   .host {
-    width: 64px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px;
+    position: relative; width: 64px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px;
     padding: 2px 1px 4px; border-radius: var(--radius-md); cursor: pointer;
     background: transparent; border: 0; color: inherit; font: inherit; text-align: center;
     transition: transform var(--dur-quick) var(--ease-spring), background var(--dur-quick) var(--ease-out-soft);
@@ -66,7 +83,7 @@
     45% { transform: translateY(-3px); }
   }
   /* 召唤态默认只露头像 + 状态环；工单 chip / 额度条 / 标题等详情点开才看。 */
-  .rail.compact { padding-top: 22px; max-width: 620px; }
+  .rail.compact { max-width: 620px; }
   .rail.compact .chip, .rail.compact .title, .rail.compact .quota, .rail.compact .qtext,
   .rail.compact .free, .rail.compact .extra { display: none; }
   .rail.compact .host { width: 52px; gap: 0; padding: 2px 0 4px; }
@@ -147,14 +164,14 @@
   .ticket[data-lane="confirm"] .lane, .ticket[data-lane="review"] .lane { color: var(--panel-warn-ink); }
   .ticket[data-lane="working"] .lane { color: var(--panel-ok-ink); }
   .empty { font-size: var(--font-size-xs); color: var(--panel-ink-faint); padding: 4px; }
-  /* 每个宿主固定一个颜色：有立绘用于圆环/气泡点，没有立绘用同色首字圆片兜底 */
-  [data-character="codex"] { --bubble-tone: var(--color-primary); --mono-tone: var(--color-primary); }
-  [data-character="claude"] { --bubble-tone: var(--color-warn); --mono-tone: var(--color-warn); }
-  [data-character="deepseek"] { --bubble-tone: var(--color-primary-soft); --mono-tone: var(--color-primary-soft); }
-  [data-character="zcode"] { --bubble-tone: var(--color-ok); --mono-tone: var(--color-ok); }
-  [data-character="grok"] { --bubble-tone: var(--color-muted); --mono-tone: var(--color-muted); }
-  [data-character="gemini"] { --bubble-tone: var(--color-text); --mono-tone: var(--color-text); }
-  [data-character="kimi"] { --bubble-tone: var(--color-danger); --mono-tone: var(--color-danger); }
+  /* 每个宿主的无图头像用首字圆片兜底。 */
+  [data-character="codex"] { --mono-tone: var(--color-primary); }
+  [data-character="claude"] { --mono-tone: var(--color-warn); }
+  [data-character="deepseek"] { --mono-tone: var(--color-primary-soft); }
+  [data-character="zcode"] { --mono-tone: var(--color-ok); }
+  [data-character="grok"] { --mono-tone: var(--color-muted); }
+  [data-character="gemini"] { --mono-tone: var(--color-text); }
+  [data-character="kimi"] { --mono-tone: var(--color-danger); }
   @media (prefers-reduced-motion: reduce) {
     body, body * { animation: none !important; transition: none !important; }
     .bubble { opacity: 1; transform: none; }
@@ -163,9 +180,11 @@
 </head>
 <body>
 <div id="rail" class="rail">
-  <div id="tip" class="tip" hidden></div>
-  <div id="bubbles" class="bubbles"></div>
   <div id="host-list" class="list" hidden></div>
+  <div class="bubbles">
+    <div id="tip" class="tip" hidden></div>
+    <div id="bubbles"></div>
+  </div>
   <div id="row" class="row"></div>
 </div>
 <script src="charrail.js"></script>

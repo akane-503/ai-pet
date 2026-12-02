@@ -689,7 +689,7 @@ function laneCount(radar, key) {
  *
  * @param {object|null} prev 上一次雷达
  * @param {object} next 本次雷达
- * @param {{ seen?: Set<string> }} [options]
+ * @param {{ seen?: Set<string>, scopeBySource?: boolean }} [options]
  */
 function diffRadar(prev, next, options = {}) {
   const previous = asObject(prev);
@@ -716,8 +716,9 @@ function diffRadar(prev, next, options = {}) {
       if (!type) continue;
       const head = oneLine(item.head, 64);
       const dedupeKey = `${item.id}:${fromLane}->${toLane}:${head}`;
-      if (seen.has(dedupeKey)) continue;
-      seen.add(dedupeKey);
+      const seenKey = options.scopeBySource ? JSON.stringify([item.source, dedupeKey]) : dedupeKey;
+      if (seen.has(seenKey)) continue;
+      seen.add(seenKey);
       events.push({
         type,
         id: item.id,

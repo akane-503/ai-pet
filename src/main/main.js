@@ -655,17 +655,21 @@ function showPanelAt(h, w) {
   }, 16);
 }
 function closePanel() { if (panelTween) { clearInterval(panelTween); panelTween = null; } if (panelWin && !panelWin.isDestroyed()) panelWin.close(); panelWin = null; }
-function openProjectPanel() {
+function openProjectPanel(target) {
   if (!petWin || petWin.isDestroyed()) return;
   if (!petWin.isVisible()) setPetVisible(true);
   if (panelWin && !panelWin.isDestroyed()) {
-    sendPanel('project:open');
+    if (panelWin.webContents.isLoadingMainFrame()) {
+      panelWin.webContents.once('did-finish-load', () => sendPanel('project:open', target));
+    } else {
+      sendPanel('project:open', target);
+    }
     panelWin.show();
     panelWin.focus();
     return;
   }
   togglePanel();
-  if (panelWin && !panelWin.isDestroyed()) panelWin.webContents.once('did-finish-load', () => sendPanel('project:open'));
+  if (panelWin && !panelWin.isDestroyed()) panelWin.webContents.once('did-finish-load', () => sendPanel('project:open', target));
 }
 
 // ---------- 通知 ----------
@@ -683,21 +687,24 @@ function pushNotification(ev, providerId) {
   const nc = config.data.notify;
   const quiet = notifyEngine.inQuietHours(nc.quietHours);
   if (providerId && QUOTA_POPUP_KINDS.has(ev.kind)) {
-    const now = Date.now();
-    const host = alertPolicy.hostForProvider(providerById(providerId));
-    const verdict = alertPolicy.gate({
-      mode: nc.alertMode,
-      host,
-      hostActive: hostActiveOf(host, now),
-      interacting: userInteracting(now),
-      activeOnly: true,
-      quiet,
-      now,
-      policy: alertPolicyState(),
-    });
-    saveAlertPolicy(verdict.policy);
-    // 后台额度变化不再走桌宠气泡；只进消息中心/托盘「额度提醒」。显式 toast 模式才弹系统通知。
-    if (verdict.channel === 'toast') notifyToast(n.title, n.body);
+    // 额度消息只在系统通知模式真的弹出，其他模式不应消耗值守气泡冷却。
+    if (alertPolicy.normalizeMode(nc.alertMode) === 'toast') {
+      const now = Date.now();
+      const host = alertPolicy.hostForProvider(providerById(providerId));
+      const verdict = alertPolicy.gate({
+        mode: nc.alertMode,
+        host,
+        hostActive: hostActiveOf(host, now),
+        interacting: userInteracting(now),
+        activeOnly: true,
+        quiet,
+        now,
+        policy: alertPolicyState(),
+      });
+      saveAlertPolicy(verdict.policy);
+      // 后台额度变化不再走桌宠气泡；只进消息中心/托盘「额度提醒」。显式 toast 模式才弹系统通知。
+      if (verdict.channel === 'toast') notifyToast(n.title, n.body);
+    }
     // quiet / 冷却 / 不活跃：只更新托盘与消息中心，不弹任何气泡。
   } else {
     if (nc.toast && !quiet && Notification.isSupported()) {
@@ -1022,7 +1029,7 @@ function openModuleTree() {
 const CHARRAIL_POLL_MS = 30000;
 let charRailTimer = null, charRailBusy = false, charRailReadyData = false;
 let charRailPrev = null, charRailBubbles = [], charRailModel = null;
-let charRailSize = { width: 220, height: 96 }, charRailPosAt = 0;
+let charRailSize = { width: 220, height: 96 }, charRailPosAt = 0, charRailSide = '';
 let charRailRoot = '', charRailRootAt = 0, charRailLastError = '', charRailPrevRoot = '';
 let charRailLoadDone = false, charRailNoProject = false, charRailLastResizeLog = '';
 let charRailRadar = null, charRailPrevConfirmTotal = null, charRailRelevant = 0, charRailCloseTimer = null;
@@ -1213,10 +1220,23 @@ function updateCharRailPosition(force = false) {
   charRailPosAt = now;
   const pet = petRect();
   const place = geometry.charRailPlace(pet, areaFor(displayFor(pet)), charRailSize, 2);
+  const sideChanged = charRailSide !== place.side;
+  charRailSide = place.side;
   const b = charRailWin.getBounds();
   if (b.x !== place.x || b.y !== place.y || b.width !== place.width || b.height !== place.height) {
     charRailWin.setBounds(place);
   }
+  if (sideChanged) sendCharRailData();
+}
+
+function sendCharRailData() {
+  if (!charRailWin || charRailWin.isDestroyed() || !charRailModel) return;
+  charRailWin.webContents.send('charrail:data', { ...charRailModel, side: charRailSide });
+}
+
+function clearCharRailConversation() {
+  charRailBubbles = [];
+  if (charRailModel) charRailModel.bubbles = [];
 }
 
 // 桌宠隐藏 / 全屏让位 / 设置关闭时一并隐藏；没有项目时保持隐藏。
@@ -1247,6 +1267,7 @@ function applyCharRailVisibility(reason = '') {
       log('charrail shown:', reason || 'visible');
     }
   } else if (charRailWin.isVisible() && !charRailCloseTimer) {
+    clearCharRailConversation();
     // 收起先让渲染端播 140ms 反向动画，再真正隐藏窗口。
     charRailWin.webContents.send('charrail:closing', reason || 'not showable');
     charRailCloseTimer = setTimeout(() => {
@@ -1276,11 +1297,13 @@ function armCharRailHideTimer(ms = CHARRAIL_SUMMON_MS) {
 // 鼠标移到/点一下桌宠：在脚边展开头像串；8–10 秒无交互或鼠标移开自动收起。
 function summonCharRail(reason = 'pet') {
   if (!charRailEnabled() || charRailModeValue() !== 'summon') return;
+  const opening = !charRailSummoned;
   charRailSummoned = true;
+  if (opening) markUserInteract();
   clearCharRailTimers();
   if (!charRailWin || charRailWin.isDestroyed()) syncCharRail();
   applyCharRailVisibility('summon:' + reason);
-  if (!charRailModel) refreshCharRail({ force: true });
+  if (opening || !charRailModel) refreshCharRail({ force: true });
   armCharRailHideTimer();
 }
 
@@ -1294,6 +1317,7 @@ function dismissCharRail(reason = 'dismiss') {
   if (charRailModeValue() !== 'summon') return;
   charRailSummoned = false;
   charRailPinned = false;
+  clearCharRailConversation();
   clearCharRailTimers();
   applyCharRailVisibility(reason);
 }
@@ -1351,6 +1375,9 @@ function charRailRates(radar) {
 }
 
 function hideCharRail(reason = '') {
+  clearCharRailConversation();
+  charRailPrev = null;
+  charRailPrevRoot = '';
   charRailReadyData = false;
   charRailNoProject = true;
   charRailModel = null;
@@ -1394,49 +1421,53 @@ async function refreshCharRail(options = {}) {
     // 托盘角标和值守条共用这一次雷达结果；不再单独起第二个定时器。
     applyTeamPulse(radar);
     const ledger = await charrail.readEventLedger(userData);
-    const seen = new Set(Object.keys(ledger.seen));
-    const prev = charRailPrevRoot === root ? charRailPrev : null;
-    const events = charrail.collectEvents({ prev, next: radar, seen });
+    const sameProject = charRailPrevRoot === root;
+    const events = charrail.collectEvents({ prev: sameProject ? charRailPrev : null, next: radar });
     charRailRadar = radar;
     const mode = alertPolicy.normalizeMode(config.data.notify.alertMode);
     const quietNow = notifyEngine.inQuietHours(config.data.notify.quietHours);
     const interacting = userInteracting(now);
     const currentHost = currentHostName();
-    const visibleHosts = charrail.activeHostSet(radar, now, [currentHost]);
-    const hostLabels = new Map((Array.isArray(radar.hosts) ? radar.hosts : [])
-      .filter((host) => host && host.host).map((host) => [host.host, host.label || host.host]));
-    let policy = alertPolicyState();
-    const railEvents = [];
-    const toastEvents = [];
-    // 每个事件先过提醒门槛：quiet 下宿主不活跃且用户没在交互 → 只更新角标；toast 走系统通知。
-    for (const event of events) {
-      if (!event.host || !visibleHosts.has(event.host)) continue;
-      const active = hostActiveOf(event.host, now);
-      const verdict = alertPolicy.gate({
-        mode, host: event.host, hostActive: active, interacting, quiet: quietNow, now, policy,
-      });
-      policy = verdict.policy;
-      if (!verdict.allow) continue;
-      if (verdict.channel === 'toast') toastEvents.push(event);
-      // 后台工单变化只进托盘角标；只有用户正在交互时才在值守条里弹小气泡。
-      else if (interacting) railEvents.push(event);
-    }
-    saveAlertPolicy(policy);
-    for (const event of toastEvents) {
-      notifyToast(`AI 桌宠 · ${hostLabels.get(event.host) || event.host}`, charrail.bubbleText(event));
-    }
-    charRailBubbles = charrail.activeBubbles(charRailBubbles, now);
-    const planned = charrail.planBubbles({
-      events: railEvents,
-      active: charRailBubbles,
-      ledger,
-      now,
-    });
-    charRailBubbles = [...charRailBubbles, ...planned.added];
-    await charrail.writeEventLedger(userData, planned.ledger);
+    const railMode = charRailModeValue();
     const model = charrail.buildRail({ radar, rates: charRailRates(radar), now, currentHost, knownCharacters: rosterCharacters() });
+    const visibleHosts = new Set();
+    if (petWin && !petWin.isDestroyed() && petWin.isVisible() && (railMode === 'always' || charRailSummoned)) {
+      const shown = railMode === 'summon' ? model.relevant : model.collapsed;
+      for (const { host } of shown) visibleHosts.add(host);
+    }
+    let policy = alertPolicyState();
+    const planned = charrail.planBubbles({
+      events,
+      active: sameProject ? charRailBubbles : [],
+      project: root,
+      visibleHosts,
+      currentHost,
+      now,
+      quiet: quietNow,
+      toast: mode === 'toast',
+      ledger,
+      deliver: (event) => {
+        if (event.type === 'quota') {
+          const source = providerById(event.providerId);
+          if (!source?.enabled) return null;
+          event.providerLabel = source.name;
+        }
+        const verdict = alertPolicy.gate({
+          mode, host: event.host, hostActive: hostActiveOf(event.host, now),
+          interacting, quiet: quietNow, now, policy,
+        });
+        policy = verdict.policy;
+        return verdict.allow ? verdict.channel : null;
+      },
+    });
+    saveAlertPolicy(policy);
+    if (planned.toast) {
+      const event = planned.toast;
+      notifyToast(`AI 桌宠 · ${event.hostLabel || event.host}`, charrail.bubbleText(event));
+    }
+    charRailBubbles = planned.active;
     model.bubbles = charRailBubbles;
-    model.mode = charRailModeValue();
+    model.mode = railMode;
     model.currentCharacter = currentCharacter || resolveCharacter();
     charRailRelevant = Array.isArray(model.relevant) ? model.relevant.length : 0;
     charRailPrev = radar;
@@ -1446,9 +1477,9 @@ async function refreshCharRail(options = {}) {
     charRailReadyData = model.entries.length > 0;
     charRailNoProject = !charRailReadyData;
     // 「N 项等你确认」每天最多一次；首次快照只记基线，避免启动就弹。
-    const prevConfirm = charRailPrevConfirmTotal;
+    const prevConfirm = sameProject ? charRailPrevConfirmTotal : null;
     charRailPrevConfirmTotal = model.totals.confirm;
-    if (prevConfirm !== null && model.totals.confirm > prevConfirm) {
+    if (prevConfirm !== null && model.totals.confirm > prevConfirm && !planned.added.length && !planned.toast) {
       const digest = alertPolicy.gate({
         mode, host: '', hostActive: anyHostActive(now), interacting, digest: true, quiet: quietNow, now, policy: alertPolicyState(),
       });
@@ -1461,10 +1492,11 @@ async function refreshCharRail(options = {}) {
       }
     }
     if (!charRailWin || charRailWin.isDestroyed()) return;
-    charRailWin.webContents.send('charrail:data', model);
+    sendCharRailData();
     // 数据到达也能显示（不等 resize）；随后渲染端按真实内容报尺寸再长开。
     applyCharRailVisibility('data');
     if (charRailReadyData) charRailLastError = '';
+    await charrail.writeEventLedger(userData, planned.ledger);
   } catch (error) {
     const message = error && error.message ? error.message : '读取失败';
     if (message !== charRailLastError) log('charrail refresh failed', message);
@@ -2647,7 +2679,7 @@ ipcMain.on('charrail:ready', (e) => {
   if (!charRailOwns(e)) return;
   log('charrail ready');
   if (charRailModel) {
-    e.sender.send('charrail:data', charRailModel);
+    sendCharRailData();
     applyCharRailVisibility('ready');
   } else {
     refreshCharRail({ force: true });
@@ -2655,9 +2687,10 @@ ipcMain.on('charrail:ready', (e) => {
 });
 ipcMain.on('charrail:resize', (e, size) => {
   if (!charRailOwns(e) || !size) return;
+  // 4 DIP 对齐，常见 DPI 比例换算后不会裁掉末端的物理像素。
   const next = {
-    width: Math.max(40, Math.min(900, Math.round(Number(size.width) || 0))),
-    height: Math.max(20, Math.min(600, Math.round(Number(size.height) || 0))),
+    width: Math.max(40, Math.min(900, Math.ceil((Number(size.width) || 0) / 4) * 4)),
+    height: Math.max(20, Math.min(600, Math.ceil((Number(size.height) || 0) / 4) * 4)),
   };
   const key = next.width + 'x' + next.height;
   if (charRailSize.width !== next.width || charRailSize.height !== next.height) {
@@ -2676,9 +2709,12 @@ ipcMain.on('charrail:ignore', (e, ignore) => {
 });
 ipcMain.on('charrail:open', (e, target) => {
   if (!charRailOwns(e) || !target || typeof target !== 'object') return;
-  // 点额度气泡去额度页；点工单气泡/头像列表去项目进度（同一套「项目进度」入口）。
-  if (target.kind === 'quota') openSettings('providers');
-  else openProjectPanel();
+  if (target.kind === 'quota') {
+    const provider = providerById(target.providerId);
+    openSettings(provider ? 'providers?source=' + encodeURIComponent(provider.id) : 'providers');
+  } else if (target.kind === 'item' && charRailPrevRoot) {
+    openProjectPanel({ root: charRailPrevRoot, id: target.id, source: target.source });
+  }
 });
 ipcMain.on('charrail:focus', (e, target) => {
   if (!charRailOwns(e) || !target || typeof target !== 'object') return;
@@ -2867,6 +2903,7 @@ ipcMain.handle('config:set', (e, next) => {
   if (!config.save()) throw new Error('设置未能写入，请检查本机文件是否可写');
   if (next.autostart !== undefined) setAutostart(next.autostart);
   if (next.refresh) scheduleRefresh();
+  if (next.notify && charRailBubbles.length) { clearCharRailConversation(); sendCharRailData(); }
   if (next.features) { QUOTA_ONLY = config.data.features?.handoff === false; updateTrayMenu(); }
   if (next.agents) { updateTrayMenu(); launcher.discover(agents()); }
   const routesChanged = syncQuotaRoutes();
