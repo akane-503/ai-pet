@@ -372,7 +372,7 @@
       detail.textContent = message.title;
       node.append(detail);
     }
-    node.setAttribute('aria-label', [anchor.getAttribute('aria-label')?.split(' · ')[0], headline.textContent, message.title].filter(Boolean).join(' · '));
+    node.setAttribute('aria-label', [anchor.getAttribute('aria-label')?.split(' · ')[0], headline.textContent, message.title, message.hint].filter(Boolean).join(' · '));
     node.addEventListener('click', (event) => {
       event.stopPropagation();
       api.open({

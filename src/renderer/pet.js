@@ -650,7 +650,9 @@
     bubbleMode = 'status'; handoffContent.hidden = false;
     puffText.textContent = '';
     puffText.title = '';
-    $('#handoff-target').textContent = `${view.done ? '' : `${view.step}/4 · `}交给 ${view.target}`;
+    $('#handoff-target').textContent = view.sponsorKind
+      ? view.target
+      : `${view.done ? '' : `${view.step}/4 · `}交给 ${view.target}`;
     $('#handoff-target').title = view.target;
     $('#handoff-heading').textContent = view.heading;
     $('#handoff-detail').textContent = view.detail;
@@ -658,9 +660,11 @@
     bar.hidden = pct === null;
     if (pct !== null) { bar.firstElementChild.style.width = pct + '%'; bar.setAttribute('aria-valuenow', pct); }
     handoffContent.title = [view.target, view.detail, view.project ? `工作区：${view.project}` : ''].filter(Boolean).join('\n');
+    $('#handoff-copy').hidden = !view.canCopy;
     $('#handoff-copy').disabled = !view.canCopy;
     $('#handoff-copy').textContent = view.manualSource ? '复制给原 AI' : '复制指令';
     $('#handoff-return').hidden = !view.canMarkReturned;
+    $('#handoff-open').hidden = !view.canOpenPanel;
     $('#handoff-cancel').hidden = !!view.done;
     $('#handoff-close').hidden = !view.done;
     const dots = $('#handoff-steps').children;
@@ -669,10 +673,16 @@
     if (changed) { handoffContent.classList.remove('changed'); void handoffContent.offsetWidth; handoffContent.classList.add('changed'); }
     if (view.done) bubbleTimer = setTimeout(() => { if (handoffView && handoffView.id === view.id) hideBubble(); }, view.autoCloseMs || 18000);
   }
-  for (const action of ['copy', 'cancel', 'close', 'return']) $('#handoff-' + action).addEventListener('click', (e) => {
+  for (const action of ['copy', 'cancel', 'close', 'return', 'open']) $('#handoff-' + action).addEventListener('click', (e) => {
     e.stopPropagation(); if (!handoffView) return;
     // hideBubble 会把 handoffView 置空，id 必须先取好
     const jobId = handoffView.id;
+    if (action === 'open') {
+      const root = handoffView.repoRoot || '';
+      window.pet.send('panel:project', { root });
+      hideBubble();
+      return;
+    }
     if (action === 'close') hideBubble();
     const ipcAction = action === 'return' ? 'mark-returned' : action;
     window.pet.send('handoff:action', { action: ipcAction, id: jobId });

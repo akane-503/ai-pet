@@ -1,0 +1,5 @@
+file: C:\Users\31557\.handoff\cache\HANDOFF-SPONSOR-sponsor-gate-2.md
+target: 项目管理
+heading: 有件事需要你拍板
+detail: 可行性过线：要删数据 回 PM 会话回复「批准」或「不批准」，并说明原因。
+button: (none)

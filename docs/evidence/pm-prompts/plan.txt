@@ -1,0 +1,5 @@
+file: C:\Users\31557\.handoff\cache\HANDOFF-SPONSOR-sponsor-gate-46.md
+target: 项目管理
+heading: 计划需要你确认
+detail: 确认一次计划 回 PM 会话回复「可以」开始；要改就说明要改的地方。
+button: (none)

@@ -1550,7 +1550,11 @@ async function refreshCharRail(options = {}) {
       saveAlertPolicy(digest.policy);
       if (digest.allow) {
         const title = `${model.totals.confirm} 项等你确认`;
-        const body = '值守条和项目进度都在等你点头';
+        const first = model.entries.flatMap((entry) => entry.tickets || []).find((ticket) => ticket.lane === 'confirm');
+        const more = model.totals.confirm > 1 ? ` 等 ${model.totals.confirm} 项` : '';
+        const body = first
+          ? `${first.id} ${first.title}${more}；打开项目进度，在「等你确认」点通过或标有问题`
+          : '打开项目进度，在「等你确认」点通过或标有问题';
         if (digest.channel === 'toast') notifyToast('ToolPerch · 等你确认', body);
         else if (digest.channel === 'bubble') sendQuietNotice({ kind: 'confirm-digest', title, body });
       }
@@ -2263,6 +2267,7 @@ function announceExternalHandoff(latest) {
   const repoRoot = handoff.workspaceOf(latest.file) || '';
   const view = handoffExternal.viewFromLatest(latest, handoff.goalOf, { repoRoot });
   if (repoRoot) view.repoRoot = repoRoot;
+  view.canOpenPanel = !!view.canOpenPanel && canUsePm();
   const note = handoffExternal.notificationFromLatest(latest, handoff.goalOf);
   const tool = handoffExternal.toolForExternalHandoff(latest.file);
 
@@ -2281,7 +2286,7 @@ function announceExternalHandoff(latest) {
     done: true,
     cancelled: false,
     steps: [{ s: 'ok' }, { s: 'ok' }, { s: 'ok' }, { s: 'ok' }],
-    project: repoRoot || '',
+    project: view.repoRoot || repoRoot || '',
   };
 
   if (decision.channel === 'silent') {
@@ -2731,6 +2736,12 @@ ipcMain.on('context-menu', (_e, pt) => {
 registerTransferIpc();
 ipcMain.on('handoff:action', (e, action) => { if (canUseHandoff() && petWin && e.sender === petWin.webContents) handoffAction(action); });
 ipcMain.on('panel:toggle', () => togglePanel());
+ipcMain.on('panel:project', (e, payload) => {
+  if (!petWin || !canUsePm() || e.sender !== petWin.webContents) return;
+  const root = payload && typeof payload.root === 'string' ? payload.root : '';
+  if (root) openProjectPanel({ root });
+  else if (!panelWin || panelWin.isDestroyed()) togglePanel();
+});
 ipcMain.on('panel:close', () => closePanel());
 ipcMain.on('panel:size', (e, { h, w }) => { if (!panelWin || panelWin.isDestroyed()) return; const b = panelWin.getBounds(); if (panelShown && Math.abs(b.height - h) < 2 && (Number(w) || b.width) === b.width) return; showPanelAt(h, w); });
 ipcMain.on('panel:ready', () => pushData());

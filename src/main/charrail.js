@@ -448,7 +448,13 @@ function collectEvents({ prev, next } = {}) {
   };
   for (const event of diffRadar(prev, next, { scopeBySource: true })) {
     const item = items.get(`${event.source}:${event.id}`);
-    push({ ...event, host: hostOf(item), character: item ? item.character : '', needsHuman: !!(item && item.needsHuman) });
+    push({
+      ...event,
+      host: hostOf(item),
+      character: item ? item.character : '',
+      needsHuman: !!(item && item.needsHuman),
+      gap: oneLine(item && (item.gap || item.blockedReason), 120),
+    });
   }
   // confirm 泳道在 diffRadar 里只做聚合；值守条要的是「哪个角色完成了」，逐条补。
   // 首帧没有对比基线，21 条历史待确认不能一次全弹，直接跳过。
@@ -464,13 +470,15 @@ function collectEvents({ prev, next } = {}) {
       id: item.id,
       source: item.source,
       title: item.title,
+      gap: oneLine(item.gap, 120),
+      deliverable: oneLine(item.deliverable, 160),
       host: hostOf(item),
       character: item.character || '',
       needsHuman: true,
       fromLane: '',
       toLane: 'confirm',
       at: next && next.generatedAt || '',
-      dedupeKey: `${item.id}:->confirm:${item.head || ''}`,
+      dedupeKey: `${item.id}:->confirm:${item.head || ''}:${oneLine(item.gap, 120)}`,
     });
   }
   const previousItems = itemMap(prev);
@@ -484,6 +492,7 @@ function collectEvents({ prev, next } = {}) {
         id: item.id,
         source: item.source,
         title: item.title,
+        gap: oneLine(item.gap || item.blockedReason, 120),
         host: hostOf(item),
         character: item.character || '',
         at: next && next.generatedAt || '',
@@ -497,6 +506,7 @@ function collectEvents({ prev, next } = {}) {
         id: item.id,
         source: item.source,
         title: item.title,
+        gap: oneLine(item.gap || item.blockedReason, 120),
         host: hostOf(item),
         character: item.character || '',
         at: next && next.generatedAt || '',
@@ -511,11 +521,11 @@ function collectEvents({ prev, next } = {}) {
 function bubbleText(event) {
   const type = event && event.type;
   const id = oneLine(event && event.id, 16);
-  if (type === 'submitted') return bubbleLine(`${id} 完成，等你确认`);
+  if (type === 'submitted') return bubbleLine(event && event.gap ? `${id} 验收有缺口` : `${id} 完成，等你确认`);
   if (type === 'landed') return bubbleLine(`${id} 已合入 main`);
-  if (type === 'stale') return bubbleLine(`${id} 3 小时没动静，可能卡住`);
-  if (type === 'lease-expired') return bubbleLine(`${id} 租约过期，可能卡住`);
-  if (type === 'blocked') return bubbleLine(`${id} 可能卡住`);
+  if (type === 'stale') return bubbleLine(`${id} 3 小时没更新，可能卡住`);
+  if (type === 'lease-expired') return bubbleLine(`${id} 认领已过期，可能卡住`);
+  if (type === 'blocked') return bubbleLine(event && event.gap ? `${id} ${oneLine(event.gap, 20)}` : `${id} 可能卡住`);
   if (type === 'quota') return bubbleLine(event.text || '额度状态变了');
   if (type === 'recovered') return bubbleLine(`${id} 又动起来了`);
   return bubbleLine(event && (event.text || event.title) || '有新进展');
@@ -580,6 +590,8 @@ function planBubbles(options = {}) {
     const channel = options.deliver ? options.deliver(event) : 'bubble';
     if (channel === 'toast') return { added: [], active, ledger, toast: event };
     if (channel !== 'bubble') continue;
+    const gap = oneLine(event.gap, 120);
+    const confirm = event.type === 'submitted';
     const bubble = {
       key,
       host: event.host,
@@ -590,9 +602,12 @@ function planBubbles(options = {}) {
       source: event.source || '',
       providerId: event.providerId || '',
       text: bubbleText(event),
-      title: oneLine(event.type === 'quota' ? event.providerLabel : event.title, 80),
-      label: { blocked: '需要处理', 'lease-expired': '租约已过期', stale: '可能卡住',
-        submitted: '等你确认', quota: '额度已用完' }[event.type],
+      title: oneLine(event.type === 'quota' ? event.providerLabel
+        : (gap && (event.type === 'submitted' || event.type === 'blocked') ? `${event.id} ${gap}` : event.title), 80),
+      label: confirm ? (gap ? '验收有缺口' : '等你确认')
+        : { blocked: '需要处理', 'lease-expired': '认领已过期', stale: '可能卡住',
+          submitted: '等你确认', quota: '额度已用完' }[event.type],
+      hint: event.type === 'quota' ? '点开额度设置' : confirm ? '点开项目进度，在「等你确认」里通过或标有问题' : '点开项目进度查看',
       createdAt: now,
       expiresAt: now + ttl,
     };

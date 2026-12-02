@@ -1,0 +1,5 @@
+file: C:\Users\31557\AppData\Local\Temp\aipet-pm-prompt-shot-Bw8tpn\long.md
+target: 项目进度
+heading: 交付物等你验收
+detail: 这是一段很长的中文交付说明，用来验证气泡不会把半句话截断成看不懂的碎片，也不会把内部状… 在「项目进度 → 等你确认」点「通过」，或点「有问题」并填一行原因。
+button: 去验收

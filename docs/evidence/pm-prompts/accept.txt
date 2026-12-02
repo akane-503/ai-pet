@@ -1,0 +1,5 @@
+file: C:\Users\31557\.handoff\cache\HANDOFF-SPONSOR-deliverable-ready-49.md
+target: 修复 Cursor 识别与转接在 v1.4.0 失效
+heading: 验收有缺口
+detail: 缺口：本机已装 v1.4.0 未覆盖替换；转接只验到来源识别/会话读取/目标清单，未真正向目标发送指令；Cursor 新版 Agent chats … 在「项目进度 → 等你确认」点「通过」，或点「有问题」并填一行原因。
+button: 去验收
