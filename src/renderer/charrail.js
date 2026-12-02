@@ -57,35 +57,128 @@
     return '';
   }
 
-  // 悬停头像顶部的一行小气泡：余额 / 百分比 / 免费 / 已用完 / 未知。
-  function tipText(entry) {
-    const quota = entry.quota || {};
-    if (quota.state === 'exhausted' || (Number.isFinite(quota.percent) && quota.percent <= 0 && quota.state !== 'unknown')) return '已用完';
-    if (quota.amountLabel) return quota.amountLabel;
-    if (Number.isFinite(quota.percent)) return quota.percent + '%';
-    if (quota.free) return '免费';
-    return '未知';
+  let pointerTip = '';
+  let focusTip = '';
+  let tipTimer;
+
+  function tipPart(tag, className, text) {
+    const node = document.createElement(tag);
+    node.className = className;
+    node.textContent = text;
+    return node;
   }
 
-  function showTip(entry, node) {
-    if (!compact || !tipBox || bubbleBox.firstElementChild) return;
-    tipBox.textContent = tipText(entry);
-    tipBox.dataset.tone = quotaTone(entry.quota);
-    const center = anchorCenter(node);
+  function tipQuota(entry) {
+    const quota = entry.quota || {};
+    if (quota.state === 'exhausted') return '额度已用完';
+    if (quota.amountLabel) return quota.amountLabel;
+    if (Number.isFinite(quota.percent)) return '余量 ' + quota.percent + '%';
+    if (quota.free) return '免费';
+    return quota.availability || '未匹配额度源';
+  }
+
+  function showTip() {
+    const key = pointerTip || focusTip;
+    const node = [...row.children].find((child) => child.dataset.tipKey === key);
+    if (!node || bubbleBox.firstElementChild || rail.classList.contains('closing')) {
+      hideTip();
+      return;
+    }
+    const entry = node.tipEntry;
+    const header = tipPart('div', 'tip-head', '');
+    if (entry) {
+      header.append(
+        tipPart('strong', 'tip-name', entry.label),
+        tipPart('span', 'tip-status', entry.stateLabel),
+      );
+    } else {
+      header.append(tipPart('strong', 'tip-name', '更多角色'));
+    }
+    tipBox.replaceChildren(header);
+    tipBox.dataset.status = entry?.state || '';
+    tipBox.dataset.recent = String(!!entry?.recentActivity);
+    if (!entry) {
+      tipBox.append(tipPart('div', 'tip-meta', node.getAttribute('aria-label')));
+    } else {
+      if (entry.chip) {
+        tipBox.append(
+          tipPart('div', 'tip-meta', [entry.chip.id, entry.lastActivityLabel].filter(Boolean).join(' · ')),
+          tipPart('div', 'tip-task', entry.chip.title),
+        );
+        if (entry.reason && entry.reason !== entry.chip.title) {
+          tipBox.append(tipPart('div', 'tip-meta', entry.reason));
+        }
+      } else if (!entry.placeholder) {
+        tipBox.append(tipPart('div', 'tip-meta',
+          entry.recentActivityLabel ? '上次活动 ' + entry.recentActivityLabel : '暂无进行中的工单'));
+      }
+
+      if (!entry.placeholder) {
+        const details = tipPart('div', 'tip-details', '');
+        const value = tipPart('span', 'tip-quota', tipQuota(entry));
+        value.dataset.tone = quotaTone(entry.quota);
+        if (entry.quota?.model) details.append(tipPart('span', 'tip-model', entry.quota.model));
+        details.append(value);
+        tipBox.append(details);
+        const note = entry.quota?.note;
+        if (note && !entry.quota.availability && note !== value.textContent) {
+          tipBox.append(tipPart('div', 'tip-meta', note));
+        }
+      }
+    }
+    row.querySelector('[aria-describedby="tip"]')?.removeAttribute('aria-describedby');
+    node.setAttribute('aria-describedby', 'tip');
     tipBox.hidden = false;
-    const half = tipBox.offsetWidth / 2 + 2;
-    tipBox.style.left = Math.round(Math.max(half, Math.min(center, bubbleBox.offsetWidth - half))) + 'px';
-    setTimeout(() => { if (!tipBox.hidden) tipBox.classList.add('in'); }, 0);
+    const center = anchorCenter(node);
+    const left = Math.max(0, Math.min(center - tipBox.offsetWidth / 2, bubbleBox.offsetWidth - tipBox.offsetWidth));
+    tipBox.style.setProperty('--tip-x', Math.round(left) + 'px');
+    tipBox.style.setProperty('--tail-x', Math.round(Math.max(10, Math.min(center - left, tipBox.offsetWidth - 10))) + 'px');
+    bubbleBox.parentElement.style.setProperty('--tooltip-space', tipBox.offsetHeight + 13 + 'px');
+    resizeNow();
   }
 
   function hideTip() {
-    if (!tipBox) return;
-    tipBox.classList.remove('in');
+    clearTimeout(tipTimer);
+    if (tipBox.hidden) return;
+    row.querySelector('[aria-describedby="tip"]')?.removeAttribute('aria-describedby');
     tipBox.hidden = true;
+    bubbleBox.parentElement.style.removeProperty('--tooltip-space');
+    resizeNow();
+  }
+
+  function setPointerTip(key) {
+    if (pointerTip === key) return;
+    pointerTip = key;
+    clearTimeout(tipTimer);
+    if (key) {
+      hideTip();
+      tipTimer = setTimeout(showTip, 140);
+    } else if (focusTip) showTip();
+    else hideTip();
+  }
+
+  function bindTip(node, key, entry) {
+    node.dataset.tipKey = key;
+    node.tipEntry = entry;
+    node.addEventListener('mouseenter', () => setPointerTip(key));
+    node.addEventListener('mouseleave', () => {
+      if (pointerTip === key) setPointerTip('');
+    });
+    node.addEventListener('focus', () => {
+      if (node.matches(':focus-visible')) {
+        focusTip = key;
+        showTip();
+      }
+    });
+    node.addEventListener('blur', () => {
+      if (focusTip === key) focusTip = '';
+      if (pointerTip) showTip(); else hideTip();
+    });
   }
 
   function hostNode(entry, index = 0) {
-    const node = document.createElement('div');
+    const node = document.createElement('button');
+    node.type = 'button';
     node.className = 'host'
       + (selected === entry.host ? ' selected' : '')
       + (currentActive && entry.character === currentActive ? ' active' : '');
@@ -93,17 +186,12 @@
     node.dataset.host = entry.host;
     node.dataset.state = entry.state;
     node.dataset.character = entry.character;
-    node.setAttribute('role', 'button');
+    node.dataset.recent = String(!!entry.recentActivity);
+    node.dataset.placeholder = String(!!entry.placeholder);
     node.setAttribute('aria-label', entry.label + ' · ' + entry.stateLabel);
-    const hover = [entry.label, entry.stateLabel];
-    if (entry.reason) hover.push(entry.reason);
-    if (entry.chip) hover.push(entry.chip.id + ' ' + entry.chip.title);
-    if (entry.worktree) hover.push(entry.worktree);
-    if (entry.lastActivityLabel) hover.push(entry.lastActivityLabel);
-    if (entry.quota && entry.quota.note) hover.push(entry.quota.note);
-    node.title = hover.join(' · ');
+    bindTip(node, entry.host, entry);
 
-    const ring = document.createElement('div');
+    const ring = document.createElement('span');
     ring.className = 'ring';
     const url = faceUrl(entry.character);
     if (!url) node.dataset.mono = '1';
@@ -143,7 +231,7 @@
     }
     node.append(ring);
 
-    const chip = document.createElement('div');
+    const chip = document.createElement('span');
     chip.className = 'chip';
     if (entry.chip) {
       const id = document.createElement('b');
@@ -154,13 +242,13 @@
     }
     node.append(chip);
 
-    const title = document.createElement('div');
+    const title = document.createElement('span');
     title.className = 'title';
     title.textContent = entry.chip ? entry.chip.title : '';
     if (!title.textContent) title.hidden = true;
     node.append(title);
 
-    const quota = document.createElement('div');
+    const quota = document.createElement('span');
     quota.className = 'quota';
     quota.dataset.quota = quotaTone(entry.quota);
     const fill = document.createElement('i');
@@ -171,13 +259,11 @@
 
     const text = quotaText(entry.quota);
     if (text) {
-      const qtext = document.createElement('div');
+      const qtext = document.createElement('span');
       qtext.className = 'qtext';
       qtext.textContent = text;
       node.append(qtext);
     }
-    node.addEventListener('mouseenter', () => showTip(entry, node));
-    node.addEventListener('mouseleave', hideTip);
     node.addEventListener('click', (event) => {
       event.stopPropagation();
       if (bubble && bubble.host !== entry.host) dismissBubble();
@@ -211,7 +297,8 @@
       button.className = 'more';
       button.type = 'button';
       button.textContent = '+' + more;
-      button.title = compact ? '展开完整花名册（还有 ' + more + ' 个角色）' : '还有 ' + more + ' 个角色，点开看全部';
+      button.setAttribute('aria-label', '展开其余 ' + more + ' 个角色');
+      bindTip(button, '+more');
       button.addEventListener('click', (event) => {
         event.stopPropagation();
         if (compact) {
@@ -259,7 +346,7 @@
       lane.className = 'lane';
       lane.textContent = ticket.laneLabel;
       button.append(id, title, lane);
-      button.title = ticket.title + (ticket.worktree ? ' · ' + ticket.worktree : '');
+      button.setAttribute('aria-label', [ticket.id, ticket.title, ticket.laneLabel, ticket.worktree].filter(Boolean).join(' · '));
       button.addEventListener('click', (event) => {
         event.stopPropagation();
         api.open({ kind: 'item', id: ticket.id, source: ticket.source, host: entry.host });
@@ -285,8 +372,7 @@
       detail.textContent = message.title;
       node.append(detail);
     }
-    node.title = [anchor.getAttribute('aria-label')?.split(' · ')[0], headline.textContent, message.title].filter(Boolean).join(' · ');
-    node.setAttribute('aria-label', node.title);
+    node.setAttribute('aria-label', [anchor.getAttribute('aria-label')?.split(' · ')[0], headline.textContent, message.title].filter(Boolean).join(' · '));
     node.addEventListener('click', (event) => {
       event.stopPropagation();
       api.open({
@@ -304,8 +390,8 @@
   function anchorCenter(node) {
     const ring = node.querySelector('.ring');
     // offsetWidth/offsetLeft 不受头像的悬停、呼吸或入场动画影响。
-    return row.offsetLeft + node.offsetLeft + ring.offsetLeft + ring.offsetWidth / 2
-      - bubbleBox.parentElement.offsetLeft;
+    const avatarCenter = ring ? ring.offsetLeft + ring.offsetWidth / 2 : node.offsetWidth / 2;
+    return row.offsetLeft + node.offsetLeft + avatarCenter - bubbleBox.parentElement.offsetLeft;
   }
 
   function renderBubble() {
@@ -330,6 +416,7 @@
     if (bubble) dismissedKey = bubble.key;
     bubble = null;
     bubbleBox.replaceChildren();
+    if (pointerTip || focusTip) showTip();
   }
 
   function setExpanded(value) {
@@ -347,10 +434,13 @@
   }
 
   function render() {
-    hideTip();
+    const active = document.activeElement;
+    const focused = row.contains(active) ? active.dataset.tipKey : '';
     renderRow();
     renderList();
     renderBubble();
+    if (focused) [...row.children].find((node) => node.dataset.tipKey === focused)?.focus({ preventScroll: true });
+    if ((pointerTip || focusTip) && !bubbleBox.firstElementChild) showTip();
     resizeNow();
   }
 
@@ -381,6 +471,9 @@
     rail.classList.add('in');
   });
   api.on('closing', () => {
+    pointerTip = '';
+    focusTip = '';
+    hideTip();
     dismissBubble();
     rail.classList.remove('in');
     rail.classList.add('closing');
@@ -419,6 +512,7 @@
 
   document.addEventListener('mousemove', (event) => {
     const target = document.elementFromPoint(event.clientX, event.clientY);
+    setPointerTip(target?.closest('[data-tip-key]')?.dataset.tipKey || '');
     const hit = !!(target && target.closest('.host, .bubble, .more, .list'));
     if (hit !== lastHit) {
       lastHit = hit;
@@ -431,6 +525,8 @@
     }
   });
   document.addEventListener('mouseleave', () => {
+    pointerTip = '';
+    hideTip();
     if (lastHit !== false) { lastHit = false; api.ignoreMouse(true); }
     if (api.leave) api.leave();
   });

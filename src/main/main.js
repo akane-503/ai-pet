@@ -1125,9 +1125,21 @@ async function applyActualHostModel(radar, projectRoot) {
   } catch (_) { /* 只读探测失败：不冒充模型，沿用 radar 原值 */ }
   return radar;
 }
-function visibleRadarHosts(radar, now = Date.now()) {
+function recentCharRailActivity() {
+  const details = { ...lastActivity.details };
+  if (lastActivity.active && lastActivity.at) details[lastActivity.active] = lastActivity.at;
+  if (foreground.tool && foreground.at) details[foreground.tool] = Math.max(details[foreground.tool] || 0, foreground.at);
+  const hosts = {};
+  for (const [tool, at] of Object.entries(details)) {
+    const host = alertPolicy.hostForTool(tool);
+    if (host && Number.isFinite(at)) hosts[host] = Math.max(hosts[host] || 0, at);
+  }
+  return hosts;
+}
+
+function visibleRadarHosts(radar, now = Date.now(), activeHosts = []) {
   if (!radar || !Array.isArray(radar.hosts)) return radar;
-  radar.hosts = charrail.filterHosts(radar, { currentHost: currentHostName(), now });
+  radar.hosts = charrail.filterHosts(radar, { currentHost: currentHostName(), now, activeHosts });
   return radar;
 }
 function notifyToast(title, body) {
@@ -1419,7 +1431,9 @@ async function refreshCharRail(options = {}) {
     // ZCode 的 zhipu 默认映射先按 DB 实际模型改掉，再挡掉已禁用 provider 与不活跃耗尽源。
     await applyActualHostModel(radar, root);
     filterDisabledHosts(radar);
-    visibleRadarHosts(radar, now);
+    const activityByHost = recentCharRailActivity();
+    visibleRadarHosts(radar, now, Object.keys(activityByHost).filter((host) =>
+      activityByHost[host] <= now && now - activityByHost[host] <= alertPolicy.HOST_ACTIVE_MS));
     // 托盘角标和值守条共用这一次雷达结果；不再单独起第二个定时器。
     applyTeamPulse(radar);
     const ledger = await charrail.readEventLedger(userData);
@@ -1431,7 +1445,7 @@ async function refreshCharRail(options = {}) {
     const interacting = userInteracting(now);
     const currentHost = currentHostName();
     const railMode = charRailModeValue();
-    const model = charrail.buildRail({ radar, rates: charRailRates(radar), now, currentHost, knownCharacters: rosterCharacters() });
+    const model = charrail.buildRail({ radar, rates: charRailRates(radar), now, currentHost, activityByHost, knownCharacters: rosterCharacters() });
     const visibleHosts = new Set();
     if (petWin && !petWin.isDestroyed() && petWin.isVisible() && (railMode === 'always' || charRailSummoned)) {
       const shown = railMode === 'summon' ? model.relevant : model.collapsed;

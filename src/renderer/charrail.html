@@ -13,22 +13,47 @@
     padding: 6px; width: max-content; min-width: min(178px, 100vw); max-width: 460px; position: relative;
   }
   .rail[data-side="left"] { align-items: flex-end; }
-  /* 状态切换和到期共享同一透明留白，头像不会跟着上下跳动。 */
-  .bubbles { position: relative; width: 100%; height: 52px; pointer-events: none; }
-  /* 悬停小气泡：有会话提醒时让出头像上方位置。 */
-  .tip {
-    position: absolute; bottom: 6px; transform: translateX(-50%) scale(.92);
-    padding: 2px 7px; border-radius: var(--radius-pill);
-    background: var(--panel-surface); border: 1px solid var(--panel-line);
-    box-shadow: var(--panel-shadow); color: var(--panel-ink);
-    font-size: var(--font-size-2xs); line-height: 14px; white-space: nowrap;
-    pointer-events: none; opacity: 0;
-    transition: opacity 160ms var(--ease-out-soft), transform 160ms var(--ease-spring);
+  /* 卡片长高时只向头像上方扩展。会话气泡沿用原来的留白。 */
+  .bubbles {
+    position: relative; width: 100%; height: max(52px, var(--tooltip-space, 0px)); pointer-events: none;
   }
-  .tip.in { opacity: 1; transform: translateX(-50%) scale(1); }
-  .tip[data-tone="exhausted"] { color: var(--panel-danger-ink); }
-  .tip[data-tone="low"] { color: var(--panel-warn-ink); }
-  .tip[data-tone="ok"] { color: var(--panel-ok-ink); }
+  .tip {
+    position: absolute; bottom: 7px; left: var(--tip-x, 0px);
+    box-sizing: border-box; width: max-content; max-width: min(224px, 100%);
+    padding: 8px 10px; border-radius: 12px;
+    border: 1px solid var(--panel-line); background: var(--panel-surface);
+    box-shadow: 0 3px 9px var(--panel-line-strong);
+    color: var(--panel-ink); font-size: var(--font-size-xs); line-height: 16px;
+    overflow-wrap: anywhere; pointer-events: none; animation: bubble-in var(--dur-quick) var(--ease-out-soft) both;
+  }
+  .tip::after {
+    content: ""; position: absolute; left: var(--tail-x, 50%); bottom: -4px;
+    width: 6px; height: 6px; box-sizing: border-box; background: var(--panel-surface);
+    border-right: 1px solid var(--panel-line); border-bottom: 1px solid var(--panel-line);
+    transform: translateX(-50%) rotate(45deg);
+  }
+  .tip-head, .tip-details { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
+  .tip-name { min-width: 0; color: var(--panel-ink-strong); font-weight: 700; }
+  .tip-status {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: var(--font-size-2xs); color: var(--panel-ink-soft); white-space: nowrap;
+  }
+  .tip-status::before {
+    content: ""; width: 5px; height: 5px; border-radius: 50%;
+    background: var(--color-hint);
+  }
+  .tip[data-recent="true"] .tip-status::before,
+  .tip[data-status="working"] .tip-status::before { background: var(--color-ok); }
+  .tip[data-status="confirm"] .tip-status::before { background: var(--color-warn); }
+  .tip[data-status="blocked"] .tip-status::before { background: var(--color-danger); }
+  .tip-head + .tip-meta { margin-top: 4px; }
+  .tip-meta, .tip-model { color: var(--panel-ink-soft); font-size: var(--font-size-2xs); line-height: 14px; }
+  .tip-task { color: var(--panel-ink-strong); }
+  .tip-details { margin-top: 5px; padding-top: 4px; border-top: 1px solid var(--panel-line); }
+  .tip-quota { font-size: var(--font-size-2xs); color: var(--panel-ink-soft); }
+  .tip-quota[data-tone="exhausted"] { color: var(--panel-danger-ink); }
+  .tip-quota[data-tone="low"] { color: var(--panel-warn-ink); }
+  .tip-quota[data-tone="ok"] { color: var(--panel-ok-ink); }
   #bubbles { position: absolute; inset: 0; }
   .bubble {
     position: absolute; bottom: 5px; left: var(--bubble-x, 0px);
@@ -67,6 +92,7 @@
   }
   .host:hover { background: var(--pet-halo); transform: translateY(-2px) scale(1.06); z-index: 2; }
   .host.selected { background: var(--panel-idle-soft); }
+  .host:focus-visible, .more:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
   .host.active .ring { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 38%, transparent); }
   /* 展开 200ms + 头像 30ms stagger；收起 140ms 反向。 */
   .rail.in .host, .rail.in .more { animation: host-in 200ms var(--ease-out-soft) both; animation-delay: calc(var(--i, 0) * 30ms); }
@@ -109,7 +135,10 @@
   .host[data-state="confirm"] .ring { border-color: var(--color-warn); animation: rr-bounce 1.8s var(--ease-out-soft) infinite; }
   .host[data-state="blocked"] .ring { border-color: var(--color-danger); animation: rr-shake 2.2s ease-in-out infinite; }
   .host[data-state="blocked"] .face, .host[data-state="blocked"] .mono { filter: grayscale(.85) brightness(.92); }
-  .host[data-state="idle"] .face, .host[data-state="idle"] .mono { filter: grayscale(.65) saturate(.55); opacity: .82; }
+  .host[data-state="idle"][data-recent="true"] .ring { border-color: var(--color-ok); }
+  .host[data-placeholder="true"] .face, .host[data-placeholder="true"] .mono {
+    filter: grayscale(.65) saturate(.55); opacity: .82;
+  }
   @keyframes rr-breathe {
     0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-ok) 0%, transparent); }
     50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-ok) 26%, transparent); }
@@ -182,7 +211,7 @@
 <div id="rail" class="rail">
   <div id="host-list" class="list" hidden></div>
   <div class="bubbles">
-    <div id="tip" class="tip" hidden></div>
+    <div id="tip" class="tip" role="tooltip" hidden></div>
     <div id="bubbles"></div>
   </div>
   <div id="row" class="row"></div>

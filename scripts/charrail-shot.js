@@ -25,6 +25,7 @@ const { defaultConfig } = require('../src/main/config');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT = process.env.AIPET_CHARRAIL_SHOT_DIR || path.join(ROOT, 'out', 'teamboard');
+const BASELINE = process.env.AIPET_CHARRAIL_BASELINE_RENDERER;
 const PROFILE = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-charrail-shot-'));
 const PRELOAD = path.join(PROFILE, 'mock-preload.js');
 const NOW = Date.parse('2026-12-01T10:00:00.000Z');
@@ -162,8 +163,27 @@ const RIGHT = { ...SUMMON, side: 'right', bubbles: planned([
     providerId: 'codex-official', providerLabel: 'Codex 官方额度' }),
 ]) };
 const QUIET = { ...CONFIRM, bubbles: planned(TICKET_EVENTS, { quiet: true }) };
+const LONG_TITLE = '更新本机桌宠的五张常驻立绘并核对新版本保留当前模型';
+const codexConfirm = ENTRY('codex', { tickets: [TICKET('T-029', LONG_TITLE, 'confirm')], percent: 82,
+  note: '7 天已用 18%' });
+codexConfirm.chip.title = LONG_TITLE;
+const fish = ENTRY('dsh', { tickets: [], percent: null, model: 'deepseek-flash' });
+fish.host = 'zcode';
+fish.label = 'ZCode · DeepSeek';
+fish.stateLabel = '最近活跃';
+fish.recentActivity = true;
+fish.recentActivityLabel = '2 分钟前';
+fish.quota.note = '';
+fish.quota.availability = '未绑定额度源';
+const HOVER = { ...model([codexConfirm, fish], [], 'summon'), relevant: [codexConfirm, fish], relevantMore: 11 };
+const HOVER_CASES = {
+  'hover-codex': { fixture: { ...HOVER, side: 'left' }, anchor: '[data-host="codex"]', scale: 1.25 },
+  'hover-deepseek': { fixture: { ...HOVER, side: 'right' }, anchor: '[data-host="zcode"]', scale: 1.5 },
+  'hover-more': { fixture: HOVER, anchor: '.more', scale: 1.25 },
+};
 const FIXTURES = { idle: IDLE, working: WORKING, confirm: CONFIRM, bubble: BUBBLE,
-  summon: SUMMON, quiet: QUIET, left: LEFT, right: RIGHT };
+  summon: SUMMON, quiet: QUIET, left: LEFT, right: RIGHT,
+  ...Object.fromEntries(Object.entries(HOVER_CASES).map(([name, props]) => [name, props.fixture])) };
 
 const PANEL_PROJECT = 'D:/fixture-project';
 const COCKPIT = buildCockpit({
@@ -238,7 +258,7 @@ async function main() {
     if (message.level === 'error') consoleErrors.push(message.message);
   });
   win.setMenu(null);
-  await win.loadFile(path.join(ROOT, 'src', 'renderer', 'charrail.html'));
+  await win.loadFile(path.join(BASELINE || path.join(ROOT, 'src', 'renderer'), 'charrail.html'));
   await wait(250);
   win.setOpacity(0);
   win.showInactive();
@@ -247,15 +267,17 @@ async function main() {
   await dbg.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   // 透明条在纯透明背景上看不清：垫一层桌面感的浅灰，只为截图证据，不影响真实窗口。
   await win.webContents.executeJavaScript("document.documentElement.style.background = '#dbe3f0'; true");
-  for (const name of Object.keys(FIXTURES)) {
-    const scale = name === 'left' ? 1.25 : name === 'right' ? 1.5 : 1;
+  const scenes = BASELINE ? Object.keys(HOVER_CASES) : Object.keys(FIXTURES);
+  for (const name of scenes) {
+    const hover = HOVER_CASES[name];
+    const scale = hover?.scale ?? (name === 'left' ? 1.25 : name === 'right' ? 1.5 : 1);
     await dbg.sendCommand('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: scale, mobile: false });
-    await win.webContents.executeJavaScript(`window.__push(${JSON.stringify(name)}); true`);
+    await win.webContents.executeJavaScript(`document.dispatchEvent(new MouseEvent('mouseleave')); window.__push(${JSON.stringify(name)}); true`);
     await wait(300);
-    if (name === 'summon') {
-      // 悬停第一个头像，截出额度小气泡。
-      await win.webContents.executeJavaScript("document.querySelector('.host').dispatchEvent(new MouseEvent('mouseenter')); true");
-      await wait(200);
+    if (hover || name === 'summon') {
+      const target = JSON.stringify(hover?.anchor || '.host');
+      await win.webContents.executeJavaScript(`document.querySelector(${target}).dispatchEvent(new MouseEvent('mouseenter')); true`);
+      await wait(280);
     }
     // 只截值守条本身：按渲染后的真实尺寸收紧窗口，避免大片空白。
     const box = await win.webContents.executeJavaScript(
@@ -263,11 +285,13 @@ async function main() {
     );
     // 用同一几何函数验证屏幕边缘下的窗口范围；浏览器页仍在透明窗口内离屏采样。
     const area = { x: -1280, y: 0, width: 1280, height: 800 };
-    const pet = { x: name === 'left' ? -92 : -1280, y: 1, width: 92, height: 120 };
+    const left = name === 'left' || hover?.fixture.side === 'left';
+    const pet = { x: left ? -92 : -1280, y: hover ? 680 : 1, width: 92, height: 120 };
     const place = charRailPlace(pet, area, { width: Math.ceil(box.w / 4) * 4, height: Math.ceil(box.h / 4) * 4 }, 2);
     assert.ok(place.x >= area.x && place.x + place.width <= area.x + area.width);
     assert.ok(place.y >= area.y && place.y + place.height <= area.y + area.height);
     if (name === 'left' || name === 'right') assert.equal(place.side, name);
+    if (hover) assert.equal(place.y + place.height, area.y + area.height - 2, '悬停时头像继续贴脚');
     win.setContentSize(place.width, place.height);
     await wait(180);
     await win.webContents.executeJavaScript('document.fonts.ready.then(() => true)');
@@ -290,10 +314,67 @@ async function main() {
       assert.ok(metrics.x >= 0 && metrics.right <= metrics.width, name);
       assert.ok(Math.abs(metrics.center - metrics.tail) <= 3, name + ' tail follows the exact avatar');
     }
+    if (hover && !BASELINE) {
+      const info = await win.webContents.executeJavaScript(`(() => {
+        const tip = document.getElementById('tip');
+        const anchor = document.querySelector(${JSON.stringify(hover.anchor)});
+        const box = tip.getBoundingClientRect();
+        const face = anchor.querySelector('.face');
+        const task = tip.querySelector('.tip-task');
+        const events = window.__ignore;
+        const x = Math.round((box.left + box.right) / 2);
+        const y = Math.round((box.top + box.bottom) / 2);
+        const shown = !tip.hidden;
+        const owner = anchor.getAttribute('aria-describedby');
+        const taskHeight = task?.getBoundingClientRect().height;
+        const ring = anchor.getBoundingClientRect().top;
+        document.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y }));
+        return { shown, text: tip.textContent, x: box.left, right: box.right,
+          bottom: box.bottom, top: box.top, width: innerWidth, ring,
+          pointer: getComputedStyle(tip).pointerEvents, ignored: events.at(-1),
+          nativeTitles: document.querySelectorAll('.rail [title]').length, owner,
+          taskLines: task ? taskHeight / parseFloat(getComputedStyle(task).lineHeight) : 0,
+          filter: face && getComputedStyle(face).filter };
+      })()`);
+      assert.ok(info.shown && info.owner === 'tip' && info.nativeTitles === 0, name + ' ' + JSON.stringify(info));
+      assert.ok(info.x >= 0 && info.right <= info.width && info.top >= 0 && info.bottom < info.ring, name + ' ' + JSON.stringify(info));
+      assert.equal(info.pointer, 'none');
+      assert.equal(info.ignored, true);
+      if (name === 'hover-codex') {
+        assert.ok(info.text.includes(LONG_TITLE) && info.taskLines >= 2);
+      } else if (name === 'hover-deepseek') {
+        assert.ok(info.text.includes('最近活跃') && info.text.includes('deepseek-flash') && info.text.includes('未绑定额度源'));
+        assert.equal(info.filter, 'none');
+      } else {
+        assert.ok(info.text.includes('展开其余 11 个角色'));
+      }
+      // 穿透测试的自造 mousemove 同时触发离开，回到头像才重取截图。
+      await win.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(hover.anchor)})
+        .dispatchEvent(new MouseEvent('mouseenter')); true`);
+      await wait(220);
+    }
     const image = await win.webContents.capturePage();
     fs.writeFileSync(path.join(OUT, 'charrail-' + name + '.png'), image.toPNG());
+    if (hover && !BASELINE) {
+      const left = await win.webContents.executeJavaScript(`(() => {
+        document.querySelector(${JSON.stringify(hover.anchor)}).dispatchEvent(new MouseEvent('mouseleave'));
+        return document.getElementById('tip').hidden;
+      })()`);
+      assert.equal(left, true, '离开头像后卡片收起');
+    }
+  }
+  if (BASELINE) {
+    console.log('Baseline Electron hover scenes captured.');
+    dbg.detach();
+    win.destroy();
+    app.quit();
+    return;
   }
   await win.webContents.executeJavaScript("window.__push('left'); true");
+  await win.webContents.executeJavaScript("document.querySelector('.host').dispatchEvent(new MouseEvent('mouseenter')); true");
+  await wait(240);
+  assert.equal(await win.webContents.executeJavaScript("document.getElementById('tip').hidden"), true,
+    '事件提醒存在时悬停卡不抢占同一位置');
   const click = await win.webContents.executeJavaScript(`(() => {
     const bubble = document.querySelector('.bubble');
     const r = bubble.getBoundingClientRect();
@@ -356,7 +437,7 @@ async function main() {
   await win.webContents.executeJavaScript("window.__event('goto', 'providers?source=another'); true");
   assert.equal(await win.webContents.executeJavaScript('document.activeElement.value'), '另一个额度源');
   assert.deepEqual(consoleErrors, []);
-  console.log('8 Electron scenes passed, including exact task and provider destinations.');
+  console.log(`${scenes.length} Electron scenes passed, including hover cards and exact task and provider destinations.`);
   dbg.detach();
   win.destroy();
   app.quit();

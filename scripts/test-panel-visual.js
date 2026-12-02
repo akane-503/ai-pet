@@ -440,7 +440,7 @@ test('char rail state classes and reduced motion are present in the renderer', (
   }
   assert.match(charRailCss, /\.host\[data-state="working"\] \.ring \{[^}]*animation: rr-breathe/);
   assert.match(charRailCss, /\.host\[data-state="blocked"\] \.face[^{]*\{[^}]*grayscale/);
-  assert.match(charRailCss, /\.host\[data-state="idle"\] \.face[^{]*\{[^}]*grayscale/);
+  assert.match(charRailCss, /\.host\[data-placeholder="true"\] \.face[^{]*\{[^}]*grayscale/);
   assert.match(charRailCss, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*animation: none !important;[\s\S]*transition: none !important;/);
   assert.match(charRailHtml, /tokens\.css[\s\S]*<style>/);
   assert.match(charRailJs, /classList\.add\('in'\)/);
@@ -1002,8 +1002,8 @@ test('main applies the actual model and active-host filter before rail and cockp
   assert.match(mainSource, /hostModel\.read\(\{ projectRoot \}\)/);
   assert.match(mainSource, /hostModel\.applyHosts\(radar\.hosts, mapping\)/);
   assert.match(mainSource, /function visibleRadarHosts/);
-  assert.match(mainSource, /charrail\.filterHosts\(radar, \{ currentHost: currentHostName\(\), now \}\)/);
-  assert.match(mainSource, /await applyActualHostModel\(radar, root\);\s*\n\s*filterDisabledHosts\(radar\);\s*\n\s*visibleRadarHosts\(radar/);
+  assert.match(mainSource, /charrail\.filterHosts\(radar, \{ currentHost: currentHostName\(\), now, activeHosts \}\)/);
+  assert.match(mainSource, /await applyActualHostModel\(radar, root\);\s*\n\s*filterDisabledHosts\(radar\);[\s\S]*?visibleRadarHosts\(radar/);
   // 面板的 cockpit:read / cockpit:ack 也走同一套 override。
   assert.match(mainSource, /ipcMain\.handle\('cockpit:read'[\s\S]*?applyActualHostModel\(radar, root\);[\s\S]*?visibleRadarHosts\(radar\)/);
   assert.match(mainSource, /ipcMain\.handle\('cockpit:ack'[\s\S]*?applyActualHostModel\(radar, root\);[\s\S]*?visibleRadarHosts\(radar\)/);
@@ -1069,22 +1069,52 @@ test('disabled relay hosts disappear before rail and cockpit render', () => {
   assert.ok(!model.roster.some((entry) => entry.character === 'claude'));
   assert.match(mainSource, /function filterDisabledHosts\(radar\)/);
   assert.match(mainSource, /charrail\.filterEnabledHosts\(radar, enabledProviderIdentity\(\)\)/);
-  assert.match(mainSource, /filterDisabledHosts\(radar\);\s*\n\s*visibleRadarHosts\(radar/);
+  assert.match(mainSource, /filterDisabledHosts\(radar\);[\s\S]*?visibleRadarHosts\(radar/);
   assert.match(mainSource, /pruneDisabledNotifications\(\)/);
   assert.match(mainSource, /state\.data\.notifications\.filter\(\(n\) => !n\.providerId \|\| ids\.has\(n\.providerId\)\)/);
   assert.match(mainSource, /Object\.entries\(state\.data\.snapshots\)\.filter\(\(\[id\]\) => enabledIds\.has\(id\)\)/);
 });
 
-test('hovering an avatar shows a small quota tip and never a persistent info bar', () => {
-  assert.match(charRailHtml, /id="tip" class="tip"/);
-  assert.match(charRailCss, /\.tip \{[\s\S]*?position: absolute; bottom: 6px;/);
-  assert.match(charRailJs, /function tipText\(entry\)/);
-  assert.match(charRailJs, /return '已用完';/);
-  assert.match(charRailJs, /return '免费';/);
-  assert.match(charRailJs, /return '未知';/);
-  assert.match(charRailJs, /node\.addEventListener\('mouseenter', \(\) => showTip\(entry, node\)\)/);
-  assert.match(charRailJs, /node\.addEventListener\('mouseleave', hideTip\)/);
+test('rail tooltips use non-interactive styled help with native button labels', () => {
+  assert.match(charRailHtml, /id="tip" class="tip" role="tooltip" hidden/);
+  assert.match(charRailCss, /\.tip \{[\s\S]*?pointer-events: none;/);
+  assert.doesNotMatch(charRailJs, /(?:node|button)\.title *=[^=]/);
+  assert.match(charRailJs, /node.setAttribute\('aria-describedby', 'tip'\)/);
+  assert.match(charRailJs, /function tipQuota\(entry\)/);
+  assert.match(charRailJs, /return quota.availability \|\| '未匹配额度源';/);
   assert.match(preloadSource, /summon: \(\) => ipcRenderer\.send\('charrail:summon'\)/);
+});
+
+test('recent ZCode activity stays distinct from the DeepSeek account and expires', () => {
+  const title = '更新本机桌宠的五张常驻立绘并核对新包能保留现用模型';
+  const radar = railRadar([['confirm', [railItem({ id: 'T-029', host: 'codex', title, lane: 'confirm' })]]],
+    hostModel.applyHosts([
+      hostFact({ host: 'codex', label: 'Codex' }),
+      hostFact({ host: 'zcode', label: 'ZCode', character: 'zcode', provider: 'zhipu' }),
+      hostFact({ host: 'dsh', character: 'deepseek', provider: 'deepseek', amountLabel: '¥31' }),
+    ], ZCODE_DB_MAPPING));
+  const active = charrail.buildRail({ radar, now: NOW, currentHost: 'codex',
+    activityByHost: { zcode: NOW - 2 * 60000 } });
+  const fish = active.relevant.find((entry) => entry.host === 'zcode');
+  assert.equal(fish.character, 'deepseek');
+  assert.equal(fish.state, 'idle', '无工单不误报为在做');
+  assert.equal(fish.stateLabel, '最近活跃');
+  assert.equal(fish.recentActivityLabel, '2 分钟前');
+  assert.equal(fish.quota.availability, '未绑定额度源');
+  assert.equal(fish.quota.percent, null);
+  assert.equal(fish.quota.amountLabel, '');
+  assert.equal(active.relevant.find((entry) => entry.host === 'codex').chip.title, title);
+
+  const expired = charrail.buildRail({ radar, now: NOW,
+    activeHosts: ['zcode'], activityByHost: { zcode: NOW - 16 * 60000 } });
+  const idleFish = expired.relevant.find((entry) => entry.host === 'zcode');
+  assert.equal(idleFish.stateLabel, '空闲');
+  assert.equal(idleFish.recentActivityLabel, '');
+  assert.equal(idleFish.quota.availability, '未绑定额度源');
+  const hidden = charrail.buildRail({ radar, now: NOW,
+    activityByHost: { zcode: NOW - 16 * 60000 }, knownCharacters: KNOWN_CHARACTERS });
+  assert.ok(!hidden.relevant.some((entry) => entry.host === 'zcode'));
+  assert.equal(hidden.roster.find((entry) => entry.character === 'deepseek').stateLabel, '未检测到活动');
 });
 
 test('background quota/task changes go to the tray menu, not the pet bubble', () => {
@@ -1143,7 +1173,7 @@ test('summon animations, stagger and state motion degrade to static under reduce
   assert.match(charRailCss, /@keyframes rr-bounce/);
   assert.match(charRailCss, /\.host\[data-state="confirm"\] \.ring \{[^}]*rr-bounce/);
   assert.match(charRailCss, /\.host\.active \.ring \{ box-shadow:/);
-  assert.match(charRailCss, /\.tip\.in \{ opacity: 1; transform: translateX\(-50%\) scale\(1\); \}/);
+  assert.match(charRailCss, /\.tip \{[^}]*animation: bubble-in/);
   assert.match(charRailCss, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*animation: none !important;[\s\S]*transition: none !important;/);
   assert.match(charRailJs, /rail\.classList\.add\('in'\)/);
   assert.match(charRailJs, /rail\.classList\.add\('closing'\)/);
