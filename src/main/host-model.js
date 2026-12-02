@@ -25,6 +25,7 @@ const SESSION_LIMIT = 8;
 const DEFAULT_DB = path.join(process.env.USERPROFILE || os.homedir(), '.zcode', 'cli', 'db', 'db.sqlite');
 
 const cache = new Map();
+const latestCache = new Map();
 
 function oneLine(value, max) {
   const text = String(value ?? '').replace(/\s+/g, ' ').trim();
@@ -107,6 +108,22 @@ const MODEL_QUERY = `
   order by m.time_created desc
   limit 1`;
 
+// 额度路由没有项目上下文，只需要「最近一轮用的是哪家模型」；仍按最近会话限量取，不扫全表。
+const LATEST_QUERY = `
+  select json_extract(m.data, '$.modelId') as modelId,
+         json_extract(m.data, '$.providerId') as providerId,
+         m.time_created as at
+  from message m
+  join (
+    select id from session
+    order by time_updated desc
+    limit ?
+  ) s on s.id = m.session_id
+  where json_extract(m.data, '$.role') = 'assistant'
+    and json_extract(m.data, '$.modelId') is not null
+  order by m.time_created desc
+  limit 1`;
+
 /**
  * 读当前项目最新 assistant 消息的模型。缓存 30 秒；失败/无模型返回 null。
  * @param {{ projectRoot:string, dbPath?:string, now?:number }} options
@@ -141,6 +158,40 @@ async function read(options = {}) {
   return value;
 }
 
-function clearCache() { cache.clear(); }
+function clearCache() { cache.clear(); latestCache.clear(); }
 
-module.exports = { DEFAULT_DB, CACHE_MS, SESSION_LIMIT, MODEL_QUERY, mapModel, applyHosts, read, clearCache };
+/**
+ * 读本机最近一轮 ZCode 模型（不限定项目）。额度路由在 10 秒轮询里调用，
+ * 缓存 30 秒；DB 缺失/打不开/模型不认识都返回 null，由调用方保守处理。
+ * @param {{ home?:string, dbPath?:string, now?:number }} options
+ */
+function latest(options = {}) {
+  const home = typeof options.home === 'string' && options.home ? options.home : (process.env.USERPROFILE || os.homedir());
+  const dbPath = options.dbPath || path.join(home, '.zcode', 'cli', 'db', 'db.sqlite');
+  const now = Number.isFinite(options.now) ? options.now : Date.now();
+  const key = dbPath.toLowerCase();
+  const hit = latestCache.get(key);
+  if (hit && now - hit.at < CACHE_MS) return hit.value;
+
+  let value = null;
+  const mod = sqlite();
+  if (mod && fs.existsSync(dbPath)) {
+    let db = null;
+    try {
+      db = new mod.DatabaseSync(dbPath, { readOnly: true });
+      const row = db.prepare(LATEST_QUERY).get(SESSION_LIMIT);
+      if (row && row.modelId) {
+        const mapping = mapModel(row.modelId, row.providerId);
+        if (mapping) value = { ...mapping, at: Number.isFinite(row.at) ? new Date(row.at).toISOString() : '', source: 'zcode-db' };
+      }
+    } catch (_) {
+      value = null;
+    } finally {
+      if (db) { try { db.close(); } catch (_) { /* 只读句柄关不掉不影响结果 */ } }
+    }
+  }
+  latestCache.set(key, { at: now, value });
+  return value;
+}
+
+module.exports = { DEFAULT_DB, CACHE_MS, SESSION_LIMIT, MODEL_QUERY, LATEST_QUERY, mapModel, applyHosts, read, latest, clearCache };

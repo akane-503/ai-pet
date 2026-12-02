@@ -3,10 +3,15 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const hostModel = require('./host-model');
 
 const SWITCH_ORIGIN = 'https://aicoding.2233.ai';
 const NATIVE_TYPES = { claude: 'claude-oauth', codex: 'codex', gemini: 'gemini', zcode: 'zhipu' };
 const RELAY_TYPES = ['newapi', 'openai', 'custom', 'gemini'];
+// ZCode 客户端把 ZCODE_BASE_URL 固定写成应用地址，不是当前模型的 API 端点；
+// 这些域名只用于解释「不是中转站」，额度源要按实际模型/计划挑。
+const ZCODE_CLIENT_ORIGINS = new Set(['https://zcode.z.ai', 'https://api.z.ai', 'https://open.bigmodel.cn']);
+const ZCODE_TYPES = { deepseek: 'deepseek', zhipu: 'zhipu' };
 const MANUAL = { mode: 'manual' };
 const OFFICIAL = { mode: 'official' };
 const UNMATCHED = { mode: 'unmatched' };
@@ -156,8 +161,7 @@ function verifiedSwitchProxy(route, url, home) {
     && urlFor(enabled[0].apiUrl)?.origin === SWITCH_ORIGIN;
 }
 
-function matchRoute(route, providers, home) {
-  if (route.mode) return route;
+function matchRelayRoute(route, providers, home) {
   const url = urlFor(route.baseUrl);
   if (!url) return UNMATCHED;
   const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
@@ -173,7 +177,106 @@ function matchRoute(route, providers, home) {
   return matching.length === 1 ? { mode: 'matched', id: matching[0].id } : UNMATCHED;
 }
 
-function detectQuotaRoutes(config, { home = os.homedir(), env = process.env } = {}) {
+function zcodeVendor(value) {
+  const text = String(value || '').toLowerCase();
+  if (!text) return null;
+  if (text === 'deepseek' || text.includes('deepseek')) return 'deepseek';
+  if (text === 'zhipu' || text === 'glm' || text === 'zai'
+    || text.includes('zhipu') || text.includes('glm') || text.includes('zai')) return 'zhipu';
+  return null;
+}
+
+function zcodeVendorForUrl(value) {
+  const url = urlFor(value);
+  if (!url) return null;
+  if (url.origin === 'https://zcode.z.ai') return null; // 客户端地址，不指向某一家
+  if (/deepseek/i.test(url.hostname)) return 'deepseek';
+  if (/(^|\.)z\.ai$/i.test(url.hostname) || /(^|\.)bigmodel\.cn$/i.test(url.hostname)) return 'zhipu';
+  return null;
+}
+
+function zcodeKeys(home) {
+  const keys = new Set();
+  const add = (value) => { if (typeof value === 'string' && value.trim()) keys.add(value.trim()); };
+  const config = readJson(path.join(home, '.zcode', 'v2', 'config.json'));
+  const providers = config && typeof config === 'object' && config.provider;
+  if (providers && typeof providers === 'object') {
+    for (const provider of Object.values(providers)) add(provider?.options?.apiKey);
+  }
+  const rules = readJson(path.join(home, '.zcode', 'v2', 'provider_config.json'))
+    ?.config?.providerConfigRules?.providerRules;
+  for (const rule of Array.isArray(rules) ? rules : []) add(rule?.config?.access?.apiKey);
+  return keys;
+}
+
+// DB 读不到时的退路：按 ZCode 自己配置的 provider 顺序，取第一个有 Key 的厂商。
+function zcodeConfiguredVendor(home) {
+  const rules = readJson(path.join(home, '.zcode', 'v2', 'provider_config.json'))
+    ?.config?.providerConfigRules?.providerRules;
+  for (const rule of Array.isArray(rules) ? rules : []) {
+    const access = rule?.config?.access;
+    if (typeof access?.apiKey !== 'string' || !access.apiKey.trim()) continue;
+    const vendor = zcodeVendor(rule.providerId) || zcodeVendor(rule.templateId) || zcodeVendorForUrl(access.baseUrl);
+    if (vendor) return vendor;
+  }
+  return null;
+}
+
+function zcodeRoute(home, env, model) {
+  const baseUrl = env.ZCODE_BASE_URL;
+  if (baseUrl) {
+    const url = urlFor(baseUrl);
+    // 非客户端地址仍按显式中转站匹配，不必读模型。
+    if (!url || !ZCODE_CLIENT_ORIGINS.has(url.origin)) {
+      return { zcode: true, baseUrl, key: env.ZCODE_API_KEY, native: false, model: null };
+    }
+  }
+  let mapping = model;
+  if (!mapping) { try { mapping = hostModel.latest({ home }); } catch (_) { mapping = null; } }
+  return { zcode: true, baseUrl, key: env.ZCODE_API_KEY, native: true, model: mapping };
+}
+
+/**
+ * ZCode 的额度源：先看模型/计划确定的厂商，再有 Key 证据时认账户，
+ * 最后在只有唯一启用源时兜底。没有厂商标识就不猜，交回 MANUAL。
+ */
+function zcodeSelection(route, providers, home) {
+  // 读到模型时只认模型；模型厂商不认识（Claude/GPT 等）不拿配置顺序去猜。
+  const vendor = zcodeVendor(route.model?.provider)
+    || (route.model ? null : (zcodeVendorForUrl(route.baseUrl) || zcodeConfiguredVendor(home)));
+  const candidates = providers.filter((p) => p && p.enabled
+    && (vendor ? p.type === ZCODE_TYPES[vendor] : p.type === 'deepseek' || p.type === 'zhipu'));
+  const hasKey = (p) => typeof p.apiKey === 'string' && !!p.apiKey.trim();
+  const routeKey = typeof route.key === 'string' ? route.key.trim() : '';
+  if (routeKey) {
+    const hits = candidates.filter((p) => hasKey(p) && p.apiKey === routeKey);
+    if (hits.length === 1) return { vendor, provider: hits[0] };
+  }
+  const known = zcodeKeys(home);
+  const byKey = candidates.filter((p) => hasKey(p) && known.has(p.apiKey));
+  if (byKey.length === 1) return { vendor, provider: byKey[0] };
+  const url = urlFor(route.baseUrl);
+  if (url) {
+    const byOrigin = candidates.filter((p) => urlFor(p.baseUrl)?.origin === url.origin);
+    if (byOrigin.length === 1) return { vendor, provider: byOrigin[0] };
+  }
+  return { vendor, provider: candidates.length === 1 ? candidates[0] : null };
+}
+
+function matchRoute(route, providers, home) {
+  if (route.mode) return route;
+  if (route.zcode) {
+    const relay = matchRelayRoute(route, providers, home);
+    if (relay.mode === 'matched' || !route.native) return relay;
+    const { vendor, provider } = zcodeSelection(route, providers, home);
+    if (provider) return { mode: 'matched', id: provider.id };
+    // 已经知道该用哪一家却没有启用源：如实报未匹配，不能拿别家额度冒充。
+    return vendor ? UNMATCHED : MANUAL;
+  }
+  return matchRelayRoute(route, providers, home);
+}
+
+function detectQuotaRoutes(config, { home = os.homedir(), env = process.env, zcodeModel = null } = {}) {
   const activity = config.activity || {};
   const providers = config.providers || [];
   const adapters = Object.create(null);
@@ -184,7 +287,7 @@ function detectQuotaRoutes(config, { home = os.homedir(), env = process.env } = 
     claude: readClaude(activity, home, env),
     codex: readCodex(activity, providers, home, env),
     gemini: readGemini(activity, providers, home, env),
-    zcode: env.ZCODE_BASE_URL ? { baseUrl: env.ZCODE_BASE_URL, key: env.ZCODE_API_KEY } : MANUAL,
+    zcode: zcodeRoute(home, env, zcodeModel),
     opencode: readOpenCode(home, env),
     pi: readPi(home, env),
     ...adapters,
