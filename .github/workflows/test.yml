@@ -1,17 +1,103 @@
-﻿name: test
+name: test
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+permissions:
+  contents: read
 jobs:
-  npm-test:
+  windows:
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
       - run: npm ci
       - run: npm test
+      - run: npm run dist
+      - name: Build the prior release for upgrade testing
+        shell: pwsh
+        run: |
+          $legacy = Join-Path $env:RUNNER_TEMP 'toolperch-legacy-source'
+          git worktree add --detach $legacy v1.3.2
+          if ($LASTEXITCODE -ne 0) { throw 'Could not select prior release source.' }
+          Push-Location $legacy
+          try {
+            npm ci
+            if ($LASTEXITCODE -ne 0) { throw 'Could not install prior release dependencies.' }
+            npm run dist -- --config.npmRebuild=false
+            if ($LASTEXITCODE -ne 0) { throw 'Could not build the prior installer.' }
+          } finally {
+            Pop-Location
+          }
+      - name: Install base and both optional components in Windows
+        shell: pwsh
+        run: |
+          $manifest = Get-Content dist/editions/RELEASE_MANIFEST.json -Raw | ConvertFrom-Json
+          foreach ($file in $manifest.files) {
+            $actual = (Get-FileHash -LiteralPath (Join-Path 'dist/editions' $file.name)).Hash
+            if ($actual -ine $file.sha256) { throw "Bad package checksum: $($file.name)" }
+          }
+
+          $baseName = "ToolPerch-Base-$($manifest.version).exe"
+          $baseInstaller = (Resolve-Path (Join-Path 'dist/editions' $baseName)).Path
+          $install = Join-Path $env:RUNNER_TEMP 'toolperch-fresh'
+          $base = Start-Process -FilePath $baseInstaller -ArgumentList "/S /D=$install" -Wait -PassThru -WindowStyle Hidden
+          if ($base.ExitCode -ne 0) { throw "Base installer exited with $($base.ExitCode)" }
+
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'toolperch-roaming'
+          $profile = Join-Path $env:APPDATA 'AI 桌宠'
+          New-Item -ItemType Directory -Path $profile -Force | Out-Null
+          $exe = Join-Path $install 'AI桌宠.exe'
+          if (!(Test-Path -LiteralPath (Join-Path $install 'resources/component-catalog.json'))) { throw 'Missing bundled trusted catalog.' }
+          $smoke = Start-Process -FilePath $exe -ArgumentList "--data-dir=`"$profile`" --smoke-test" -Wait -PassThru -WindowStyle Hidden
+          if ($smoke.ExitCode -ne 0) {
+            Get-Content -LiteralPath (Join-Path $profile 'smoke-report.json') -ErrorAction SilentlyContinue
+            throw "Packed base smoke test exited with $($smoke.ExitCode)"
+          }
+
+          foreach ($label in @('Model-API', 'Handoff')) {
+            $zip = Join-Path 'dist/editions' "ToolPerch-$label-$($manifest.version).zip"
+            $bundle = Join-Path $env:RUNNER_TEMP "toolperch-$label"
+            Expand-Archive -LiteralPath $zip -DestinationPath $bundle
+            & (Join-Path $bundle 'component-setup.ps1') -Mode Install
+          }
+          $componentRoot = Join-Path $profile 'components'
+          if (!(Test-Path -LiteralPath (Join-Path $componentRoot 'model-api/src/main/quips.js'))) { throw 'Model component is missing.' }
+          if (!(Test-Path -LiteralPath (Join-Path $componentRoot 'handoff/skills/takeover/SKILL.md'))) { throw 'Handoff component is missing.' }
+          & (Join-Path $env:RUNNER_TEMP 'toolperch-Model-API/component-setup.ps1') -Mode Uninstall
+          if (Test-Path -LiteralPath (Join-Path $componentRoot 'model-api')) { throw 'Model component remains after uninstall.' }
+          if (!(Test-Path -LiteralPath (Join-Path $componentRoot 'handoff'))) { throw 'Other component was removed.' }
+          if (!(Test-Path -LiteralPath (Join-Path $profile 'config.json'))) { throw 'User preferences were removed.' }
+      - name: Upgrade the prior installed release in place
+        shell: pwsh
+        run: |
+          $manifest = Get-Content dist/editions/RELEASE_MANIFEST.json -Raw | ConvertFrom-Json
+          $baseName = "ToolPerch-Base-$($manifest.version).exe"
+          $setup = (Resolve-Path (Join-Path 'dist/editions' $baseName)).Path
+          $legacy = Join-Path $env:RUNNER_TEMP 'toolperch-legacy-source/dist/installer/AI-Pet-Setup-1.3.2.exe'
+          $upgrade = Join-Path $env:RUNNER_TEMP 'toolperch-upgrade'
+          $old = Start-Process -FilePath $legacy -ArgumentList "/S /D=$upgrade" -Wait -PassThru -WindowStyle Hidden
+          if ($old.ExitCode -ne 0) { throw "Legacy installer exited with $($old.ExitCode)" }
+          $oldArchive = Join-Path $upgrade 'resources/app.asar'
+          if (!(Test-Path -LiteralPath $oldArchive)) { throw 'Prior app was not installed.' }
+          $profile = Join-Path $env:APPDATA 'AI 桌宠'
+          New-Item -ItemType Directory -Path $profile -Force | Out-Null
+          $sentinel = Join-Path $profile 'upgrade-fixture.txt'
+          Set-Content -LiteralPath $sentinel -Value 'preserve me'
+          $current = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden
+          if ($current.ExitCode -ne 0) { throw "Upgrade installer exited with $($current.ExitCode)" }
+          $installed = Get-Content -LiteralPath (Join-Path $upgrade 'resources/component-catalog.json') -Raw | ConvertFrom-Json
+          if ($installed.appVersion -ne $manifest.version) { throw 'The old selected install directory was not upgraded.' }
+          if ((Get-Content -LiteralPath $sentinel) -ne 'preserve me') { throw 'Upgrade rewrote user data.' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: toolperch-windows
+          path: dist/editions/*
+          if-no-files-found: error

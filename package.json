@@ -1,8 +1,8 @@
 {
   "name": "ai-pet",
-  "productName": "AI 桌宠",
-  "version": "1.3.8",
-  "description": "AI 额度桌宠：DeepSeek / Codex / 中转站 / GLM 额度显示 + 模型提示器",
+  "productName": "ToolPerch",
+  "version": "1.4.0",
+  "description": "ToolPerch: Windows desktop quota monitor with optional extensions",
   "main": "src/main/main.js",
   "private": true,
   "license": "UNLICENSED",
@@ -13,8 +13,7 @@
     "start": "electron .",
     "pack": "node scripts/pack.js",
     "test": "node --test scripts/test-behavior.js scripts/test-data.js scripts/test-release.js scripts/test-geometry.js scripts/test-skills.js scripts/test-module-tree.js scripts/test-pet-visual.js scripts/test-panel-visual.js",
-    "dist": "electron-builder --win nsis",
-    "postdist": "node scripts/installer-latest.js",
+    "dist": "node scripts/build-editions.js",
     "dist:editions": "node scripts/build-editions.js"
   },
   "dependencies": {
@@ -29,7 +28,7 @@
   },
   "build": {
     "appId": "com.akane503.aipet",
-    "productName": "AI 桌宠",
+    "productName": "ToolPerch",
     "executableName": "AI桌宠",
     "electronDist": "node_modules/electron/dist",
     "directories": {
@@ -44,12 +43,6 @@
     "asarUnpack": [
       "src/main/dsh-draft.ps1",
       "src/main/session-reader.js"
-    ],
-    "extraResources": [
-      {
-        "from": "skills",
-        "to": "skills"
-      }
     ],
     "electronLanguages": [
       "zh-CN",
@@ -70,12 +63,14 @@
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
-      "shortcutName": "AI 桌宠",
+      "shortcutName": "ToolPerch",
       "installerIcon": "assets/app.ico",
       "uninstallerIcon": "assets/app.ico",
       "include": "build/installer.nsh",
-      "artifactName": "AI-Pet-Setup-${version}.${ext}",
-      "deleteAppDataOnUninstall": false
-    }
+      "artifactName": "ToolPerch-Base-${version}.${ext}",
+      "deleteAppDataOnUninstall": false,
+      "guid": "4e8f21a6-32eb-5d8a-a88a-d78b212439d6"
+    },
+    "npmRebuild": false
   }
 }

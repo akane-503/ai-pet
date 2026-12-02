@@ -29,6 +29,7 @@ test('installer keeps no feature questionnaire; the app owns setup and skill dep
   assert.doesNotMatch(nsh, /nsDialogs|customPageAfterChangeDir/i);
   assert.doesNotMatch(nsh, /skills/i);
   assert.match(nsh, /\/NOHANDOFF/);
+  assert.doesNotMatch(nsh, /\/KEY=|install-key\.txt/i);
   assert.equal(fs.existsSync(path.join(root, 'build/quota-installer.nsh')), false);
   assert.equal(fs.existsSync(path.join(root, 'build/keytest.ps1')), false);
   const files = filesForRelease(root);
@@ -42,4 +43,120 @@ test('release scan blocks real-looking tokens and local paths without echoing th
     fs.writeFileSync(path.join(dir, 'example.txt'), value);
     assert.throws(() => scanRelease(dir, ['example.txt']), e => !e.message.includes(value));
   }
+});
+
+
+test('base build preserves the Windows identity and excludes component files', () => {
+  const pkg = require('../package.json');
+  const { installerConfig, installationName } = require('./build-components');
+  const model = { 'src/main/quips.js': 'hash' };
+  const handoff = { 'src/main/handoff.js': 'hash', 'src/renderer/tokens.css': 'hash', 'skills/handoff/SKILL.md': 'hash' };
+  const catalog = { components: { 'model-api': { files: model }, handoff: { files: handoff } } };
+  const config = installerConfig(pkg, catalog, 'catalog.json');
+
+  assert.equal(config.appId, 'com.akane503.aipet');
+  assert.equal(config.executableName, 'AI桌宠');
+  assert.equal(config.nsis.guid, '4e8f21a6-32eb-5d8a-a88a-d78b212439d6');
+  assert.equal(config.nsis.deleteAppDataOnUninstall, false);
+  assert.equal(installationName(pkg), 'ToolPerch-Base-' + pkg.version + '.exe');
+  assert.deepEqual(config.extraResources, [{ from: 'catalog.json', to: 'component-catalog.json' }]);
+  assert.ok(config.files.includes('!src/main/quips.js'));
+  assert.ok(config.files.includes('!src/main/handoff.js'));
+  assert.ok(config.files.includes('!skills/handoff/SKILL.md'));
+  assert.ok(!config.files.includes('!src/renderer/tokens.css'));
+});
+
+test('catalog hashes the exact approved bytes and rejects traversing paths', t => {
+  const { componentCatalog, sha256 } = require('./build-components');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'toolperch-catalog-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const files = { 'model-api': ['src/model.js'], handoff: ['src/handoff.js'] };
+  fs.mkdirSync(path.join(root, 'src'));
+  for (const file of Object.values(files).flat()) {
+    fs.writeFileSync(path.join(root, file), file);
+  }
+
+  const catalog = componentCatalog(root, '1.4.0', files);
+  assert.equal(catalog.appVersion, '1.4.0');
+  assert.equal(catalog.components.handoff.files['src/handoff.js'], sha256(path.join(root, 'src/handoff.js')));
+  assert.throws(() => componentCatalog(root, '1.4.0', { ...files, handoff: ['src/../outside.js'] }), /file/);
+  assert.throws(() => componentCatalog(root, '1.4.0', { ...files, handoff: ['src/handoff.js', 'src/handoff.js'] }), /duplicate/);
+});
+
+test('Windows components install independently, reject wrong payloads, and retain profile data', { skip: process.platform !== 'win32' }, t => {
+  const { spawnSync } = require('node:child_process');
+  const { sha256 } = require('./build-components');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'toolperch-fixture-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const app = path.join(root, 'Installed Base');
+  const resources = path.join(app, 'resources');
+  const roaming = path.join(root, 'roaming');
+  const profile = path.join(roaming, 'AI 桌宠');
+  const components = path.join(profile, 'components');
+  const catalog = { schema: 1, appVersion: '1.4.0', components: {} };
+  fs.mkdirSync(resources, { recursive: true });
+  fs.writeFileSync(path.join(resources, 'app.asar'), 'base fixture');
+  fs.mkdirSync(profile, { recursive: true });
+  const profileData = path.join(profile, 'config.json');
+  fs.writeFileSync(profileData, '{"fixture":true}');
+
+  function stage(id, filename) {
+    const bundle = path.join(root, id);
+    const name = 'src/main/' + filename;
+    const payloadFile = path.join(bundle, 'payload', name);
+    fs.mkdirSync(path.dirname(payloadFile), { recursive: true });
+    fs.writeFileSync(payloadFile, 'approved ' + id);
+    fs.copyFileSync(path.join(__dirname, '../build/component-setup.ps1'), path.join(bundle, 'component-setup.ps1'));
+    const manifest = path.join(bundle, 'component.json');
+    const writeVersion = appVersion => fs.writeFileSync(manifest, JSON.stringify({ schema: 1, id, appVersion }));
+    writeVersion('1.4.0');
+    catalog.components[id] = { files: { [name]: sha256(payloadFile) } };
+    const installed = path.join(components, id, name);
+    const run = mode => spawnSync('powershell.exe', [
+      '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', path.join(bundle, 'component-setup.ps1'), '-Mode', mode, '-InstallRoot', app
+    ], { encoding: 'utf8', windowsHide: true, env: { ...process.env, APPDATA: roaming }, timeout: 30000 });
+    return { payloadFile, installed, writeVersion, run };
+  }
+
+  const model = stage('model-api', 'model.js');
+  const handoff = stage('handoff', 'handoff.js');
+  fs.writeFileSync(path.join(resources, 'component-catalog.json'), JSON.stringify(catalog));
+
+  function execute(component, mode, expected = 0) {
+    const result = component.run(mode);
+    assert.ifError(result.error);
+    assert.equal(result.status, expected, result.stderr || result.stdout);
+  }
+
+  execute(model, 'Install');
+  assert.ok(fs.existsSync(model.installed));
+  assert.ok(!fs.existsSync(handoff.installed));
+  execute(handoff, 'Install');
+  assert.ok(fs.existsSync(handoff.installed));
+  handoff.writeVersion('1.3.8');
+  execute(handoff, 'Install', 1);
+  handoff.writeVersion('1.4.0');
+  fs.writeFileSync(handoff.payloadFile, 'changed');
+  execute(handoff, 'Install', 1);
+  assert.equal(fs.readFileSync(handoff.installed, 'utf8'), 'approved handoff');
+  fs.writeFileSync(handoff.payloadFile, 'approved handoff');
+  const extra = path.join(path.dirname(handoff.payloadFile), 'unexpected.js');
+  fs.writeFileSync(extra, 'unexpected');
+  execute(handoff, 'Install', 1);
+  fs.unlinkSync(extra);
+  const link = path.join(path.dirname(handoff.payloadFile), 'unexpected');
+  fs.symlinkSync(resources, link, 'junction');
+  try {
+    execute(handoff, 'Install', 1);
+  } finally {
+    fs.rmdirSync(link);
+  }
+  execute(handoff, 'Install');
+  execute(model, 'Uninstall');
+  assert.ok(!fs.existsSync(model.installed));
+  assert.ok(fs.existsSync(handoff.installed));
+  execute(handoff, 'Uninstall');
+  assert.ok(!fs.existsSync(handoff.installed));
+  assert.equal(fs.readFileSync(profileData, 'utf8'), '{"fixture":true}');
 });

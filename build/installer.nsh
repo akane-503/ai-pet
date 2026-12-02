@@ -1,6 +1,4 @@
-; electron-builder NSIS 扩展：安装器只负责落盘，功能选择放在桌宠首次启动的向导里（设置里随时可改）。
-; 静默安装参数：/S /D=<目录> /KEY=<DeepSeek Key> /NOHANDOFF
-; /NOHANDOFF 仅给自动化用：写入 install-features.txt（handoff=0），桌宠下次启动并入配置。
+; ToolPerch retains the prior installation identity and installs the base only.
 !include LogicLib.nsh
 !include FileFunc.nsh
 
@@ -39,35 +37,24 @@
 !macroend
 
 !ifndef BUILD_UNINSTALLER
-Var AipetKey
-Var AipetHandoff
+Var AipetDisableHandoff
 
 !macro customInit
-  StrCpy $AipetHandoff 1
+  StrCpy $AipetDisableHandoff 0
   ${GetParameters} $R0
-  ClearErrors
-  ${GetOptions} $R0 "/KEY=" $AipetKey
   ClearErrors
   ${GetOptions} $R0 "/NOHANDOFF" $R1
   ${IfNot} ${Errors}
-    StrCpy $AipetHandoff 0
+    StrCpy $AipetDisableHandoff 1
   ${EndIf}
 !macroend
 
 !macro customInstall
-  ; 桌宠首次启动读走并删除；用环境变量是为了不受「所有用户」安装的 ShellVarContext 影响
-  ${If} $AipetKey != ""
+  ; Keep supporting the old explicit opt-out. Model credentials are set in the app.
+  ${If} $AipetDisableHandoff == 1
     ReadEnvStr $R2 APPDATA
-    CreateDirectory "$R2\${PRODUCT_NAME}"
-    FileOpen $0 "$R2\${PRODUCT_NAME}\install-key.txt" w
-    FileWrite $0 $AipetKey
-    FileClose $0
-  ${EndIf}
-  ; 只在明确带 /NOHANDOFF 时写；否则留给桌宠首启向导，重装不会覆盖用户已有选择
-  ${If} $AipetHandoff == 0
-    ReadEnvStr $R2 APPDATA
-    CreateDirectory "$R2\${PRODUCT_NAME}"
-    FileOpen $0 "$R2\${PRODUCT_NAME}\install-features.txt" w
+    CreateDirectory "$R2\AI 桌宠"
+    FileOpen $0 "$R2\AI 桌宠\install-features.txt" w
     FileWrite $0 "handoff=0"
     FileClose $0
   ${EndIf}
