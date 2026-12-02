@@ -447,32 +447,68 @@ test('char rail state classes and reduced motion are present in the renderer', (
   assert.match(charRailJs, /charRail\.open|api\.open/);
 });
 
-test('bubbles are one line, deduped by key, capped per host and globally, and quiet only updates badges', () => {
+test('rail chooses one important visible event and discarded events never claim cooldown', () => {
   assert.equal(charrail.TEXT_MAX, 24);
   const long = charrail.bubbleLine('一'.repeat(40));
   assert.equal(Array.from(long).length, 24);
   assert.ok(long.endsWith('…'));
-  const quietEvent = { type: 'submitted', id: 'T-401', host: 'codex', character: 'codex', dedupeKey: 'T-401:->confirm:abc' };
-  const first = charrail.planBubbles({ events: [quietEvent], ledger: charrail.emptyLedger(), now: NOW });
-  assert.equal(first.added.length, 1);
-  assert.equal(first.added[0].text, 'T-401 完成，等你确认');
-  assert.equal(first.added[0].expiresAt, NOW + charrail.BUBBLE_MS);
-  // 同一个 dedupeKey 第二次不重复。
-  const second = charrail.planBubbles({ events: [quietEvent], ledger: first.ledger, now: NOW + 1000 });
-  assert.equal(second.added.length, 0);
-  // 全局最多 3 个，每个角色最多 1 个。
-  const many = ['a', 'b', 'c', 'd', 'e'].map((host, i) => ({
-    type: 'submitted', id: 'T-50' + i, host, character: 'codex', dedupeKey: 'k' + i,
-  }));
-  many.push({ type: 'blocked', id: 'T-599', host: 'a', character: 'codex', dedupeKey: 'k-a2' });
-  const capped = charrail.planBubbles({ events: many, ledger: charrail.emptyLedger(), now: NOW });
-  assert.equal(capped.added.length, 3);
-  assert.equal(new Set(capped.added.map((bubble) => bubble.host)).size, 3);
-  // 静默时段：只记台账不弹，角标（confirmCount）仍由模型更新。
-  const quiet = charrail.planBubbles({ events: [quietEvent], ledger: charrail.emptyLedger(), now: NOW, quiet: true });
-  assert.equal(quiet.added.length, 0);
-  assert.ok(quiet.ledger.seen['T-401:->confirm:abc']);
-  assert.ok(quiet.ledger.bubbles['T-401:->confirm:abc']);
+  const confirm = { type: 'submitted', id: 'T-401', host: 'codex', source: 'pm',
+    title: '需要人工看的改动', character: 'codex', needsHuman: true, dedupeKey: 'T-401:->confirm:abc' };
+  const ordinary = { ...confirm, needsHuman: false, dedupeKey: 'review' };
+  const low = { ...confirm, type: 'quota', quotaState: 'low', dedupeKey: 'quota:low' };
+  const hidden = { ...confirm, type: 'blocked', host: 'dsh', dedupeKey: 'hidden' };
+  const lower = { ...confirm, type: 'stale', host: 'codex', dedupeKey: 'stale' };
+  let policy = alertPolicy.emptyPolicy();
+  const used = [];
+  const deliver = (event) => {
+    used.push(event.dedupeKey);
+    const verdict = alertPolicy.gate({ mode: 'quiet', interacting: true, host: event.host, now: NOW, policy });
+    policy = verdict.policy;
+    return verdict.allow ? verdict.channel : null;
+  };
+
+  const options = { visibleHosts: new Set(['codex']), deliver, project: path.resolve('a'), now: NOW };
+  const first = charrail.planBubbles({ ...options, events: [ordinary, low, hidden, lower, confirm] });
+  assert.deepEqual(used, [confirm.dedupeKey]);
+  assert.deepEqual(first.active, first.added);
+  assert.equal(first.active.length, 1);
+  assert.equal(first.active[0].itemId, 'T-401');
+  assert.equal(first.active[0].text, 'T-401 完成，等你确认');
+  assert.equal(first.active[0].title, confirm.title);
+  assert.equal(first.active[0].expiresAt, NOW + charrail.BUBBLE_MS);
+  assert.deepEqual(Object.keys(policy.lastPopupByHost), ['codex']);
+
+  const duplicate = charrail.planBubbles({ ...options, events: [confirm, hidden], ledger: first.ledger,
+    now: NOW + 1000, visibleHosts: new Set(['codex', 'dsh']) });
+  assert.equal(duplicate.active.length, 0, '未弹的条目也不能在展开后补弹');
+  assert.deepEqual(used, [confirm.dedupeKey]);
+  const otherProject = charrail.planBubbles({ ...options, events: [confirm], project: path.resolve('b'),
+    ledger: first.ledger, deliver: () => 'bubble' });
+  assert.equal(otherProject.active.length, 1, '两个项目的同号任务独立去重');
+});
+
+test('rail drops live bubbles in quiet or when their anchor vanishes, without replaying queued events', () => {
+  const confirm = { type: 'submitted', id: 'T-401', host: 'codex', source: 'pm', needsHuman: true, dedupeKey: 'confirm' };
+  const blocked = { ...confirm, type: 'blocked', host: 'zcode', dedupeKey: 'blocked' };
+  const quota = { ...confirm, type: 'quota', quotaState: 'exhausted', host: 'claude', source: 'quota',
+    providerId: 'relay-primary', providerLabel: '团队中转', dedupeKey: 'quota:exhausted' };
+  const first = charrail.planBubbles({ events: [confirm], now: NOW });
+  const upgraded = charrail.planBubbles({ events: [quota, blocked], active: first.active, now: NOW + 1 });
+  assert.deepEqual(upgraded.active.map((message) => message.host), ['zcode']);
+  const expired = charrail.planBubbles({ active: upgraded.active, now: NOW + charrail.BUBBLE_MS + 1 });
+  assert.equal(expired.active.length, 0);
+  const hidden = charrail.planBubbles({ active: upgraded.active, visibleHosts: new Set(['codex']), now: NOW + 2 });
+  assert.equal(hidden.active.length, 0);
+  const quiet = charrail.planBubbles({ events: [quota], active: first.active, now: NOW + 2, quiet: true,
+    deliver: () => assert.fail('quiet must not reach gate') });
+  assert.equal(quiet.active.length, 0);
+  assert.equal(Object.keys(quiet.ledger.seen).length, 1);
+  assert.equal(Object.keys(quiet.ledger.bubbles).length, 0);
+  assert.equal(charrail.planBubbles({ events: [quota], ledger: quiet.ledger, now: NOW + 3 }).active.length, 0);
+  const exhausted = charrail.planBubbles({ events: [confirm, quota], now: NOW + 2 });
+  assert.equal(exhausted.active[0].providerId, 'relay-primary');
+  assert.equal(exhausted.active[0].title, '团队中转');
+  assert.equal(exhausted.active[0].label, '额度已用完');
 });
 
 test('radar exposes hosts and only badges lease expiry on working or queued items', () => {
@@ -519,7 +555,7 @@ test('char rail events attach the host and stay silent on the first radar snapsh
     ['working', [railItem({ id: 'T-701', host: 'codex', character: 'codex' })]],
     ['confirm', [railItem({ id: 'T-702', host: 'zcode', character: 'zcode', lane: 'confirm', needsHuman: true })]],
     ['landed', [railItem({ id: 'T-700', host: 'codex', character: 'codex', lane: 'landed' })]],
-  ], [hostFact({ host: 'codex', state: 'ok', headroom: 0.9 }), hostFact({ host: 'zcode', character: 'zcode', state: 'low', headroom: 0.2 })]);
+  ], [hostFact({ host: 'codex', state: 'ok', headroom: 0.9 }), hostFact({ host: 'zcode', character: 'zcode', provider: 'zhipu', state: 'low', headroom: 0.2 })]);
   const second = railRadar([
     ['working', [railItem({ id: 'T-701', host: 'codex', character: 'codex' })]],
     ['confirm', [
@@ -527,7 +563,7 @@ test('char rail events attach the host and stay silent on the first radar snapsh
       railItem({ id: 'T-704', host: 'zcode', character: 'zcode', lane: 'confirm', needsHuman: true }),
     ]],
     ['blocked', [railItem({ id: 'T-703', host: 'claude', character: 'claude', lane: 'blocked' })]],
-  ], [hostFact({ host: 'codex', state: 'ok', headroom: 0.9, percent: 90 }), hostFact({ host: 'zcode', label: 'Zcode', character: 'zcode', state: 'exhausted', headroom: 0, percent: 0 })]);
+  ], [hostFact({ host: 'codex', state: 'ok', headroom: 0.9, percent: 90 }), hostFact({ host: 'zcode', label: 'Zcode', character: 'zcode', provider: 'zhipu', state: 'exhausted', headroom: 0, percent: 0 })]);
 
   const initial = charrail.collectEvents({ prev: null, next: first, seen: new Set() });
   assert.equal(initial.filter((event) => event.type === 'submitted').length, 0, '首帧不能把历史 confirm 全弹一遍');
@@ -540,8 +576,33 @@ test('char rail events attach the host and stay silent on the first radar snapsh
   const quotaEvent = events.find((event) => event.type === 'quota');
   assert.equal(quotaEvent.host, 'zcode');
   assert.equal(quotaEvent.text, 'Zcode · 额度剩 0%');
+  assert.equal(quotaEvent.quotaState, 'exhausted');
+  assert.equal(quotaEvent.providerId, 'zhipu');
   const blockedEvent = events.find((event) => event.type === 'blocked');
   assert.equal(blockedEvent.host, 'claude');
+});
+
+test('rail ignores first-frame stale tasks and quota changes after account switch', () => {
+  const work = { id: 'T-703', host: 'codex', character: 'codex', lane: 'working' };
+  const first = railRadar([['working', [railItem({ ...work, idleMinutes: 179, leaseExpired: false })]]],
+    [hostFact({ provider: 'old', state: 'ok' })]);
+  const later = railRadar([['working', [railItem({ ...work, idleMinutes: 181, leaseExpired: true })]]],
+    [hostFact({ provider: 'new', state: 'exhausted' })]);
+  assert.deepEqual(charrail.collectEvents({ prev: null, next: later }), []);
+  const events = charrail.collectEvents({ prev: first, next: later });
+  assert.deepEqual(events.map((event) => event.type), ['stale', 'lease-expired']);
+  assert.deepEqual(charrail.collectEvents({ prev: later, next: later }), []);
+});
+
+test('rail resolves same ticket numbers from different boards independently before selection', () => {
+  const as = (source, host, lane) => railItem({ id: 'T-701', source, host, lane, head: '' });
+  const before = railRadar([['working', [as('legacy', 'claude', 'working'), as('pm', 'codex', 'working')]]]);
+  const after = railRadar([['blocked', [as('legacy', 'claude', 'blocked'), as('pm', 'codex', 'blocked')]]]);
+  const events = charrail.collectEvents({ prev: before, next: after }).filter((event) => event.type === 'blocked');
+  assert.deepEqual(events.map((event) => event.source), ['legacy', 'pm']);
+  const result = charrail.planBubbles({ events, visibleHosts: new Set(['codex']), now: NOW });
+  assert.equal(result.active[0].source, 'pm');
+  assert.equal(result.active[0].itemId, 'T-701');
 });
 
 test('char rail writes its dedupe ledger under the app data directory', async () => {
@@ -665,7 +726,8 @@ test('cockpit keeps its lane body in a capped scroll area with fixed headline an
 
 test('cockpit lanes show five cards then a remaining-count expander for every lane', () => {
   assert.match(panelJs, /const limit = 5;/);
-  assert.match(panelJs, /more\.textContent = '还有 ' \+ \(lane\.items\.length - limit\) \+ ' 条';/);
+  assert.match(panelJs, /more\.textContent = '还有 ' \+ rest\.length \+ ' 条';/);
+  assert.match(panelJs, /cockpitTarget\?\.id === card\.id && cockpitTarget\?\.source === card\.source/);
   assert.match(panelJs, /for \(const lane of model\.lanes\) lanes\.append\(cpLane\(lane\)\);/);
   // 展开器在通用泳道逻辑里，已落地/卡住同样只显示 5 条。
   assert.match(panelCss, /\.cp-more/);
@@ -1015,7 +1077,7 @@ test('disabled relay hosts disappear before rail and cockpit render', () => {
 
 test('hovering an avatar shows a small quota tip and never a persistent info bar', () => {
   assert.match(charRailHtml, /id="tip" class="tip"/);
-  assert.match(charRailCss, /\.tip \{[\s\S]*?position: absolute; top: 2px;/);
+  assert.match(charRailCss, /\.tip \{[\s\S]*?position: absolute; bottom: 6px;/);
   assert.match(charRailJs, /function tipText\(entry\)/);
   assert.match(charRailJs, /return '已用完';/);
   assert.match(charRailJs, /return '免费';/);
@@ -1031,7 +1093,7 @@ test('background quota/task changes go to the tray menu, not the pet bubble', ()
   assert.match(mainSource, /额度提醒（\$\{quotaUnread\}）/);
   assert.match(mainSource, /tray\.setToolTip\(quotaReminderCount\(\) \? `\$\{base\} · 额度提醒` : base\)/);
   assert.match(mainSource, /后台额度变化不再走桌宠气泡/);
-  assert.match(mainSource, /后台工单变化只进托盘角标；只有用户正在交互时才在值守条里弹小气泡/);
+  assert.match(mainSource, /const visibleHosts = new Set\(\);[\s\S]*?\(railMode === 'always' \|\| charRailSummoned\)[\s\S]*?charrail\.planBubbles\(\{[\s\S]*?visibleHosts,/);
   assert.match(mainSource, /if \(providerId && !enabledProviderIdentity\(\)\.has\(providerId\)\) return null;/);
 });
 

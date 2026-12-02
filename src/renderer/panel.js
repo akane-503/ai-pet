@@ -20,6 +20,7 @@
   let lastProjectData = null;
   let lastCockpit = null;
   let cockpitRoot = '';
+  let cockpitTarget = null;
   // 面板高度只按上限申请，内容再多也由面板内部滚动，不把窗口撑出屏幕。
   const PANEL_MAX_H = 720;
   const applyWide = () => { try { document.querySelector('.panel').classList.toggle('pm-focus', projectWide); } catch {} };
@@ -461,15 +462,19 @@
     const cards = document.createElement('div');
     cards.className = 'cp-cards';
     const limit = 5;
-    for (const card of lane.items.slice(0, limit)) cards.append(cpCard(card));
+    const initial = lane.items.slice(0, limit);
+    const rest = lane.items.slice(limit);
+    const targetIndex = rest.findIndex((card) => cockpitTarget?.id === card.id && cockpitTarget?.source === card.source);
+    if (targetIndex >= 0) initial.push(rest.splice(targetIndex, 1)[0]);
+    for (const card of initial) cards.append(cpCard(card));
     section.append(cards);
-    if (lane.items.length > limit) {
+    if (rest.length) {
       const more = document.createElement('button');
       more.type = 'button';
       more.className = 'cp-more';
-      more.textContent = '还有 ' + (lane.items.length - limit) + ' 条';
+      more.textContent = '还有 ' + rest.length + ' 条';
       more.addEventListener('click', () => {
-        for (const card of lane.items.slice(limit)) cards.append(cpCard(card));
+        for (const card of rest) cards.append(cpCard(card));
         more.remove();
       });
       section.append(more);
@@ -769,6 +774,18 @@
       lastCockpit = model;
       renderCockpit();
       projectMessage.textContent = ((model.project && model.project.name) || '项目') + ' · 驾驶舱';
+      if (cockpitTarget?.root === root) {
+        const { id, source } = cockpitTarget;
+        cockpitTarget = null;
+        const card = Array.from(projectResults.querySelectorAll('.cp-card'))
+          .find((node) => node.dataset.id === id && node.dataset.source === source);
+        if (card) {
+          card.open = true;
+          requestAnimationFrame(() => { if (card.isConnected) card.scrollIntoView({ block: 'nearest' }); });
+        } else {
+          projectMessage.textContent += ' · 该工单已不在当前列表';
+        }
+      }
     } catch (error) {
       if (projectRoot.value.trim() === root) projectMessage.textContent = error.message || '驾驶舱读取失败。';
     } finally {
@@ -837,7 +854,7 @@
     } finally {
       projectRoot.disabled = projectRefresh.disabled = false;
       resize();
-      if (projectView.open && projectRoot.value.trim() !== root) void readProject();
+      if (projectView.open && (projectRoot.value.trim() !== root || cockpitTarget)) void readProject();
     }
   }
   async function readCurrentProject() {
@@ -866,6 +883,7 @@
   projectRoot.addEventListener('input', () => {
     projectSelection++;
     projectOrigin = '手选目录';
+    cockpitTarget = null;
     projectSource.textContent = projectOrigin + '\n' + projectRoot.value.trim();
   });
   $('#project-form').addEventListener('submit', (event) => {
@@ -878,8 +896,10 @@
     // 打开项目管理就拉开：折叠上方、面板向右扩宽；收起还原
     projectWide = projectView.open;
     applyWide();
-    if (projectView.open) void readCurrentProject();
-    else projectSelection++;
+    if (projectView.open) {
+      if (cockpitTarget) void readProject();
+      else void readCurrentProject();
+    } else { projectSelection++; cockpitTarget = null; }
     resize();
   });
   function render(d) {
@@ -934,6 +954,7 @@
     // 启动按钮独占一行，正常长度都能完整显示；名字特别长时先省掉「打开」，再不行才省略号 + 悬停看全称
     $('#transfer-btn').hidden = !!d.quotaOnly;
     projectView.hidden = !!d.quotaOnly || !window.projectPanel;
+    if (cockpitTarget && !projectView.hidden && !projectView.open) projectView.open = true;
     const lb = $('#launch-btn');
     if (lb) {
       lb.hidden = !!d.quotaOnly;
@@ -953,7 +974,14 @@
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.pet.send('panel:close'); });
   window.pet.on('data', render);
   // 托盘「N 项等你确认」/ 角色气泡点进来：直接展开项目进度（默认驾驶舱首屏）。
-  window.pet.on('project:open', () => {
+  window.pet.on('project:open', (target) => {
+    if (target && target.root && target.id && target.source) {
+      projectSelection++;
+      cockpitTarget = target;
+      projectMode = 'cockpit';
+      projectRoot.value = target.root;
+      projectOrigin = '来自角色值守条';
+    }
     if (projectView.hidden) return;
     if (!projectView.open) projectView.open = true;
     else void readProject();
