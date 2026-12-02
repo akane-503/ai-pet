@@ -47,6 +47,38 @@ function filesIn(dir) {
   walk('');
   return out.sort();
 }
+function dirContentEquals(sourceDir, targetDir) {
+  try {
+    if (!exists(sourceDir) || !exists(targetDir)) return false;
+    const bundled = filesIn(sourceDir);
+    const target = filesIn(targetDir);
+    if (bundled.length !== target.length) return false;
+    return bundled.every((f) => target.includes(f)
+      && fs.readFileSync(path.join(sourceDir, f)).equals(fs.readFileSync(path.join(targetDir, f))));
+  } catch (_) { return false; }
+}
+function defaultBackupRoot() {
+  return path.join(os.homedir(), '.handoff', 'backups', 'skills');
+}
+function backupSkillDir({ backupRoot, toolId, skillName, targetDir }) {
+  const root = backupRoot || defaultBackupRoot();
+  fs.mkdirSync(root, { recursive: true });
+  const dest = path.join(root, `${Date.now()}-${toolId}-${skillName}`);
+  fs.cpSync(targetDir, dest, { recursive: true });
+  return dest;
+}
+function maybeBackupSkill({ source, backupRoot, toolId, skillName, targetDir }) {
+  if (!exists(targetDir) || isLink(targetDir)) return null;
+  const bundled = path.join(source, skillName);
+  if (dirContentEquals(bundled, targetDir)) return null;
+  return backupSkillDir({ backupRoot, toolId, skillName, targetDir });
+}
+function resolveRemoveSource(source) {
+  if (source) return source;
+  const fallback = path.join(__dirname, '..', '..', 'skills');
+  if (SKILLS.every((name) => exists(path.join(fallback, name, 'SKILL.md')))) return fallback;
+  return null;
+}
 // 目标里的 SKILL.md 与随包内容一致才算最新；旧版本部署的技能会被标成可更新
 function upToDate(source, root) {
   try {
@@ -76,7 +108,7 @@ function list({ home, source } = {}) {
 }
 
 // 只部署到明确选中、且本机确实存在的工具；返回每个工具的结果，不因一个失败中断其他
-function deploy({ home, tools, source } = {}) {
+function deploy({ home, tools, source, backupRoot } = {}) {
   const h = homeDir(home);
   if (!source) throw new Error('缺少随包技能目录');
   checkSource(source);
@@ -89,19 +121,26 @@ function deploy({ home, tools, source } = {}) {
     if (externalManaged(root)) { results.push({ id: tool.id, name: tool.name, ok: true, skipped: true, managed: true, path: root }); continue; }
     try {
       fs.mkdirSync(root, { recursive: true });
+      const backups = [];
       for (const name of SKILLS) {
-        fs.cpSync(path.join(source, name), path.join(root, name), { recursive: true, force: true });
-        if (!exists(path.join(root, name, 'SKILL.md'))) throw new Error('写入后找不到 SKILL.md');
+        const target = path.join(root, name);
+        const backup = maybeBackupSkill({ source, backupRoot, toolId: tool.id, skillName: name, targetDir: target });
+        if (backup) backups.push({ skill: name, path: backup });
+        fs.cpSync(path.join(source, name), target, { recursive: true, force: true });
+        if (!exists(path.join(target, 'SKILL.md'))) throw new Error('写入后找不到 SKILL.md');
       }
-      results.push({ id: tool.id, name: tool.name, ok: true, path: root });
+      const row = { id: tool.id, name: tool.name, ok: true, path: root };
+      if (backups.length) row.backups = backups;
+      results.push(row);
     } catch (e) { results.push({ id: tool.id, name: tool.name, ok: false, error: e.message }); }
   }
   return { ok: results.length > 0 && results.every((r) => r.ok), results };
 }
 
 // 只删 handoff / takeover 两个技能目录，skills 目录本身和其他技能保留
-function remove({ home, tools } = {}) {
+function remove({ home, tools, source, backupRoot } = {}) {
   const h = homeDir(home);
+  const bundled = resolveRemoveSource(source);
   const wanted = new Set(Array.isArray(tools) ? tools : []);
   const results = [];
   for (const tool of TOOLS) {
@@ -109,8 +148,18 @@ function remove({ home, tools } = {}) {
     const root = skillsRoot(h, tool);
     if (externalManaged(root)) { results.push({ id: tool.id, name: tool.name, ok: false, managed: true, error: '由 Skills Manager 管理，请在它里面移除' }); continue; }
     try {
-      for (const name of SKILLS) fs.rmSync(path.join(root, name), { recursive: true, force: true });
-      results.push({ id: tool.id, name: tool.name, ok: true, path: root });
+      const backups = [];
+      for (const name of SKILLS) {
+        const target = path.join(root, name);
+        if (bundled) {
+          const backup = maybeBackupSkill({ source: bundled, backupRoot, toolId: tool.id, skillName: name, targetDir: target });
+          if (backup) backups.push({ skill: name, path: backup });
+        }
+        fs.rmSync(target, { recursive: true, force: true });
+      }
+      const row = { id: tool.id, name: tool.name, ok: true, path: root };
+      if (backups.length) row.backups = backups;
+      results.push(row);
     } catch (e) { results.push({ id: tool.id, name: tool.name, ok: false, error: e.message }); }
   }
   return { ok: results.length > 0 && results.every((r) => r.ok), results };

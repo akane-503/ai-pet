@@ -103,3 +103,63 @@ test('links owned by another manager are reported and never written through or d
   assert.equal(fs.existsSync(path.join(managed, 'handoff', 'SKILL.md')), true, '链接目标不能被删');
   assert.equal(fs.lstatSync(path.join(home, '.claude', 'skills', 'handoff')).isSymbolicLink(), true);
 });
+
+function treeFiles(root) {
+  const out = {};
+  const walk = (rel) => {
+    for (const e of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
+      const next = rel ? path.join(rel, e.name) : e.name;
+      if (e.isDirectory()) walk(next);
+      else if (e.isFile()) out[next] = fs.readFileSync(path.join(root, rel, e.name), 'utf8');
+    }
+  };
+  if (fs.existsSync(root)) walk('');
+  return out;
+}
+
+test('deploy backs up customized skills before overwriting', (t) => {
+  const { home, source, dir } = fixture(t);
+  const backupRoot = path.join(dir, 'skill-backups');
+  fs.mkdirSync(path.join(home, '.codex'));
+  skills.deploy({ home, tools: ['codex'], source, backupRoot });
+  const custom = '# handoff user copy';
+  fs.writeFileSync(path.join(home, '.codex', 'skills', 'handoff', 'SKILL.md'), custom);
+  const before = treeFiles(path.join(home, '.codex', 'skills', 'handoff'));
+
+  const redeployed = skills.deploy({ home, tools: ['codex'], source, backupRoot });
+  assert.equal(redeployed.ok, true);
+  const backups = redeployed.results[0].backups;
+  assert.ok(backups && backups.length === 1);
+  assert.equal(backups[0].skill, 'handoff');
+  assert.deepEqual(treeFiles(backups[0].path), before);
+  assert.equal(fs.readFileSync(path.join(home, '.codex', 'skills', 'handoff', 'SKILL.md'), 'utf8'), '# handoff');
+});
+
+test('remove backs up customized skills before deleting', (t) => {
+  const { home, source, dir } = fixture(t);
+  const backupRoot = path.join(dir, 'skill-backups');
+  fs.mkdirSync(path.join(home, '.claude'));
+  skills.deploy({ home, tools: ['claude'], source, backupRoot });
+  const custom = '# takeover user copy';
+  fs.writeFileSync(path.join(home, '.claude', 'skills', 'takeover', 'SKILL.md'), custom);
+  const before = treeFiles(path.join(home, '.claude', 'skills', 'takeover'));
+
+  const removed = skills.remove({ home, tools: ['claude'], source, backupRoot });
+  assert.equal(removed.ok, true);
+  const backups = removed.results[0].backups;
+  assert.ok(backups && backups.length === 1);
+  assert.equal(backups[0].skill, 'takeover');
+  assert.deepEqual(treeFiles(backups[0].path), before);
+  assert.equal(fs.existsSync(path.join(home, '.claude', 'skills', 'takeover')), false);
+});
+
+test('deploy does not backup when bundled and target content already match', (t) => {
+  const { home, source, dir } = fixture(t);
+  const backupRoot = path.join(dir, 'skill-backups');
+  fs.mkdirSync(path.join(home, '.cursor'));
+  skills.deploy({ home, tools: ['cursor'], source, backupRoot });
+  const again = skills.deploy({ home, tools: ['cursor'], source, backupRoot });
+  assert.equal(again.ok, true);
+  assert.equal(again.results[0].backups, undefined);
+  assert.ok(!fs.existsSync(backupRoot) || fs.readdirSync(backupRoot).length === 0);
+});
