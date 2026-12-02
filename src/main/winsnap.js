@@ -4,6 +4,22 @@ let koffi = null;
 let api = null;
 const { coversMonitor } = require('../shared/geometry');
 
+// 输出缓冲一次分配、反复使用：GetWindowTextW/GetClassNameW/QueryFullProcessImageNameW
+// 原来每次调用都新建 JS 字符串数组，32 KiB 的进程路径还会触发 koffi 在调用期间额外分配。
+// 系统提交内存吃紧时（本机装 T-053 后出现过）这类分配失败会让 koffi 直接 abort。
+// Buffer 由调用方持有，koffi 只借指针，不产生每次调用的临时分配。
+const titleBuf = Buffer.alloc(256 * 2);
+const classBuf = Buffer.alloc(128 * 2);
+const pathBuf = Buffer.alloc(32768 * 2);
+const pathSize = [32768];
+let enumSink = null;
+let enumCallback = null;
+
+function utf16(buf, chars) {
+  const n = Math.max(0, Math.min(Number(chars) || 0, buf.length / 2));
+  return n ? buf.toString('utf16le', 0, n * 2) : '';
+}
+
 function init() {
   if (api !== null) return api;
   try {
@@ -52,26 +68,64 @@ function init() {
   return api;
 }
 
-function identityOf(hwnd) {
-  const a = init(); if (!a) return {};
-  const pid = [0], clsBuf = ['\0'.repeat(128)];
-  const n = a.GetClassNameW(hwnd, clsBuf, 128);
+function readWindowText(a, hwnd) {
+  const n = a.GetWindowTextW(hwnd, titleBuf, titleBuf.length / 2);
+  return n > 0 ? utf16(titleBuf, n) : '';
+}
+
+function readClassName(a, hwnd) {
+  const n = a.GetClassNameW(hwnd, classBuf, classBuf.length / 2);
+  return n > 0 ? utf16(classBuf, n) : '';
+}
+
+// EnumWindows 回调只收地址，窗口属性在枚举返回后再查：
+// 不在回调里再进 koffi 调 user32/dwmapi，避免回调重入和长时间占用原生回调栈。
+function enumWindows() {
+  const a = init(); if (!a) return [];
+  if (!enumCallback) {
+    enumCallback = koffi.register((hwnd) => {
+      if (enumSink) {
+        try { enumSink.push(String(koffi.address(hwnd))); } catch (_) { /* 窗口已消失 */ }
+      }
+      return true;
+    }, koffi.pointer(a.EnumWindowsProc));
+  }
+  const out = [];
+  enumSink = out;
+  try { a.EnumWindows(enumCallback, 0); } finally { enumSink = null; }
+  return out;
+}
+
+function hwndOf(addr) { return koffi.as(BigInt(addr), 'void *'); }
+
+function pointerAddress(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'bigint') return value.toString();
+  try { return String(koffi.address(value)); } catch (_) { return ''; }
+}
+
+function identityOf(hwnd, a = null) {
+  a = a || init(); if (!a) return {};
+  const pid = [0];
+  const n = a.GetClassNameW(hwnd, classBuf, classBuf.length / 2);
   a.GetWindowThreadProcessId(hwnd, pid);
   let processName = '';
   const handle = a.OpenProcess(0x1000 /* QUERY_LIMITED_INFORMATION */, false, pid[0]);
   if (handle) {
     try {
-      const size = [32768], buf = ['\0'.repeat(size[0])];
-      if (a.QueryFullProcessImageNameW(handle, 0, buf, size)) processName = buf[0].slice(0, size[0]).split(/[\\/]/).pop();
+      pathSize[0] = pathBuf.length / 2;
+      if (a.QueryFullProcessImageNameW(handle, 0, pathBuf, pathSize)) {
+        processName = utf16(pathBuf, pathSize[0]).split(/[\\/]/).pop();
+      }
     } finally { a.CloseHandle(handle); }
   }
-  return { pid: pid[0], processName, cls: clsBuf[0].slice(0, n) };
+  return { pid: pid[0], processName, cls: n > 0 ? utf16(classBuf, n) : '' };
 }
 
 const SKIP_CLASSES = new Set(['Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd', 'Windows.UI.Core.CoreWindow', 'ApplicationFrameWindow_Hidden']);
 
-function rectOf(hwnd) {
-  const a = init();
+function rectOf(hwnd, a = null) {
+  a = a || init();
   const r = {};
   const hr = a.DwmGetRect(hwnd, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, r, 16);
   if (hr !== 0) { if (!a.GetWindowRect(hwnd, r)) return null; }
@@ -85,32 +139,26 @@ function listWindows(excludeHwnds = []) {
   if (!a) return [];
   const excl = new Set(excludeHwnds.map(String));
   const out = [];
-  const cb = koffi.register((hwnd) => {
+  for (const addr of enumWindows()) {
+    if (excl.has(addr)) continue;
     try {
-      if (!a.IsWindowVisible(hwnd) || a.IsIconic(hwnd)) return true;
-      const addr = String(koffi.address(hwnd));
-      if (excl.has(addr)) return true;
+      const hwnd = hwndOf(addr);
+      if (!a.IsWindowVisible(hwnd) || a.IsIconic(hwnd)) continue;
       const ex = Number(a.GetWindowLongPtrW(hwnd, -20));
-      if (ex & 0x80) return true; // WS_EX_TOOLWINDOW
-      const tb = ['\0'.repeat(256)];
-      let n = a.GetWindowTextW(hwnd, tb, 256);
-      const title = n > 0 ? tb[0].slice(0, n) : '';
-      if (!title) return true;
-      const cbuf = ['\0'.repeat(128)];
-      n = a.GetClassNameW(hwnd, cbuf, 128);
-      const cls = cbuf[0].slice(0, n);
-      if (SKIP_CLASSES.has(cls)) return true;
+      if (ex & 0x80) continue; // WS_EX_TOOLWINDOW
+      const title = readWindowText(a, hwnd);
+      if (!title) continue;
+      const cls = readClassName(a, hwnd);
+      if (SKIP_CLASSES.has(cls)) continue;
       const cl = [0];
       a.DwmGetInt(hwnd, 14 /* DWMWA_CLOAKED */, cl, 4);
-      if (cl[0]) return true;
-      const rect = rectOf(hwnd);
-      if (!rect) return true;
-      if (rect.right - rect.left < 120 || rect.bottom - rect.top < 80) return true;
+      if (cl[0]) continue;
+      const rect = rectOf(hwnd, a);
+      if (!rect) continue;
+      if (rect.right - rect.left < 120 || rect.bottom - rect.top < 80) continue;
       out.push({ hwnd: addr, title, cls, rect, maximized: !!a.IsZoomed(hwnd) });
-    } catch (_) { /* ignore */ }
-    return true;
-  }, koffi.pointer(a.EnumWindowsProc));
-  try { a.EnumWindows(cb, 0); } finally { koffi.unregister(cb); }
+    } catch (_) { /* 枚举与查询之间窗口可能已销毁 */ }
+  }
   return out;
 }
 
@@ -120,7 +168,7 @@ function windowRect(hwndStr) {
   try {
     const hwnd = koffi.as(BigInt(hwndStr), 'void *');
     if (!a.IsWindow(hwnd) || !a.IsWindowVisible(hwnd) || a.IsIconic(hwnd)) return null;
-    return rectOf(hwnd);
+    return rectOf(hwnd, a);
   } catch (_) { return null; }
 }
 
@@ -129,21 +177,20 @@ function findWindow(pattern, processName = null) {
   const a = init(); if (!a) return null;
   const re = pattern instanceof RegExp ? pattern : new RegExp(pattern, 'i');
   const cands = [];
-  const cb = koffi.register((hwnd) => {
+  for (const addr of enumWindows()) {
     try {
-      const ex = Number(a.GetWindowLongPtrW(hwnd, -20)); if (ex & 0x80) return true;
+      const hwnd = hwndOf(addr);
+      const ex = Number(a.GetWindowLongPtrW(hwnd, -20)); if (ex & 0x80) continue;
       const style = Number(a.GetWindowLongPtrW(hwnd, -16)) >>> 0;
       const visible = !!a.IsWindowVisible(hwnd);
-      if (!visible && (style & 0xC00000) !== 0xC00000) return true; // 隐藏窗口只认带标题栏的主窗口
-      const tb = ['\0'.repeat(256)]; const n = a.GetWindowTextW(hwnd, tb, 256); const title = n > 0 ? tb[0].slice(0, n) : '';
-      const identity = processName ? identityOf(hwnd) : {};
-      if (processName && String(identity.processName).toLowerCase() !== processName.toLowerCase()) return true;
-      if (!title || (!processName && !re.test(title))) return true;
-      cands.push({ hwnd: String(koffi.address(hwnd)), title, visible, iconic: !!a.IsIconic(hwnd) });
-    } catch (_) { /* */ }
-    return true;
-  }, koffi.pointer(a.EnumWindowsProc));
-  try { a.EnumWindows(cb, 0); } finally { koffi.unregister(cb); }
+      if (!visible && (style & 0xC00000) !== 0xC00000) continue; // 隐藏窗口只认带标题栏的主窗口
+      const title = readWindowText(a, hwnd);
+      const identity = processName ? identityOf(hwnd, a) : {};
+      if (processName && String(identity.processName).toLowerCase() !== processName.toLowerCase()) continue;
+      if (!title || (!processName && !re.test(title))) continue;
+      cands.push({ hwnd: addr, title, visible, iconic: !!a.IsIconic(hwnd) });
+    } catch (_) { /* 窗口已消失 */ }
+  }
   cands.sort((x, y) => Number(y.visible) - Number(x.visible));
   return cands[0] || null;
 }
@@ -152,24 +199,22 @@ function foregroundWindow() {
   const a = init(); if (!a) return null;
   try {
     const hwnd = a.GetForegroundWindow(); if (!hwnd) return null;
-    const tb = ['\0'.repeat(256)]; const n = a.GetWindowTextW(hwnd, tb, 256);
-    return { hwnd: String(koffi.address(hwnd)), title: n > 0 ? tb[0].slice(0, n) : '', ...identityOf(hwnd) };
+    return { hwnd: String(koffi.address(hwnd)), title: readWindowText(a, hwnd), ...identityOf(hwnd, a) };
   } catch (_) { return null; }
 }
 // 所有带标题的可见顶层窗口（含最小化） [{hwnd,title}]
 function titledWindows() {
   const a = init(); if (!a) return [];
   const out = [];
-  const cb = koffi.register((hwnd) => {
+  for (const addr of enumWindows()) {
     try {
-      if (!a.IsWindowVisible(hwnd)) return true;
-      const ex = Number(a.GetWindowLongPtrW(hwnd, -20)); if (ex & 0x80) return true;
-      const tb = ['\0'.repeat(256)]; const n = a.GetWindowTextW(hwnd, tb, 256); if (n <= 0) return true;
-      out.push({ hwnd: String(koffi.address(hwnd)), title: tb[0].slice(0, n), iconic: !!a.IsIconic(hwnd), ...identityOf(hwnd) });
-    } catch (_) { /* */ }
-    return true;
-  }, koffi.pointer(a.EnumWindowsProc));
-  try { a.EnumWindows(cb, 0); } finally { koffi.unregister(cb); }
+      const hwnd = hwndOf(addr);
+      if (!a.IsWindowVisible(hwnd)) continue;
+      const ex = Number(a.GetWindowLongPtrW(hwnd, -20)); if (ex & 0x80) continue;
+      const title = readWindowText(a, hwnd); if (!title) continue;
+      out.push({ hwnd: addr, title, iconic: !!a.IsIconic(hwnd), ...identityOf(hwnd, a) });
+    } catch (_) { /* 窗口已消失 */ }
+  }
   return out;
 }
 function focusWindow(hwndStr) {
@@ -239,25 +284,23 @@ function available() { return !!init(); }
 function menuWindows() {
   const a = init(); if (!a) return null;
   const out = [];
-  const cb = koffi.register((hwnd) => {
+  for (const addr of enumWindows()) {
     try {
-      if (!a.IsWindowVisible(hwnd)) return true;
+      const hwnd = hwndOf(addr);
+      if (!a.IsWindowVisible(hwnd)) continue;
       const pid = [0]; a.GetWindowThreadProcessId(hwnd, pid);
-      if (pid[0] !== process.pid) return true;
-      const cbuf = ['\0'.repeat(64)]; const n = a.GetClassNameW(hwnd, cbuf, 64);
-      if (cbuf[0].slice(0, n) !== 'Chrome_WidgetWin_1') return true;
-      if (a.GetWindowTextW(hwnd, ['\0'.repeat(64)], 64) > 0) return true; // 有标题的是普通窗口
-      const r = rectOf(hwnd); if (r) out.push(r);
-    } catch (_) { /* ignore */ }
-    return true;
-  }, koffi.pointer(a.EnumWindowsProc));
-  try { a.EnumWindows(cb, 0); } finally { koffi.unregister(cb); }
+      if (pid[0] !== process.pid) continue;
+      if (readClassName(a, hwnd) !== 'Chrome_WidgetWin_1') continue;
+      if (readWindowText(a, hwnd)) continue; // 有标题的是普通窗口
+      const r = rectOf(hwnd, a); if (r) out.push(r);
+    } catch (_) { /* window disappeared */ }
+  }
   return out;
 }
 
 // WS_VISIBLE remains set when fullscreen video covers the taskbar. Probe its actual
 // screen surface, including when the pet or a small floating window has focus.
-function coveredByFullscreen(a, taskbar, rect, monitor) {
+function coveredByFullscreen(a, taskbarAddr, rect, monitor) {
   const left = Math.max(rect.left, monitor.left), top = Math.max(rect.top, monitor.top);
   const right = Math.min(rect.right, monitor.right), bottom = Math.min(rect.bottom, monitor.bottom);
   if (right <= left || bottom <= top) return false;
@@ -267,10 +310,9 @@ function coveredByFullscreen(a, taskbar, rect, monitor) {
     const hit = a.WindowFromPoint(point);
     if (!hit) continue;
     const root = a.GetAncestor(hit, 2 /* GA_ROOT */);
-    if (!root || koffi.address(root) === koffi.address(taskbar)) continue;
-    const cls = ['\0'.repeat(128)];
-    const n = a.GetClassNameW(root, cls, 128);
-    if (/^(Progman|WorkerW|Shell_TrayWnd|Shell_SecondaryTrayWnd)$/.test(cls[0].slice(0, n))) continue;
+    if (!root || pointerAddress(root) === String(taskbarAddr)) continue;
+    const cls = readClassName(a, root);
+    if (/^(Progman|WorkerW|Shell_TrayWnd|Shell_SecondaryTrayWnd)$/.test(cls)) continue;
     // Both APIs use the calling process's DPI coordinate system. DWM bounds do not.
     const bounds = {};
     if (a.GetWindowRect(root, bounds) && coversMonitor(bounds, monitor)) return true;
@@ -283,25 +325,22 @@ function taskbars() {
   const a = init(); if (!a) return null;
   const out = [];
   let failed = false;
-  const cb = koffi.register(hwnd => {
+  for (const addr of enumWindows()) {
     try {
-      const name = ['\0'.repeat(128)];
-      const n = a.GetClassNameW(hwnd, name, 128);
-      if (!/^Shell_(Secondary)?TrayWnd$/.test(name[0].slice(0, n))) return true;
+      const hwnd = hwndOf(addr);
+      if (!/^Shell_(Secondary)?TrayWnd$/.test(readClassName(a, hwnd))) continue;
       const info = { cbSize: koffi.sizeof(a.MONITORINFO) };
-      if (!a.GetMonitorInfoW(a.MonitorFromWindow(hwnd, 2), info)) { failed = true; return true; }
-      const rect = {}; if (!a.GetWindowRect(hwnd, rect)) { failed = true; return true; }
+      if (!a.GetMonitorInfoW(a.MonitorFromWindow(hwnd, 2), info)) { failed = true; continue; }
+      const rect = {}; if (!a.GetWindowRect(hwnd, rect)) { failed = true; continue; }
       const monitor = info.rcMonitor;
       const horizontal = rect.right - rect.left >= rect.bottom - rect.top;
       const edge = horizontal
         ? (Math.abs(rect.top - monitor.top) < Math.abs(rect.bottom - monitor.bottom) ? 'top' : 'bottom')
         : (Math.abs(rect.left - monitor.left) < Math.abs(rect.right - monitor.right) ? 'left' : 'right');
       const state = a.SHAppBarMessage(4, { cbSize: koffi.sizeof(a.APPBARDATA) });
-      out.push({ rect, monitor, edge, visible: !!a.IsWindowVisible(hwnd), autoHide: !!(Number(state) & 1), occludedByFullscreen: coveredByFullscreen(a, hwnd, rect, monitor) });
+      out.push({ rect, monitor, edge, visible: !!a.IsWindowVisible(hwnd), autoHide: !!(Number(state) & 1), occludedByFullscreen: coveredByFullscreen(a, addr, rect, monitor) });
     } catch (_) { failed = true; }
-    return true;
-  }, koffi.pointer(a.EnumWindowsProc));
-  try { if (!a.EnumWindows(cb, 0)) failed = true; } finally { koffi.unregister(cb); }
+  }
   return failed ? null : out;
 }
 
