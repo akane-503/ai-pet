@@ -510,7 +510,7 @@ async function main() {
     return { target: window.__clicks.at(-1), tipHidden: document.getElementById('tip').hidden,
       stayedDismissed: !document.querySelector('.bubble') };
   })()`);
-  assert.deepEqual(click.target, { kind: 'item', id: 'T-017', source: 'pm', host: 'dsh', providerId: '' });
+  assert.deepEqual(click.target, { kind: 'item', id: 'T-017', source: 'pm', host: 'dsh', character: 'deepseek', lane: '', providerId: '' });
   assert.ok(click.stayedDismissed && !click.tipHidden, '点掉主泡不收起头像卡');
 
   // 卡片所属头像被数据刷新移走，而指针已停到另一个头像上：新头像的卡要接上，不能悬空等不到。
@@ -530,7 +530,7 @@ async function main() {
     document.querySelector('.bubble').click();
     return window.__clicks.at(-1);
   })()`);
-  assert.deepEqual(quota, { kind: 'quota', id: '', source: 'quota', host: 'codex', providerId: 'codex-official' });
+  assert.deepEqual(quota, { kind: 'quota', id: '', source: 'quota', host: 'codex', character: 'codex', lane: '', providerId: 'codex-official' });
   const closeAndSwitch = await win.webContents.executeJavaScript(`(() => {
     const fixtures = 'bubble';
     window.__push(fixtures);

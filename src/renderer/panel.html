@@ -239,6 +239,9 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
 .cp-card { min-width: 0; max-width: 100%; border: 1px solid var(--panel-line); border-radius: var(--radius-md); background: var(--color-surface); padding: 5px 7px; transition: border-color var(--dur-panel), box-shadow var(--dur-panel), background-color var(--dur-panel); }
 .cp-card:hover { border-color: var(--panel-line-strong); }
 .cp-card[open] { border-color: var(--panel-line-strong); box-shadow: var(--panel-shadow-lift); background: linear-gradient(180deg, var(--color-surface), color-mix(in srgb, var(--panel-tint) 42%, var(--color-surface))); }
+/* 从值守条点进来时高亮被选中的事项，并保证「通过 / 有问题」在滚动区内可见。 */
+.cp-card.selected { border-color: var(--color-primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 24%, transparent), var(--panel-shadow-lift); }
+.cp-card.selected > summary { background: color-mix(in srgb, var(--color-primary) 9%, var(--color-surface)); }
 .cp-card summary { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; cursor: pointer; list-style: none; padding: 1px 2px; margin: -1px -2px; border-radius: var(--radius-xs); transition: background-color var(--dur-panel); }
 .cp-card summary::-webkit-details-marker { display: none; }
 .cp-card summary:hover { background: var(--panel-tint); }
