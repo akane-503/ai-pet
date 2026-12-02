@@ -17,6 +17,8 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('node:crypto');
+const pmPrompts = require('./pm-prompts');
 
 const LATEST = path.join(os.homedir(), '.handoff', 'latest.txt');
 const CACHE = path.join(os.homedir(), '.handoff', 'cache');
@@ -55,7 +57,7 @@ function repoRootFromBrief(briefPath) {
  * Falls back to blockquote `host=` then 'cursor' for legacy files.
  */
 function metaFromHandoff(file) {
-  const empty = { host: '', engageId: '', briefPath: '', takeover: '', kind: '', returned: false, module: '', gate: '', ask: '' };
+  const empty = { host: '', engageId: '', briefPath: '', takeover: '', kind: '', returned: false, module: '', gate: '', ask: '', gap: '', ticketId: '', repo: '' };
   if (!file) return empty;
   try {
     const fd = fs.openSync(file, 'r');
@@ -76,6 +78,9 @@ function metaFromHandoff(file) {
           module: String(j.module || j.moduleName || '').trim(),
           gate: String(j.gate || '').trim(),
           ask: String(j.ask || j.action || '').trim(),
+          gap: String(j.gap || '').trim(),
+          ticketId: String(j.ticketId || '').trim(),
+          repo: String(j.repo || j.repoRoot || '').trim(),
         };
       }
       const hq = />.*\bhost=([^\s·]+)/i.exec(head);
@@ -183,40 +188,26 @@ function sponsorKind(meta, file) {
   return '';
 }
 
-function moduleName(meta, goal) {
-  const explicit = String((meta && meta.module) || '').trim();
-  if (explicit) return explicit;
-  const text = String(goal || '').replace(/\s*→\s*[A-Za-z][\w.-]*\s*$/u, '').replace(/^return\s+/i, '').trim();
-  const id = meta && String(meta.engageId || '').trim();
-  if (text && text !== id) return text;
-  return id || '未命名模块';
-}
-
-function sponsorAction(meta, kind) {
-  if (kind === 'deliverable-ready') return '请验收这份交付物';
-  if (kind === 'returned') return '外包已交回';
-  const gate = String(meta && meta.gate || '').trim().toLowerCase();
-  if (gate === 'plan' || gate === 'confirm-plan') return '请确认计划';
-  if (gate === 'ask-sponsor' || gate === 'ask') return '请回答 ask-sponsor';
-  return '请确认计划，或回答 ask-sponsor';
-}
-
-/** Bubble / toast copy: module name plus what the sponsor should do. */
-function sponsorPresentation(meta, goal, kind) {
-  const name = moduleName(meta, goal);
-  const ask = String(meta && meta.ask || '').trim();
-  if (kind === 'returned') {
-    const id = meta && String(meta.engageId || '').trim();
-    const detail = id && name !== id ? `${name} · ${id} 已交回` : (id ? `${id} 已交回` : `${name} 已交回`);
-    return { module: name, title: '外包已交回', heading: '外包已交回', detail, target: '已交回', action: '外包已交回' };
-  }
-  const action = sponsorAction(meta, kind);
-  const line = `${name} · ${action}`;
-  const detail = ask ? `${line}\n${ask}` : line;
-  if (kind === 'deliverable-ready') {
-    return { module: name, title: '交付物可验收', heading: line, detail, target: name, action };
-  }
-  return { module: name, title: '要你处理', heading: line, detail, target: name, action };
+/**
+ * Bubble / toast copy: one Chinese title, the concrete item, and where to act.
+ * The actual parsing of PM bullets lives in pm-prompts.js so the same wording
+ * serves the pet bubble, the toast, and the inbox row.
+ */
+function sponsorPresentation(meta, goal, kind, file = '', repoRoot = '') {
+  const prompt = pmPrompts.sponsorPrompt({ file, meta, kind, repoRoot });
+  return {
+    module: prompt.module,
+    title: prompt.title,
+    heading: prompt.heading,
+    detail: prompt.detail,
+    target: kind === 'returned' ? '已交回' : prompt.target,
+    action: prompt.action,
+    where: prompt.where,
+    reply: prompt.reply,
+    canOpenPanel: prompt.canOpenPanel,
+    items: prompt.items,
+    gap: prompt.gap,
+  };
 }
 
 function viewFromLatest(latest, goalOf, opts = {}) {
@@ -224,8 +215,8 @@ function viewFromLatest(latest, goalOf, opts = {}) {
   const meta = metaFromHandoff(latest.file);
   const kind = sponsorKind(meta, latest.file);
   const isReturn = kind === 'returned';
-  const presented = kind ? sponsorPresentation(meta, goal, kind) : null;
-  const repoRoot = opts.repoRoot || repoRootFromBrief(meta.briefPath) || '';
+  const repoRoot = opts.repoRoot || repoRootFromBrief(meta.briefPath) || meta.repo || '';
+  const presented = kind ? sponsorPresentation(meta, goal, kind, latest.file, repoRoot) : null;
   return {
     id: `ext-${latest.at}`,
     target: presented ? presented.target : '外部交接',
@@ -251,6 +242,12 @@ function viewFromLatest(latest, goalOf, opts = {}) {
     repoRoot,
     sponsorKind: kind,
     module: presented ? presented.module : '',
+    action: presented ? presented.action : '',
+    where: presented ? presented.where : '',
+    reply: presented ? presented.reply : '',
+    canOpenPanel: !!(presented && presented.canOpenPanel && repoRoot),
+    items: presented ? presented.items : [],
+    gap: presented ? presented.gap : '',
   };
 }
 
@@ -266,8 +263,8 @@ function returnedView({ job = {}, receipt = {}, repoRoot = '' } = {}) {
     target: '已交回',
     heading: '已写交回回执',
     detail: receipt.returnedMarker
-      ? `${job.engageId} · 发包方 status 将收标记`
-      : `${job.engageId} · 仅 IPC；缺仓库根时请手工 engage returned`,
+      ? `${job.engageId} 已交回，PM 会收到交回回执。`
+      : `${job.engageId} 已交回；没找到项目目录，请在 PM 会话补一条交回说明。`,
     project: job.project || '',
     step: 4,
     steps: ['ok', 'ok', 'ok', 'ok'],
@@ -299,12 +296,15 @@ function notificationFromLatest(latest, goalOf) {
       host: meta.host,
     };
   }
-  const presented = sponsorPresentation(meta, goal, kind);
-  const ask = String(meta.ask || '').trim();
-  const body = ask && kind !== 'returned' ? `${presented.module} · ${presented.action}：${ask}` : presented.detail.split('\n')[0];
+  const repoRoot = repoRootFromBrief(meta.briefPath) || meta.repo || '';
+  const presented = sponsorPresentation(meta, goal, kind, latest.file, repoRoot);
+  const copy = pmPrompts.notificationCopy({
+    ...presented,
+    kind,
+  });
   return {
-    title: presented.title,
-    body,
+    title: copy.title,
+    body: copy.body,
     file: latest.file,
     host: meta.host,
     module: presented.module,
@@ -317,12 +317,34 @@ function phaseOf(meta, file) {
   return sponsorKind(meta, file);
 }
 
-/** Stable key: same engage + kind (no kind → engage/file only, and those are not announced). */
+/** 内容指纹：PM 每次写新文件名，但同一事项重复写时不该再弹。 */
+function contentFingerprint(file) {
+  try {
+    const body = fs.readFileSync(file, 'utf8')
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return crypto.createHash('sha1').update(body).digest('hex').slice(0, 16);
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Stable key: same engage + kind. Sponsor moments without an engage id
+ * (PM sponsor-gate / deliverable-ready) key by kind + body content, so a new
+ * file with the same item is silent, while a genuinely new item still announces.
+ */
 function dedupeKey(meta, file, kind) {
   const id = meta && String(meta.engageId || '').trim();
+  const k = kind != null && String(kind) !== '' ? String(kind) : sponsorKind(meta, file);
+  if (id) return k ? `engage:${id}:${k}` : `engage:${id}`;
+  if ((k === 'sponsor-gate' || k === 'deliverable-ready') && file) {
+    const fp = contentFingerprint(file);
+    if (fp) return `sponsor:${k}:${fp}`;
+  }
   let base = '';
-  if (id) base = `engage:${id}`;
-  else if (file) {
+  if (file) {
     try {
       base = `file:${path.resolve(String(file)).toLowerCase()}`;
     } catch (_) {
@@ -330,7 +352,6 @@ function dedupeKey(meta, file, kind) {
     }
   }
   if (!base) return '';
-  const k = kind != null && String(kind) !== '' ? String(kind) : sponsorKind(meta, file);
   return k ? `${base}:${k}` : base;
 }
 
@@ -485,6 +506,8 @@ module.exports = {
   repoRootFromBrief,
   phaseOf,
   sponsorKind,
+  sponsorPresentation,
+  contentFingerprint,
   dedupeKey,
   decideAnnounce,
   rememberAnnounce,

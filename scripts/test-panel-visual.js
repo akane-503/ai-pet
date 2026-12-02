@@ -513,6 +513,24 @@ test('rail drops live bubbles in quiet or when their anchor vanishes, without re
   assert.equal(exhausted.active[0].label, '额度已用完');
 });
 
+test('rail bubble names an acceptance gap and drops lease jargon', () => {
+  const gapEvent = {
+    type: 'submitted', id: 'T-043', host: 'codex', source: 'pm', needsHuman: true,
+    title: '梳理需要用户处理的项目管理与交接气泡', gap: '安装包签名还没验', dedupeKey: 'gap',
+  };
+  const planned = charrail.planBubbles({ events: [gapEvent], now: NOW });
+  assert.equal(planned.active[0].label, '验收有缺口');
+  assert.match(planned.active[0].title, /安装包签名还没验/);
+  assert.match(planned.active[0].hint, /点开项目进度/);
+  assert.match(charrail.bubbleText({ type: 'submitted', id: 'T-043', gap: '安装包签名还没验' }), /验收有缺口/);
+  assert.doesNotMatch(charrail.bubbleText({ type: 'lease-expired', id: 'T-043' }), /租约/);
+  const lease = charrail.planBubbles({
+    events: [{ ...gapEvent, type: 'lease-expired', dedupeKey: 'lease' }], now: NOW,
+  });
+  assert.equal(lease.active[0].label, '认领已过期');
+  assert.match(lease.active[0].hint, /点开项目进度/);
+});
+
 test('radar exposes hosts and only badges lease expiry on working or queued items', () => {
   const now = Date.parse('2026-12-01T10:00:00.000Z');
   const radar = teamRadar.buildRadar({

@@ -1,0 +1,5 @@
+file: C:\Users\31557\AppData\Local\Temp\aipet-pm-prompt-shot-Bw8tpn\unknown.md
+kind: ship-it
+phase: (empty)
+announce: skip
+结论：未知类型保持安静，不生成气泡，也不把内部 kind 写进用户文字。

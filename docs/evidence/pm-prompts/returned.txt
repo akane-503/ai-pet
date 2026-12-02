@@ -1,0 +1,5 @@
+file: C:\Users\31557\.handoff\cache\HANDOFF-RETURN-E-RET.md
+target: 已交回
+heading: 外包已交回
+detail: E-RET 已交回 外包已经交回，下一步在 PM 会话处理交回回执。
+button: (none)

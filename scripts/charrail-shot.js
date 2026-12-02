@@ -164,6 +164,13 @@ const RIGHT = { ...SUMMON, side: 'right', bubbles: planned([
 ]) };
 const QUIET = { ...CONFIRM, bubbles: planned(TICKET_EVENTS, { quiet: true }) };
 const LONG_TITLE = '更新本机桌宠的五张常驻立绘并核对新版本保留当前模型';
+const LONG_GAP = '安装包签名还没在本机验证；换目录安装会清掉现有安装，需要先确认备份路径';
+const GAP_TICKET = TICKET('T-043', LONG_TITLE, 'confirm', { gap: LONG_GAP });
+const GAP = model([
+  ENTRY('codex', { tickets: [GAP_TICKET], percent: 82 }),
+], planned([
+  event('codex', 'submitted', 'T-043', { title: LONG_TITLE, gap: LONG_GAP, needsHuman: true }),
+]));
 const codexConfirm = ENTRY('codex', { tickets: [TICKET('T-029', LONG_TITLE, 'confirm')], percent: 82,
   note: '7 天已用 18%' });
 codexConfirm.chip.title = LONG_TITLE;
@@ -181,7 +188,7 @@ const HOVER_CASES = {
   'hover-deepseek': { fixture: { ...HOVER, side: 'right' }, anchor: '[data-host="zcode"]', scale: 1.5 },
   'hover-more': { fixture: HOVER, anchor: '.more', scale: 1.25 },
 };
-const FIXTURES = { idle: IDLE, working: WORKING, confirm: CONFIRM, bubble: BUBBLE,
+const FIXTURES = { idle: IDLE, working: WORKING, confirm: CONFIRM, bubble: BUBBLE, gap: GAP,
   summon: SUMMON, quiet: QUIET, left: LEFT, right: RIGHT,
   ...Object.fromEntries(Object.entries(HOVER_CASES).map(([name, props]) => [name, props.fixture])) };
 

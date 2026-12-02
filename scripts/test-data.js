@@ -3977,10 +3977,11 @@ test('writeReturnReceipt writes HANDOFF-RETURN + repo RETURNED.md only (no engag
     assert.equal(v.returned, true);
     assert.equal(v.canMarkReturned, false);
     assert.equal(v.heading, '外包已交回');
-    assert.equal(v.detail, 'E-PET 已交回');
+    assert.match(v.detail, /E-PET 已交回/);
+    assert.match(v.detail, /PM 会话/);
     const n = notificationFromLatest({ file: r.handoffFile, at: 1 }, () => 'return E-PET → codex');
     assert.equal(n.title, '外包已交回');
-    assert.equal(n.body, 'E-PET 已交回');
+    assert.match(n.body, /E-PET 已交回/);
     assert.equal(n.host, 'codex');
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
@@ -4043,43 +4044,142 @@ test('external handoff notifies only sponsor moments and dedupes the same engage
     assert.equal(decideAnnounce({ file: retLegacy, at: 9 }, mem).channel, 'silent', 'legacy kind return is the same returned moment');
 
     const gateView = viewFromLatest({ file: gate, at: 3 }, () => '确认计划');
-    assert.equal(gateView.heading, '转接 · 请确认计划');
-    assert.match(gateView.detail, /转接 · 请确认计划/);
+    assert.equal(gateView.heading, '计划需要你确认');
     assert.match(gateView.detail, /选 A 还是 B？/);
+    assert.match(gateView.detail, /回 PM 会话回复「可以」/);
+    assert.doesNotMatch(gateView.heading + gateView.detail, /sponsor-gate|ask-sponsor|decision-escalation/);
     assert.equal(gateView.target, '转接');
     assert.equal(gateView.canCopy, false, 'sponsor-gate 是通知，不复制接手提示词');
     assert.equal(gateView.canMarkReturned, true);
     const gateNote = notificationFromLatest({ file: gate, at: 3 }, () => '确认计划');
-    assert.equal(gateNote.title, '要你处理');
-    assert.match(gateNote.body, /转接/);
-    assert.match(gateNote.body, /请确认计划/);
+    assert.equal(gateNote.title, '计划需要你确认');
     assert.match(gateNote.body, /选 A 还是 B？/);
+    assert.match(gateNote.body, /回 PM 会话确认/);
 
     const askView = viewFromLatest({ file: ask, at: 5 }, () => '提问');
-    assert.equal(askView.heading, '转接 · 请回答 ask-sponsor');
+    assert.equal(askView.heading, '有件事需要你拍板');
     assert.match(askView.detail, /额度用哪家？/);
+    assert.match(askView.detail, /批准/);
+    assert.doesNotMatch(askView.heading + askView.detail, /ask-sponsor/);
 
     const readyView = viewFromLatest({ file: ready, at: 6 }, () => '可验收');
-    assert.equal(readyView.heading, '转接 · 请验收这份交付物');
-    assert.match(readyView.detail, /转接 · 请验收这份交付物/);
+    assert.equal(readyView.heading, '交付物等你验收');
+    assert.match(readyView.detail, /在「项目进度 → 等你确认」点「通过」/);
+    assert.doesNotMatch(readyView.heading + readyView.detail, /deliverable-ready/);
     assert.equal(readyView.canCopy, false, 'deliverable-ready 是通知，不复制接手提示词');
     assert.equal(readyView.canMarkReturned, true);
-    assert.equal(notificationFromLatest({ file: ready, at: 6 }, () => '可验收').title, '交付物可验收');
+    assert.equal(readyView.canOpenPanel, false, '没有项目目录就不给空的打开按钮');
+    const readyNote = notificationFromLatest({ file: ready, at: 6 }, () => '可验收');
+    assert.equal(readyNote.title, '交付物等你验收');
+    assert.match(readyNote.body, /去项目进度验收/);
 
     const retView = viewFromLatest({ file: ret, at: 8 }, () => 'return E-TH');
     assert.equal(retView.heading, '外包已交回');
-    assert.equal(retView.detail, '转接 · E-TH 已交回');
+    assert.match(retView.detail, /转接 · E-TH 已交回/);
     assert.equal(retView.canCopy, false, 'returned 是通知，不复制接手提示词');
     assert.equal(retView.canMarkReturned, false);
-    assert.equal(notificationFromLatest({ file: ret, at: 8 }, () => 'return E-TH').body, '转接 · E-TH 已交回');
+    assert.match(notificationFromLatest({ file: ret, at: 8 }, () => 'return E-TH').body, /E-TH 已交回/);
 
     const plain = viewFromLatest({ file: gate, at: 3 }, () => '确认计划');
     const unspecified = write('HANDOFF-E-TH-open.md', { kind: 'sponsor-gate', module: '面板' }, '待定');
     const openView = viewFromLatest({ file: unspecified, at: 10 }, () => '待定');
-    assert.equal(openView.heading, '面板 · 请确认计划，或回答 ask-sponsor');
+    assert.equal(openView.heading, '需要你确认');
+    assert.match(openView.detail, /回 PM 会话回复「可以」/);
+    assert.doesNotMatch(openView.heading + openView.detail, /sponsor-gate|ask-sponsor/);
     assert.equal(plain.sponsorKind, 'sponsor-gate');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('PM sponsor prompts show the concrete item, where to act, and stay quiet for unknown kinds', () => {
+  const {
+    viewFromLatest, notificationFromLatest, phaseOf, decideAnnounce, rememberAnnounce, dedupeKey, metaFromHandoff,
+  } = require('../src/main/handoff-external');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-pm-prompt-'));
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-pm-repo-'));
+  const team = path.join(repo, '.team');
+  fs.mkdirSync(team, { recursive: true });
+  fs.writeFileSync(path.join(team, 'modules.json'), JSON.stringify({
+    version: 1,
+    modules: [{ id: 'm-release-aipet-github', title: '发布 ai-pet 源码与安装包', ticketId: 'T-900', deliverable: '验证干净基础、各扩展、组合和升级' }],
+  }));
+  fs.writeFileSync(path.join(team, 'tickets.json'), JSON.stringify({
+    version: 1,
+    tickets: [{ id: 'T-900', title: '发布 ai-pet 源码与安装包', status: 'ready', reports: [{ kind: 'ready', gap: '安装包签名未在本机验证', conclusion: '源码已备好' }] }],
+  }));
+  const write = (name, meta, lines) => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, [
+      '# HANDOFF — sponsor', `<!-- ai-pet-handoff:${JSON.stringify({ host: 'sponsor', ...meta })} -->`, '',
+      ...lines, '',
+    ].join('\n'), 'utf8');
+    return file;
+  };
+  try {
+    const planFile = write('HANDOFF-SPONSOR-sponsor-gate-1.md', { kind: 'sponsor-gate', repo }, ['- plan-confirm: 确认一次计划']);
+    const plan = viewFromLatest({ file: planFile, at: 1 }, () => 'sponsor-gate', { repoRoot: repo });
+    assert.equal(plan.heading, '计划需要你确认');
+    assert.match(plan.detail, /确认一次计划/);
+    assert.match(plan.detail, /回 PM 会话回复「可以」/);
+    assert.doesNotMatch(plan.heading + plan.detail, /plan-confirm|sponsor-gate|ask-sponsor/);
+    assert.equal(plan.target, '项目管理');
+
+    const askFile = write('HANDOFF-SPONSOR-sponsor-gate-2.md', { kind: 'sponsor-gate', repo }, ['- decision-escalation: 合入 main 前要不要再跑一次全量回归']);
+    const ask = notificationFromLatest({ file: askFile, at: 2 }, () => 'sponsor-gate');
+    assert.equal(ask.title, '有件事需要你拍板');
+    assert.match(ask.body, /合入 main 前要不要再跑一次全量回归/);
+    assert.doesNotMatch(ask.body, /decision-escalation/);
+
+    const readyFile = write('HANDOFF-SPONSOR-deliverable-ready-3.md', { kind: 'deliverable-ready', repo }, [
+      '- m-release-aipet-github done 验证干净基础、各扩展、组合和升级',
+    ]);
+    const ready = viewFromLatest({ file: readyFile, at: 3 }, () => 'deliverable-ready', { repoRoot: repo });
+    assert.equal(ready.heading, '验收有缺口', '最近一次报告有 gap 时先说缺口');
+    assert.match(ready.detail, /安装包签名未在本机验证/);
+    assert.equal(ready.target, '发布 ai-pet 源码与安装包', '标题保留模块名，正文先讲缺口');
+    assert.match(ready.detail, /点「通过」/);
+    assert.equal(ready.canOpenPanel, true);
+    assert.doesNotMatch(ready.heading + ready.detail, /deliverable-ready|\bdone\b/);
+
+    // 长中文不劈半句、不无限长；未知 kind 保持安静；老消息没有 meta 也能安全显示。
+    const long = '这是一段很长的中文事项，用来验证气泡不会把半句话截断成看不懂的碎片，也不会把内部状态名和重复文字一起塞进同一行。'
+      + '补充第二句，确保长度确实超过气泡一行能容纳的范围。';
+    const longFile = write('HANDOFF-SPONSOR-sponsor-gate-4.md', { kind: 'sponsor-gate', repo }, [`- plan-confirm: ${long}`]);
+    const longView = viewFromLatest({ file: longFile, at: 4 }, () => 'sponsor-gate', { repoRoot: repo });
+    assert.ok(longView.detail.length <= 240, 'detail stays a readable bubble length');
+    assert.match(longView.detail, /回 PM 会话回复/);
+    assert.doesNotMatch(longView.detail, /…。|。。/);
+
+    const unknown = write('HANDOFF-SPONSOR-unknown-5.md', { kind: 'ship-it', repo }, ['- 未知类型事项']);
+    assert.equal(phaseOf(metaFromHandoff(unknown), unknown), '');
+    assert.equal(decideAnnounce({ file: unknown, at: 5 }, {}).channel, 'skip');
+
+    const legacy = path.join(dir, 'HANDOFF-legacy.md');
+    fs.writeFileSync(legacy, '# HANDOFF — 旧格式交接\n\n> host=codex\n', 'utf8');
+    const legacyView = viewFromLatest({ file: legacy, at: 6 }, () => '旧格式交接');
+    assert.equal(legacyView.heading, '收到交接文件');
+    assert.match(legacyView.detail, /旧格式交接/);
+
+    // 同一个 PM 事项换了文件名再写一遍：内容相同就不再提醒；事项变了才提醒。
+    const same = write('HANDOFF-SPONSOR-deliverable-ready-6.md', { kind: 'deliverable-ready', repo }, [
+      '- m-release-aipet-github done 验证干净基础、各扩展、组合和升级',
+    ]);
+    const changed = write('HANDOFF-SPONSOR-deliverable-ready-7.md', { kind: 'deliverable-ready', repo }, [
+      '- m-release-aipet-github done 验证干净基础、各扩展、组合和升级',
+      '- m-project-review done 交改进清单',
+    ]);
+    assert.equal(dedupeKey(metaFromHandoff(readyFile), readyFile, 'deliverable-ready'),
+      dedupeKey(metaFromHandoff(same), same, 'deliverable-ready'));
+    assert.notEqual(dedupeKey(metaFromHandoff(readyFile), readyFile, 'deliverable-ready'),
+      dedupeKey(metaFromHandoff(changed), changed, 'deliverable-ready'));
+    const first = decideAnnounce({ file: readyFile, at: 3 }, {});
+    const memory = rememberAnnounce({}, first, { file: readyFile, at: 3 });
+    assert.equal(decideAnnounce({ file: same, at: 6 }, memory).channel, 'silent');
+    assert.equal(decideAnnounce({ file: changed, at: 7 }, memory).channel, 'inbox');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(repo, { recursive: true, force: true });
   }
 });
 
@@ -4107,6 +4207,7 @@ test('sponsor handoff bubbles: no copy instruction, side actions only for real b
     assert.equal(actionsVisible(viewFromLatest({ file: gate, at: 1 }, () => 'E-SB')), true, '可「已交回」时侧边仍露');
     assert.equal(actionsVisible(viewFromLatest({ file: ret, at: 1 }, () => 'E-SB')), false, 'returned 纯通知不露侧边');
     assert.equal(actionsVisible(viewFromLatest({ file: gateNoEngage, at: 1 }, () => 'E-SB')), false, '无可点动作的 sponsor 通知不露侧边');
+    assert.equal(actionsVisible({ done: true, canCopy: false, canMarkReturned: false, canOpenPanel: true }), true, '有项目进度入口就露按钮');
 
     const plainView = viewFromLatest({ file: plain, at: 1 }, () => 'E-SB');
     assert.equal(plainView.sponsorKind, '');

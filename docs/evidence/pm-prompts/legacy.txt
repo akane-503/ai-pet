@@ -1,0 +1,5 @@
+file: C:\Users\31557\AppData\Local\Temp\aipet-pm-prompt-shot-Bw8tpn\legacy.md
+target: 外部交接
+heading: 收到交接文件
+detail: 旧格式交接：窗口吸附补丁
+button: (none)
