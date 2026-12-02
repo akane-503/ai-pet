@@ -56,6 +56,10 @@ test('native process identity survives task titles; spinner detection is restric
   assert.equal(activity.characterForWindow({ title: '工作区', processName: 'ZCode.exe' }), 'zcode');
   assert.equal(activity.characterForWindow({ title: '◑ 修复桌宠', processName: 'WindowsTerminal.exe' }), 'claude');
   assert.equal(activity.characterForWindow({ title: '◑ 无关下载', processName: 'explorer.exe' }), null);
+  // DSH NEXT 的标题会跟着会话变；进程名必须能独立认出来，否则前台识别只在特定标题下可用。
+  assert.equal(activity.characterForWindow({ title: '整理', processName: 'DSH NEXT.exe' }), 'deepseek');
+  assert.equal(activity.characterForWindow({ title: 'DSH NEXT - 工作区', processName: 'unknown.exe' }), 'deepseek');
+  assert.equal(activity.characterForWindow({ title: '整理 — DeepSeek Harness', processName: 'unknown.exe' }), 'deepseek');
   assert.equal(activity.characterForWindow({ title: 'Gemini - Google Chrome', processName: 'chrome.exe' }), 'gemini');
   assert.equal(activity.characterForWindow({ title: 'Google Gemini - Google Chrome', processName: 'chrome.exe' }), 'gemini');
   assert.equal(activity.characterForWindow({ title: 'NoteLLM - Google Chrome', processName: 'chrome.exe' }), 'gemini');
