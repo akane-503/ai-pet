@@ -133,7 +133,7 @@ function browserPageTitle(title) {
 const SPINNER_RE = /^[✳✶✷✸✹✺✻✼✽◐◑◒◓●○◉◌◍⏺⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏·]\s/;
 const NATIVE_RULES = [
   [/^Grok Bot(\s*[-–—|]|$)/i, 'grok'],
-  [/DeepSeek Harness|^DSH Desktop/i, 'deepseek'],
+  [/DeepSeek Harness|^DSH (?:Desktop|NEXT)(\s*[-–—|]|$)/i, 'deepseek'],
   [/^ZCode(\s*[-–—|]|$)/i, 'zcode'],
   [/Claude Code/i, 'claude'],
   // pi 在终端里跑，且把自己的标题设成「π - 项目名」（希腊字母 π，不是拉丁 pi）；cmd 兜底是命令行 pi 开头
@@ -178,7 +178,7 @@ function characterForWindow(win, agents = []) {
   if (!win) return null;
   const custom = agentForWindow(win, agents); if (custom) return custom;
   const exe = String(win.processName || '').toLowerCase();
-  const native = { 'chatgpt.exe': 'codex', 'codex.exe': 'codex', 'dsh desktop.exe': 'deepseek', 'zcode.exe': 'zcode', 'claude.exe': 'claude', 'gemini.exe': 'gemini', 'kimi.exe': 'kimi', 'qianwen.exe': 'qwen' };
+  const native = { 'chatgpt.exe': 'codex', 'codex.exe': 'codex', 'dsh desktop.exe': 'deepseek', 'dsh next.exe': 'deepseek', 'zcode.exe': 'zcode', 'claude.exe': 'claude', 'gemini.exe': 'gemini', 'kimi.exe': 'kimi', 'qianwen.exe': 'qwen' };
   if (exe === 'grok bot.exe') return 'grok';
   if (native[exe]) return native[exe];
   if (BROWSER_EXE.test(exe) || BROWSER_RE.test(win.title || '')) return webCharacter(win.title);
