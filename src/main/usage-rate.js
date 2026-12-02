@@ -4,6 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const HOUR = 3600000;
+// 至少观察满一分钟才发布速度：手动连点刷新或时钟毛刺造成的 1 秒样本不是有效样本。
+const MIN_RATE_ELAPSED_MS = 60000;
 const CODEX_LOG_IDLE_MS = 15 * 60000;
 const CODEX_LOG_TAIL_BYTES = 1024 * 1024;
 
@@ -170,11 +172,11 @@ function createUsageRateTracker() {
   const history = new Map();
 
   function sample(provider, snapshot, intervalSec, now = Date.now()) {
-    if (!snapshot.ok || snapshot.stale) {
+    if (!snapshot || !snapshot.ok || snapshot.stale) {
       history.delete(provider.id);
       return;
     }
-    const at = snapshot.at || now;
+    const at = Number.isFinite(snapshot.at) ? snapshot.at : now;
     const identity = JSON.stringify(provider);
     const previous = history.get(provider.id);
     const comparable = previous?.identity === identity && previous.source === snapshot.source
@@ -188,8 +190,9 @@ function createUsageRateTracker() {
         || !sameWindow(prior, current) || prior.windowMinutes !== metric.windowMinutes
         || (metric.key === 'balance' && metric.granted > (prior.granted ?? 0))
         || prior.at < cutoff || metric.value < prior.value) return current;
-      if (at === prior.at && metric.value === prior.value) return prior;
-      if (at <= prior.at) return current;
+      // 本地日志/缓存源可能重复返回同一个时间戳：保留已验证的历史区间。
+      // 若把时间戳相同但数值不同的样本当成新基线，速度会周期性闪没。
+      if (at <= prior.at) return prior;
       current.intervals = prior.intervals.filter((interval) => interval.end > cutoff);
       current.intervals.push({ start: prior.at, end: at, delta: metric.value - prior.value });
       return current;
@@ -211,11 +214,14 @@ function createUsageRateTracker() {
         const amount = intervals.reduce((sum, interval) => sum + interval.delta, 0);
         if (!(amount > 0)) continue;
         const elapsedMs = intervals.at(-1).end - intervals[0].start;
+        if (!(elapsedMs >= MIN_RATE_ELAPSED_MS)) continue;
+        const perHour = amount * HOUR / elapsedMs;
+        if (!(perHour > 0) || !Number.isFinite(perHour)) continue;
         const lastConsumptionAt = intervals.findLast((interval) => interval.delta > 0).end;
         const expiresAt = Math.min(lastConsumptionAt + duration, metric.resetsAt ? metric.resetsAt * 1000 : Infinity);
         out[provider.id] = {
-          kind: metric.kind, currency: metric.currency, label: metric.label,
-          perHour: amount * HOUR / elapsedMs, elapsedMs, lastConsumptionAt, expiresAt,
+          kind: metric.kind, currency: metric.currency, label: metric.label, metricKey: metric.key,
+          perHour, elapsedMs, windowMs: duration, lastConsumptionAt, expiresAt,
         };
         break;
       }

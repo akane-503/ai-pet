@@ -1,0 +1,63 @@
+{
+  "ticket": "T-059",
+  "kind": "real-sample-replay",
+  "capturedFrom": "本机已装 E:/06_Software/ai-pet（main 0112d03）AppData/Roaming/AI 桌宠/state.json",
+  "capturedAt": "2026-12-02T20:53:32Z → 2026-12-02T20:58:32Z（+08 12-03 04:53→04:58）",
+  "note": "两轮真实 5 分钟刷新，保留额度数值、窗口、来源与时间戳；账户、密钥、baseUrl 未采集。速率由真实 createUsageRateTracker 回放得出。",
+  "intervalSec": 300,
+  "providers": [
+    { "id": "deepseek", "type": "deepseek", "name": "DeepSeek", "character": "deepseek", "enabled": true },
+    { "id": "cursor", "type": "cursor", "name": "Cursor / Grok Bot", "character": "grok", "enabled": true },
+    { "id": "claude-ekti", "type": "newapi", "name": "Claude 中转 chat.ekti.cc", "character": "claude", "enabled": true, "baseUrl": "https://chat.ekti.cc" },
+    { "id": "codex", "type": "codex", "name": "Codex / ChatGPT", "character": "codex", "enabled": true },
+    { "id": "zhipu", "type": "zhipu", "name": "Z.ai Coding Plan", "character": "zcode", "enabled": true, "baseUrl": "https://api.z.ai" }
+  ],
+  "routes": {
+    "claude": { "tool": "claude", "mode": "matched", "id": "claude-ekti" },
+    "zcode": { "tool": "zcode", "mode": "matched", "id": "deepseek" },
+    "codex": { "tool": "codex", "mode": "official" },
+    "cursor": null,
+    "deepseek": null
+  },
+  "samples": {
+    "deepseek": [
+      { "at": 1796244812871, "balance": 21.18, "currency": "CNY" },
+      { "at": 1796245112895, "balance": 20.56, "currency": "CNY" }
+    ],
+    "claude-ekti": [
+      { "at": 1796244812889, "usedTotal": 1672.48224, "currency": "USD" },
+      { "at": 1796245112903, "usedTotal": 1684.284566, "currency": "USD" }
+    ],
+    "cursor": [
+      { "at": 1796244812875, "source": "api", "windows": [{ "key": "primary", "label": "共享周额度", "usedPercent": 100, "resetsAt": 1796460860 }] },
+      { "at": 1796245112899, "source": "api", "windows": [{ "key": "primary", "label": "共享周额度", "usedPercent": 100, "resetsAt": 1796460860 }] }
+    ],
+    "zhipu": [
+      { "at": 1796244812875, "source": "api", "windows": [
+        { "key": "primary", "label": "5小时 积分", "usedPercent": 0, "resetsAt": null },
+        { "key": "secondary:10080:每周 积分", "label": "每周 积分", "usedPercent": 100, "resetsAt": 1796582061 }
+      ] },
+      { "at": 1796245112899, "source": "api", "windows": [
+        { "key": "primary", "label": "5小时 积分", "usedPercent": 0, "resetsAt": null },
+        { "key": "secondary:10080:每周 积分", "label": "每周 积分", "usedPercent": 100, "resetsAt": 1796582061 }
+      ] }
+    ],
+    "codex": [
+      { "at": 1796234335023, "source": "session-log", "windows": [
+        { "key": "primary", "label": "5小时", "usedPercent": 33, "resetsAt": 1796250688 },
+        { "key": "secondary", "label": "7天", "usedPercent": 37, "resetsAt": 1796791622 }
+      ] },
+      { "at": 1796234335023, "source": "session-log", "windows": [
+        { "key": "primary", "label": "5小时", "usedPercent": 33, "resetsAt": 1796250688 },
+        { "key": "secondary", "label": "7天", "usedPercent": 37, "resetsAt": 1796791622 }
+      ] }
+    ]
+  },
+  "synthetic": {
+    "note": "仅用于验证窗口速率的单位（%/h）；cursor 真实两轮都是 100%，没有增量。",
+    "cursor-window-pair": [
+      { "at": 1796244812875, "source": "api", "windows": [{ "key": "primary", "label": "共享周额度", "usedPercent": 40, "resetsAt": 1796460860 }] },
+      { "at": 1796245112899, "source": "api", "windows": [{ "key": "primary", "label": "共享周额度", "usedPercent": 41, "resetsAt": 1796460860 }] }
+    ]
+  }
+}
