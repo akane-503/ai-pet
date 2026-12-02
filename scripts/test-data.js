@@ -2566,6 +2566,90 @@ test('quota routes follow active providers rather than the mascot or provider ca
   assert.deepEqual(get().pi, { mode: 'matched', id: 'legacy' });
 });
 
+test('zcode quota route follows its actual model instead of the client base URL', async (t) => {
+  const { detectQuotaRoutes, effectiveQuotaProviders } = require('../src/main/quota-route');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-zcode-route-'));
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-zcode-bare-'));
+  t.after(() => { fs.rmSync(home, { recursive: true, force: true }); fs.rmSync(bare, { recursive: true, force: true }); });
+  const write = (file, value) => {
+    const abs = path.join(home, file);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, JSON.stringify(value));
+  };
+  write('.zcode/v2/config.json', { provider: {
+    'builtin:zai-coding-plan': { name: 'Z.ai - Coding Plan', options: { baseURL: 'https://api.z.ai/api/anthropic', apiKey: 'plan-key-from-zcode' } },
+  } });
+  write('.zcode/v2/provider_config.json', { config: { providerConfigRules: { providerRules: [
+    { providerId: 'deepseek', config: { access: { apiKey: 'sk-from-zcode-deepseek' } } },
+    { providerId: 'zai-api-2', templateId: 'zai-api', config: { access: { apiKey: 'plan-key-from-zcode' } } },
+  ] } } });
+  const providers = [
+    { id: 'deepseek-app', type: 'deepseek', enabled: true, apiKey: 'sk-app-deepseek', character: 'deepseek' },
+    { id: 'zhipu-app', type: 'zhipu', enabled: true, baseUrl: 'https://api.z.ai', apiKey: 'plan-key-from-zcode', character: 'zcode' },
+  ];
+  const env = { ZCODE_BASE_URL: 'https://zcode.z.ai' };
+  const get = (model, extra = {}) => detectQuotaRoutes({ providers }, { home, env, zcodeModel: model, ...extra });
+  const deepseek = { provider: 'deepseek', modelId: 'deepseek-flash' };
+  const zhipu = { provider: 'zhipu', modelId: 'GLM-5.3-Flash' };
+  assert.deepEqual(get(deepseek).zcode, { mode: 'matched', id: 'deepseek-app' });
+  assert.deepEqual(effectiveQuotaProviders(providers, get(deepseek)).map((p) => p.id), ['deepseek-app'],
+    'ZCode 用 DeepSeek 时不应继续刷新 GLM 额度');
+  assert.deepEqual(get(zhipu).zcode, { mode: 'matched', id: 'zhipu-app' },
+    '切回 GLM 后按 plan Key 选中同一个 Z.ai 账户');
+  assert.ok(effectiveQuotaProviders(providers, get(zhipu)).some((p) => p.id === 'zhipu-app'));
+  // 桌宠不是从 ZCode 启动时没有 ZCODE_BASE_URL，仍应按 DB 里的实际模型选源。
+  assert.deepEqual(detectQuotaRoutes({ providers }, { home, env: {}, zcodeModel: deepseek }).zcode, { mode: 'matched', id: 'deepseek-app' });
+  // 没有 Key：仍选模型对应的源，由 provider 报「未配置 API Key」，不再整页退成「暂无额度」。
+  const keyless = [{ id: 'deepseek-app', type: 'deepseek', enabled: true, apiKey: '', character: 'deepseek' }];
+  assert.deepEqual(detectQuotaRoutes({ providers: keyless }, { home, env, zcodeModel: deepseek }).zcode, { mode: 'matched', id: 'deepseek-app' });
+  const unconfigured = await require('../src/main/providers/deepseek').fetchSnapshot(keyless[0], {});
+  assert.equal(unconfigured.error, '未配置 API Key');
+  // 显式中转站仍按域名+Key 匹配，模型不覆盖它。
+  const relayProviders = [...providers, { id: 'relay', type: 'newapi', enabled: true, baseUrl: 'https://relay.example', apiKey: 'relay-key', character: 'zcode' }];
+  assert.deepEqual(detectQuotaRoutes({ providers: relayProviders }, { home, env: { ZCODE_BASE_URL: 'https://relay.example', ZCODE_API_KEY: 'relay-key' }, zcodeModel: zhipu }).zcode, { mode: 'matched', id: 'relay' });
+  assert.deepEqual(detectQuotaRoutes({ providers: relayProviders }, { home, env: { ZCODE_BASE_URL: 'https://relay.example' }, zcodeModel: zhipu }).zcode, { mode: 'unmatched' });
+  // 知道该用 DeepSeek 但没有启用源：报未匹配，不拿别家额度冒充。
+  const disabled = providers.map((p) => ({ ...p, enabled: p.id === 'zhipu-app' }));
+  assert.deepEqual(detectQuotaRoutes({ providers: disabled }, { home, env, zcodeModel: deepseek }).zcode, { mode: 'unmatched' });
+  // 读不到模型时保持原 ZCode 默认（GLM 源），不因为 ZCODE_BASE_URL 是 zcode.z.ai 就变成未匹配。
+  assert.deepEqual(detectQuotaRoutes({ providers }, { home: bare, env, zcodeModel: null }).zcode, { mode: 'manual' });
+});
+
+test('zcode quota route follows model switches recorded in the local ZCode DB', (t) => {
+  let DatabaseSync;
+  try { ({ DatabaseSync } = require('node:sqlite')); } catch (_) { t.skip('node:sqlite unavailable'); return; }
+  const hostModel = require('../src/main/host-model');
+  const { detectQuotaRoutes } = require('../src/main/quota-route');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-zcode-db-'));
+  const file = path.join(home, '.zcode', 'cli', 'db', 'db.sqlite');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  let db = null;
+  t.after(() => {
+    if (db) { try { db.close(); } catch (_) { /* 已关闭 */ } }
+    hostModel.clearCache();
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  db = new DatabaseSync(file);
+  db.exec('create table session (id text primary key, time_updated integer)');
+  db.exec('create table message (session_id text, time_created integer, data text)');
+  db.prepare('insert into session (id, time_updated) values (?, ?)').run('s1', 10);
+  const append = (at, modelId, providerId) => db.prepare('insert into message (session_id, time_created, data) values (?, ?, ?)')
+    .run('s1', at, JSON.stringify({ role: 'assistant', modelId, providerId }));
+  append(1000, 'deepseek-flash', 'deepseek');
+  const providers = [
+    { id: 'deepseek-app', type: 'deepseek', enabled: true, apiKey: 'sk-app', character: 'deepseek' },
+    { id: 'zhipu-app', type: 'zhipu', enabled: true, baseUrl: 'https://api.z.ai', apiKey: 'plan', character: 'zcode' },
+  ];
+  const env = { ZCODE_BASE_URL: 'https://zcode.z.ai' };
+  hostModel.clearCache();
+  assert.equal(hostModel.latest({ home }).provider, 'deepseek');
+  assert.deepEqual(detectQuotaRoutes({ providers }, { home, env }).zcode, { mode: 'matched', id: 'deepseek-app' });
+  append(2000, 'GLM-5.3-Flash', 'account:zai-individual-coding-plan');
+  hostModel.clearCache();
+  assert.equal(hostModel.latest({ home }).provider, 'zhipu');
+  assert.deepEqual(detectQuotaRoutes({ providers }, { home, env }).zcode, { mode: 'matched', id: 'zhipu-app' });
+});
+
 test('a quota source change discards an in-flight result and fetches the replacement', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const { effectiveQuotaProviders } = require('../src/main/quota-route');
