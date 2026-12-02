@@ -445,7 +445,7 @@ test('char rail state classes and reduced motion are present in the renderer', (
   assert.match(charRailCss, /\.host\[data-placeholder="true"\] \.face[^{]*\{[^}]*grayscale/);
   assert.match(charRailCss, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*animation: none !important;[\s\S]*transition: none !important;/);
   assert.match(charRailHtml, /tokens\.css[\s\S]*<style>/);
-  assert.match(charRailJs, /classList\.add\('in'\)/);
+  assert.match(charRailJs, /classList\.add\('in', 'entering'\)/);
   assert.match(charRailJs, /charRail\.open|api\.open/);
 });
 
@@ -1141,14 +1141,29 @@ test('disabled relay hosts disappear before rail and cockpit render', () => {
   assert.match(mainSource, /Object\.entries\(state\.data\.snapshots\)\.filter\(\(\[id\]\) => enabledIds\.has\(id\)\)/);
 });
 
-test('rail tooltips use non-interactive styled help with native button labels', () => {
+test('rail tooltips are hoverable, dwell before switching and never share the main bubble slot', () => {
   assert.match(charRailHtml, /id="tip" class="tip" role="tooltip" hidden/);
-  assert.match(charRailCss, /\.tip \{[\s\S]*?pointer-events: none;/);
+  // 卡片可悬停，指针从头像移到卡片上不会把卡片弄丢。
+  assert.match(charRailCss, /\.tip \{[\s\S]*?pointer-events: auto;/);
+  // 主泡在下、卡片在上，各占一层；层叠时卡片不再画指向主泡的尾巴。
+  assert.match(charRailHtml, /--tip-lane/);
+  assert.match(charRailHtml, /--bubble-space/);
+  assert.match(charRailCss, /\.bubbles\[data-stacked="1"\] \.tip::after \{ display: none; \}/);
+  // 驻留/离开缓冲，鼠标轻移和跨 4px 间隙不会来回闪。
+  assert.match(charRailJs, /const TIP_SHOW_MS = 160;/);
+  assert.match(charRailJs, /const TIP_HIDE_MS = 260;/);
+  assert.match(charRailJs, /function holdTip\(\)/);
+  assert.match(charRailJs, /target\.closest\('#tip'\)/);
+  assert.doesNotMatch(charRailJs, /bubbleBox\.firstElementChild\)\s*\{\s*hideTipNow\(\)/,
+    '主泡存在时不再把悬停卡藏起来');
+  assert.match(charRailJs, /function resizeNow\(\)[\s\S]*?if \(key === lastSizeKey\) return;/);
   assert.doesNotMatch(charRailJs, /(?:node|button)\.title *=[^=]/);
-  assert.match(charRailJs, /node.setAttribute\('aria-describedby', 'tip'\)/);
+  assert.match(charRailJs, /node\.setAttribute\('aria-describedby', 'tip'\)/);
   assert.match(charRailJs, /function tipQuota\(entry\)/);
   assert.match(charRailJs, /return quota.availability \|\| '未匹配额度源';/);
   assert.match(preloadSource, /summon: \(\) => ipcRenderer\.send\('charrail:summon'\)/);
+  // 悬停卡收放触发 resize 时只更新位置，不重新 show/重播入场。
+  assert.doesNotMatch(mainSource, /ipcMain\.on\('charrail:resize'[\s\S]{0,600}applyCharRailVisibility\('resize'\)/);
 });
 
 test('recent ZCode activity stays distinct from the DeepSeek account and expires', () => {
@@ -1231,9 +1246,13 @@ test('clicking an avatar focuses its tool window and foreground changes highligh
 });
 
 test('summon animations, stagger and state motion degrade to static under reduced motion', () => {
-  assert.match(charRailCss, /\.rail\.in \.host, \.rail\.in \.more \{ animation: host-in 200ms[^}]*animation-delay: calc\(var\(--i, 0\) \* 30ms\)/);
+  assert.match(charRailCss, /\.rail\.entering \.host, \.rail\.entering \.more \{ animation: host-in 200ms[^}]*animation-delay: calc\(var\(--i, 0\) \* 30ms\)/);
+  // 入场动画只在重新出现时挂 entering；数据轮询重建行不再重播，避免整排头像反复缩放。
+  assert.doesNotMatch(charRailCss, /\.rail\.in \.host/);
   assert.match(charRailCss, /\.rail\.closing \.host[^}]*animation: host-out 140ms/);
-  assert.match(charRailCss, /\.host:hover \{[^}]*scale\(1\.06\)/);
+  // 悬停只换底色，不改命中框几何（曾经 scale(1.06) 让相邻头像互相抢 hover）。
+  assert.match(charRailCss, /\.host:hover \{[^}]*background: var\(--pet-halo\);[^}]*\}/);
+  assert.doesNotMatch(charRailCss, /\.host:hover \{[^}]*scale\(/);
   assert.match(charRailCss, /@keyframes rr-shake/);
   assert.match(charRailCss, /\.host\[data-state="blocked"\] \.ring \{[^}]*rr-shake/);
   assert.match(charRailCss, /@keyframes rr-bounce/);
@@ -1241,7 +1260,7 @@ test('summon animations, stagger and state motion degrade to static under reduce
   assert.match(charRailCss, /\.host\.active \.ring \{ box-shadow:/);
   assert.match(charRailCss, /\.tip \{[^}]*animation: bubble-in/);
   assert.match(charRailCss, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*animation: none !important;[\s\S]*transition: none !important;/);
-  assert.match(charRailJs, /rail\.classList\.add\('in'\)/);
+  assert.match(charRailJs, /rail\.classList\.add\('in', 'entering'\)/);
   assert.match(charRailJs, /rail\.classList\.add\('closing'\)/);
 });
 

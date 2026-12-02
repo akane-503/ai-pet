@@ -186,7 +186,7 @@ const HOVER = { ...model([codexConfirm, fish], [], 'summon'), relevant: [codexCo
 const HOVER_CASES = {
   'hover-codex': { fixture: { ...HOVER, side: 'left' }, anchor: '[data-host="codex"]', scale: 1.25 },
   'hover-deepseek': { fixture: { ...HOVER, side: 'right' }, anchor: '[data-host="zcode"]', scale: 1.5 },
-  'hover-more': { fixture: HOVER, anchor: '.more', scale: 1.25 },
+  'hover-more': { fixture: HOVER, anchor: '.more', scale: 1 },
 };
 const FIXTURES = { idle: IDLE, working: WORKING, confirm: CONFIRM, bubble: BUBBLE, gap: GAP,
   summon: SUMMON, quiet: QUIET, left: LEFT, right: RIGHT,
@@ -218,6 +218,7 @@ window.__event = (name, value) => handlers[name](value);
 window.__readRoots = [];
 window.__clicks = [];
 window.__ignore = [];
+window.__resize = [];
 window.pet = {
   assetsDir: ${JSON.stringify(path.join(ROOT, 'assets').replace(/\\/g, '/'))},
   send: () => {},
@@ -237,7 +238,7 @@ window.projectPanel = {};
 window.cockpit = { read: async (root) => { window.__readRoots.push(root); return ${JSON.stringify(COCKPIT)}; } };
 window.charRail = {
   ready: () => {},
-  resize: () => {},
+  resize: (size) => window.__resize.push({ w: size.width, h: size.height }),
   ignoreMouse: (ignore) => window.__ignore.push(ignore),
   open: (target) => window.__clicks.push(target),
   on: (ch, fn) => { handlers[ch] = fn; return () => {}; },
@@ -321,6 +322,7 @@ async function main() {
       assert.ok(metrics.x >= 0 && metrics.right <= metrics.width, name);
       assert.ok(Math.abs(metrics.center - metrics.tail) <= 3, name + ' tail follows the exact avatar');
     }
+    let tipSpot = null;
     if (hover && !BASELINE) {
       const info = await win.webContents.executeJavaScript(`(() => {
         const tip = document.getElementById('tip');
@@ -336,17 +338,19 @@ async function main() {
         const taskHeight = task?.getBoundingClientRect().height;
         const ring = anchor.getBoundingClientRect().top;
         document.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y }));
-        return { shown, text: tip.textContent, x: box.left, right: box.right,
+        return { shown, shownAfter: !tip.hidden, text: tip.textContent, x: box.left, right: box.right,
           bottom: box.bottom, top: box.top, width: innerWidth, ring,
           pointer: getComputedStyle(tip).pointerEvents, ignored: events.at(-1),
           nativeTitles: document.querySelectorAll('.rail [title]').length, owner,
           taskLines: task ? taskHeight / parseFloat(getComputedStyle(task).lineHeight) : 0,
           filter: face && getComputedStyle(face).filter };
       })()`);
-      assert.ok(info.shown && info.owner === 'tip' && info.nativeTitles === 0, name + ' ' + JSON.stringify(info));
+      tipSpot = { x: Math.round((info.x + info.right) / 2), y: Math.round((info.top + info.bottom) / 2) };
+      assert.ok(info.shown && info.shownAfter && info.owner === 'tip' && info.nativeTitles === 0, name + ' ' + JSON.stringify(info));
       assert.ok(info.x >= 0 && info.right <= info.width && info.top >= 0 && info.bottom < info.ring, name + ' ' + JSON.stringify(info));
-      assert.equal(info.pointer, 'none');
-      assert.equal(info.ignored, true);
+      // 卡片可悬停：指针移到卡片上时窗口保持可交互，不会因为“透明区穿透”把卡片收掉。
+      assert.equal(info.pointer, 'auto');
+      assert.equal(info.ignored, false);
       if (name === 'hover-codex') {
         assert.ok(info.text.includes(LONG_TITLE) && info.taskLines >= 2);
       } else if (name === 'hover-deepseek') {
@@ -355,7 +359,7 @@ async function main() {
       } else {
         assert.ok(info.text.includes('展开其余 11 个角色'));
       }
-      // 穿透测试的自造 mousemove 同时触发离开，回到头像才重取截图。
+      // 自造 mousemove 落在卡片上只算继续停留，指针回到头像重取截图。
       await win.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(hover.anchor)})
         .dispatchEvent(new MouseEvent('mouseenter')); true`);
       await wait(220);
@@ -363,11 +367,28 @@ async function main() {
     const image = await win.webContents.capturePage();
     fs.writeFileSync(path.join(OUT, 'charrail-' + name + '.png'), image.toPNG());
     if (hover && !BASELINE) {
-      const left = await win.webContents.executeJavaScript(`(() => {
+      // 离开有 260ms 缓冲：先确认当下没立刻闪掉，再等它收。
+      const leaveStart = await win.webContents.executeJavaScript(`(() => {
         document.querySelector(${JSON.stringify(hover.anchor)}).dispatchEvent(new MouseEvent('mouseleave'));
+        document.dispatchEvent(new MouseEvent('mousemove', { clientX: 1, clientY: 1 }));
         return document.getElementById('tip').hidden;
       })()`);
-      assert.equal(left, true, '离开头像后卡片收起');
+      assert.equal(leaveStart, false, '离开头像的瞬间卡片不闪掉');
+      await wait(110);
+      assert.equal(await win.webContents.executeJavaScript("document.getElementById('tip').hidden"), false,
+        '离开缓冲未到时不收起（轻移/间隙不闪）');
+      await wait(220);
+      const left = await win.webContents.executeJavaScript("document.getElementById('tip').hidden");
+      assert.equal(left, true, '离开缓冲后卡片收起');
+      // 卡片收起后原位置只剩透明留白：指针扫过不重新触发卡片，也不拦下面窗口的点击。
+      const ghost = await win.webContents.executeJavaScript(`(() => {
+        document.dispatchEvent(new MouseEvent('mousemove', { clientX: ${tipSpot.x}, clientY: ${tipSpot.y} }));
+        return { hidden: document.getElementById('tip').hidden, ignored: window.__ignore.at(-1) };
+      })()`);
+      assert.deepEqual(ghost, { hidden: true, ignored: true }, name + ' 卡片留白穿透: ' + JSON.stringify(ghost));
+      await wait(200);
+      assert.equal(await win.webContents.executeJavaScript("document.getElementById('tip').hidden"), true,
+        name + ' 透明留白不触发悬停卡');
     }
   }
   if (BASELINE) {
@@ -377,27 +398,116 @@ async function main() {
     app.quit();
     return;
   }
-  await win.webContents.executeJavaScript("window.__push('left'); true");
-  await win.webContents.executeJavaScript("document.querySelector('.host').dispatchEvent(new MouseEvent('mouseenter')); true");
-  await wait(240);
-  assert.equal(await win.webContents.executeJavaScript("document.getElementById('tip').hidden"), true,
-    '事件提醒存在时悬停卡不抢占同一位置');
-  const click = await win.webContents.executeJavaScript(`(() => {
+  // 透明留白仍然穿透，主泡本身可点击。
+  const pass = await win.webContents.executeJavaScript(`(() => {
+    window.__ignore.length = 0;
+    window.__push('left');
+    const move = (x, y) => document.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y }));
     const bubble = document.querySelector('.bubble');
     const r = bubble.getBoundingClientRect();
-    const move = (x, y) => document.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y }));
+    const bx = Math.round((r.left + r.right) / 2), by = Math.round((r.top + r.bottom) / 2);
+    move(bx, by);
     move(1, 1);
-    move(Math.round((r.left + r.right) / 2), Math.round((r.top + r.bottom) / 2));
-    document.querySelector('.host').dispatchEvent(new MouseEvent('mouseenter'));
-    const hoverSuppressed = document.querySelector('.tip').hidden;
+    move(bx, by);
+    return window.__ignore.slice(-3);
+  })()`);
+  assert.deepEqual(pass, [false, true, false], '透明留白穿透，主泡本身可点击: ' + JSON.stringify(pass));
+
+  // 主泡 + 头像卡同时存在：上下分层，不互相抢占。
+  await win.webContents.executeJavaScript(`window.__push('left'); window.__resize.length = 0;
+    document.querySelector('.host[data-host="codex"]').dispatchEvent(new MouseEvent('mouseenter')); true`);
+  await wait(260);
+  const firstSize = await win.webContents.executeJavaScript(
+    '({ count: window.__resize.length, last: window.__resize.at(-1) || null })',
+  );
+  const coexist = await win.webContents.executeJavaScript(`(() => {
+    const tip = document.getElementById('tip');
+    const bubble = document.querySelector('.bubble');
+    const t = tip.getBoundingClientRect();
+    const b = bubble.getBoundingClientRect();
+    return { tipShown: !tip.hidden, bubbleShown: !!bubble, gap: b.top - t.bottom,
+      text: tip.textContent, bubbleText: bubble.textContent };
+  })()`);
+  assert.ok(coexist.tipShown && coexist.bubbleShown, '主泡和头像卡同时显示: ' + JSON.stringify(coexist));
+  assert.ok(coexist.gap >= 4, '头像卡在主泡上方且不重叠: ' + JSON.stringify(coexist));
+  assert.ok(coexist.text.includes('Codex'));
+  // 记录同屏分层证据（主泡在下、头像卡在上）。
+  const coexistBox = await win.webContents.executeJavaScript(
+    "(() => { const r = document.getElementById('rail').getBoundingClientRect(); return { w: Math.ceil(r.width) + 8, h: Math.ceil(r.height) + 8 }; })()",
+  );
+  win.setContentSize(Math.ceil(coexistBox.w / 4) * 4, Math.ceil(coexistBox.h / 4) * 4);
+  await wait(160);
+  fs.writeFileSync(path.join(OUT, 'charrail-hover-with-bubble.png'), (await win.webContents.capturePage()).toPNG());
+
+  // 轻移：指针在头像和旁边 4px 间隙之间来回抖，卡片不闪、不重复 resize；
+  // 停回头像后，抖动途中起过的收起计时器不会迟到把卡片收掉。
+  const wobble = await win.webContents.executeJavaScript(`(() => {
+    const tip = document.getElementById('tip');
+    const r = document.querySelector('.host[data-host="codex"]').getBoundingClientRect();
+    const y = Math.round((r.top + r.bottom) / 2);
+    const on = Math.round((r.left + r.right) / 2), gap = Math.round(r.right + 2);
+    const seen = [];
+    for (const x of [on, gap, on, gap, on]) {
+      document.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y }));
+      seen.push(tip.hidden);
+    }
+    return { seen, text: tip.textContent,
+      gapKey: document.elementFromPoint(gap, y)?.closest('[data-tip-key]')?.dataset.tipKey || '' };
+  })()`);
+  assert.equal(wobble.gapKey, '', '头像间隙不属于任何头像: ' + JSON.stringify(wobble));
+  assert.deepEqual(wobble.seen, [false, false, false, false, false], '轻移抖动时卡片不闪');
+  await wait(320);
+  const settled = await win.webContents.executeJavaScript(`(() => {
+    const tip = document.getElementById('tip');
+    return { hidden: tip.hidden, text: tip.textContent, count: window.__resize.length };
+  })()`);
+  assert.ok(!settled.hidden && settled.text === wobble.text, '抖完停在头像上卡片保持: ' + JSON.stringify(settled));
+  assert.equal(settled.count, firstSize.count, '轻移抖动不触发窗口 resize');
+
+  // 相邻头像切换：先保持旧卡，驻留到新头像后才换内容，不闪空档。
+  const jitter = await win.webContents.executeJavaScript(`(() => {
+    const tip = document.getElementById('tip');
+    const before = tip.textContent;
+    document.querySelector('.host[data-host="codex"]').dispatchEvent(new MouseEvent('mouseleave'));
+    document.querySelector('.host[data-host="zcode"]').dispatchEvent(new MouseEvent('mouseenter'));
+    return { hidden: tip.hidden, before };
+  })()`);
+  assert.equal(jitter.hidden, false, '相邻头像切换时卡片不闪掉');
+  await wait(110);
+  assert.equal(await win.webContents.executeJavaScript("document.getElementById('tip').textContent.includes('Zcode')"), false,
+    '驻留未到不抢换内容');
+  await wait(120);
+  const switchedTip = await win.webContents.executeJavaScript("document.getElementById('tip').textContent");
+  assert.ok(switchedTip.includes('Zcode'), '驻留到位后切到新头像内容');
+  const afterSize = await win.webContents.executeJavaScript(
+    '({ count: window.__resize.length, last: window.__resize.at(-1) || null })',
+  );
+  assert.equal(afterSize.count, firstSize.count, '相邻头像之间换卡不重复 resize 窗口');
+  assert.deepEqual(afterSize.last, firstSize.last);
+
+  // 点击主泡：泡消失，卡片仍在，不互相取消。
+  const click = await win.webContents.executeJavaScript(`(() => {
+    const bubble = document.querySelector('.bubble');
     bubble.click();
     window.__push('left');
-    return { target: window.__clicks.at(-1), ignored: window.__ignore.slice(-2), hoverSuppressed,
+    return { target: window.__clicks.at(-1), tipHidden: document.getElementById('tip').hidden,
       stayedDismissed: !document.querySelector('.bubble') };
   })()`);
   assert.deepEqual(click.target, { kind: 'item', id: 'T-017', source: 'pm', host: 'dsh', providerId: '' });
-  assert.deepEqual(click.ignored, [true, false], '透明留白穿透，泡本身可点击');
-  assert.ok(click.hoverSuppressed && click.stayedDismissed);
+  assert.ok(click.stayedDismissed && !click.tipHidden, '点掉主泡不收起头像卡');
+
+  // 卡片所属头像被数据刷新移走，而指针已停到另一个头像上：新头像的卡要接上，不能悬空等不到。
+  const withoutZcode = LEFT.relevant.filter((entry) => entry.host !== 'zcode');
+  await win.webContents.executeJavaScript(`document.querySelector('.host[data-host="codex"]').dispatchEvent(new MouseEvent('mouseenter'));
+    window.__push('left', { relevant: ${JSON.stringify(withoutZcode)} }); true`);
+  await wait(220);
+  const handover = await win.webContents.executeJavaScript(`(() => {
+    const tip = document.getElementById('tip');
+    return { hidden: tip.hidden, text: tip.textContent, gone: !document.querySelector('.host[data-host="zcode"]'),
+      owner: document.querySelector('[aria-describedby="tip"]')?.dataset.host || '' };
+  })()`);
+  assert.ok(handover.gone && !handover.hidden && handover.owner === 'codex' && handover.text.includes('Codex'),
+    '旧卡头像消失后接上指针所在头像的卡: ' + JSON.stringify(handover));
   const quota = await win.webContents.executeJavaScript(`(() => {
     window.__push('right');
     document.querySelector('.bubble').click();

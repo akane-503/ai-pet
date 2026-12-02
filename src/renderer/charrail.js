@@ -57,9 +57,18 @@
     return '';
   }
 
+  // 悬停卡：指针停留 160ms 才出现/换人，离开 260ms 后才收起；
+  // 指针移到卡片上算继续停留。这样 4px 间隙和轻微抖动不会让卡片闪现。
+  const TIP_SHOW_MS = 160;
+  const TIP_HIDE_MS = 260;
   let pointerTip = '';
   let focusTip = '';
-  let tipTimer;
+  let shownTip = '';
+  let showTimer = null;
+  let hideTimer = null;
+  let tipLane = 0;
+  let lastSizeKey = '';
+  let enterTimer = null;
 
   function tipPart(tag, className, text) {
     const node = document.createElement(tag);
@@ -77,13 +86,11 @@
     return quota.availability || '未匹配额度源';
   }
 
-  function showTip() {
-    const key = pointerTip || focusTip;
-    const node = [...row.children].find((child) => child.dataset.tipKey === key);
-    if (!node || bubbleBox.firstElementChild || rail.classList.contains('closing')) {
-      hideTip();
-      return;
-    }
+  function tipNode(key) {
+    return [...row.children].find((child) => child.dataset.tipKey === key) || null;
+  }
+
+  function fillTip(node) {
     const entry = node.tipEntry;
     const header = tipPart('div', 'tip-head', '');
     if (entry) {
@@ -128,51 +135,97 @@
     }
     row.querySelector('[aria-describedby="tip"]')?.removeAttribute('aria-describedby');
     node.setAttribute('aria-describedby', 'tip');
-    tipBox.hidden = false;
+  }
+
+  function positionTip(node) {
     const center = anchorCenter(node);
     const left = Math.max(0, Math.min(center - tipBox.offsetWidth / 2, bubbleBox.offsetWidth - tipBox.offsetWidth));
     tipBox.style.setProperty('--tip-x', Math.round(left) + 'px');
     tipBox.style.setProperty('--tail-x', Math.round(Math.max(10, Math.min(center - left, tipBox.offsetWidth - 10))) + 'px');
-    bubbleBox.parentElement.style.setProperty('--tooltip-space', tipBox.offsetHeight + 13 + 'px');
+  }
+
+  function showTip(key) {
+    const node = tipNode(key);
+    if (!key || !node || rail.classList.contains('closing')) { hideTipNow(); return; }
+    fillTip(node);
+    tipBox.hidden = false;
+    shownTip = key;
+    positionTip(node);
+    // 卡片高度按需留出车道，之后只涨不缩：换人/收起不再反复 resize 窗口。
+    const wrap = bubbleBox.parentElement;
+    const need = tipBox.offsetHeight + 12;
+    if (need > tipLane) {
+      tipLane = need;
+      wrap.style.setProperty('--tip-lane', tipLane + 'px');
+    }
+    wrap.dataset.stacked = bubbleBox.firstElementChild ? '1' : '0';
     resizeNow();
   }
 
-  function hideTip() {
-    clearTimeout(tipTimer);
+  function hideTipNow() {
+    clearTimeout(showTimer); showTimer = null;
+    clearTimeout(hideTimer); hideTimer = null;
+    if (shownTip) row.querySelector('[aria-describedby="tip"]')?.removeAttribute('aria-describedby');
+    shownTip = '';
     if (tipBox.hidden) return;
-    row.querySelector('[aria-describedby="tip"]')?.removeAttribute('aria-describedby');
     tipBox.hidden = true;
-    bubbleBox.parentElement.style.removeProperty('--tooltip-space');
     resizeNow();
   }
 
-  function setPointerTip(key) {
+  function scheduleHide() {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      hideTimer = null;
+      if (!pointerTip && !focusTip) hideTipNow();
+    }, TIP_HIDE_MS);
+  }
+
+  function requestTip(key) {
     if (pointerTip === key) return;
     pointerTip = key;
-    clearTimeout(tipTimer);
+    clearTimeout(hideTimer); hideTimer = null;
+    clearTimeout(showTimer); showTimer = null;
     if (key) {
-      hideTip();
-      tipTimer = setTimeout(showTip, 140);
-    } else if (focusTip) showTip();
-    else hideTip();
+      if (shownTip === key) { showTip(key); return; }
+      if (!tipNode(key)) return;
+      showTimer = setTimeout(() => {
+        showTimer = null;
+        if (pointerTip === key && tipNode(key)) showTip(key);
+      }, TIP_SHOW_MS);
+      return;
+    }
+    if (!focusTip) scheduleHide();
+  }
+
+  function holdTip() {
+    // 指针在卡片上：把当前卡片当作仍在悬停，别因为离开头像就收起。
+    clearTimeout(showTimer); showTimer = null;
+    clearTimeout(hideTimer); hideTimer = null;
+    if (shownTip) pointerTip = shownTip;
   }
 
   function bindTip(node, key, entry) {
     node.dataset.tipKey = key;
     node.tipEntry = entry;
-    node.addEventListener('mouseenter', () => setPointerTip(key));
-    node.addEventListener('mouseleave', () => {
-      if (pointerTip === key) setPointerTip('');
-    });
+    node.addEventListener('mouseenter', () => requestTip(key));
+    // 不在这里立刻收起：跨过头像间 4px 间隙或轻微抖动时，
+    // 由 document 级命中检测 + TIP_HIDE_MS 缓冲决定。
     node.addEventListener('focus', () => {
       if (node.matches(':focus-visible')) {
         focusTip = key;
-        showTip();
+        clearTimeout(hideTimer); hideTimer = null;
+        showTip(key);
       }
     });
     node.addEventListener('blur', () => {
       if (focusTip === key) focusTip = '';
-      if (pointerTip) showTip(); else hideTip();
+      if (pointerTip && tipNode(pointerTip)) {
+        clearTimeout(hideTimer); hideTimer = null;
+        showTip(pointerTip);
+      } else {
+        clearTimeout(showTimer); showTimer = null;
+        scheduleHide();
+      }
     });
   }
 
@@ -395,18 +448,34 @@
   }
 
   function renderBubble() {
+    const wrap = bubbleBox.parentElement;
     const anchor = bubble && Array.from(row.querySelectorAll('.host')).find((node) => node.dataset.host === bubble.host);
-    if (!anchor) { bubbleBox.replaceChildren(); return; }
+    if (!anchor) {
+      bubbleBox.replaceChildren();
+      wrap.style.removeProperty('--bubble-space');
+      wrap.dataset.stacked = '0';
+      resizeNow();
+      return;
+    }
     let node = bubbleBox.firstElementChild;
     if (node?.dataset.key !== bubble.key) {
       node = bubbleNode(bubble, anchor);
       bubbleBox.replaceChildren(node);
     }
-    hideTip();
     const center = anchorCenter(anchor);
     const left = Math.max(0, Math.min(center - node.offsetWidth / 2, bubbleBox.offsetWidth - node.offsetWidth));
     node.style.setProperty('--bubble-x', Math.round(left) + 'px');
     node.style.setProperty('--tail-x', Math.round(Math.max(10, Math.min(center - left, node.offsetWidth - 10))) + 'px');
+    // 主泡在下、头像卡在上，各占一层；不再互相隐藏或抢同一块位置。
+    const space = Math.max(1, Math.round(node.offsetHeight)) + 11;
+    const current = parseFloat(wrap.style.getPropertyValue('--bubble-space')) || 0;
+    if (Math.abs(current - space) > 1) wrap.style.setProperty('--bubble-space', space + 'px');
+    wrap.dataset.stacked = '1';
+    if (shownTip) {
+      const tip = tipNode(shownTip);
+      if (tip) positionTip(tip);
+    }
+    resizeNow();
   }
 
   let dismissedKey = '';
@@ -416,7 +485,14 @@
     if (bubble) dismissedKey = bubble.key;
     bubble = null;
     bubbleBox.replaceChildren();
-    if (pointerTip || focusTip) showTip();
+    const wrap = bubbleBox.parentElement;
+    wrap.style.removeProperty('--bubble-space');
+    wrap.dataset.stacked = '0';
+    if (shownTip) {
+      const tip = tipNode(shownTip);
+      if (tip) showTip(shownTip);
+    }
+    resizeNow();
   }
 
   function setExpanded(value) {
@@ -430,6 +506,9 @@
   function resizeNow() {
     const width = Math.max(1, Math.round(rail.offsetWidth));
     const height = Math.max(1, Math.round(rail.offsetHeight));
+    const key = width + 'x' + height;
+    if (key === lastSizeKey) return;
+    lastSizeKey = key;
     api.resize({ width, height });
   }
 
@@ -439,8 +518,20 @@
     renderRow();
     renderList();
     renderBubble();
-    if (focused) [...row.children].find((node) => node.dataset.tipKey === focused)?.focus({ preventScroll: true });
-    if ((pointerTip || focusTip) && !bubbleBox.firstElementChild) showTip();
+    if (focused) tipNode(focused)?.focus({ preventScroll: true });
+    if (focusTip && !tipNode(focusTip)) focusTip = '';
+    if (pointerTip && !tipNode(pointerTip)) pointerTip = '';
+    if (shownTip) {
+      if (tipNode(shownTip)) showTip(shownTip);
+      else {
+        // 卡片所属头像被刷新移走。hideTipNow 会连驻留计时器一起清掉，
+        // 指针若已停在别的头像上就直接接上它的卡，否则指针不动就再也等不到卡。
+        hideTipNow();
+        if (pointerTip) showTip(pointerTip);
+      }
+    } else if (focusTip) {
+      showTip(focusTip);
+    }
     resizeNow();
   }
 
@@ -465,17 +556,28 @@
 
   api.on('data', apply);
   api.on('shown', () => {
+    // 已经显示时重复收到 shown（resize/续命）不重播入场动画，
+    // 否则轮询和数据刷新会让头像整排反复缩放，看起来像在抖。
+    const entering = !rail.classList.contains('in') || rail.classList.contains('closing');
     rail.classList.remove('closing');
+    if (!entering) return;
     rail.classList.remove('in');
     void rail.offsetWidth;
-    rail.classList.add('in');
+    rail.classList.add('in', 'entering');
+    clearTimeout(enterTimer);
+    enterTimer = setTimeout(() => rail.classList.remove('entering'), 520);
   });
   api.on('closing', () => {
     pointerTip = '';
     focusTip = '';
-    hideTip();
+    hideTipNow();
     dismissBubble();
-    rail.classList.remove('in');
+    // 收起后不保留悬停卡车道，下次召唤从紧凑高度开始。
+    tipLane = 0;
+    bubbleBox.parentElement.style.removeProperty('--tip-lane');
+    resizeNow();
+    clearTimeout(enterTimer);
+    rail.classList.remove('in', 'entering');
     rail.classList.add('closing');
   });
   api.on('active', (character) => {
@@ -485,11 +587,16 @@
     render();
   });
 
+  tipBox.addEventListener('click', (event) => event.stopPropagation());
   rail.addEventListener('mouseenter', () => {
     clearTimeout(collapseTimer);
-    setExpanded(true);
+    if (!expanded) {
+      // 召唤态不展开明细，没必要整排重建；重建会让正在悬停的头像闪一下。
+      const rebuild = !compact;
+      setExpanded(true);
+      if (rebuild) render();
+    }
     if (api.summon) api.summon();
-    render();
   });
   rail.addEventListener('mouseleave', () => {
     if (api.leave) api.leave();
@@ -512,8 +619,15 @@
 
   document.addEventListener('mousemove', (event) => {
     const target = document.elementFromPoint(event.clientX, event.clientY);
-    setPointerTip(target?.closest('[data-tip-key]')?.dataset.tipKey || '');
-    const hit = !!(target && target.closest('.host, .bubble, .more, .list'));
+    const overTip = !!(target && target.closest('#tip'));
+    if (overTip) {
+      // 卡片本身可悬停：从头像移到卡片上不收起，方便读完详情。
+      holdTip();
+    } else {
+      const key = target?.closest('[data-tip-key]')?.dataset.tipKey || '';
+      requestTip(key);
+    }
+    const hit = !!(target && target.closest('.host, .bubble, .more, .list, .tip'));
     if (hit !== lastHit) {
       lastHit = hit;
       api.ignoreMouse(!hit);
@@ -526,7 +640,8 @@
   });
   document.addEventListener('mouseleave', () => {
     pointerTip = '';
-    hideTip();
+    clearTimeout(showTimer); showTimer = null;
+    if (!focusTip) scheduleHide();
     if (lastHit !== false) { lastHit = false; api.ignoreMouse(true); }
     if (api.leave) api.leave();
   });
