@@ -71,6 +71,18 @@ test('base build preserves the Windows identity and excludes component files', (
   assert.ok(!config.files.includes('!src/renderer/tokens.css'));
 });
 
+test('handoff component ships every local module its files require', () => {
+  const { COMPONENT_FILES } = require('../src/main/components');
+  const shipped = new Set(COMPONENT_FILES.handoff);
+  for (const name of COMPONENT_FILES.handoff.filter((file) => file.startsWith('src/main/') && file.endsWith('.js'))) {
+    const source = fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
+    for (const match of source.matchAll(/require\(['"]\.\/([^'"]+)['"]\)/g)) {
+      const required = 'src/main/' + match[1] + '.js';
+      assert.ok(shipped.has(required), name + ' requires ' + required + ', but the handoff component does not ship it');
+    }
+  }
+});
+
 test('base verification rejects a package that dropped the koffi native module', t => {
   const { KOFFI_NATIVE, verifyKoffiNative } = require('./build-components');
   const resources = fs.mkdtempSync(path.join(os.tmpdir(), 'toolperch-native-'));

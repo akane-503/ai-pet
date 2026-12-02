@@ -7,6 +7,9 @@ const COMPONENT_FILES = Object.freeze({
   'model-api': Object.freeze(['src/main/quips.js', 'src/main/handoff-model.js']),
   handoff: Object.freeze([
     'src/main/handoff.js', 'src/main/handoff-return.js', 'src/main/handoff-external.js',
+    // handoff-external 直接 require 这个同目录文件；它不在交接组件里时，按组件根加载会
+    // MODULE_NOT_FOUND，整个交接能力被当成“版本不匹配”关掉。
+    'src/main/pm-prompts.js',
     'src/main/desktop-draft.js', 'src/main/skills.js', 'src/renderer/transfer.html',
     'src/renderer/transfer.css', 'src/renderer/transfer.js', 'src/renderer/tokens.css',
     'src/shared/transfer-flow.js', 'skills/handoff/SKILL.md', 'skills/takeover/SKILL.md',
