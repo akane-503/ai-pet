@@ -13,6 +13,15 @@
   const projectResults = $('#project-results');
   const projectKey = 'aipet.projectRoot';
   const baseName = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+  // 菜单打开项目面板时，主进程把意图放进 URL query，首帧就能按 560 宽、项目打开的状态布局，
+  // 不必先出 296 宽再靠 IPC 追着改尺寸。
+  let launch = null;
+  try { launch = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null; } catch { launch = null; }
+  const initialProject = !!launch && launch.get('project') === '1';
+  const initialRoot = (launch && launch.get('root')) || '';
+  const initialId = (launch && launch.get('id')) || '';
+  const initialSource = (launch && launch.get('source')) || '';
+  const reduceMotion = () => { try { return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
   let projectSelection = 0;
   let projectOrigin = '手选目录';
   let projectMode = 'cockpit'; // cockpit = 六泳道驾驶舱（默认首屏）| tree = 任务树（血统）| map = Agent 架构图（血统）
@@ -21,13 +30,39 @@
   let lastCockpit = null;
   let cockpitRoot = '';
   let cockpitTarget = null;
+  // 首次显示要等数据/项目读取都落地；之后不再重播入场动画，重复点菜单也不会重新拉数据。
+  let panelDataReady = false;
+  let panelRevealed = false;
+  let projectSettled = !initialProject;
+  let projectLoadFailed = false;
+  let projectOpenSignature = initialProject
+    ? (initialRoot && initialId && initialSource ? initialRoot + '|' + initialId + '|' + initialSource : 'menu')
+    : '';
   // 面板高度只按上限申请，内容再多也由面板内部滚动，不把窗口撑出屏幕。
   const PANEL_MAX_H = 720;
   const applyWide = () => { try { document.querySelector('.panel').classList.toggle('pm-focus', projectWide); } catch {} };
-  const resize = () => requestAnimationFrame(() => window.pet.send('panel:size', {
-    h: Math.min(PANEL_MAX_H, Math.ceil(document.querySelector('.panel').scrollHeight) + 16),
-    w: projectWide ? 560 : 296,
-  }));
+  const playPanelIn = () => {
+    if (panelRevealed || reduceMotion()) return;
+    try {
+      const panel = document.querySelector('.panel');
+      if (!panel || !panel.classList) return;
+      panel.classList.remove('panel-in');
+      void panel.offsetWidth;
+      panel.classList.add('panel-in');
+    } catch {}
+  };
+  const canReveal = () => panelDataReady && (!projectView.open || projectSettled);
+  // reveal=true 只在首次真正显示时发一次；主进程收到后才 show()，避免先露出骨架/窄面板。
+  const resize = (reveal) => requestAnimationFrame(() => {
+    const show = !!reveal && !panelRevealed && canReveal();
+    if (show) { playPanelIn(); panelRevealed = true; }
+    window.pet.send('panel:size', {
+      h: Math.min(PANEL_MAX_H, Math.ceil(document.querySelector('.panel').scrollHeight) + 16),
+      w: projectWide ? 560 : 296,
+      reduce: reduceMotion(),
+      reveal: show,
+    });
+  });
   try { projectRoot.value = localStorage.getItem(projectKey) || ''; } catch {}
 
   function appendReference(parent, id) {
@@ -830,7 +865,8 @@
     if (!root) {
       projectMessage.textContent = '输入包含 .team 的项目目录。';
       projectResults.replaceChildren();
-      resize();
+      projectSettled = true;
+      resize(!panelRevealed);
       return;
     }
     // 老环境（预加载没有 cockpit 桥）退回任务树，不把整个项目区卡死。
@@ -863,15 +899,19 @@
         }
       }
     } catch (error) {
+      projectLoadFailed = true;
       if (projectRoot.value.trim() === root) projectMessage.textContent = error.message || '驾驶舱读取失败。';
     } finally {
       projectRoot.disabled = projectRefresh.disabled = false;
-      resize();
+      projectSettled = true;
+      // 读取途中目录被改过就别急着显示，等对新目录的那次读取落地。
+      resize(!panelRevealed && projectRoot.value.trim() === root);
       if (projectView.open && projectRoot.value.trim() !== root) void readProject();
     }
   }
 
   async function readProject() {
+    projectLoadFailed = false;
     if (projectMode === 'cockpit') return readCockpit();
     return readProjectView();
   }
@@ -883,7 +923,8 @@
     if (!root) {
       projectMessage.textContent = '输入包含 .team 的项目目录。';
       projectResults.replaceChildren();
-      resize();
+      projectSettled = true;
+      resize(!panelRevealed);
       return;
     }
     projectRoot.disabled = projectRefresh.disabled = true;
@@ -926,10 +967,14 @@
         }));
       if (!project.tickets.length && !attention.length && !project.engagements.length) projectMessage.textContent += ' · 暂无任务';
     } catch (error) {
+      projectLoadFailed = true;
       if (projectRoot.value.trim() === root) projectMessage.textContent = error.message || '项目读取失败。';
     } finally {
       projectRoot.disabled = projectRefresh.disabled = false;
-      resize();
+      projectSettled = true;
+      // 任务树模式没有驾驶舱卡片可展开：目标已消费，别让它把 finally 变成重复读取。
+      if (cockpitTarget && cockpitTarget.root === root) cockpitTarget = null;
+      resize(!panelRevealed && projectRoot.value.trim() === root);
       if (projectView.open && (projectRoot.value.trim() !== root || cockpitTarget)) void readProject();
     }
   }
@@ -973,10 +1018,16 @@
     projectWide = projectView.open;
     applyWide();
     if (projectView.open) {
+      projectSettled = false;
       if (cockpitTarget) void readProject();
       else void readCurrentProject();
-    } else { projectSelection++; cockpitTarget = null; }
-    resize();
+    } else {
+      projectSelection++;
+      cockpitTarget = null;
+      projectOpenSignature = '';
+      projectLoadFailed = false;
+    }
+    resize(!panelRevealed);
   });
   function render(d) {
     const ap = d.config.appearance; const rows = [];
@@ -1043,8 +1094,9 @@
       if (lb.scrollWidth > lb.clientWidth) lb.textContent = name;
       lb.title = '打开 ' + name + '（双击角色也可以）';
     }
-    // 内容高度上报，主进程据此调整窗口高度
-    resize();
+    // 内容高度上报，主进程据此调整窗口高度；首次真正显示也等这里的数据落地。
+    panelDataReady = true;
+    resize(!panelRevealed);
   }
   document.addEventListener('change', (e) => { const k = e.target.dataset.cfg; if (!k) return; let v = e.target.type === 'checkbox' ? e.target.checked : e.target.value; if (k === 'scale' || k === 'volume') v = Number(v); window.pet.send('appearance:set', { [k]: v }); });
   document.addEventListener('input', (e) => { if (e.target.dataset.cfg === 'scale') $('#scale-val').textContent = Math.round(e.target.value * 100) + '%'; });
@@ -1054,7 +1106,12 @@
   window.pet.on('data', render);
   // 托盘「N 项等你确认」/ 角色气泡点进来：直接展开项目进度（默认驾驶舱首屏）。
   window.pet.on('project:open', (target) => {
-    if (target && target.root && target.id && target.source) {
+    const hasTarget = !!(target && target.root && target.id && target.source);
+    const signature = hasTarget ? target.root + '|' + target.id + '|' + target.source : 'menu';
+    // 同一个入口连点：面板已经开着且上次读取成功时只保留焦点，不重新清空结果/重播尺寸补间。
+    if (projectView.open && signature === projectOpenSignature && !projectLoadFailed) return;
+    projectOpenSignature = signature;
+    if (hasTarget) {
       projectSelection++;
       cockpitTarget = target;
       projectMode = 'cockpit';
@@ -1065,5 +1122,14 @@
     if (!projectView.open) projectView.open = true;
     else void readProject();
   });
+  // 菜单路径的首次打开：query 里带着「打开项目」的意图，页面在数据落地前保持隐藏；
+  // 这里先展开项目区，让首次 size 上报就是 560 宽。
+  if (initialProject) {
+    if (initialRoot) projectRoot.value = initialRoot;
+    if (initialRoot && initialId && initialSource) cockpitTarget = { root: initialRoot, id: initialId, source: initialSource };
+    projectOrigin = initialRoot && initialId && initialSource ? '来自角色值守条' : '来自项目菜单';
+    projectSettled = false;
+    projectView.open = true;
+  }
   window.pet.send('panel:ready');
 })();
