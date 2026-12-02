@@ -6,7 +6,8 @@ const FILES = ['package.json', 'package-lock.json', '.npmrc', '.gitignore', 'sta
   'scripts/test-behavior.js', 'scripts/test-data.js', 'scripts/test-release.js', 'scripts/test-geometry.js', 'scripts/test-skills.js', 'scripts/test-module-tree.js',
   'scripts/test-pet-visual.js', 'scripts/test-panel-visual.js',
   'scripts/measure-pet-visual.js', 'scripts/measure-panel-visual.js',
-  'build/installer.nsh', 'scripts/installer-latest.js', 'scripts/build-editions.js'];
+  'build/installer.nsh', 'build/component-setup.ps1', 'scripts/installer-latest.js', 'scripts/build-editions.js',
+  'scripts/build-components.js', 'docs/components.md'];
 function filesForRelease(root) {
   const files = [...FILES];
   function walk(relative) {
