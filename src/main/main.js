@@ -2836,7 +2836,8 @@ ipcMain.on('charrail:resize', (e, size) => {
     charRailSize = next;
   }
   updateCharRailPosition(true);
-  applyCharRailVisibility('resize');
+  // 只挪窗口，不改显隐：悬停卡收放会 resize，若这里再 apply 一次，
+  // 正在收起的条会被重新 show（或重播入场），看起来就是闪烁。
 });
 ipcMain.on('charrail:ignore', (e, ignore) => {
   if (!charRailOwns(e) || !charRailWin) return;

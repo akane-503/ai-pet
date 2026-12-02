@@ -13,19 +13,24 @@
     padding: 6px; width: max-content; min-width: min(178px, 100vw); max-width: 460px; position: relative;
   }
   .rail[data-side="left"] { align-items: flex-end; }
-  /* 卡片长高时只向头像上方扩展。会话气泡沿用原来的留白。 */
+  /* 卡片高度按需留出车道（--tip-lane 只涨不缩）；主泡另占一层（--bubble-space）。
+     两层相加，头像钉在底部，主泡和头像卡不再抢同一块位置。 */
   .bubbles {
-    position: relative; width: 100%; height: max(52px, var(--tooltip-space, 0px)); pointer-events: none;
+    position: relative; width: 100%;
+    height: max(52px, calc(var(--tip-lane, 0px) + var(--bubble-space, 0px)));
+    pointer-events: none;
   }
   .tip {
-    position: absolute; bottom: 7px; left: var(--tip-x, 0px);
+    position: absolute; bottom: calc(7px + var(--bubble-space, 0px)); left: var(--tip-x, 0px);
     box-sizing: border-box; width: max-content; max-width: min(224px, 100%);
     padding: 8px 10px; border-radius: 12px;
     border: 1px solid var(--panel-line); background: var(--panel-surface);
     box-shadow: 0 3px 9px var(--panel-line-strong);
     color: var(--panel-ink); font-size: var(--font-size-xs); line-height: 16px;
-    overflow-wrap: anywhere; pointer-events: none; animation: bubble-in var(--dur-quick) var(--ease-out-soft) both;
+    overflow-wrap: anywhere; pointer-events: auto; animation: bubble-in var(--dur-quick) var(--ease-out-soft) both;
   }
+  /* 主泡在卡片下方时，尾巴会指向气泡而不是头像，改为不画尾巴。 */
+  .bubbles[data-stacked="1"] .tip::after { display: none; }
   .tip::after {
     content: ""; position: absolute; left: var(--tail-x, 50%); bottom: -4px;
     width: 6px; height: 6px; box-sizing: border-box; background: var(--panel-surface);
@@ -88,14 +93,16 @@
     position: relative; width: 64px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px;
     padding: 2px 1px 4px; border-radius: var(--radius-md); cursor: pointer;
     background: transparent; border: 0; color: inherit; font: inherit; text-align: center;
-    transition: transform var(--dur-quick) var(--ease-spring), background var(--dur-quick) var(--ease-out-soft);
+    transition: background var(--dur-quick) var(--ease-out-soft);
   }
-  .host:hover { background: var(--pet-halo); transform: translateY(-2px) scale(1.06); z-index: 2; }
+  /* 不再缩放/上浮：悬停时命中框跟着动，鼠标轻移就会在相邻头像间来回跳。 */
+  .host:hover { background: var(--pet-halo); z-index: 2; }
   .host.selected { background: var(--panel-idle-soft); }
   .host:focus-visible, .more:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
   .host.active .ring { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 38%, transparent); }
-  /* 展开 200ms + 头像 30ms stagger；收起 140ms 反向。 */
-  .rail.in .host, .rail.in .more { animation: host-in 200ms var(--ease-out-soft) both; animation-delay: calc(var(--i, 0) * 30ms); }
+  /* 展开 200ms + 头像 30ms stagger；收起 140ms 反向。
+     entering 只在窗口重新出现时短暂挂上，轮询重建行不会重播动画。 */
+  .rail.entering .host, .rail.entering .more { animation: host-in 200ms var(--ease-out-soft) both; animation-delay: calc(var(--i, 0) * 30ms); }
   .rail.closing .host, .rail.closing .more { animation: host-out 140ms ease-in both; }
   @keyframes host-in { from { opacity: 0; transform: scale(.92) translateY(4px); } to { opacity: 1; transform: none; } }
   @keyframes host-out { to { opacity: 0; transform: scale(.96) translateY(3px); } }
