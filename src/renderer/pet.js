@@ -390,34 +390,58 @@
   let rateTimer = null;
   let shownRate = null;
   let dismissedRate = null;
+  // T-059: 气泡只接受有效速率样本，并统一给出值/单位/来源/观察窗口。
+  // 放成纯函数，离屏回放和回归可以直接核对文案，不必驱动整套气泡状态。
+  // t059-format-rate:begin
+  function formatUsageRate(rate, source, now = Date.now(), sourceDetail = '') {
+    if (!rate || (rate.kind !== 'money' && rate.kind !== 'window')) return null;
+    if (!Number.isFinite(rate.perHour) || !(rate.perHour > 0)) return null;
+    if (!Number.isFinite(rate.expiresAt) || rate.expiresAt <= now) return null;
+    // 不足一分钟的样本不当作速度（刷新间隔最短 60 秒；手动连点不应造出尖峰）。
+    if (!Number.isFinite(rate.elapsedMs) || rate.elapsedMs < 60000) return null;
+    const value = rate.perHour.toLocaleString('zh-CN', { maximumSignificantDigits: 3 });
+    const unit = rate.currency === 'CNY' ? '¥' : rate.currency === 'USD' ? '$'
+      : rate.currency ? String(rate.currency) + ' ' : '';
+    const speed = rate.kind === 'window' ? value + '%/h' : unit + value + '/h';
+    const span = Math.max(1, Math.round(rate.elapsedMs / 60000)) + ' 分钟';
+    const title = [source, rate.label, '消耗速度'].filter(Boolean).join(' ');
+    const caption = [sourceDetail, '近 ' + span + '的平均速度'].filter(Boolean).join(' · ');
+    return { title, speed, caption, text: JSON.stringify([title, speed, caption]) };
+  }
+  // t059-format-rate:end
+  function rateSource(provider) {
+    return data.quotaRoute?.label || shortName(provider);
+  }
   function syncUsageBubble() {
-    clearTimeout(rateTimer);
+    clearTimeout(rateTimer); rateTimer = null;
     const provider = providerForCharacter(character);
     const rate = data.config?.appearance?.bubbleOn && provider && data.usageRates?.[provider.id];
-    if (!rate || rate.expiresAt <= Date.now()) {
+    const view = rate ? formatUsageRate(rate, rateSource(provider), Date.now(),
+      provider.type === 'newapi' || provider.type === 'custom' || provider.type === 'openai'
+        ? quotaHostname(provider) : '') : null;
+    if (!view) {
       if (bubbleMode === 'usage-rate') hideBubble();
       shownRate = null;
       return;
     }
-    if (dismissedRate?.providerId === provider.id && dismissedRate.at === rate.lastConsumptionAt) return;
+    // 用户右键收起的旧速率不回来；同一来源有了新消耗（lastConsumptionAt 变化）才再弹。
+    if (dismissedRate?.providerId === provider.id && dismissedRate.at === rate.lastConsumptionAt) {
+      if (bubbleMode === 'usage-rate') hideBubble();
+      shownRate = null;
+      return;
+    }
     if (pressing || dragging || noticeQueue.length || handoffView
       || (bubbleMode && bubbleMode !== 'usage-rate')) return;
-    const value = rate.perHour.toLocaleString('zh-CN', { maximumSignificantDigits: 3 });
-    const unit = rate.currency === 'CNY' ? '¥' : rate.currency === 'USD' ? '$' : '';
-    const title = [data.quotaRoute?.label || shortName(provider), rate.label, '消耗速度'].filter(Boolean).join(' ');
-    const speed = rate.kind === 'window' ? value + '%/h'
-      : unit + value + (rate.currency && !unit ? ' ' + rate.currency : '') + '/h';
-    const span = rate.elapsedMs < 60000 ? Math.round(rate.elapsedMs / 1000) + ' 秒'
-      : Math.round(rate.elapsedMs / 60000) + ' 分钟';
-    const current = JSON.stringify([title, speed, span]);
+    // 来源/速率/窗口任一变化都重绘；切到共享同一额度的角色时文案相同，不闪。
+    const current = provider.id + '\n' + view.text;
     if (bubbleMode !== 'usage-rate' || shownRate !== current) {
       bubble.classList.remove('notice', 'compact');
-      setLines([{ t: title, s: 'A', w: true }, { t: speed, s: 'S', w: true }, { t: '近 ' + span + '的平均速度', s: 'C' }]);
+      setLines([{ t: view.title, s: 'A', w: true }, { t: view.speed, s: 'S', w: true }, { t: view.caption, s: 'C' }]);
       bubbleMode = 'usage-rate';
       bubble.classList.add('open');
       shownRate = current;
     }
-    rateTimer = setTimeout(syncUsageBubble, rate.expiresAt - Date.now());
+    rateTimer = setTimeout(syncUsageBubble, Math.min(Math.max(1000, rate.expiresAt - Date.now()), 2147483647));
   }
   function armBubbleTimer() {
     clearTimeout(bubbleTimer);

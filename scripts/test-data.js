@@ -4706,6 +4706,107 @@ test('usage rate clears balance or window baselines after top-ups, errors, accou
   assert.equal(read(start + 480000).label, 'Weekly');
 });
 
+test('usage rate publishes only releasable samples with an explicit window and shared-source identity', () => {
+  const { createUsageRateTracker } = require('../src/main/usage-rate');
+  const minute = 60000;
+  const start = 1_000_000_000_000;
+  const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
+
+  // 本机实际路由形状：ZCode 与 DeepSeek 角色共用 deepseek 源；Cursor 走自己的共享周池。
+  const deepseek = { id: 'deepseek', type: 'deepseek', name: 'DeepSeek', enabled: true };
+  const cursor = { id: 'cursor', type: 'cursor', name: 'Cursor', enabled: true };
+  const tracker = createUsageRateTracker();
+  const sample = (provider, minutes, snapshot) => tracker.sample(provider,
+    { ok: true, at: start + minutes * minute, ...snapshot }, 300, start + minutes * minute);
+  sample(deepseek, 0, { balance: 21.18, currency: 'CNY' });
+  sample(deepseek, 5, { balance: 21.14, currency: 'CNY' });
+  sample(cursor, 0, { windows: [{ key: 'primary', label: '共享周额度', usedPercent: 40, resetsAt: 9_999_999_999 }] });
+  sample(cursor, 5, { windows: [{ key: 'primary', label: '共享周额度', usedPercent: 41, resetsAt: 9_999_999_999 }] });
+  const rates = tracker.rates([deepseek, cursor], 300, start + 5 * minute);
+  assert.deepEqual(Object.keys(rates).sort(), ['cursor', 'deepseek']);
+  close(rates.deepseek.perHour, 0.48);
+  assert.equal(rates.deepseek.metricKey, 'balance');
+  assert.equal(rates.deepseek.windowMs, 15 * minute, 'observation window is explicit');
+  assert.equal(rates.deepseek.elapsedMs, 5 * minute);
+  close(rates.cursor.perHour, 12);
+  assert.equal(rates.cursor.kind, 'window');
+  // 同一额度源只产生一份速率，不按消费该额度的角色/宿主叠加。
+  assert.equal(tracker.rates([deepseek], 300, start + 5 * minute).deepseek.perHour, rates.deepseek.perHour);
+
+  // 停用后历史清掉；重新启用要重新等到有效样本，不能沿用旧速率。
+  tracker.rates([cursor], 300, start + 5 * minute);
+  assert.equal(tracker.rates([deepseek], 300, start + 5 * minute).deepseek, undefined);
+
+  // 不足一分钟的样本对不发布速度（手动连点/时钟毛刺）。
+  const fast = createUsageRateTracker();
+  const relay = { id: 'relay', type: 'newapi' };
+  fast.sample(relay, { ok: true, at: start, balance: 10, currency: 'USD' }, 300, start);
+  fast.sample(relay, { ok: true, at: start + 30000, balance: 9.5, currency: 'USD' }, 300, start + 30000);
+  assert.equal(fast.rates([relay], 300, start + 30000).relay, undefined);
+  fast.sample(relay, { ok: true, at: start + 60000, balance: 9, currency: 'USD' }, 300, start + 60000);
+  close(fast.rates([relay], 300, start + 60000).relay.perHour, 60);
+
+  // 本地日志源重复返回同一时间戳时保留已验证区间，速度不应闪没。
+  const coarse = createUsageRateTracker();
+  const codex = { id: 'codex', type: 'codex' };
+  const window = (minutes, usedPercent) => coarse.sample(codex, {
+    ok: true, at: start + minutes * minute, source: 'session-log',
+    windows: [{ key: 'primary', label: '5小时', usedPercent, resetsAt: 9_999_999_999 }],
+  }, 300, start + minutes * minute);
+  window(0, 33);
+  window(5, 35);
+  close(coarse.rates([codex], 300, start + 5 * minute).codex.perHour, 24);
+  window(5, 36);
+  close(coarse.rates([codex], 300, start + 5 * minute).codex.perHour, 24);
+});
+
+test('usage-rate bubble text carries value, unit, source and observation window, and expires', () => {
+  const pet = fs.readFileSync(path.join(__dirname, '../src/renderer/pet.js'), 'utf8');
+  const from = pet.indexOf('// t059-format-rate:begin');
+  const to = pet.indexOf('// t059-format-rate:end');
+  assert.ok(from > 0 && to > from, 'formatUsageRate markers missing');
+  const ctx = vm.createContext({});
+  vm.runInContext(pet.slice(from, to), ctx);
+  const format = (rate, source, now, detail = '') => vm.runInContext(
+    `formatUsageRate(${JSON.stringify(rate)}, ${JSON.stringify(source)}, ${now}, ${JSON.stringify(detail)})`, ctx);
+  const now = 2000 * 60000;
+  const money = format({
+    kind: 'money', currency: 'CNY', perHour: 0.48, elapsedMs: 5 * 60000,
+    expiresAt: now + 60000, lastConsumptionAt: now,
+  }, 'DeepSeek', now);
+  assert.equal(money.title, 'DeepSeek 消耗速度');
+  assert.equal(money.speed, '¥0.48/h');
+  assert.equal(money.caption, '近 5 分钟的平均速度');
+  assert.deepEqual(JSON.parse(money.text), ['DeepSeek 消耗速度', '¥0.48/h', '近 5 分钟的平均速度']);
+
+  const plan = format({
+    kind: 'window', currency: null, perHour: 2.1, label: '共享周额度',
+    elapsedMs: 10 * 60000, expiresAt: now + 60000, lastConsumptionAt: now,
+  }, 'Cursor', now);
+  assert.equal(plan.title, 'Cursor 共享周额度 消耗速度');
+  assert.equal(plan.speed, '2.1%/h');
+  assert.equal(plan.caption, '近 10 分钟的平均速度');
+
+  const euro = format({
+    kind: 'money', currency: 'EUR', perHour: 1.2, elapsedMs: 3 * 60000,
+    expiresAt: now + 60000, lastConsumptionAt: now,
+  }, 'Relay', now);
+  assert.equal(euro.speed, 'EUR 1.2/h', 'unknown currency still carries a unit');
+
+  const relay = format({
+    kind: 'money', currency: 'USD', perHour: 141.6, elapsedMs: 5 * 60000,
+    expiresAt: now + 60000, lastConsumptionAt: now,
+  }, 'Claude 中转 ch…', now, 'chat.ekti.cc');
+  assert.equal(relay.caption, 'chat.ekti.cc · 近 5 分钟的平均速度', 'relay host identifies the source');
+
+  // 空闲/过期、无有效样本、单位缺失的旧对象都不出气泡。
+  assert.equal(format({ kind: 'money', currency: 'CNY', perHour: 0.48, elapsedMs: 5 * 60000, expiresAt: now, lastConsumptionAt: now }, 'DeepSeek', now), null);
+  assert.equal(format({ kind: 'money', currency: 'CNY', perHour: 0, elapsedMs: 5 * 60000, expiresAt: now + 1, lastConsumptionAt: now }, 'DeepSeek', now), null);
+  assert.equal(format({ kind: 'money', currency: 'CNY', perHour: NaN, elapsedMs: 5 * 60000, expiresAt: now + 1, lastConsumptionAt: now }, 'DeepSeek', now), null);
+  assert.equal(format({ kind: 'money', currency: 'CNY', perHour: 0.48, elapsedMs: 30000, expiresAt: now + 1, lastConsumptionAt: now }, 'DeepSeek', now), null);
+  assert.equal(format({ perHour: 0.48, elapsedMs: 5 * 60000, expiresAt: now + 1, lastConsumptionAt: now }, 'DeepSeek', now), null);
+});
+
 test('0011 quota reads the current desktop login and combines eligible dollar amounts', async (t) => {
   const { fetchSnapshot } = require('../src/main/providers/codeswitch0011');
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-0011-'));

@@ -1,0 +1,251 @@
+{
+  "ticket": "T-059",
+  "generatedAt": "2026-12-02T21:05:09.748Z",
+  "fixture": "docs/evidence/T-059/replay-samples.json",
+  "shiftMs": 327307,
+  "observationWindowMs": 900000,
+  "realRates": {
+    "deepseek": {
+      "kind": "money",
+      "currency": "CNY",
+      "metricKey": "balance",
+      "perHour": 7.439404847612203,
+      "elapsedMs": 300024,
+      "windowMs": 900000,
+      "lastConsumptionAt": 1796245440202,
+      "expiresAt": 1796246340202
+    },
+    "claude-ekti": {
+      "kind": "money",
+      "currency": "USD",
+      "metricKey": "used",
+      "perHour": 141.62130300585966,
+      "elapsedMs": 300014,
+      "windowMs": 900000,
+      "lastConsumptionAt": 1796245440210,
+      "expiresAt": 1796246340210
+    }
+  },
+  "cases": [
+    {
+      "name": "valid-deepseek",
+      "character": "deepseek",
+      "passed": true,
+      "state": {
+        "open": true,
+        "lines": [
+          "DeepSeek 消耗速度",
+          "¥7.44/h",
+          "近 5 分钟的平均速度"
+        ]
+      },
+      "expected": {
+        "open": true,
+        "lines": [
+          "DeepSeek 消耗速度",
+          "¥7.44/h",
+          "近 5 分钟的平均速度"
+        ]
+      },
+      "errors": []
+    },
+    {
+      "name": "shared-zcode-deepseek",
+      "character": "zcode",
+      "passed": true,
+      "state": {
+        "open": true,
+        "lines": [
+          "DeepSeek 消耗速度",
+          "¥7.44/h",
+          "近 5 分钟的平均速度"
+        ]
+      },
+      "expected": {
+        "open": true,
+        "lines": [
+          "DeepSeek 消耗速度",
+          "¥7.44/h",
+          "近 5 分钟的平均速度"
+        ]
+      },
+      "errors": []
+    },
+    {
+      "name": "switch-to-cursor-no-rate",
+      "character": "grok",
+      "passed": true,
+      "state": {
+        "open": false,
+        "lines": [
+          "DeepSeek 消耗速度",
+          "¥7.44/h",
+          "近 5 分钟的平均速度"
+        ]
+      },
+      "expected": {
+        "open": false
+      },
+      "errors": []
+    },
+    {
+      "name": "switch-to-claude-rate",
+      "character": "claude",
+      "passed": true,
+      "state": {
+        "open": true,
+        "lines": [
+          "Claude 中转 ch… 消耗速度",
+          "$142/h",
+          "chat.ekti.cc · 近 5 分钟的平均速度"
+        ]
+      },
+      "expected": {
+        "open": true,
+        "lines": [
+          "Claude 中转 ch… 消耗速度",
+          "$142/h",
+          "chat.ekti.cc · 近 5 分钟的平均速度"
+        ]
+      },
+      "errors": []
+    },
+    {
+      "name": "window-unit",
+      "character": "grok",
+      "passed": true,
+      "state": {
+        "open": true,
+        "lines": [
+          "Cursor 共享周额度 消耗速度",
+          "12%/h",
+          "近 5 分钟的平均速度"
+        ]
+      },
+      "expected": {
+        "open": true,
+        "lines": [
+          "Cursor 共享周额度 消耗速度",
+          "12%/h",
+          "近 5 分钟的平均速度"
+        ]
+      },
+      "errors": []
+    },
+    {
+      "name": "no-sample",
+      "character": "deepseek",
+      "passed": true,
+      "state": {
+        "open": false,
+        "lines": [
+          "Cursor 共享周额度 消耗速度",
+          "12%/h",
+          "近 5 分钟的平均速度"
+        ]
+      },
+      "expected": {
+        "open": false
+      },
+      "errors": []
+    },
+    {
+      "name": "network-failure",
+      "character": "deepseek",
+      "passed": true,
+      "state": {
+        "open": false,
+        "lines": [
+          "Cursor 共享周额度 消耗速度",
+          "12%/h",
+          "近 5 分钟的平均速度"
+        ]
+      },
+      "expected": {
+        "open": false
+      },
+      "errors": []
+    },
+    {
+      "name": "idle-expired",
+      "character": "deepseek",
+      "passed": true,
+      "state": {
+        "open": false,
+        "lines": [
+          "Cursor 共享周额度 消耗速度",
+          "12%/h",
+          "近 5 分钟的平均速度"
+        ]
+      },
+      "expected": {
+        "open": false
+      },
+      "errors": []
+    },
+    {
+      "name": "stale-rate-object",
+      "character": "deepseek",
+      "passed": true,
+      "state": {
+        "open": false,
+        "lines": [
+          "Cursor 共享周额度 消耗速度",
+          "12%/h",
+          "近 5 分钟的平均速度"
+        ]
+      },
+      "expected": {
+        "open": false
+      },
+      "errors": []
+    },
+    {
+      "name": "switch-back-deepseek",
+      "character": "deepseek",
+      "passed": true,
+      "state": {
+        "open": true,
+        "lines": [
+          "DeepSeek 消耗速度",
+          "¥7.44/h",
+          "近 5 分钟的平均速度"
+        ]
+      },
+      "expected": {
+        "open": true,
+        "lines": [
+          "DeepSeek 消耗速度",
+          "¥7.44/h",
+          "近 5 分钟的平均速度"
+        ]
+      },
+      "errors": []
+    },
+    {
+      "name": "dismiss-right-click",
+      "passed": true,
+      "dismissed": {
+        "open": false,
+        "lines": [
+          "Cursor 共享周额度 消耗速度",
+          "12%/h",
+          "近 5 分钟的平均速度"
+        ]
+      },
+      "afterDismiss": {
+        "open": false,
+        "lines": [
+          "Cursor 共享周额度 消耗速度",
+          "12%/h",
+          "近 5 分钟的平均速度"
+        ]
+      },
+      "errors": []
+    }
+  ],
+  "totals": {
+    "cases": 11,
+    "passed": 11
+  }
+}
