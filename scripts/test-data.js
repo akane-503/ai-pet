@@ -2523,7 +2523,8 @@ test('quota routes attribute the current tool without hiding other enabled provi
   write('.claude/settings.json', { env: { ANTHROPIC_BASE_URL: 'https://relay.example' } });
   const withoutKey = detectQuotaRoutes(single, { home, env: { ZCODE_BASE_URL: 'https://relay.example' } });
   assert.deepEqual(withoutKey.claude, { mode: 'unmatched' });
-  assert.deepEqual(withoutKey.zcode, { mode: 'unmatched' });
+  // ZCode 只有环境变量地址、没有 Key/模型证据：不判成中转站未匹配，交回手动。
+  assert.deepEqual(withoutKey.zcode, { mode: 'manual' });
   assert.deepEqual(detectQuotaRoutes(single, { home, env: {
     ZCODE_BASE_URL: 'https://relay.example', ZCODE_API_KEY: 'fixture',
   } }).zcode, { mode: 'matched', id: 'legacy' });
@@ -2566,6 +2567,63 @@ test('quota routes attribute the current tool without hiding other enabled provi
   write('.gemini/settings.json', { security: { auth: { selectedType: 'oauth-personal' } } });
   assert.deepEqual(get().gemini, { mode: 'official' });
   assert.deepEqual(get().pi, { mode: 'matched', id: 'legacy' });
+});
+
+test('environment-only base URLs keep native Codex, Claude and ZCode routes native', (t) => {
+  const { detectQuotaRoutes } = require('../src/main/quota-route');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-native-route-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const write = (file, value) => {
+    const abs = path.join(home, file);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, typeof value === 'string' ? value : JSON.stringify(value));
+  };
+  const codexRelay = 'https://env.relay.example/v1';
+  const claudeRelay = 'https://claude.relay.example';
+  const zcodeRelay = 'https://zcode.relay.example';
+  const providers = [
+    { id: 'codex-relay', type: 'openai', character: 'codex', baseUrl: codexRelay, apiKey: 'codex-key', enabled: true },
+    { id: 'claude-relay', type: 'newapi', character: 'claude', baseUrl: claudeRelay, apiKey: 'claude-key', enabled: true },
+    { id: 'zcode-relay', type: 'newapi', character: 'zcode', baseUrl: zcodeRelay, apiKey: 'zcode-key', enabled: true },
+    { id: 'zhipu-app', type: 'zhipu', character: 'zcode', baseUrl: 'https://api.z.ai', apiKey: 'plan-key', enabled: true },
+    { id: 'deepseek-app', type: 'deepseek', character: 'deepseek', apiKey: 'sk-app', enabled: true },
+  ];
+  const config = { providers };
+  const detect = (env, zcodeModel = null) => detectQuotaRoutes(config, { home, env, zcodeModel });
+
+  // Codex：config.toml 没有 model_provider/base_url，OPENAI_BASE_URL 只是候选。
+  write('.codex/config.toml', 'model = "gpt-5"\n');
+  assert.deepEqual(detect({ OPENAI_BASE_URL: codexRelay, OPENAI_API_KEY: 'codex-key' }).codex,
+    { mode: 'matched', id: 'codex-relay' }, '环境变量地址+Key 命中本机源时仍按中转');
+  assert.deepEqual(detect({ OPENAI_BASE_URL: codexRelay, OPENAI_API_KEY: 'wrong' }).codex,
+    { mode: 'official' }, 'Key 对不上时不能把原生 Codex 判成中转站');
+  assert.deepEqual(detect({ OPENAI_BASE_URL: codexRelay }).codex, { mode: 'official' });
+  // 显式写进 config.toml 的 base_url 仍是中转站：没有匹配源就如实报未匹配。
+  write('.codex/config.toml', 'model_provider = "selected"\n'
+    + '[model_providers.selected]\nbase_url = "https://explicit.relay.example/v1"\nenv_key = "CODEX_KEY"\n');
+  assert.deepEqual(detect({ CODEX_KEY: 'nope', OPENAI_BASE_URL: codexRelay, OPENAI_API_KEY: 'codex-key' }).codex,
+    { mode: 'unmatched' });
+  providers.push({ id: 'explicit-relay', type: 'newapi', baseUrl: 'https://explicit.relay.example/v1', apiKey: 'explicit-key', enabled: true });
+  assert.deepEqual(detect({ CODEX_KEY: 'explicit-key' }).codex, { mode: 'matched', id: 'explicit-relay' });
+
+  // Claude：settings.json 没写地址时，ANTHROPIC_BASE_URL 也只是候选。
+  write('.claude/settings.json', {});
+  assert.deepEqual(detect({ ANTHROPIC_BASE_URL: claudeRelay, ANTHROPIC_AUTH_TOKEN: 'claude-key' }).claude,
+    { mode: 'matched', id: 'claude-relay' });
+  assert.deepEqual(detect({ ANTHROPIC_BASE_URL: claudeRelay, ANTHROPIC_AUTH_TOKEN: 'wrong' }).claude,
+    { mode: 'official' }, 'Key 对不上时不能把原生 Claude 判成中转站');
+  assert.deepEqual(detect({ ANTHROPIC_BASE_URL: claudeRelay }).claude, { mode: 'official' });
+  write('.claude/settings.json', { env: { ANTHROPIC_BASE_URL: claudeRelay, ANTHROPIC_AUTH_TOKEN: 'wrong' } });
+  assert.deepEqual(detect({}).claude, { mode: 'unmatched' }, '显式写在 settings.json 的地址仍按中转站处理');
+
+  // ZCode：ZCODE_BASE_URL 只是候选；Key 对不上时回到模型对应的 DeepSeek/GLM 原生源。
+  const zhipu = { provider: 'zhipu', modelId: 'GLM-5.3-Flash' };
+  assert.deepEqual(detect({ ZCODE_BASE_URL: zcodeRelay, ZCODE_API_KEY: 'zcode-key' }, zhipu).zcode,
+    { mode: 'matched', id: 'zcode-relay' });
+  assert.deepEqual(detect({ ZCODE_BASE_URL: zcodeRelay, ZCODE_API_KEY: 'wrong' }, zhipu).zcode,
+    { mode: 'matched', id: 'zhipu-app' }, 'Key 对不上时按实际模型走原生源，不再整页未匹配');
+  assert.deepEqual(detect({ ZCODE_BASE_URL: zcodeRelay }).zcode, { mode: 'manual' },
+    '既无匹配源也无模型证据时交回手动，不冒充中转站未配置');
 });
 
 test('matched, unmatched and manual routes all keep every enabled quota source', () => {
@@ -2628,10 +2686,10 @@ test('zcode quota route follows its actual model instead of the client base URL'
   assert.deepEqual(detectQuotaRoutes({ providers: keyless }, { home, env, zcodeModel: deepseek }).zcode, { mode: 'matched', id: 'deepseek-app' });
   const unconfigured = await require('../src/main/providers/deepseek').fetchSnapshot(keyless[0], {});
   assert.equal(unconfigured.error, '未配置 API Key');
-  // 显式中转站仍按域名+Key 匹配，模型不覆盖它。
+  // 环境变量里的中转站地址仍按域名+Key 匹配；Key 对不上时回到模型对应的原生源。
   const relayProviders = [...providers, { id: 'relay', type: 'newapi', enabled: true, baseUrl: 'https://relay.example', apiKey: 'relay-key', character: 'zcode' }];
   assert.deepEqual(detectQuotaRoutes({ providers: relayProviders }, { home, env: { ZCODE_BASE_URL: 'https://relay.example', ZCODE_API_KEY: 'relay-key' }, zcodeModel: zhipu }).zcode, { mode: 'matched', id: 'relay' });
-  assert.deepEqual(detectQuotaRoutes({ providers: relayProviders }, { home, env: { ZCODE_BASE_URL: 'https://relay.example' }, zcodeModel: zhipu }).zcode, { mode: 'unmatched' });
+  assert.deepEqual(detectQuotaRoutes({ providers: relayProviders }, { home, env: { ZCODE_BASE_URL: 'https://relay.example' }, zcodeModel: zhipu }).zcode, { mode: 'matched', id: 'zhipu-app' });
   // 知道该用 DeepSeek 但没有启用源：报未匹配，不拿别家额度冒充；停用的 DeepSeek 也不会复活。
   const disabled = providers.map((p) => ({ ...p, enabled: p.id === 'zhipu-app' }));
   assert.deepEqual(detectQuotaRoutes({ providers: disabled }, { home, env, zcodeModel: deepseek }).zcode, { mode: 'unmatched' });
