@@ -13,15 +13,15 @@
     padding: 6px; width: max-content; min-width: min(178px, 100vw); max-width: 460px; position: relative;
   }
   .rail[data-side="left"] { align-items: flex-end; }
-  /* 卡片高度按需留出车道（--tip-lane 只涨不缩）；主泡另占一层（--bubble-space）。
-     两层相加，头像钉在底部，主泡和头像卡不再抢同一块位置。 */
+  /* 卡片高度按需留出车道（--tip-lane 只涨不缩）；主泡另占一层（--bubble-space）；
+     展开的工单卡贴着头像再占一层（--list-space）。三层相加，头像钉在底部。 */
   .bubbles {
     position: relative; width: 100%;
-    height: max(52px, calc(var(--tip-lane, 0px) + var(--bubble-space, 0px)));
+    height: max(52px, calc(var(--tip-lane, 0px) + var(--list-space, 0px) + var(--bubble-space, 0px)));
     pointer-events: none;
   }
   .tip {
-    position: absolute; bottom: calc(7px + var(--bubble-space, 0px)); left: var(--tip-x, 0px);
+    position: absolute; bottom: calc(7px + var(--bubble-space, 0px) + var(--list-space, 0px)); left: var(--tip-x, 0px);
     box-sizing: border-box; width: max-content; max-width: min(224px, 100%);
     padding: 8px 10px; border-radius: 12px;
     border: 1px solid var(--panel-line); background: var(--panel-surface);
@@ -29,8 +29,9 @@
     color: var(--panel-ink); font-size: var(--font-size-xs); line-height: 16px;
     overflow-wrap: anywhere; pointer-events: auto; animation: bubble-in var(--dur-quick) var(--ease-out-soft) both;
   }
-  /* 主泡在卡片下方时，尾巴会指向气泡而不是头像，改为不画尾巴。 */
-  .bubbles[data-stacked="1"] .tip::after { display: none; }
+  /* 主泡或工单卡在卡片下方时，尾巴会指向别的卡而不是头像，改为不画尾巴。 */
+  .bubbles[data-stacked="1"] .tip::after,
+  .bubbles[data-list="1"] .tip::after { display: none; }
   .tip::after {
     content: ""; position: absolute; left: var(--tail-x, 50%); bottom: -4px;
     width: 6px; height: 6px; box-sizing: border-box; background: var(--panel-surface);
@@ -61,7 +62,7 @@
   .tip-quota[data-tone="ok"] { color: var(--panel-ok-ink); }
   #bubbles { position: absolute; inset: 0; }
   .bubble {
-    position: absolute; bottom: 5px; left: var(--bubble-x, 0px);
+    position: absolute; bottom: calc(5px + var(--list-space, 0px)); left: var(--bubble-x, 0px);
     width: max-content; max-width: min(190px, 100%); min-height: 27px;
     padding: 5px 10px; text-align: left; font-family: inherit;
     border: 1px solid var(--panel-line); border-radius: 12px;
@@ -80,6 +81,8 @@
     border-bottom-right-radius: 2px; transform: translateX(-50%) rotate(45deg);
     pointer-events: none;
   }
+  /* 工单卡在头像和主泡之间时，主泡的尾巴会指向卡片而不是头像，改为不画尾巴。 */
+  .bubbles[data-list="1"] .bubble::after { display: none; }
   @keyframes bubble-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
   .bubble .msg { display: block; font-size: var(--font-size-xs); line-height: 16px; font-weight: 650; }
   .bubble .detail {
@@ -181,14 +184,29 @@
     background: var(--panel-tint); color: var(--panel-ink-soft); font-size: var(--font-size-xs); font-weight: 700; cursor: pointer;
   }
   .more:hover { background: var(--panel-tint-strong); }
+  /* 选中的头像展开一张工单卡：白底和内容同一个盒子，宽度跟着内容走（max-content），
+     定位贴着该头像（--list-x/--list-tail-x），不再铺一条 100% 宽的白板。
+     工单卡钉在头像正上方；主泡再往上让一层，所以主泡弹出/收起时这张卡不会跟着跳。 */
   .list {
-    width: 100%; max-width: 300px; display: flex; flex-direction: column; gap: 2px;
-    padding: 5px 6px; border-radius: var(--radius-md);
-    background: var(--panel-surface); border: 1px solid var(--panel-line); box-shadow: var(--panel-shadow);
+    position: absolute; bottom: 7px; left: var(--list-x, 0px);
+    box-sizing: border-box; width: max-content; max-width: min(300px, 100%);
+    display: flex; flex-direction: column; gap: 2px;
+    padding: 5px 6px; border-radius: 12px;
+    background: var(--panel-surface); border: 1px solid var(--panel-line);
+    box-shadow: 0 3px 9px var(--panel-line-strong);
+    pointer-events: auto; animation: bubble-in var(--dur-quick) var(--ease-out-soft) both;
+  }
+  .list[hidden] { display: none; }
+  .list::after {
+    content: ""; position: absolute; left: var(--list-tail-x, 50%); bottom: -5px;
+    width: 7px; height: 7px; box-sizing: border-box; background: var(--panel-surface);
+    border-right: 1px solid var(--panel-line); border-bottom: 1px solid var(--panel-line);
+    border-bottom-right-radius: 2px; transform: translateX(-50%) rotate(45deg);
+    pointer-events: none;
   }
   .list .who { font-size: var(--font-size-2xs); color: var(--panel-ink-soft); }
   .ticket {
-    display: flex; align-items: center; gap: 6px; width: 100%; padding: 3px 4px; border: 0;
+    display: flex; align-items: center; gap: 6px; padding: 3px 4px; border: 0;
     border-radius: var(--radius-xs); background: transparent; color: inherit; font: inherit;
     font-size: var(--font-size-xs); line-height: 15px; cursor: pointer; text-align: left;
   }
@@ -216,8 +234,8 @@
 </head>
 <body>
 <div id="rail" class="rail">
-  <div id="host-list" class="list" hidden></div>
   <div class="bubbles">
+    <div id="host-list" class="list" hidden></div>
     <div id="tip" class="tip" role="tooltip" hidden></div>
     <div id="bubbles"></div>
   </div>

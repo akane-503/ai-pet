@@ -1145,10 +1145,19 @@ test('rail tooltips are hoverable, dwell before switching and never share the ma
   assert.match(charRailHtml, /id="tip" class="tip" role="tooltip" hidden/);
   // 卡片可悬停，指针从头像移到卡片上不会把卡片弄丢。
   assert.match(charRailCss, /\.tip \{[\s\S]*?pointer-events: auto;/);
-  // 主泡在下、卡片在上，各占一层；层叠时卡片不再画指向主泡的尾巴。
+  // 主泡 / 工单卡 / 悬停卡各占一层；层叠时只留最贴近头像那层的尾巴。
   assert.match(charRailHtml, /--tip-lane/);
   assert.match(charRailHtml, /--bubble-space/);
-  assert.match(charRailCss, /\.bubbles\[data-stacked="1"\] \.tip::after \{ display: none; \}/);
+  assert.match(charRailHtml, /--list-space/);
+  assert.match(charRailCss, /\.bubbles\[data-stacked="1"\] \.tip::after,\s*\.bubbles\[data-list="1"\] \.tip::after \{ display: none; \}/);
+  assert.match(charRailCss, /\.bubbles\[data-list="1"\] \.bubble::after \{ display: none; \}/);
+  // 选中头像的工单卡：白底就是内容盒（max-content），贴着头像定位，不再铺满整条。
+  assert.match(charRailCss, /\.list \{[\s\S]*?position: absolute; bottom: 7px;[\s\S]*?width: max-content; max-width: min\(300px, 100%\)/);
+  assert.match(charRailJs, /function positionList\(\)/);
+  assert.match(charRailJs, /function reserveListWidth\(\)/);
+  assert.match(charRailJs, /rail\.style\.minWidth = \(width \+ 12\) \+ 'px'/);
+  assert.match(charRailJs, /wrap\.dataset\.list = '1'/);
+  assert.match(charRailJs, /function renderList\(\)[\s\S]*?const changed = signature !== listSignature;[\s\S]*?if \(changed\) listNatural = measureListNatural\(\);/);
   // 驻留/离开缓冲，鼠标轻移和跨 4px 间隙不会来回闪。
   assert.match(charRailJs, /const TIP_SHOW_MS = 160;/);
   assert.match(charRailJs, /const TIP_HIDE_MS = 260;/);
@@ -1160,7 +1169,7 @@ test('rail tooltips are hoverable, dwell before switching and never share the ma
   assert.doesNotMatch(charRailJs, /(?:node|button)\.title *=[^=]/);
   assert.match(charRailJs, /node\.setAttribute\('aria-describedby', 'tip'\)/);
   assert.match(charRailJs, /function tipQuota\(entry\)/);
-  assert.match(charRailJs, /return quota.availability \|\| '未匹配额度源';/);
+  assert.match(charRailJs, /return quota\.availability \|\| '未匹配额度源';/);
   assert.match(preloadSource, /summon: \(\) => ipcRenderer\.send\('charrail:summon'\)/);
   // 悬停卡收放触发 resize 时只更新位置，不重新 show/重播入场。
   assert.doesNotMatch(mainSource, /ipcMain\.on\('charrail:resize'[\s\S]{0,600}applyCharRailVisibility\('resize'\)/);

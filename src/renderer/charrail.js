@@ -41,6 +41,8 @@
   let collapseTimer = null;
   let lastHit = null;
   let lastKeepAt = 0;
+  let listSignature = '';
+  let listNatural = 0;
 
   function quotaTone(quota) {
     if (!quota) return 'unknown';
@@ -368,44 +370,119 @@
     }
   }
 
-  function renderList() {
-    const entry = model && model.entries.find((item) => item.host === selected);
-    if (!entry) { listBox.hidden = true; listBox.replaceChildren(); return; }
-    listBox.hidden = false;
-    listBox.replaceChildren();
-    const who = document.createElement('div');
-    who.className = 'who';
-    who.textContent = entry.label + ' · ' + entry.tickets.length + ' 张工单';
-    listBox.append(who);
-    if (!entry.tickets.length) {
-      const empty = document.createElement('div');
-      empty.className = 'empty';
-      empty.textContent = '这个宿主暂时没有进行中的工单';
-      listBox.append(empty);
+  function displayedEntries() {
+    if (!model) return [];
+    if (compact) return rosterOpen ? (model.roster || []) : (model.relevant || model.roster || []);
+    return (expanded ? model.expanded : model.collapsed) || [];
+  }
+
+  function updateListLane() {
+    const wrap = bubbleBox.parentElement;
+    if (listBox.hidden) {
+      wrap.style.removeProperty('--list-space');
+      rail.style.removeProperty('min-width');
       return;
     }
-    for (const ticket of entry.tickets.slice(0, 4)) {
-      const button = document.createElement('button');
-      button.className = 'ticket';
-      button.type = 'button';
-      button.dataset.lane = ticket.lane;
-      const id = document.createElement('span');
-      id.className = 'tid';
-      id.textContent = ticket.id;
-      const title = document.createElement('span');
-      title.className = 'ttl';
-      title.textContent = ticket.title;
-      const lane = document.createElement('span');
-      lane.className = 'lane';
-      lane.textContent = ticket.laneLabel;
-      button.append(id, title, lane);
-      button.setAttribute('aria-label', [ticket.id, ticket.title, ticket.laneLabel, ticket.worktree].filter(Boolean).join(' · '));
-      button.addEventListener('click', (event) => {
-        event.stopPropagation();
-        api.open({ kind: 'item', id: ticket.id, source: ticket.source, host: entry.host });
-      });
-      listBox.append(button);
+    const space = Math.max(1, Math.round(listBox.offsetHeight)) + 12;
+    const current = parseFloat(wrap.style.getPropertyValue('--list-space')) || 0;
+    if (Math.abs(current - space) > 1) wrap.style.setProperty('--list-space', space + 'px');
+  }
+
+  // 卡片宽度是 max-content；先把 max-width 摘掉量出内容真正要多宽，
+  // 再把条的最小宽度撑到刚好放得下卡片。这样白底只包内容，不会被头像行宽度压扁。
+  function measureListNatural() {
+    const previous = listBox.style.maxWidth;
+    listBox.style.maxWidth = 'none';
+    const natural = Math.ceil(listBox.offsetWidth);
+    listBox.style.maxWidth = previous;
+    return natural;
+  }
+
+  function reserveListWidth() {
+    if (listBox.hidden) { rail.style.removeProperty('min-width'); return; }
+    const width = Math.min(300, listNatural || measureListNatural());
+    // rail 左右各 6px padding。
+    rail.style.minWidth = (width + 12) + 'px';
+  }
+
+  function positionList() {
+    if (listBox.hidden) return;
+    const node = selected
+      ? [...row.children].find((child) => child.dataset.host === selected)
+      : null;
+    if (!node) return;
+    // 与悬停卡/主泡同一套锚点：卡片中心对准头像圆环，越界时夹在车道内。
+    const center = anchorCenter(node);
+    const width = listBox.offsetWidth;
+    const left = Math.max(0, Math.min(center - width / 2, bubbleBox.offsetWidth - width));
+    listBox.style.setProperty('--list-x', Math.round(left) + 'px');
+    listBox.style.setProperty('--list-tail-x', Math.round(Math.max(10, Math.min(center - left, width - 10))) + 'px');
+  }
+
+  function renderList() {
+    const entry = selected
+      ? displayedEntries().find((item) => item.host === selected)
+      : null;
+    const wrap = bubbleBox.parentElement;
+    if (!entry) {
+      // 选中的头像被收起/过滤掉时整张卡一起消失，不能留在原地悬空。
+      listBox.hidden = true;
+      listBox.replaceChildren();
+      listSignature = '';
+      listNatural = 0;
+      wrap.style.removeProperty('--list-space');
+      wrap.dataset.list = '0';
+      rail.style.removeProperty('min-width');
+      return;
     }
+    const tickets = entry.tickets.slice(0, 4);
+    // 轮询重建行时不重造卡片：内容没变就复用旧节点，避免白底和文字在数据刷新时闪一下。
+    const signature = [entry.host, entry.label, tickets.map((ticket) =>
+      [ticket.id, ticket.lane, ticket.title, ticket.worktree].join('\u0001')).join('\u0002')].join('\u0003');
+    const changed = signature !== listSignature;
+    if (changed) {
+      listSignature = signature;
+      listBox.replaceChildren();
+      const who = document.createElement('div');
+      who.className = 'who';
+      who.textContent = entry.label + ' · ' + entry.tickets.length + ' 张工单';
+      listBox.append(who);
+      if (!tickets.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty';
+        empty.textContent = '这个宿主暂时没有进行中的工单';
+        listBox.append(empty);
+      }
+      for (const ticket of tickets) {
+        const button = document.createElement('button');
+        button.className = 'ticket';
+        button.type = 'button';
+        button.dataset.lane = ticket.lane;
+        const id = document.createElement('span');
+        id.className = 'tid';
+        id.textContent = ticket.id;
+        const title = document.createElement('span');
+        title.className = 'ttl';
+        title.textContent = ticket.title;
+        const lane = document.createElement('span');
+        lane.className = 'lane';
+        lane.textContent = ticket.laneLabel;
+        button.append(id, title, lane);
+        button.setAttribute('aria-label', [ticket.id, ticket.title, ticket.laneLabel, ticket.worktree].filter(Boolean).join(' · '));
+        button.addEventListener('click', (event) => {
+          event.stopPropagation();
+          api.open({ kind: 'item', id: ticket.id, source: ticket.source, host: entry.host });
+        });
+        listBox.append(button);
+      }
+    }
+    listBox.hidden = false;
+    wrap.dataset.list = '1';
+    if (changed) listNatural = measureListNatural();
+    reserveListWidth();
+    // 卡片宽度跟着内容走，车道高度也按卡片实际高度算；换票/收起时底板一起动。
+    updateListLane();
+    positionList();
   }
 
   function bubbleNode(message, anchor) {
@@ -532,6 +609,7 @@
     } else if (focusTip) {
       showTip(focusTip);
     }
+    positionList();
     resizeNow();
   }
 
@@ -572,7 +650,11 @@
     focusTip = '';
     hideTipNow();
     dismissBubble();
-    // 收起后不保留悬停卡车道，下次召唤从紧凑高度开始。
+    // 收起后不保留悬停卡/工单卡车道，下次召唤从紧凑高度开始。
+    selected = '';
+    expanded = false;
+    listSignature = '';
+    renderList();
     tipLane = 0;
     bubbleBox.parentElement.style.removeProperty('--tip-lane');
     resizeNow();

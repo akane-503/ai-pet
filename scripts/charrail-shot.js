@@ -188,6 +188,23 @@ const HOVER_CASES = {
   'hover-deepseek': { fixture: { ...HOVER, side: 'right' }, anchor: '[data-host="zcode"]', scale: 1.5 },
   'hover-more': { fixture: HOVER, anchor: '.more', scale: 1 },
 };
+// 选中头像后的工单小气泡：长标题顶到 300px 上限，短标题只包内容；都贴着被点的头像。
+const LIST_ENTRY = ENTRY('codex', { tickets: [TICKET('T-029', LONG_TITLE, 'confirm')], percent: 82 });
+LIST_ENTRY.label = 'codex';
+const LIST_SHORT_ENTRY = ENTRY('zcode', { tickets: [TICKET('T-9', '短标题', 'review')], percent: 45, free: true, model: 'glm-5' });
+LIST_SHORT_ENTRY.label = 'zcode';
+const LIST_ONLY = { ...model([LIST_ENTRY, LIST_SHORT_ENTRY], [], 'summon'),
+  relevant: [LIST_ENTRY, LIST_SHORT_ENTRY], relevantMore: 11, side: 'left' };
+const LIST_BUBBLE = { ...model([LIST_ENTRY, LIST_SHORT_ENTRY], planned([
+  event('codex', 'submitted', 'T-029', { title: LONG_TITLE, needsHuman: true }),
+]), 'always'), side: 'left' };
+// 3 个头像收起 / 6 个头像展开的常驻条，用来看展开收起时工单卡是否跟着被点头像。
+const LIST_EXPAND = { ...WORKING, mode: 'always', side: 'left' };
+const LIST_CASES = [
+  { name: 'list', fixture: LIST_ONLY, anchor: '.host[data-host="codex"]', short: false, bubble: false },
+  { name: 'list-short', fixture: LIST_ONLY, anchor: '.host[data-host="zcode"]', short: true, bubble: false },
+  { name: 'list-bubble', fixture: LIST_BUBBLE, anchor: '.host[data-host="codex"]', short: false, bubble: true },
+];
 const FIXTURES = { idle: IDLE, working: WORKING, confirm: CONFIRM, bubble: BUBBLE, gap: GAP,
   summon: SUMMON, quiet: QUIET, left: LEFT, right: RIGHT,
   ...Object.fromEntries(Object.entries(HOVER_CASES).map(([name, props]) => [name, props.fixture])) };
@@ -531,6 +548,168 @@ async function main() {
   assert.equal(await win.webContents.executeJavaScript("!!document.querySelector('.bubble')"), true);
   await wait(105);
   assert.equal(await win.webContents.executeJavaScript("!!document.querySelector('.bubble')"), false);
+
+  // ---- 选中头像的工单小气泡：白底=内容盒、贴头像、100/125/150% DPI 不裁切 ----
+  const readList = (anchorSelector) => win.webContents.executeJavaScript(`(() => {
+    const R = (el) => { if (!el) return null; const r = el.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom, top: r.top }; };
+    const list = document.getElementById('host-list');
+    const ticket = list.querySelector('.ticket');
+    const lane = ticket && ticket.querySelector('.lane');
+    const tip = document.getElementById('tip');
+    const anchor = document.querySelector(${JSON.stringify(anchorSelector)});
+    const ring = anchor.querySelector('.ring');
+    const bubble = document.querySelector('.bubble');
+    return { dpr: devicePixelRatio, width: innerWidth, height: innerHeight,
+      list: R(list), ticket: R(ticket), lane: R(lane), ring: R(ring), bubble: R(bubble), tip: R(tip),
+      tipShown: !tip.hidden, tipText: tip.textContent, shown: !list.hidden,
+      tail: parseFloat(list.style.getPropertyValue('--list-tail-x')) || 0,
+      marker: list.dataset.marker || '', text: list.textContent };
+  })()`);
+  const syncWindow = async () => {
+    for (let i = 0; i < 4; i++) {
+      const size = await win.webContents.executeJavaScript(
+        "(() => { const r = document.getElementById('rail').getBoundingClientRect(); return { w: Math.max(1, Math.round(r.width)), h: Math.max(1, Math.round(r.height)) }; })()",
+      );
+      win.setContentSize(size.w, size.h);
+      await wait(100);
+    }
+  };
+  for (const scale of [1, 1.25, 1.5]) {
+    for (const scene of LIST_CASES) {
+      await dbg.sendCommand('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: scale, mobile: false });
+      await win.webContents.executeJavaScript(
+        `document.getElementById('rail').click(); window.__event('data', ${JSON.stringify(scene.fixture)}); true`,
+      );
+      await wait(280);
+      await win.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(scene.anchor)}).click(); true`);
+      await wait(340);
+      await syncWindow();
+      const geo = await readList(scene.anchor);
+      const label = scene.name + ' @' + Math.round(scale * 100) + '% ' + JSON.stringify(geo);
+      assert.equal(geo.dpr, scale, label);
+      assert.ok(geo.shown && geo.list.w > 0, '工单卡显示: ' + label);
+      assert.ok(geo.list.x >= -0.5 && geo.list.right <= geo.width + 0.5, '工单卡在窗口内: ' + label);
+      assert.ok(geo.lane && geo.lane.right <= geo.list.right - 4, '工单行不被白底裁掉: ' + label);
+      assert.ok(geo.list.right - geo.ticket.right <= 8, '白底右侧只留内边距: ' + label);
+      assert.ok(geo.ticket.x - geo.list.x <= 9, '白底左侧只留内边距: ' + label);
+      assert.ok(geo.list.w - geo.ticket.w <= 16, '白底与内容同宽: ' + label);
+      assert.ok(geo.list.bottom < geo.ring.top, '工单卡在头像上方: ' + label);
+      assert.ok(Math.abs((geo.list.x + geo.tail) - (geo.ring.x + geo.ring.w / 2)) <= 3, '尾巴对准被点头像: ' + label);
+      if (scene.short) assert.ok(geo.list.w < 280, '短内容不铺满 300px 白板: ' + label);
+      if (scene.bubble) {
+        assert.ok(geo.bubble && geo.bubble.bottom <= geo.list.top - 3, '主泡在工单卡上方且不重叠: ' + label);
+      }
+      const shot = await dbg.sendCommand('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      fs.writeFileSync(path.join(OUT, 'charrail-' + scene.name + '-' + Math.round(scale * 100) + '.png'),
+        Buffer.from(shot.data, 'base64'));
+    }
+  }
+
+  // 刷新、相邻头像、260ms 缓冲、主泡弹出/收起：卡片本身不重造、不移动。
+  await dbg.sendCommand('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: 1.5, mobile: false });
+  await win.webContents.executeJavaScript(
+    `document.getElementById('rail').click(); window.__event('data', ${JSON.stringify(LIST_ONLY)}); true`,
+  );
+  await wait(280);
+  await win.webContents.executeJavaScript("document.querySelector('.host[data-host=\"codex\"]').click(); true");
+  await wait(340);
+  await syncWindow();
+  const base = await readList('.host[data-host="codex"]');
+  const readRowTop = () => win.webContents.executeJavaScript(
+    "document.getElementById('row').getBoundingClientRect().top",
+  );
+  const rowBase = await readRowTop();
+  const baseRel = { x: Math.round(base.list.x), w: Math.round(base.list.w),
+    gap: Math.round((rowBase - base.list.bottom) * 10) / 10, tail: Math.round(base.list.x + base.tail) };
+  await win.webContents.executeJavaScript(
+    "document.getElementById('host-list').dataset.marker='keep'; window.__event('data', " + JSON.stringify(LIST_ONLY) + "); true",
+  );
+  await wait(240);
+  const refreshed = await readList('.host[data-host="codex"]');
+  assert.equal(refreshed.marker, 'keep', '轮询刷新不重造工单卡');
+  assert.deepEqual({ x: Math.round(refreshed.list.x), w: Math.round(refreshed.list.w),
+    gap: Math.round(((await readRowTop()) - refreshed.list.bottom) * 10) / 10, tail: Math.round(refreshed.list.x + refreshed.tail) },
+  baseRel, '刷新时卡片不跳');
+  // 相邻头像换悬停卡：先停在 codex，再移到 zcode，卡片不跟着换也不移动。
+  await win.webContents.executeJavaScript(`(() => {
+    const n = document.querySelector('.host[data-host="zcode"]');
+    const r = n.getBoundingClientRect();
+    n.dispatchEvent(new MouseEvent('mouseenter'));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: Math.round((r.left + r.right) / 2), clientY: Math.round((r.top + r.bottom) / 2) }));
+    return true;
+  })()`);
+  await wait(260);
+  const hovered = await readList('.host[data-host="codex"]');
+  assert.ok(hovered.tipShown && hovered.tipText.includes('zcode'), '相邻头像悬停显示自己的卡');
+  assert.ok(hovered.text.includes('T-029'), '选中的工单卡内容不被悬停卡换掉');
+  assert.deepEqual({ x: Math.round(hovered.list.x), w: Math.round(hovered.list.w),
+    gap: Math.round(((await readRowTop()) - hovered.list.bottom) * 10) / 10, tail: Math.round(hovered.list.x + hovered.tail) },
+  baseRel, '相邻头像切换时工单卡不动');
+  // 离开头像 110ms（缓冲内）和 330ms（缓冲后）卡片都不动。
+  await win.webContents.executeJavaScript(`document.querySelector('.host[data-host="zcode"]').dispatchEvent(new MouseEvent('mouseleave'));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 1, clientY: 1 })); true`);
+  await wait(110);
+  const during = await readList('.host[data-host="codex"]');
+  assert.deepEqual({ x: Math.round(during.list.x), w: Math.round(during.list.w),
+    gap: Math.round(((await readRowTop()) - during.list.bottom) * 10) / 10, tail: Math.round(during.list.x + during.tail) },
+  baseRel, '260ms 缓冲内工单卡不动');
+  await wait(220);
+  const after = await readList('.host[data-host="codex"]');
+  assert.deepEqual({ x: Math.round(after.list.x), w: Math.round(after.list.w),
+    gap: Math.round(((await readRowTop()) - after.list.bottom) * 10) / 10, tail: Math.round(after.list.x + after.tail) },
+  baseRel, '越过 260ms 缓冲后工单卡不动');
+  // 主泡弹出/收起：只占上方车道，卡片位置不变。
+  await win.webContents.executeJavaScript(
+    `window.__event('data', Object.assign({}, ${JSON.stringify(LIST_ONLY)}, { bubbles: [${JSON.stringify({
+      key: 'list-bubble', host: 'codex', character: 'codex', type: 'submitted', kind: 'submitted',
+      label: '需要处理', title: LONG_TITLE, itemId: 'T-029', source: 'pm', dedupeKey: 'list-bubble', expiresAt: Date.now() + 60000,
+    })}] })); true`,
+  );
+  await wait(300);
+  const popped = await readList('.host[data-host="codex"]');
+  assert.ok(popped.bubble && popped.bubble.bottom <= popped.list.top - 3, '主泡弹在工单卡上方');
+  assert.deepEqual({ x: Math.round(popped.list.x), w: Math.round(popped.list.w),
+    gap: Math.round(((await readRowTop()) - popped.list.bottom) * 10) / 10, tail: Math.round(popped.list.x + popped.tail) },
+  baseRel, '主泡弹出时工单卡不跳');
+  await win.webContents.executeJavaScript(`window.__event('data', ${JSON.stringify(LIST_ONLY)}); true`);
+  await wait(300);
+  const collapsed = await readList('.host[data-host="codex"]');
+  assert.deepEqual({ x: Math.round(collapsed.list.x), w: Math.round(collapsed.list.w),
+    gap: Math.round(((await readRowTop()) - collapsed.list.bottom) * 10) / 10, tail: Math.round(collapsed.list.x + collapsed.tail) },
+  baseRel, '主泡收起时工单卡不跳');
+
+  // 展开/收起：3→6 个头像时卡片继续贴着头像；收起后选中清空、卡片和车道一起消失。
+  await win.webContents.executeJavaScript(
+    `document.getElementById('rail').click(); window.__event('data', ${JSON.stringify(LIST_EXPAND)}); true`,
+  );
+  await wait(280);
+  await win.webContents.executeJavaScript("document.querySelector('.host[data-host=\"codex\"]').click(); true");
+  await wait(340);
+  await syncWindow();
+  const beforeExpand = await readList('.host[data-host="codex"]');
+  assert.ok(beforeExpand.shown, '展开前工单卡显示');
+  await win.webContents.executeJavaScript(
+    "document.getElementById('host-list').dataset.marker='expand'; document.getElementById('rail').dispatchEvent(new MouseEvent('mouseenter')); true",
+  );
+  await wait(300);
+  const expandedState = await readList('.host[data-host="codex"]');
+  assert.ok(expandedState.shown, '展开后工单卡仍显示');
+  assert.equal(expandedState.marker, 'expand', '展开不重建工单卡');
+  assert.ok(expandedState.list.bottom < expandedState.ring.top, '展开后工单卡仍在头像上方');
+  assert.ok(Math.abs((expandedState.list.x + expandedState.tail) - (expandedState.ring.x + expandedState.ring.w / 2)) <= 3,
+    '展开后尾巴仍对准被点头像');
+  await win.webContents.executeJavaScript("document.getElementById('rail').dispatchEvent(new MouseEvent('mouseleave')); true");
+  await wait(430);
+  const collapsedState = await win.webContents.executeJavaScript(`(() => {
+    const list = document.getElementById('host-list');
+    return { hidden: list.hidden, listSpace: document.querySelector('.bubbles').style.getPropertyValue('--list-space'),
+      railMin: document.getElementById('rail').style.getPropertyValue('min-width') };
+  })()`);
+  assert.deepEqual(collapsedState, { hidden: true, listSpace: '', railMin: '' }, '收起后工单卡和车道一起消失');
+  await win.webContents.executeJavaScript("document.getElementById('rail').click(); true");
+  await wait(160);
+
   await dbg.sendCommand('Emulation.clearDeviceMetricsOverride');
   win.setContentSize(560, 700);
   await win.loadFile(path.join(ROOT, 'src', 'renderer', 'panel.html'));
@@ -554,7 +733,7 @@ async function main() {
   await win.webContents.executeJavaScript("window.__event('goto', 'providers?source=another'); true");
   assert.equal(await win.webContents.executeJavaScript('document.activeElement.value'), '另一个额度源');
   assert.deepEqual(consoleErrors, []);
-  console.log(`${scenes.length} Electron scenes passed, including hover cards and exact task and provider destinations.`);
+  console.log(`${scenes.length} Electron scenes and ${LIST_CASES.length * 3} list DPI scenes passed, including hover cards and exact task and provider destinations.`);
   dbg.detach();
   win.destroy();
   app.quit();
