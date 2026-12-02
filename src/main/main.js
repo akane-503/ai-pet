@@ -320,7 +320,7 @@ function focusedQuotaRoute(character) {
   if (focus?.quotaDisplay) return { tool: 'gemini', mode: 'external', label: focus.quotaDisplay };
   if (foreground.character === character && foreground.quotaBrowser) return null;
   const tool = focus?.quotaTool || character;
-  const route = quotaRoutes[tool];
+  const route = roleQuotaRoute(character, tool, quotaRoutes[tool], enabledProviders());
   if (tool === 'gemini') return { tool, ...route, label: 'Gemini CLI' };
   return route ? { tool, ...route } : null;
 }
@@ -329,6 +329,18 @@ function characterFocus(character) {
   if (foreground.browsing || (foreground.character && foreground.character !== character)) return null;
   if (foreground.character === character && Date.now() - foreground.at < 3000) return foreground;
   return recent.character === character && Date.now() - recent.at < 10000 ? recent : null;
+}
+// 角色额度的唯一口径：zcode 角色代表 ZCode 自己的计划（zhipu），不因实际模型路由到
+// DeepSeek 而改账户；只有角色本身按实际模型切成 deepseek 时，才沿用模型路由的余额。
+// 额度卡（focusedQuotaRoute）与休息差分（currentPortraitState）都走这里，不能各算一套。
+function roleQuotaRoute(character, tool, route, providers) {
+  if (character !== 'zcode' || tool !== 'zcode' || route?.mode !== 'matched') return route;
+  const list = Array.isArray(providers) ? providers : [];
+  const matched = list.find((provider) => provider.id === route.id);
+  if (!matched || matched.type !== 'deepseek') return route;
+  // 多个 Zhipu 账户时不猜哪一个，交回 manual 让 sourceFor 只在唯一时命中。
+  const plans = list.filter((provider) => provider.type === 'zhipu');
+  return plans.length === 1 ? { mode: 'matched', id: plans[0].id } : { mode: 'manual' };
 }
 function launchCharacterFor(character) {
   return portraitOnly(character) ? characterFocus(character)?.tool || character : character;
@@ -370,7 +382,7 @@ function currentPortraitState(character, sources) {
   const tool = focus.quotaTool || focus.tool;
   if (character === 'claude' && tool !== 'claude') return null;
   const provider = portraitState.sourceFor({
-    tool, route: quotaRoutes[tool], providers: sources, toolFor: providerTool,
+    tool, route: roleQuotaRoute(character, tool, quotaRoutes[tool], sources), providers: sources, toolFor: providerTool,
     // 新增的休息立绘不能借用仅按角色归类的额度来源。
     requireExplicit: !['claude', 'zcode', 'deepseek'].includes(character),
   });

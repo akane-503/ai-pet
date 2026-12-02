@@ -1,0 +1,90 @@
+{
+  "generatedAt": "2026-12-02T23:44:32.726Z",
+  "fixture": "真实本机快照的等价夹具：zhipu 5 小时 0% / 每周 100%，deepseek 余额 ¥17.82",
+  "source": {
+    "zcodeModel": "deepseek-flash",
+    "route": {
+      "mode": "matched",
+      "id": "deepseek"
+    },
+    "zhipuWeeklyUsed": 100,
+    "deepseekBalance": 17.82
+  },
+  "scenes": [
+    {
+      "name": "zcode-rest-zhipu-100",
+      "state": {
+        "portrait": {
+          "variant": "rest",
+          "expiresAt": 1796255668720,
+          "providerId": "zhipu"
+        },
+        "quotaRoute": {
+          "tool": "zcode",
+          "mode": "matched",
+          "id": "zhipu"
+        },
+        "activeProviders": [
+          "zhipu",
+          "deepseek"
+        ]
+      },
+      "visible": {
+        "character": "file:///D:/01_Projects/Active/ai-pet.wt/w-修复-ZCode-角色休息差分与额度归属/assets/characters/zcode-rest.png",
+        "open": true,
+        "lines": [
+          "Z.ai Coding … 每周 积分",
+          "剩 0",
+          "已用 100% · 2天23h后重置"
+        ]
+      }
+    },
+    {
+      "name": "zcode-healthy-plan-deepseek-zero",
+      "state": {
+        "portrait": null,
+        "quotaRoute": {
+          "tool": "zcode",
+          "mode": "matched",
+          "id": "zhipu"
+        },
+        "activeProviders": [
+          "zhipu",
+          "deepseek"
+        ]
+      },
+      "visible": {
+        "character": "file:///D:/01_Projects/Active/ai-pet.wt/w-修复-ZCode-角色休息差分与额度归属/assets/characters/zcode.png",
+        "open": true,
+        "lines": [
+          "Z.ai Coding … 5小时 积分",
+          "剩 2,000",
+          "已用 0%"
+        ]
+      }
+    },
+    {
+      "name": "deepseek-role-balance-17.82",
+      "state": {
+        "portrait": null,
+        "quotaRoute": {
+          "tool": "zcode",
+          "mode": "matched",
+          "id": "deepseek"
+        },
+        "activeProviders": [
+          "deepseek"
+        ]
+      },
+      "visible": {
+        "character": "file:///D:/01_Projects/Active/ai-pet.wt/w-修复-ZCode-角色休息差分与额度归属/assets/characters/deepseek-classic.png",
+        "open": true,
+        "lines": [
+          "DeepSeek 余额",
+          "¥17.82",
+          ""
+        ]
+      }
+    }
+  ]
+}
