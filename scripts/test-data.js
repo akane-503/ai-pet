@@ -1088,6 +1088,17 @@ test('custom agents match by process or title before built-in rules and survive 
   assert.equal(activity.characterForWindow({ title: 'Codex', processName: 'ChatGPT.exe' }, agents), 'codex');
 });
 
+test('Cursor is recognized from its process even when the window shows the Agents workspace title', () => {
+  const preset = require('../src/main/config').AGENT_PRESETS.find((agent) => agent.id === 'cursor');
+  // Cursor 2.x 的 Agents 主窗口标题是工作区/任务名（这里是 Grok Build Agents），不能靠标题规则认；
+  // 识别必须仍然走预设里的进程名，否则前台切到 Cursor 时角色和交接来源都会丢失。
+  const win = { title: 'Grok Build Agents', processName: 'Cursor.exe' };
+  assert.equal(activity.characterForWindow(win, [preset]), 'cursor');
+  assert.equal(activity.routeForWindow(win, {}, [], [preset]), 'cursor');
+  assert.equal(activity.characterForTitle(win.title), null);
+  assert.equal(require('../src/main/handoff-api').KINDS.cursor, 'cursor');
+});
+
 test('cursor usage prefers reported percent, falls back to overall ratio, builds cookie from JWT sub', () => {
   const { parseUsage, cookieFor } = require('../src/main/providers/cursor');
   const a = parseUsage({ membershipType: 'pro', billingCycleEnd: '2026-11-01T00:00:00Z', individualUsage: { plan: { used: 0, limit: 0, totalPercentUsed: 30.8, autoPercentUsed: 28.6 }, onDemand: { enabled: true, used: 50, limit: 200 } } });
