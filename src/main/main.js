@@ -233,7 +233,6 @@ let refreshTimer = null, activityTimer = null, attachTimer = null, animTimer = n
 let lastModelsCheck = 0, lastRssCheck = 0, refreshing = false;
 let quotaRoutes = {};
 let quotaRouteRevision = 0;
-const quotaProviderRevisions = new Map();
 const portraitQuotaChecks = new Map();
 let portraitRetrySources = new Set();
 let failRetryTimer = null; // 刷新失败时的补试：不等下一个整轮周期，尽快自愈
@@ -285,7 +284,8 @@ function updateScreenAreas() {
     Object.assign(config.data.layout, { x, y }); config.saveSoon();
   }, { desktopArea: true });
 }
-function enabledProviders() { return effectiveQuotaProviders(config.data.providers || [], quotaRoutes); }
+// 余额页与刷新都用启用源全集；quotaRoutes 只参与当前工具归属，不裁掉其它源。
+function enabledProviders() { return effectiveQuotaProviders(config.data.providers || []); }
 // 已禁用 provider 的宿主/额度/通知不再渲染或弹出（state.json 里的旧快照也要挡）。
 function enabledProviderIdentity() {
   const ids = new Set();
@@ -307,20 +307,8 @@ function pruneDisabledProviderState() {
 function syncQuotaRoutes() {
   const next = detectQuotaRoutes(config.data);
   if (JSON.stringify(next) === JSON.stringify(quotaRoutes)) { pruneDisabledProviderState(); return false; }
-  const priorIds = new Set(enabledProviders().map((p) => p.id));
-  const geminiOfficialChanged = (next.gemini?.mode === 'official') !== (quotaRoutes.gemini?.mode === 'official');
   quotaRoutes = next;
-  const activeIds = new Set(enabledProviders().map((p) => p.id));
   quotaRouteRevision++;
-  for (const provider of config.data.providers || []) {
-    if (!provider) continue;
-    const hasChanged = priorIds.has(provider.id) !== activeIds.has(provider.id)
-      || (geminiOfficialChanged && provider.type === 'gemini' && (!provider.auth || provider.auth === 'auto'));
-    if (!hasChanged) continue;
-    quotaProviderRevisions.set(provider.id, quotaRouteRevision);
-    delete state.data.snapshots[provider.id];
-    usageRate.sample(provider, { ok: false }, config.data.refresh.intervalSec);
-  }
   pruneDisabledProviderState();
   return true;
 }
@@ -857,7 +845,6 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
     const networkFailures = new Set();
     for (let i = 0; i < list.length; i++) {
       const p = list[i]; const s = results[i];
-      if ((quotaProviderRevisions.get(p.id) || 0) > routeRevision) continue;
       const prev = state.data.snapshots[p.id];
       usageRate.sample(p, s, config.data.refresh.intervalSec);
       if (s.ok) {

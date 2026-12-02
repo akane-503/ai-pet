@@ -2484,7 +2484,7 @@ test('Codex activity requires a recent rollout with an unfinished turn', (t) => 
   assert.equal(codexTurnActive(home, Date.now() + 16 * 60000), false);
 });
 
-test('quota routes follow active providers rather than the mascot or provider catalog', (t) => {
+test('quota routes attribute the current tool without hiding other enabled providers', (t) => {
   const { detectQuotaRoutes, effectiveQuotaProviders } = require('../src/main/quota-route');
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-quota-route-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
@@ -2514,7 +2514,8 @@ test('quota routes follow active providers rather than the mascot or provider ca
   assert.deepEqual(get().claude, { mode: 'matched', id: 'alt-account' });
   notion('https://relay.example', 'wrong');
   assert.deepEqual(get().claude, { mode: 'unmatched' });
-  assert.deepEqual(ids(), ['codex', 'zcode', 'standalone']);
+  // 路由只决定 Claude 当前用哪个源；其它启用源照常刷新/显示，不被裁掉。
+  assert.deepEqual(ids(), ['legacy', 'official', 'codex', 'zcode', 'standalone']);
   notion('https://unknown.example');
   assert.deepEqual(get().claude, { mode: 'unmatched' });
 
@@ -2540,8 +2541,9 @@ test('quota routes follow active providers rather than the mascot or provider ca
     'base_url = "https://aicoding.2233.ai/v1"',
   ].join('\n'));
   assert.deepEqual(get().codex, { mode: 'matched', id: '0011' });
-  // 停用数据源即使被 route 选中也不参与刷新（T-018：Gemini 旧中转站快照不再复活）。
-  assert.deepEqual(ids(), ['zcode', 'standalone']);
+  // 停用数据源即使被 route 选中也不参与刷新（T-018：Gemini 旧中转站快照不再复活）；
+  // 其余启用源仍全部保留。
+  assert.deepEqual(ids(), ['legacy', 'official', 'codex', 'zcode', 'standalone']);
   assert.equal(providers[2].enabled, false);
 
   write('.gemini/.env', 'GOOGLE_GEMINI_BASE_URL=https://relay.example\nGEMINI_API_KEY=fixture');
@@ -2555,7 +2557,7 @@ test('quota routes follow active providers rather than the mascot or provider ca
   }
   notion('https://api.anthropic.com');
   assert.equal(get().claude.mode, 'official');
-  assert.deepEqual(ids(), ['legacy', 'official', 'zcode', 'standalone']);
+  assert.deepEqual(ids(), ['legacy', 'official', 'codex', 'zcode', 'standalone']);
 
   write('.gemini/settings.json', { security: { auth: { selectedType: 'gemini-api-key' } } });
   assert.deepEqual(get().gemini, { mode: 'matched', id: 'legacy' });
@@ -2564,6 +2566,26 @@ test('quota routes follow active providers rather than the mascot or provider ca
   write('.gemini/settings.json', { security: { auth: { selectedType: 'oauth-personal' } } });
   assert.deepEqual(get().gemini, { mode: 'official' });
   assert.deepEqual(get().pi, { mode: 'matched', id: 'legacy' });
+});
+
+test('matched, unmatched and manual routes all keep every enabled quota source', () => {
+  const { effectiveQuotaProviders } = require('../src/main/quota-route');
+  const providers = [
+    { id: 'deepseek', type: 'deepseek', enabled: true },
+    { id: 'codex', type: 'codex', enabled: true },
+    { id: 'zhipu', type: 'zhipu', enabled: true },
+    { id: 'cursor', type: 'cursor', enabled: true },
+    { id: 'claude-relay', type: 'newapi', character: 'claude', enabled: true },
+    { id: 'off', type: 'newapi', character: 'claude', enabled: false },
+  ];
+  const expected = ['deepseek', 'codex', 'zhipu', 'cursor', 'claude-relay'];
+  for (const routes of [
+    { claude: { mode: 'matched', id: 'claude-relay' }, codex: { mode: 'unmatched' }, zcode: { mode: 'matched', id: 'deepseek' } },
+    { claude: { mode: 'unmatched' }, codex: { mode: 'unmatched' }, zcode: { mode: 'unmatched' } },
+    { claude: { mode: 'manual' }, codex: { mode: 'manual' }, zcode: { mode: 'manual' } },
+  ]) {
+    assert.deepEqual(effectiveQuotaProviders(providers, routes).map((p) => p.id), expected);
+  }
 });
 
 test('zcode quota route follows its actual model instead of the client base URL', async (t) => {
@@ -2592,11 +2614,13 @@ test('zcode quota route follows its actual model instead of the client base URL'
   const deepseek = { provider: 'deepseek', modelId: 'deepseek-flash' };
   const zhipu = { provider: 'zhipu', modelId: 'GLM-5.3-Flash' };
   assert.deepEqual(get(deepseek).zcode, { mode: 'matched', id: 'deepseek-app' });
-  assert.deepEqual(effectiveQuotaProviders(providers, get(deepseek)).map((p) => p.id), ['deepseek-app'],
-    'ZCode 用 DeepSeek 时不应继续刷新 GLM 额度');
+  assert.deepEqual(effectiveQuotaProviders(providers, get(deepseek)).map((p) => p.id), ['deepseek-app', 'zhipu-app'],
+    'ZCode 当前归属 DeepSeek，但 GLM 等其它启用源仍要刷新/显示');
   assert.deepEqual(get(zhipu).zcode, { mode: 'matched', id: 'zhipu-app' },
     '切回 GLM 后按 plan Key 选中同一个 Z.ai 账户');
   assert.ok(effectiveQuotaProviders(providers, get(zhipu)).some((p) => p.id === 'zhipu-app'));
+  // 实际模型不是 DeepSeek/GLM（例如 ZCode 里开 Claude）：不拿配置顺序硬猜 DeepSeek 源。
+  assert.deepEqual(get({ provider: 'anthropic', modelId: 'claude-sonnet-4-5' }).zcode, { mode: 'manual' });
   // 桌宠不是从 ZCode 启动时没有 ZCODE_BASE_URL，仍应按 DB 里的实际模型选源。
   assert.deepEqual(detectQuotaRoutes({ providers }, { home, env: {}, zcodeModel: deepseek }).zcode, { mode: 'matched', id: 'deepseek-app' });
   // 没有 Key：仍选模型对应的源，由 provider 报「未配置 API Key」，不再整页退成「暂无额度」。
@@ -2608,9 +2632,10 @@ test('zcode quota route follows its actual model instead of the client base URL'
   const relayProviders = [...providers, { id: 'relay', type: 'newapi', enabled: true, baseUrl: 'https://relay.example', apiKey: 'relay-key', character: 'zcode' }];
   assert.deepEqual(detectQuotaRoutes({ providers: relayProviders }, { home, env: { ZCODE_BASE_URL: 'https://relay.example', ZCODE_API_KEY: 'relay-key' }, zcodeModel: zhipu }).zcode, { mode: 'matched', id: 'relay' });
   assert.deepEqual(detectQuotaRoutes({ providers: relayProviders }, { home, env: { ZCODE_BASE_URL: 'https://relay.example' }, zcodeModel: zhipu }).zcode, { mode: 'unmatched' });
-  // 知道该用 DeepSeek 但没有启用源：报未匹配，不拿别家额度冒充。
+  // 知道该用 DeepSeek 但没有启用源：报未匹配，不拿别家额度冒充；停用的 DeepSeek 也不会复活。
   const disabled = providers.map((p) => ({ ...p, enabled: p.id === 'zhipu-app' }));
   assert.deepEqual(detectQuotaRoutes({ providers: disabled }, { home, env, zcodeModel: deepseek }).zcode, { mode: 'unmatched' });
+  assert.deepEqual(effectiveQuotaProviders(disabled, detectQuotaRoutes({ providers: disabled }, { home, env, zcodeModel: deepseek })).map((p) => p.id), ['zhipu-app']);
   // 读不到模型时保持原 ZCode 默认（GLM 源），不因为 ZCODE_BASE_URL 是 zcode.z.ai 就变成未匹配。
   assert.deepEqual(detectQuotaRoutes({ providers }, { home: bare, env, zcodeModel: null }).zcode, { mode: 'manual' });
 });
@@ -2650,7 +2675,7 @@ test('zcode quota route follows model switches recorded in the local ZCode DB', 
   assert.deepEqual(detectQuotaRoutes({ providers }, { home, env }).zcode, { mode: 'matched', id: 'zhipu-app' });
 });
 
-test('a quota source change discards an in-flight result and fetches the replacement', async () => {
+test('a quota route change keeps every enabled source and its in-flight result', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const { effectiveQuotaProviders } = require('../src/main/quota-route');
   const saved = [
@@ -2658,29 +2683,26 @@ test('a quota source change discards an in-flight result and fetches the replace
     { id: 'new', type: 'custom', character: 'claude', enabled: true },
     { id: 'other', type: 'zhipu', enabled: true },
   ];
-  const state = { data: { snapshots: { old: { ok: true, balance: 101 } } }, saveSoon() {} };
+  const state = { data: { snapshots: { old: { ok: true, balance: 101 } }, ledgers: {}, maxBalanceSeen: {} }, saveSoon() {} };
   let selected = 'old';
   let resolveOld;
-  let finish;
-  const done = new Promise((resolve) => { finish = resolve; });
   const fetched = [];
   const ctx = vm.createContext({
-    quotaRoutes: {}, quotaRouteRevision: 0, quotaProviderRevisions: new Map(),
+    quotaRoutes: {}, quotaRouteRevision: 0,
     portraitQuotaChecks: new Map(), portraitRetrySources: new Set(), claudeCredentialRevision: () => null, errorKind: require('../src/shared/usage').errorKind,
     refreshing: false, lastModelsCheck: Date.now(), lastRssCheck: Date.now(), failRetryTimer: null,
     effectiveQuotaProviders, detectQuotaRoutes: () => ({ claude: { mode: 'matched', id: selected } }),
     pruneDisabledState: require('../src/main/quota-route').pruneDisabledState,
     config: { data: { providers: saved, refresh: {}, notify: {} } }, state,
     usageRate: require('../src/main/usage-rate').createUsageRateTracker(),
+    notifyEngine: { updateLedger: () => ({}), diffSnapshots: () => [], diffModels: () => [], diffAnnouncements: () => ({ events: [], ids: [] }) },
     providers: { fetchSnapshot: (p) => {
       fetched.push(p.id);
       return p.id === 'old'
         ? new Promise((resolve) => { resolveOld = resolve; })
-        : Promise.resolve({ ok: false, unconfigured: true });
+        : Promise.resolve({ ok: true, balance: 1 });
     } },
-    pushData: () => {
-      if (state.data.snapshots.new && !ctx.refreshing) finish();
-    },
+    pushData: () => {},
     news: { feedsFor: () => [] },
     clearTimeout() {},
     log: () => {},
@@ -2688,15 +2710,15 @@ test('a quota source change discards an in-flight result and fetches the replace
   vm.runInContext(source.slice(source.indexOf('function enabledProviders('), source.indexOf('function focusedQuotaRoute(')), ctx);
   vm.runInContext(source.slice(source.indexOf('async function refreshAll('), source.indexOf('function scheduleRefresh(')), ctx);
   const first = vm.runInContext('refreshAll()', ctx);
+  // 切换当前归属（Claude 从 old 换到 new）只更新 route，不删其它源的快照、不裁刷新集。
   selected = 'new';
   assert.equal(vm.runInContext('syncQuotaRoutes()', ctx), true);
-  assert.equal(state.data.snapshots.old, undefined);
+  assert.deepEqual(state.data.snapshots.old, { ok: true, balance: 101 }, '切路由不能删掉其它启用源的旧快照');
   resolveOld({ ok: true, balance: 102 });
   await first;
-  await done;
-  assert.deepEqual(fetched, ['old', 'other', 'new', 'other']);
-  assert.deepEqual(Object.keys(state.data.snapshots).sort(), ['new', 'other']);
-  assert.equal(saved[1].enabled, true);
+  assert.deepEqual(fetched.slice(0, 3), ['old', 'new', 'other'], '启用源全集只刷新一轮');
+  assert.equal(state.data.snapshots.old.balance, 102, '在途结果仍归它的源，不因路由变化丢弃');
+  assert.deepEqual(Object.keys(state.data.snapshots).sort(), ['new', 'old', 'other']);
 });
 
 test('Claude quota comes before concurrent ZCode, and changed page order resets the open bubble', () => {
