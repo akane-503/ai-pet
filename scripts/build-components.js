@@ -7,6 +7,10 @@ const { execFileSync } = require('node:child_process');
 
 const COMPONENT_IDS = ['model-api', 'handoff'];
 const SHARED_FILES = new Set(['src/renderer/tokens.css']);
+// koffi 3.x 的原生模块在可选的平台包里，主包不带它；asar 里的 koffi 找不到 .node 会让
+// winsnap 整体退化为不可用：前台窗口识别不了（Cursor 等所有工具），一键交接也取不到来源。
+// 发布时把平台原生模块放进 resources/koffi/<triplet>，koffi 自己会从 resourcesPath 找到它。
+const KOFFI_NATIVE = Object.freeze({ from: path.join('node_modules', '@koromix', 'koffi-win32-x64', 'win32_x64'), to: path.join('koffi', 'win32_x64') });
 
 function sha256(file) {
   const hash = createHash('sha256');
@@ -63,8 +67,15 @@ function installerConfig(pkg, catalog, catalogFile) {
   return {
     ...pkg.build,
     files: [...pkg.build.files, ...extensionOnlyFiles(catalog).map(name => '!' + name)],
-    extraResources: [{ from: catalogFile, to: 'component-catalog.json' }]
+    extraResources: [{ from: catalogFile, to: 'component-catalog.json' }, { ...KOFFI_NATIVE }]
   };
+}
+
+function verifyKoffiNative(resources) {
+  const native = path.join(resources, KOFFI_NATIVE.to, 'koffi.node');
+  let size = 0;
+  try { size = fs.statSync(native).size; } catch (_) { /* 缺文件时给出下面的明确错误 */ }
+  if (size < 100 * 1024) throw new Error('koffi native module did not enter the base package: ' + native);
 }
 
 function verifyBase(output, catalog) {
@@ -73,6 +84,7 @@ function verifyBase(output, catalog) {
   if (JSON.stringify(JSON.parse(fs.readFileSync(catalogPath, 'utf8'))) !== JSON.stringify(catalog)) {
     throw new Error('Packaged component catalog does not match the release');
   }
+  verifyKoffiNative(resources);
   const { listPackage } = require('@electron/asar');
   const appArchive = path.join(resources, 'app.asar');
   const asarFiles = new Set(listPackage(appArchive).map(name => name.replace(/\\/g, '/').replace(/^\//, '')));
@@ -144,6 +156,10 @@ function stageRelease(root, pkg, componentFiles, { directoryOnly = false } = {})
   if (path.dirname(canonicalDist) !== fs.realpathSync(root)) throw new Error('Invalid release output directory.');
   const workspace = fs.mkdtempSync(path.join(dist, '.components-'));
   try {
+    const koffiSource = path.join(root, KOFFI_NATIVE.from, 'koffi.node');
+    let koffiSize = 0;
+    try { koffiSize = fs.statSync(koffiSource).size; } catch (_) { /* 下面统一报错 */ }
+    if (koffiSize < 100 * 1024) throw new Error('Missing koffi native module (run npm ci so @koromix/koffi-win32-x64 is installed): ' + koffiSource);
     const catalog = componentCatalog(root, pkg.version, componentFiles);
     const catalogFile = path.join(workspace, 'component-catalog.json');
     const configPath = path.join(workspace, 'electron-builder.json');
@@ -188,4 +204,4 @@ function stageRelease(root, pkg, componentFiles, { directoryOnly = false } = {})
   }
 }
 
-module.exports = { componentCatalog, extensionOnlyFiles, installationName, installerConfig, stageRelease, sha256 };
+module.exports = { componentCatalog, extensionOnlyFiles, installationName, installerConfig, stageRelease, sha256, KOFFI_NATIVE, verifyKoffiNative };

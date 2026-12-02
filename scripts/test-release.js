@@ -48,7 +48,7 @@ test('release scan blocks real-looking tokens and local paths without echoing th
 
 test('base build preserves the Windows identity and excludes component files', () => {
   const pkg = require('../package.json');
-  const { installerConfig, installationName } = require('./build-components');
+  const { installerConfig, installationName, KOFFI_NATIVE } = require('./build-components');
   const model = { 'src/main/quips.js': 'hash' };
   const handoff = { 'src/main/handoff.js': 'hash', 'src/renderer/tokens.css': 'hash', 'skills/handoff/SKILL.md': 'hash' };
   const catalog = { components: { 'model-api': { files: model }, handoff: { files: handoff } } };
@@ -59,11 +59,27 @@ test('base build preserves the Windows identity and excludes component files', (
   assert.equal(config.nsis.guid, '4e8f21a6-32eb-5d8a-a88a-d78b212439d6');
   assert.equal(config.nsis.deleteAppDataOnUninstall, false);
   assert.equal(installationName(pkg), 'ToolPerch-Base-' + pkg.version + '.exe');
-  assert.deepEqual(config.extraResources, [{ from: 'catalog.json', to: 'component-catalog.json' }]);
+  assert.deepEqual(config.extraResources, [
+    { from: 'catalog.json', to: 'component-catalog.json' },
+    { from: KOFFI_NATIVE.from, to: KOFFI_NATIVE.to },
+  ]);
+  // 少了 koffi 原生模块，winsnap 会整体失效：Cursor 等前台窗口识别不到，一键交接也取不到来源。
+  assert.ok(fs.existsSync(path.join(__dirname, '..', KOFFI_NATIVE.from, 'koffi.node')), 'koffi platform package must be installed');
   assert.ok(config.files.includes('!src/main/quips.js'));
   assert.ok(config.files.includes('!src/main/handoff.js'));
   assert.ok(config.files.includes('!skills/handoff/SKILL.md'));
   assert.ok(!config.files.includes('!src/renderer/tokens.css'));
+});
+
+test('base verification rejects a package that dropped the koffi native module', t => {
+  const { KOFFI_NATIVE, verifyKoffiNative } = require('./build-components');
+  const resources = fs.mkdtempSync(path.join(os.tmpdir(), 'toolperch-native-'));
+  t.after(() => fs.rmSync(resources, { recursive: true, force: true }));
+  assert.throws(() => verifyKoffiNative(resources), /koffi native module/);
+  const native = path.join(resources, KOFFI_NATIVE.to, 'koffi.node');
+  fs.mkdirSync(path.dirname(native), { recursive: true });
+  fs.writeFileSync(native, Buffer.alloc(110 * 1024));
+  assert.doesNotThrow(() => verifyKoffiNative(resources));
 });
 
 test('catalog hashes the exact approved bytes and rejects traversing paths', t => {
