@@ -1361,3 +1361,91 @@ test('folded disabled provider cards show only name and enable toggle', () => {
   assert.ok(!compact.includes('baseUrl'));
   assert.match(mainSource, /function pruneDisabledProviderState/);
 });
+
+/* ---------- T-056：子 Agent 确认入口 / 主宠立绘归属 ---------- */
+
+test('rail cards and confirmation bubbles carry host and project identity', () => {
+  const radar = railRadar([
+    ['confirm', [railItem({
+      id: 'T-056', title: '子 Agent 确认入口', lane: 'confirm', needsHuman: true,
+      host: 'zcode', hostLabel: 'Zcode（智谱 GLM）', character: 'deepseek',
+    })]],
+  ], [hostFact({ host: 'zcode', label: 'Zcode（智谱 GLM）', character: 'deepseek', provider: 'zhipu' })]);
+  const model = charrail.buildRail({ radar, currentHost: 'zcode', now: NOW });
+  const entry = model.relevant.find((item) => item.host === 'zcode');
+  assert.equal(entry.project, 'ai-pet');
+  assert.equal(entry.tickets[0].host, 'zcode');
+  assert.equal(entry.tickets[0].hostLabel, 'Zcode（智谱 GLM）');
+  assert.equal(entry.tickets[0].character, 'deepseek');
+  assert.equal(entry.tickets[0].project, 'ai-pet');
+
+  const bubble = charrail.planBubbles({
+    events: [{
+      type: 'submitted', id: 'T-056', source: 'pm', host: 'zcode',
+      hostLabel: 'Zcode（智谱 GLM）', character: 'deepseek', needsHuman: true,
+      toLane: 'confirm', title: '子 Agent 确认入口', dedupeKey: 'T-056:confirm',
+    }],
+    projectName: 'ai-pet', project: path.resolve('ai-pet'), now: NOW,
+  }).added[0];
+  assert.equal(bubble.hostLabel, 'Zcode（智谱 GLM）');
+  assert.equal(bubble.projectName, 'ai-pet');
+  assert.equal(bubble.lane, 'confirm', '气泡点开必须落到「等你确认」泳道');
+
+  assert.match(charRailJs, /who\.textContent = \[entry\.label, projectName, entry\.tickets\.length \+ ' 张工单'\]/);
+  assert.match(charRailJs, /button\.dataset\.host = entry\.host/);
+  assert.match(charRailJs, /button\.dataset\.project = projectName/);
+  assert.match(charRailJs, /lane: ticket\.lane/);
+  assert.match(charRailJs, /message\.hostLabel \|\| message\.host/);
+  assert.match(charRailJs, /lane: message\.lane/);
+  assert.match(charRailCss, /\.bubble \.meta \{[^}]*overflow-wrap: anywhere/);
+});
+
+test('hovering or clicking a rail host previews that role and restores on leave', () => {
+  assert.match(preloadSource, /preview: \(target\) => ipcRenderer\.send\('charrail:preview'/);
+  assert.match(charRailJs, /function previewTarget\(key\)/);
+  assert.match(charRailJs, /function syncPreview\(\)/);
+  assert.match(charRailJs, /api\.preview\(next\)/);
+  assert.match(charRailJs, /previewTarget\(shownTip \|\| selected\)/);
+  // 预览跟随既有的 160ms 出现 / 260ms 收起缓冲，不能绕开悬停卡自己计时。
+  assert.match(charRailJs, /showTip\(key\)[\s\S]*?syncPreview\(\)/);
+  assert.match(charRailJs, /hideTipNow\(\)[\s\S]*?syncPreview\(\)/);
+  assert.match(charRailJs, /TIP_HIDE_MS = 260/);
+
+  assert.match(mainSource, /ipcMain\.on\('charrail:preview'/);
+  assert.match(mainSource, /function setCharRailPreview\(target\)/);
+  assert.match(mainSource, /sendPet\('char-preview', next\)/);
+  assert.match(mainSource, /function clearCharRailPreview\(\)/);
+  assert.match(mainSource, /clearCharRailPreview\(\);\s*\n\s*clearCharRailConversation\(\);/);
+  // 预览只走单独的显示通道，不写前台识别状态。
+  const previewBlock = mainSource.slice(mainSource.indexOf('function normalizePreview'), mainSource.indexOf('// 点头像切工具'));
+  assert.doesNotMatch(previewBlock, /foreground\s*=|recent\s*=|currentCharacter\s*=|checkWindows/);
+  assert.match(read('pet.js'), /window\.pet\.on\('char-preview'/);
+  assert.match(read('pet.js'), /previewCharacter \|\| data\.character/);
+  assert.match(read('pet.js'), /root\.dataset\.preview/);
+});
+
+test('clicking a rail confirm item opens the cockpit confirm lane with that card selected', () => {
+  assert.match(mainSource, /openProjectPanel\(\{ root: charRailPrevRoot, id: target\.id, source: target\.source, lane: target\.lane \}\)/);
+  assert.match(mainSource, /lane: target && target\.lane \? target\.lane : ''/);
+  assert.match(panelJs, /const initialLane = \(launch && launch\.get\('lane'\)\) \|\| '';/);
+  assert.match(panelJs, /\[initialRoot, initialId, initialSource, initialLane\]\.join\('\|'\)/);
+  assert.match(panelJs, /cockpitTarget = \{ root: initialRoot, id: initialId, source: initialSource, lane: initialLane \}/);
+  assert.match(panelJs, /\[target\.root, target\.id, target\.source, target\.lane \|\| ''\]\.join\('\|'\)/);
+  assert.match(panelJs, /function selectCockpitCard\(card\)/);
+  assert.match(panelJs, /card\.classList\.add\('selected'\)/);
+  assert.match(panelJs, /card\.setAttribute\('aria-current', 'true'\)/);
+  assert.match(panelJs, /summary\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(panelJs, /const ack = card\.querySelector\('\.cp-ack'\)/);
+  assert.match(panelJs, /ackBox\.bottom - view\.bottom/);
+  assert.match(panelJs, /if \(card\) selectCockpitCard\(card\);/);
+  assert.match(panelCss, /\.cp-card\.selected \{[^}]*border-color: var\(--color-primary\)/);
+  // 面板先窄后宽，选中后要跟 resize 补定位；用户自己滚动就停手。
+  assert.match(panelJs, /function findCockpitCard\(target\)/);
+  assert.match(panelJs, /window\.addEventListener\('resize', place\)/);
+  assert.match(panelJs, /scroll\.addEventListener\('wheel', watch\.stop/);
+  assert.match(panelJs, /watch\.timer = setTimeout\(watch\.stop, 2500\)/);
+  // 同一个入口连点时不能因为签名相同就停在别的视图/折叠状态。
+  assert.match(panelJs, /const same = projectView\.open && signature === projectOpenSignature && !projectLoadFailed;/);
+  assert.match(panelJs, /if \(projectMode === 'cockpit'\) \{/);
+  assert.match(panelJs, /if \(card\) \{ selectCockpitCard\(card\); return; \}/);
+});

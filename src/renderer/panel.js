@@ -21,6 +21,7 @@
   const initialRoot = (launch && launch.get('root')) || '';
   const initialId = (launch && launch.get('id')) || '';
   const initialSource = (launch && launch.get('source')) || '';
+  const initialLane = (launch && launch.get('lane')) || '';
   const reduceMotion = () => { try { return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
   let projectSelection = 0;
   let projectOrigin = '手选目录';
@@ -36,7 +37,8 @@
   let projectSettled = !initialProject;
   let projectLoadFailed = false;
   let projectOpenSignature = initialProject
-    ? (initialRoot && initialId && initialSource ? initialRoot + '|' + initialId + '|' + initialSource : 'menu')
+    ? (initialRoot && initialId && initialSource
+      ? [initialRoot, initialId, initialSource, initialLane].join('|') : 'menu')
     : '';
   // 面板高度只按上限申请，内容再多也由面板内部滚动，不把窗口撑出屏幕。
   const PANEL_MAX_H = 720;
@@ -858,6 +860,73 @@
     return wrap;
   }
 
+  // 从值守条点进来：把目标卡展开、高亮并滚到可视区。
+  // 卡片比滚动区高时优先保证「通过 / 有问题」操作在视野里，而不是只露出标题。
+  let cardFocusWatch = null;
+  function stopCardFocusWatch() {
+    const watch = cardFocusWatch;
+    if (!watch) return;
+    cardFocusWatch = null;
+    clearTimeout(watch.timer);
+    window.removeEventListener('resize', watch.place);
+    watch.scroll.removeEventListener('wheel', watch.stop);
+    watch.scroll.removeEventListener('pointerdown', watch.stop);
+  }
+
+  function findCockpitCard(target) {
+    if (!target) return null;
+    return Array.from(projectResults.querySelectorAll('.cp-card'))
+      .find((node) => node.dataset.id === target.id && node.dataset.source === target.source) || null;
+  }
+
+  function selectCockpitCard(card) {
+    card.open = true;
+    card.classList.add('selected');
+    card.setAttribute('aria-current', 'true');
+    const summary = card.querySelector('summary');
+    if (summary) {
+      summary.setAttribute('aria-current', 'true');
+      summary.focus({ preventScroll: true });
+    }
+    const scroll = card.closest('.cp-scroll');
+    if (!scroll) return;
+    const place = () => {
+      if (!card.isConnected) return;
+      const view = scroll.getBoundingClientRect();
+      const box = card.getBoundingClientRect();
+      const lane = card.closest('.cp-lane');
+      const laneBox = lane ? lane.getBoundingClientRect() : null;
+      const ack = card.querySelector('.cp-ack');
+      const ackBox = ack ? ack.getBoundingClientRect() : null;
+      let top;
+      if (laneBox && laneBox.height <= view.height - 12) {
+        // 泳道能整条放下：从泳道标题开始滚，标题和卡片一起进入视野。
+        top = scroll.scrollTop + laneBox.top - view.top - 6;
+      } else if (box.height <= view.height - 12) {
+        top = scroll.scrollTop + box.top - view.top - 6;
+      } else if (ackBox) {
+        // 卡片本身比滚动区高：优先把「通过 / 有问题」留在视野底部。
+        top = scroll.scrollTop + ackBox.bottom - view.bottom + 6;
+      } else {
+        top = scroll.scrollTop + box.top - view.top - 6;
+      }
+      scroll.scrollTop = Math.max(0, top);
+    };
+    // 面板首次打开时还是 296×400 的隐藏窄窗，内容落地后主进程才拉到最终尺寸。
+    // 重排会改变卡片在内容里的位置，光靠两帧测完可能把选中卡/操作顶出视野；
+    // 所以在窗口尺寸变化时补定位。用户自己滚动或点按后立即停手，不抢滚动条。
+    stopCardFocusWatch();
+    const watch = { scroll, place, timer: 0 };
+    watch.stop = () => { if (cardFocusWatch === watch) stopCardFocusWatch(); };
+    cardFocusWatch = watch;
+    window.addEventListener('resize', place);
+    scroll.addEventListener('wheel', watch.stop, { passive: true });
+    scroll.addEventListener('pointerdown', watch.stop, { passive: true });
+    watch.timer = setTimeout(watch.stop, 2500);
+    // 展开 details 后布局要等一帧；第二次量测兜住字体/换行造成的最后几像素。
+    requestAnimationFrame(() => { place(); requestAnimationFrame(place); });
+  }
+
   async function readCockpit() {
     if (projectRefresh.disabled) return;
     const root = projectRoot.value.trim();
@@ -887,16 +956,11 @@
       renderCockpit();
       projectMessage.textContent = ((model.project && model.project.name) || '项目') + ' · 驾驶舱';
       if (cockpitTarget?.root === root) {
-        const { id, source } = cockpitTarget;
+        const target = cockpitTarget;
         cockpitTarget = null;
-        const card = Array.from(projectResults.querySelectorAll('.cp-card'))
-          .find((node) => node.dataset.id === id && node.dataset.source === source);
-        if (card) {
-          card.open = true;
-          requestAnimationFrame(() => { if (card.isConnected) card.scrollIntoView({ block: 'nearest' }); });
-        } else {
-          projectMessage.textContent += ' · 该工单已不在当前列表';
-        }
+        const card = findCockpitCard(target);
+        if (card) selectCockpitCard(card);
+        else projectMessage.textContent += ' · 该工单已不在当前列表';
       }
     } catch (error) {
       projectLoadFailed = true;
@@ -1107,9 +1171,18 @@
   // 托盘「N 项等你确认」/ 角色气泡点进来：直接展开项目进度（默认驾驶舱首屏）。
   window.pet.on('project:open', (target) => {
     const hasTarget = !!(target && target.root && target.id && target.source);
-    const signature = hasTarget ? target.root + '|' + target.id + '|' + target.source : 'menu';
-    // 同一个入口连点：面板已经开着且上次读取成功时只保留焦点，不重新清空结果/重播尺寸补间。
-    if (projectView.open && signature === projectOpenSignature && !projectLoadFailed) return;
+    const signature = hasTarget
+      ? [target.root, target.id, target.source, target.lane || ''].join('|') : 'menu';
+    const same = projectView.open && signature === projectOpenSignature && !projectLoadFailed;
+    // 同一个入口连点：面板已经在驾驶舱且上次读取成功时只重新选中，不重新清空结果/重播尺寸补间。
+    // 但停在其他视图时仍要回到驾驶舱，否则点了确认卡却看不到「通过 / 有问题」。
+    if (same) {
+      if (!hasTarget) return;
+      if (projectMode === 'cockpit') {
+        const card = findCockpitCard(target);
+        if (card) { selectCockpitCard(card); return; }
+      }
+    }
     projectOpenSignature = signature;
     if (hasTarget) {
       projectSelection++;
@@ -1126,7 +1199,9 @@
   // 这里先展开项目区，让首次 size 上报就是 560 宽。
   if (initialProject) {
     if (initialRoot) projectRoot.value = initialRoot;
-    if (initialRoot && initialId && initialSource) cockpitTarget = { root: initialRoot, id: initialId, source: initialSource };
+    if (initialRoot && initialId && initialSource) {
+      cockpitTarget = { root: initialRoot, id: initialId, source: initialSource, lane: initialLane };
+    }
     projectOrigin = initialRoot && initialId && initialSource ? '来自角色值守条' : '来自项目菜单';
     projectSettled = false;
     projectView.open = true;

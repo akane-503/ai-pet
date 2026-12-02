@@ -665,6 +665,7 @@ function togglePanel(options = {}) {
     root: target && target.root ? target.root : '',
     id: target && target.id ? target.id : '',
     source: target && target.source ? target.source : '',
+    lane: target && target.lane ? target.lane : '',
   } : undefined;
   panelWin.loadFile(path.join(ROOT, 'src', 'renderer', 'panel.html'), query ? { query } : undefined);
   // 等渲染进程报了真实尺寸、内容也落地后再显示；项目面板首屏读取慢一点时多留一点时间，避免先露骨架再跳。
@@ -1118,6 +1119,9 @@ let charRailRoot = '', charRailRootAt = 0, charRailLastError = '', charRailPrevR
 let charRailLoadDone = false, charRailNoProject = false, charRailLastResizeLog = '';
 let charRailRadar = null, charRailPrevConfirmTotal = null, charRailRelevant = 0, charRailCloseTimer = null;
 let charRailSummoned = false, charRailPinned = false, charRailHideTimer = null, charRailLeaveTimer = null;
+// 悬停/点击值守条宿主时的主宠立绘预览。只影响送进桌宠渲染层的显示角色，
+// 不写 foreground/recent/currentCharacter，前台识别和 260ms 悬停缓冲保持原样。
+let charRailPreview = null;
 const CHARRAIL_SUMMON_MS = 9000;
 let userInteractAt = 0;
 
@@ -1171,6 +1175,27 @@ function toolForHost(host, character) {
 function sendCharRailActive(character) {
   if (!character || !charRailWin || charRailWin.isDestroyed()) return;
   charRailWin.webContents.send('charrail:active', character);
+}
+function normalizePreview(target) {
+  const source = target && typeof target === 'object' ? target : null;
+  if (!source) return null;
+  const text = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+  const host = text(source.host, 40);
+  const character = text(source.character, 40);
+  if (!character || !/^[a-z0-9_-]+$/i.test(character)) return null;
+  return { host, character, label: text(source.label, 40) };
+}
+function clearCharRailPreview() {
+  if (!charRailPreview) return;
+  charRailPreview = null;
+  sendPet('char-preview', null);
+}
+function setCharRailPreview(target) {
+  const next = normalizePreview(target);
+  if (!next) { clearCharRailPreview(); return; }
+  if (charRailPreview && charRailPreview.host === next.host && charRailPreview.character === next.character) return;
+  charRailPreview = next;
+  sendPet('char-preview', next);
 }
 // 点头像切工具：激活已有窗口；CLI 没窗口就打开项目面板详情。
 async function focusHostTool(host, character) {
@@ -1311,7 +1336,7 @@ function createCharRailWindow() {
     applyCharRailVisibility('load');
   });
   charRailWin.loadFile(path.join(ROOT, 'src', 'renderer', 'charrail.html'));
-  charRailWin.on('closed', () => { charRailWin = null; charRailLoadDone = false; });
+  charRailWin.on('closed', () => { charRailWin = null; charRailLoadDone = false; clearCharRailPreview(); });
   return charRailWin;
 }
 
@@ -1369,6 +1394,7 @@ function applyCharRailVisibility(reason = '') {
       log('charrail shown:', reason || 'visible');
     }
   } else if (charRailWin.isVisible() && !charRailCloseTimer) {
+    clearCharRailPreview();
     clearCharRailConversation();
     // 收起先让渲染端播 140ms 反向动画，再真正隐藏窗口。
     charRailWin.webContents.send('charrail:closing', reason || 'not showable');
@@ -1419,6 +1445,7 @@ function dismissCharRail(reason = 'dismiss') {
   if (charRailModeValue() !== 'summon') return;
   charRailSummoned = false;
   charRailPinned = false;
+  clearCharRailPreview();
   clearCharRailConversation();
   clearCharRailTimers();
   applyCharRailVisibility(reason);
@@ -1441,6 +1468,7 @@ function syncCharRail() {
   if (!charRailEnabled()) {
     stopCharRailPolling();
     clearCharRailTimers();
+    clearCharRailPreview();
     charRailSummoned = false; charRailPinned = false;
     if (charRailWin && !charRailWin.isDestroyed()) charRailWin.destroy();
     charRailWin = null; charRailReadyData = false; charRailPrev = null; charRailPrevRoot = ''; charRailBubbles = []; charRailModel = null;
@@ -1477,6 +1505,7 @@ function charRailRates(radar) {
 }
 
 function hideCharRail(reason = '') {
+  clearCharRailPreview();
   clearCharRailConversation();
   charRailPrev = null;
   charRailPrevRoot = '';
@@ -1508,6 +1537,7 @@ async function refreshCharRail(options = {}) {
   if (!charRailWin || charRailWin.isDestroyed() || charRailBusy) return;
   const root = charRailProject();
   if (!root) { hideCharRail('没有找到带 .team 的项目'); return; }
+  if (charRailPrevRoot && charRailPrevRoot !== root) clearCharRailPreview();
   if (!options.force && charRailModel) {
     const generated = Date.parse(charRailModel.generatedAt || '');
     if (Number.isFinite(generated) && Date.now() - generated < 6000) return;
@@ -1546,6 +1576,7 @@ async function refreshCharRail(options = {}) {
       events,
       active: sameProject ? charRailBubbles : [],
       project: root,
+      projectName: model.project && model.project.name,
       visibleHosts,
       currentHost,
       now,
@@ -2837,7 +2868,7 @@ ipcMain.on('charrail:open', (e, target) => {
     const provider = providerById(target.providerId);
     openSettings(provider ? 'providers?source=' + encodeURIComponent(provider.id) : 'providers');
   } else if (target.kind === 'item' && charRailPrevRoot) {
-    openProjectPanel({ root: charRailPrevRoot, id: target.id, source: target.source });
+    openProjectPanel({ root: charRailPrevRoot, id: target.id, source: target.source, lane: target.lane });
   }
 });
 ipcMain.on('charrail:focus', (e, target) => {
@@ -2845,6 +2876,10 @@ ipcMain.on('charrail:focus', (e, target) => {
   const host = typeof target.host === 'string' ? target.host : '';
   const character = typeof target.character === 'string' ? target.character : '';
   focusHostTool(host, character);
+});
+ipcMain.on('charrail:preview', (e, target) => {
+  if (!charRailOwns(e)) return;
+  setCharRailPreview(target);
 });
 // 桌宠悬停/点击 → 召唤头像串；离开/超时自动收起；点头像后 pinned 不自动收。
 ipcMain.on('charrail:summon', (e) => {

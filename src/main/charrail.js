@@ -253,6 +253,7 @@ function buildRail(options = {}) {
     if (!grouped.has(host)) grouped.set(host, []);
     grouped.get(host).push(item);
   }
+  const projectName = oneLine(radar.project && radar.project.name, 80);
   const entries = [];
   for (const [host, tickets] of grouped) if (host && !hosts.has(host)) {
     hosts.set(host, {
@@ -287,6 +288,7 @@ function buildRail(options = {}) {
       host: host.host,
       label: host.label,
       character: host.character,
+      project: projectName,
       state,
       stateLabel,
       recentActivity,
@@ -320,6 +322,10 @@ function buildRail(options = {}) {
         lane: item.lane,
         laneLabel: laneLabel(item.lane),
         needsHuman: !!item.needsHuman,
+        host: host.host,
+        hostLabel: host.label,
+        character: host.character,
+        project: projectName,
         worktree: worktreeLabel(item.worktree),
         lastActivityAt: item.lastActivityAt || '',
       })),
@@ -451,6 +457,7 @@ function collectEvents({ prev, next } = {}) {
     push({
       ...event,
       host: hostOf(item),
+      hostLabel: item ? oneLine(item.hostLabel, 40) : '',
       character: item ? item.character : '',
       needsHuman: !!(item && item.needsHuman),
       gap: oneLine(item && (item.gap || item.blockedReason), 120),
@@ -473,6 +480,7 @@ function collectEvents({ prev, next } = {}) {
       gap: oneLine(item.gap, 120),
       deliverable: oneLine(item.deliverable, 160),
       host: hostOf(item),
+      hostLabel: oneLine(item.hostLabel, 40),
       character: item.character || '',
       needsHuman: true,
       fromLane: '',
@@ -494,6 +502,7 @@ function collectEvents({ prev, next } = {}) {
         title: item.title,
         gap: oneLine(item.gap || item.blockedReason, 120),
         host: hostOf(item),
+        hostLabel: oneLine(item.hostLabel, 40),
         character: item.character || '',
         at: next && next.generatedAt || '',
         dedupeKey: `${item.id}:stale:${item.lastActivityAt || item.head || ''}`,
@@ -508,6 +517,7 @@ function collectEvents({ prev, next } = {}) {
         title: item.title,
         gap: oneLine(item.gap || item.blockedReason, 120),
         host: hostOf(item),
+        hostLabel: oneLine(item.hostLabel, 40),
         character: item.character || '',
         at: next && next.generatedAt || '',
         dedupeKey: `${item.id}:lease:${item.head || ''}`,
@@ -595,9 +605,13 @@ function planBubbles(options = {}) {
     const bubble = {
       key,
       host: event.host,
+      hostLabel: oneLine(event.hostLabel, 40),
+      projectName: oneLine(options.projectName, 80),
       character: event.character || '',
       kind: event.type,
       priority,
+      // 点气泡打开驾驶舱时直接落到对应泳道（确认类落在「等你确认」）。
+      lane: event.type === 'submitted' ? 'confirm' : oneLine(event.toLane, 20),
       itemId: event.type === 'quota' ? '' : oneLine(event.id, 40),
       source: event.source || '',
       providerId: event.providerId || '',

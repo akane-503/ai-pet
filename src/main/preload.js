@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld('charRail', {
   pin: () => ipcRenderer.send('charrail:pin'),
   unpin: () => ipcRenderer.send('charrail:unpin'),
   focus: (target) => ipcRenderer.send('charrail:focus', target && typeof target === 'object' ? target : null),
+  preview: (target) => ipcRenderer.send('charrail:preview', target && typeof target === 'object' ? target : null),
   open: (target) => ipcRenderer.send('charrail:open', target && typeof target === 'object' ? target : null),
   on: (ch, fn) => (['data', 'shown', 'closing', 'active'].includes(ch) ? charRailOn('charrail:' + ch, fn) : () => {}),
 });

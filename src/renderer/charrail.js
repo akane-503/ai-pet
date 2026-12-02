@@ -43,6 +43,7 @@
   let lastKeepAt = 0;
   let listSignature = '';
   let listNatural = 0;
+  let previewKey = '';
 
   function quotaTone(quota) {
     if (!quota) return 'unknown';
@@ -92,6 +93,23 @@
     return [...row.children].find((child) => child.dataset.tipKey === key) || null;
   }
 
+  // 悬停/点击哪个宿主，主宠就临时换成那个宿主的角色；指针离开后恢复前台工具角色。
+  // 预览跟悬停卡共用 160ms 出现 / 260ms 消失缓冲，切得过快或跨 4px 间隙都不会闪角色。
+  function previewTarget(key) {
+    const entry = key ? tipNode(key)?.tipEntry : null;
+    if (!entry || !entry.character) return null;
+    return { host: entry.host, character: entry.character, label: entry.label };
+  }
+
+  function syncPreview() {
+    // 只跟已经出现的悬停卡或已选中的头像走：出现等 160ms、收起等 260ms 的节奏不另起一套。
+    const next = previewTarget(shownTip || selected);
+    const signature = next ? next.host + ':' + next.character : '';
+    if (signature === previewKey) return;
+    previewKey = signature;
+    if (api.preview) api.preview(next);
+  }
+
   function fillTip(node) {
     const entry = node.tipEntry;
     const header = tipPart('div', 'tip-head', '');
@@ -111,7 +129,7 @@
     } else {
       if (entry.chip) {
         tipBox.append(
-          tipPart('div', 'tip-meta', [entry.chip.id, entry.lastActivityLabel].filter(Boolean).join(' · ')),
+          tipPart('div', 'tip-meta', [entry.project, entry.chip.id, entry.lastActivityLabel].filter(Boolean).join(' · ')),
           tipPart('div', 'tip-task', entry.chip.title),
         );
         if (entry.reason && entry.reason !== entry.chip.title) {
@@ -162,6 +180,7 @@
     }
     wrap.dataset.stacked = bubbleBox.firstElementChild ? '1' : '0';
     resizeNow();
+    syncPreview();
   }
 
   function hideTipNow() {
@@ -172,6 +191,7 @@
     if (tipBox.hidden) return;
     tipBox.hidden = true;
     resizeNow();
+    syncPreview();
   }
 
   function scheduleHide() {
@@ -436,16 +456,19 @@
       return;
     }
     const tickets = entry.tickets.slice(0, 4);
+    const projectName = (model && model.project && model.project.name) || '';
     // 轮询重建行时不重造卡片：内容没变就复用旧节点，避免白底和文字在数据刷新时闪一下。
-    const signature = [entry.host, entry.label, tickets.map((ticket) =>
+    const signature = [entry.host, entry.label, projectName, tickets.map((ticket) =>
       [ticket.id, ticket.lane, ticket.title, ticket.worktree].join('\u0001')).join('\u0002')].join('\u0003');
     const changed = signature !== listSignature;
     if (changed) {
       listSignature = signature;
       listBox.replaceChildren();
+      // 多工具/多项目并行时，卡片标题必须带上宿主和项目，不能只写「N 张工单」。
       const who = document.createElement('div');
       who.className = 'who';
-      who.textContent = entry.label + ' · ' + entry.tickets.length + ' 张工单';
+      who.textContent = [entry.label, projectName, entry.tickets.length + ' 张工单'].filter(Boolean).join(' · ');
+      who.title = [entry.label, projectName].filter(Boolean).join(' · ');
       listBox.append(who);
       if (!tickets.length) {
         const empty = document.createElement('div');
@@ -458,6 +481,8 @@
         button.className = 'ticket';
         button.type = 'button';
         button.dataset.lane = ticket.lane;
+        button.dataset.host = entry.host;
+        button.dataset.project = projectName;
         const id = document.createElement('span');
         id.className = 'tid';
         id.textContent = ticket.id;
@@ -468,14 +493,20 @@
         lane.className = 'lane';
         lane.textContent = ticket.laneLabel;
         button.append(id, title, lane);
-        button.setAttribute('aria-label', [ticket.id, ticket.title, ticket.laneLabel, ticket.worktree].filter(Boolean).join(' · '));
+        button.setAttribute('aria-label', [ticket.id, ticket.title, ticket.laneLabel, entry.label, projectName, ticket.worktree].filter(Boolean).join(' · '));
         button.addEventListener('click', (event) => {
           event.stopPropagation();
-          api.open({ kind: 'item', id: ticket.id, source: ticket.source, host: entry.host });
+          api.open({
+            kind: 'item', id: ticket.id, source: ticket.source, host: entry.host,
+            character: entry.character, lane: ticket.lane, project: projectName,
+          });
         });
         listBox.append(button);
       }
     }
+    listBox.dataset.host = entry.host;
+    listBox.dataset.project = projectName;
+    listBox.setAttribute('aria-label', [entry.label, projectName].filter(Boolean).join(' · '));
     listBox.hidden = false;
     wrap.dataset.list = '1';
     if (changed) listNatural = measureListNatural();
@@ -502,7 +533,15 @@
       detail.textContent = message.title;
       node.append(detail);
     }
-    node.setAttribute('aria-label', [anchor.getAttribute('aria-label')?.split(' · ')[0], headline.textContent, message.title, message.hint].filter(Boolean).join(' · '));
+    // 气泡也带宿主/项目，避免多工具并行时分不清这条确认属于谁。
+    const metaText = [message.hostLabel || message.host, message.projectName].filter(Boolean).join(' · ');
+    if (metaText) {
+      const meta = document.createElement('span');
+      meta.className = 'meta';
+      meta.textContent = metaText;
+      node.append(meta);
+    }
+    node.setAttribute('aria-label', [anchor.getAttribute('aria-label')?.split(' · ')[0], headline.textContent, message.title, metaText, message.hint].filter(Boolean).join(' · '));
     node.addEventListener('click', (event) => {
       event.stopPropagation();
       api.open({
@@ -510,6 +549,8 @@
         id: message.itemId,
         source: message.source,
         host: message.host,
+        character: message.character,
+        lane: message.lane,
         providerId: message.providerId,
       });
       dismissBubble();
@@ -611,6 +652,7 @@
     }
     positionList();
     resizeNow();
+    syncPreview();
   }
 
   function apply(payload) {
@@ -655,6 +697,7 @@
     expanded = false;
     listSignature = '';
     renderList();
+    syncPreview();
     tipLane = 0;
     bubbleBox.parentElement.style.removeProperty('--tip-lane');
     resizeNow();

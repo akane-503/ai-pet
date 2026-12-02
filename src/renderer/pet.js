@@ -9,6 +9,8 @@
 
   let data = { snapshots: {}, ledgers: {}, config: null, activity: {}, character: 'deepseek', characterImages: {} };
   let character = null, imgSrc = null, portraitTimer = null, charSwapTimer = null;
+  // 值守条悬停/点击宿主时的临时立绘：只覆盖显示角色，不改 data.character / 前台识别。
+  let previewCharacter = '', previewHost = '';
   let alphaCanvas = null, alphaCtx = null, alphaBox = null;
   let pages = [], pageIdx = 0, bubbleTimer = null, bubbleMode = null, noticeQueue = [], noticeLink = null, noticeId = null;
   const seenNotices = new Set();
@@ -72,9 +74,12 @@
   function activePortrait() {
     return data.portrait?.expiresAt > Date.now() ? data.portrait : null;
   }
+  function displayCharacter() {
+    return previewCharacter || data.character;
+  }
   function updatePortrait() {
     clearTimeout(portraitTimer);
-    applyCharacter(data.character);
+    applyCharacter(displayCharacter());
     const expiresAt = activePortrait()?.expiresAt;
     if (Number.isFinite(expiresAt)) {
       portraitTimer = setTimeout(() => {
@@ -86,7 +91,9 @@
   function applyCharacter(ch) {
     const images = data.characterImages || {};
     const { src, base } = window.PetPortrait.selectImage({
-      character: ch, appearance: data.config.appearance, images, portrait: data.portrait, now: Date.now(),
+      character: ch, appearance: data.config.appearance, images,
+      // 预览是临时角色，不能借用前台角色的休息/重试变体。
+      portrait: previewCharacter ? null : data.portrait, now: Date.now(),
     });
     if (ch === character && src === imgSrc) return;
     const characterChanged = ch !== character;
@@ -131,11 +138,16 @@
     if (hop) { root.classList.add('hop'); setTimeout(() => root.classList.remove('hop'), 520); }
   }
   function applyColors() {
-    const pal = (data.colors && data.colors.length === 3) ? data.colors : ((data.characters || []).find((c) => c.id === character) || {}).colors || ['#203170', '#536ba9', '#9fb0d9'];
+    const previewPalette = previewCharacter
+      ? (data.characters || []).find((c) => c.id === previewCharacter)?.colors : null;
+    const pal = (previewPalette && previewPalette.length === 3) ? previewPalette
+      : (data.colors && data.colors.length === 3) ? data.colors
+        : ((data.characters || []).find((c) => c.id === character) || {}).colors || ['#203170', '#536ba9', '#9fb0d9'];
     document.documentElement.style.setProperty('--line', pal[0]); document.documentElement.style.setProperty('--text', pal[1]); document.documentElement.style.setProperty('--hint', pal[2]);
   }
   function applyMood() {
-    const s = providerForCharacter(character) ? data.snapshots[providerForCharacter(character).id] : null;
+    const shown = displayCharacter();
+    const s = providerForCharacter(shown) ? data.snapshots[providerForCharacter(shown).id] : null;
     const f = s && Number.isFinite(s.fraction) ? s.fraction : 0.6;
     // 额度只带来轻微体型变化，避免低额度时把立绘明显压瘦。
     document.documentElement.style.setProperty('--chub', (0.98 + Math.max(0, Math.min(1, f)) * 0.04).toFixed(3));
@@ -586,6 +598,20 @@
     el.volume = Math.min(1, ap.volume); el.currentTime = 0; el.play().catch(() => {});
   }
 
+  // 值守条宿主悬停/点击 → 临时立绘；主进程中转，离开后发 null 恢复前台工具角色。
+  window.pet.on('char-preview', (preview) => {
+    const next = preview && typeof preview.character === 'string' ? preview.character : '';
+    const host = preview && typeof preview.host === 'string' ? preview.host : '';
+    if (next === previewCharacter && host === previewHost) return;
+    previewCharacter = next;
+    previewHost = host;
+    root.dataset.preview = previewCharacter || '';
+    if (!data || !data.config) return;
+    updatePortrait();
+    applyColors();
+    applyMood();
+    if (bubbleMode === 'info') refreshInfoPages(true);
+  });
   // ---------- 数据 ----------
   window.pet.on('data', (d) => {
     const prevCharacter = character; data = d;

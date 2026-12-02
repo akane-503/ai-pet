@@ -89,6 +89,10 @@
     display: block; font-size: var(--font-size-2xs); line-height: 15px;
     overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--panel-ink-soft);
   }
+  .bubble .meta {
+    display: block; font-size: var(--font-size-2xs); line-height: 14px; color: var(--panel-ink-faint);
+    overflow-wrap: anywhere;
+  }
   .bubble[data-tone="blocked"] .msg, .bubble[data-tone="quota"] .msg { color: var(--panel-danger-ink); }
   .bubble[data-tone="confirm"] .msg { color: var(--panel-warn-ink); }
   .row { position: relative; display: flex; align-items: flex-start; gap: 4px; }
