@@ -5,15 +5,15 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { buildModuleTree } = require('./module-tree');
+const cursorModel = require('./cursor-model');
 
 const exec = promisify(execFile);
 
 const { locateProject, samePath, cliPath, readLegacyProject } = require('./project-status');
 
-/** 宿主 → 桌宠角色（与 project-team-pm 的 HOST_CHARACTER 同口径）。 */
+/** 宿主 → 桌宠角色（与 project-team-pm 的 HOST_CHARACTER 同口径；Cursor 不给固定角色）。 */
 const HOST_CHARACTER = Object.freeze({
   codex: 'codex',
-  cursor: 'grok',
   zcode: 'zcode',
   dsh: 'deepseek',
   deepseek: 'deepseek',
@@ -80,7 +80,7 @@ function preferChinese(...values) {
 }
 
 function hostCharacter(host) {
-  return HOST_CHARACTER[host] || 'claude';
+  return HOST_CHARACTER[host] || '';
 }
 
 function hostLabel(host, hostConfig, labels) {
@@ -139,13 +139,19 @@ function sanitizeRun(raw) {
   };
 }
 
-function workerView(raw, hostConfig, labels) {
+function workerView(raw, hostConfig, labels, cursorInfo) {
   const stage = oneLine(raw.stage, 24).toLowerCase();
   const host = oneLine(raw.host, 24);
   const run = sanitizeRun(raw.run);
+  // Cursor 的角色/模型只认本机当前会话；本机读不到就显示未知，不沿用 PM 的 grok / cursor-auto。
+  const cursor = host === 'cursor' ? cursorModel.hostFields(cursorInfo) : null;
   const history = (Array.isArray(raw.hostHistory) ? raw.hostHistory : [])
     .filter((item) => typeof item === 'string' && item)
-    .map((item) => ({ host: item, character: hostCharacter(item), label: hostLabel(item, hostConfig, labels) }));
+    .map((item) => ({
+      host: item,
+      character: item === 'cursor' ? (cursor ? cursor.character : '') : hostCharacter(item),
+      label: hostLabel(item, hostConfig, labels),
+    }));
   const progress = preferChinese(raw.conclusion, raw.reason, run && run.lastLine, raw.gap)
     || '还没有新的进展回写。';
   return {
@@ -155,7 +161,7 @@ function workerView(raw, hostConfig, labels) {
     stageClass: stageClass(stage),
     host,
     hostLabel: hostLabel(host, hostConfig, labels),
-    character: oneLine(raw.character, 24) || hostCharacter(host),
+    character: cursor ? cursor.character : (oneLine(raw.character, 24) || hostCharacter(host)),
     history,
     rerouted: !!raw.rerouted || history.length > 1,
     progress,
@@ -184,22 +190,23 @@ function hostCosts(workers, hostConfig) {
   return costs;
 }
 
-function hostView(raw, hostConfig, costs) {
+function hostView(raw, hostConfig, costs, cursorInfo) {
   const host = oneLine(raw.host, 24);
   const state = HOST_STATE_LABELS[raw.state] ? raw.state : 'unknown';
   const headroom = Number.isFinite(raw.headroom) ? Math.max(0, Math.min(1, raw.headroom)) : 0.5;
   const cost = costs.has(host) ? costs.get(host) : null;
+  const cursor = host === 'cursor' ? cursorModel.hostFields(cursorInfo) : null;
   return {
     host,
     label: oneLine(raw.label, 40) || hostLabel(host, hostConfig),
-    character: oneLine(raw.character, 24) || hostCharacter(host),
+    character: cursor ? cursor.character : (oneLine(raw.character, 24) || hostCharacter(host)),
     state,
     stateLabel: HOST_STATE_LABELS[state],
     headroom,
     percent: Math.round(headroom * 100),
     note: oneLine(raw.note, 120) || '额度状态未知',
     free: !!raw.free,
-    model: oneLine(raw.model, 40),
+    model: cursor ? cursor.model : oneLine(raw.model, 40),
     costCny: cost,
   };
 }
@@ -224,6 +231,7 @@ function buildTeamboard(status, options = {}) {
     done = counts.done || 0;
   }
   const hostConfig = options.hostConfig || null;
+  const cursorInfo = options.cursorInfo;
   const rawWorkers = Array.isArray(source.workers) ? source.workers : [];
   const rawHosts = Array.isArray(source.hosts) ? source.hosts : [];
   const labels = new Map(rawHosts
@@ -232,7 +240,7 @@ function buildTeamboard(status, options = {}) {
   const costs = hostCosts(rawWorkers, hostConfig);
   const workers = rawWorkers
     .filter((worker) => worker && typeof worker === 'object')
-    .map((worker) => workerView(worker, hostConfig, labels))
+    .map((worker) => workerView(worker, hostConfig, labels, cursorInfo))
     .filter((worker) => !DONE_STAGES.has(worker.stage))
     .sort(compareWorkers);
   const activeWorkers = workers.filter((worker) => ACTIVE_STAGES.has(worker.stage) && worker.run && worker.run.running).length;
@@ -242,7 +250,7 @@ function buildTeamboard(status, options = {}) {
     : null;
   const hosts = rawHosts
     .filter((host) => host && typeof host === 'object')
-    .map((host) => hostView(host, hostConfig, costs));
+    .map((host) => hostView(host, hostConfig, costs, cursorInfo));
   return {
     goal: tree.goal,
     progress: {
@@ -318,7 +326,7 @@ async function readModuleProgress(directory, options = {}) {
     goal: tree.goal,
     modules: tree.modules,
     moduleTree: tree.root,
-    teamboard: buildTeamboard(status, { hostConfig }),
+    teamboard: buildTeamboard(status, { hostConfig, cursorInfo: options.cursorInfo }),
   };
 }
 

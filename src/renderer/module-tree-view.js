@@ -85,7 +85,9 @@
   }
 
   function characterUrl(character) {
-    const file = CHARS[character] || CHARS[String(character || '').toLowerCase()] || 'claude';
+    // 未知角色不借用 Claude 立绘：没有对应文件就只显示首字母/问号。
+    const file = CHARS[character] || CHARS[String(character || '').toLowerCase()] || '';
+    if (!file) return '';
     const base = assetsDir();
     if (!base) return '';
     return 'file:///' + encodeURI((base + '/characters/' + file + '.png').replace(/^\/+/, ''));

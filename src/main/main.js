@@ -190,7 +190,7 @@ function charOf(key) {
   return c ? c.id : null;
 }
 // Cursor 一个窗口里可能换着模型用：角色跟着 state.vscdb 里当前 composer 的模型走。
-// 读不到模型（Auto / 旧版 / 没装）时回落到 Cursor 预置的 look（Claude）。
+// 读不到模型（Auto / 旧版 / 没装）时不借用别的模型娘，返回 null 让角色选择保持原样。
 function cursorDbPath() {
   const p = (config.data.providers || []).find((x) => x.type === 'cursor' && x.dbPath);
   return p ? p.dbPath : undefined;
@@ -199,12 +199,9 @@ function cursorInfo() { return cursorModel.info(cursorDbPath()); }
 function mascotOf(key) {
   if (key === 'cursor') {
     const info = cursorInfo();
-    if (info && info.character) return info.character;
-    const p = (config.data.providers || []).find((x) => x.type === 'cursor');
-    if (p && p.character && p.character !== 'cursor' && allCharacters().some((c) => c.id === p.character)) return p.character;
-    return 'claude';
+    return (info && info.character) || null;
   }
-  // WorkBuddy 等多模型 agent：会话模型能映射到厂商角色就跟随，否则回落 agent 自己的 look
+  // WorkBuddy 等多模型 agent：会话模型能映射到厂商角色就跟随，否则回落到 agent 自己的 look
   const m = agentModel.info(key, (config.data.agents || []).find(a => a.id === key) || {});
   if (m && m.character) return m.character;
   return charOf(key) || key;
@@ -523,7 +520,11 @@ function checkWindows() {
       const agent = agents().find(a => a.id === fgc);
       const info = ownLabel ? null : fgc === 'cursor' ? cursorInfo() : agentModel.info(fgc, agent || {});
       const toolName = fgc === 'cursor' ? 'Cursor' : agent?.name || fgc;
-      const label = ownLabel || (info && info.ok && (info.model || info.label) ? `${toolName} · ${info.label || info.model}` : null);
+      // Cursor 的模型只认本机会话；Auto/读不到就写「未知」，不沿用 PM 固定映射的 cursor-auto。
+      const modelLabel = fgc === 'cursor'
+        ? cursorModel.displayLabel(info)
+        : info && info.ok ? info.label || info.model : '';
+      const label = ownLabel || (modelLabel ? `${toolName} · ${modelLabel}` : null);
       const nativeTool = activity.characterForWindow(fg, agents());
       const quotaTool = quotaBrowser || geminiDesktop ? null : ['claude', 'codex'].includes(nativeTool) ? nativeTool : fgc;
       foreground = { hwnd: fg.hwnd, pid: fg.pid, character: mascot, at: Date.now(), tool: fgc, label, quotaBrowser, quotaTool, quotaDisplay, geminiTitle };
@@ -1151,7 +1152,8 @@ async function focusHostTool(host, character) {
   if (match) {
     const activated = await winsnap.activateWindow(match.hwnd);
     if (activated) {
-      const nextCharacter = character || mascotOf(tool);
+      // 「cursor」只是未知角色的占位符，不是模型娘；不能把它当角色塞给桌宠。
+      const nextCharacter = character && character !== 'cursor' ? character : mascotOf(tool);
       recent = { character: nextCharacter, tool, at: Date.now(), reason: 'focus' };
       sendCharRailActive(nextCharacter);
       pushData();
@@ -1163,12 +1165,17 @@ async function focusHostTool(host, character) {
   return { ok: false, tool, reason: match ? 'activate-failed' : 'no-window' };
 }
 // ZCode 在 DB 里实际用的模型（DeepSeek/GLM/…）优先于 pm 默认的 zhipu 映射；读不到就保持原样。
+// Cursor 同理：PM status 把宿主固定成 grok / cursor-auto，这里换成 state.vscdb 里的当前模型；
+// 读不到时角色/模型写未知，不借用别家宿主。
 async function applyActualHostModel(radar, projectRoot) {
   if (!radar || !Array.isArray(radar.hosts)) return radar;
   try {
     const mapping = await hostModel.read({ projectRoot });
     if (mapping) radar.hosts = hostModel.applyHosts(radar.hosts, mapping);
   } catch (_) { /* 只读探测失败：不冒充模型，沿用 radar 原值 */ }
+  try {
+    radar.hosts = cursorModel.applyHostFields(radar.hosts, cursorInfo());
+  } catch (_) { /* Cursor 读不到也不能拦住宿主展示 */ }
   return radar;
 }
 function recentCharRailActivity() {
@@ -1891,7 +1898,9 @@ async function launchFor(characterId, spec = null, opts = {}) {
   const r = await launcher.launch(characterId, spec ? { ...launchCfg(), [characterId]: spec } : launchCfg(), options);
   if (r.ok) {
     const mascot = mascotOf(characterId);
-    recent = { character: portraitOnly(mascot) ? mascot : characterId, tool: characterId, at: Date.now(), reason: 'launch' };
+    // Cursor 模型未知时 mascot 为 null：别把 "cursor" 当成角色塞进 recent，保持原角色。
+    const next = characterId === 'cursor' ? mascot : (portraitOnly(mascot) ? mascot : characterId);
+    recent = { character: next, tool: characterId, at: Date.now(), reason: 'launch' };
     pushData();
   }
   log('launch', characterId, JSON.stringify(r));
@@ -3040,7 +3049,7 @@ ipcMain.handle('pick-directory', async () => { const r = await dialog.showOpenDi
 ipcMain.handle('module-tree:read', async (e, directory) => {
   if (!canUsePm() || !moduleTreeWin || moduleTreeWin.isDestroyed() || e.sender !== moduleTreeWin.webContents) throw new Error('仅模块进度窗口可读取');
   const { readModuleProgress } = require('./module-status');
-  return readModuleProgress(directory);
+  return readModuleProgress(directory, { cursorInfo: cursorInfo() });
 });
 ipcMain.handle('module-tree:open', async (e, request) => {
   if (!canUsePm() || !moduleTreeWin || moduleTreeWin.isDestroyed() || e.sender !== moduleTreeWin.webContents) throw new Error('仅协作看板窗口可打开路径');

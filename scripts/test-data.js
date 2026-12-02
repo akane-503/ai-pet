@@ -2976,6 +2976,40 @@ test('Cursor missing/unreadable state never breaks the pet character', () => {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('Cursor host facts follow the real model and show unknown instead of borrowing', () => {
+  const cursor = require('../src/main/cursor-model');
+  const claude = { ok: true, auto: false, model: 'claude-opus-4-7', label: 'Claude Opus 4.7', character: 'claude' };
+  const auto = { ok: true, auto: true, model: '', label: 'Auto', character: null };
+  const broken = { ok: false, auto: true, model: '', label: '', character: null };
+  const hosts = [
+    { host: 'cursor', label: 'Cursor', character: 'grok', model: 'cursor-auto', provider: 'cursor', state: 'exhausted', percent: 0, note: '共享周额度' },
+    { host: 'codex', label: 'Codex', character: 'codex', model: 'gpt-5-codex', provider: 'codex', state: 'ok' },
+  ];
+  const known = cursor.applyHostFields(hosts, claude);
+  assert.equal(known[0].character, 'claude', 'Cursor 会话用 Claude 时显示 Claude');
+  assert.equal(known[0].model, 'claude-opus-4-7');
+  assert.equal(known[0].state, 'exhausted', '模型切换不改 Cursor 订阅额度');
+  assert.equal(known[0].label, 'Cursor');
+  assert.deepEqual(known[1], hosts[1], '只覆盖 Cursor 宿主');
+  for (const unknown of [auto, broken, null]) {
+    const fields = cursor.applyHostFields(hosts, unknown);
+    assert.equal(fields[0].character, '', '模型未知时不借用 Grok/Claude 角色');
+    assert.equal(fields[0].model, '未知');
+    assert.equal(fields[0].state, 'exhausted');
+  }
+  assert.equal(cursor.displayLabel(claude), 'Claude Opus 4.7');
+  assert.equal(cursor.displayLabel(auto), '未知');
+  assert.equal(cursor.displayLabel(null), '未知');
+  // Cursor 自家模型能确认名字但没有对应立绘：保留模型、角色留空。
+  const composer = cursor.hostFields({ ok: true, auto: false, model: 'composer-2.5', label: 'Composer 2.5', character: null });
+  assert.equal(composer.known, true);
+  assert.equal(composer.model, 'composer-2.5');
+  assert.equal(composer.character, '');
+  assert.equal(cursor.isPinnedHost('cursor', 'cursor-auto'), true);
+  assert.equal(cursor.isPinnedHost('cursor', 'claude-opus-4-7'), false);
+  assert.equal(cursor.isPinnedHost('codex', 'cursor-auto'), false);
+});
+
 test('character selection reports the tool and model while keeping older reasons', () => {
   const now = Date.now();
   const r = activity.selectCharacter({ appearance: { character: 'auto' }, now, foreground: { character: 'gemini', at: now, label: 'Cursor · Gemini 4 Argon' } });
@@ -2984,7 +3018,7 @@ test('character selection reports the tool and model while keeping older reasons
   assert.equal(activity.selectCharacter({ appearance: { character: 'auto' }, now, foreground: { character: 'codex', at: now } }).why, '前台是 codex');
 });
 
-test('Cursor mascot follows the active model and falls back to the configured look', () => {
+test('Cursor mascot follows the active model and never borrows another host when it is unknown', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const info = { value: { ok: true, character: 'gemini', label: 'Gemini 4 Argon' } };
   const agentInfo = { value: null };
@@ -3001,6 +3035,8 @@ test('Cursor mascot follows the active model and falls back to the configured lo
   });
   vm.runInContext(source.slice(source.indexOf('function charOf('), source.indexOf('function characterImages(')), ctx);
   assert.equal(vm.runInContext("mascotOf('cursor')", ctx), 'gemini', 'Cursor 用 Gemini 时应该显示哈基米');
+  info.value = { ok: true, character: 'claude', label: 'Claude Opus 4.7' };
+  assert.equal(vm.runInContext("mascotOf('cursor')", ctx), 'claude', 'Cursor 用 Claude 时显示 Claude');
   assert.equal(vm.runInContext("mascotOf('codex')", ctx), 'codex', '普通工具仍走原来的角色映射');
   agentInfo.value = { ok: true, character: 'kimi', model: 'kimi-k2.5' };
   assert.equal(vm.runInContext("mascotOf('workbuddy')", ctx), 'kimi', 'WorkBuddy 会话模型能映射就跟随');
@@ -3008,12 +3044,13 @@ test('Cursor mascot follows the active model and falls back to the configured lo
   assert.equal(vm.runInContext("mascotOf('workbuddy')", ctx), 'workbuddy', '档位名映射不到时回落 agent 自己的 look');
   agentInfo.value = null;
   info.value = { ok: true, character: null, label: 'Auto' };
-  assert.equal(vm.runInContext("mascotOf('cursor')", ctx), 'claude', 'Auto/无对应立绘时回落 Cursor 的默认 look');
+  assert.equal(vm.runInContext("mascotOf('cursor')", ctx), null, 'Auto 不回落到 Claude/Grok，角色保持原样');
   ctx.config.data.providers = [{ type: 'cursor', enabled: true, character: 'qwen' }];
-  assert.equal(vm.runInContext("mascotOf('cursor')", ctx), 'qwen', '用户显式指定 Cursor 角色时尊重配置');
+  assert.equal(vm.runInContext("mascotOf('cursor')", ctx), null, '模型未知时也不拿配置角色冒充当前模型');
   ctx.config.data.providers = [{ type: 'cursor', enabled: true, character: 'cursor', dbPath: 'D:\\custom\\state.vscdb' }];
   assert.equal(vm.runInContext('cursorDbPath()', ctx), 'D:\\custom\\state.vscdb');
-  assert.equal(vm.runInContext("mascotOf('cursor')", ctx), 'claude', '旧配置里的 cursor 空角色不能漏过去');
+  info.value = { ok: false, character: null, label: '' };
+  assert.equal(vm.runInContext("mascotOf('cursor')", ctx), null, '读不到本机模型时不借用宿主默认角色');
 });
 
 test('Cursor receipt ignores old commands, message edits and session reorder, and waits for new message bodies', () => {
