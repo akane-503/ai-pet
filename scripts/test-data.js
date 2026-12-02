@@ -369,6 +369,9 @@ test('relay displays balance first, including real zero, and never substitutes l
   const metric = relayMetric({ balance: 0, currency: 'USD', extra: { unlimited: true, used: 999 } }, null);
   assert.equal(metric.label, '余额'); assert.equal(metric.value, 0);
   assert.equal(relayMetric({ balance: null, extra: { used: 999 }, todayUsage: 999 }, null).value, null);
+  const unlimited = relayMetric({ balance: null, currency: 'USD', usedTotal: 1766.16, extra: { unlimited: true, used: 1766.16 } }, null);
+  assert.deepEqual([unlimited.kind, unlimited.label, unlimited.value, unlimited.hint],
+    ['used', '累计已用', 1766.16, '该站不提供剩余余额']);
 });
 
 test('relay never presents partial local observations as whole-day spend', () => {
@@ -2907,7 +2910,7 @@ test('Gemini desktop, browser and CLI retain separate quota displays when the ma
   assert.deepEqual(visible(), [['Gemini CLI', '$12.30', '账户余额 · relay.example']]);
   ctx.data.snapshots.route.balance = null;
   ctx.data.snapshots.route.usedTotal = 7;
-  assert.deepEqual(visible(), [['Gemini CLI', '$7.00', '累计已用 · relay.example']]);
+  assert.deepEqual(visible(), [['Gemini CLI', '$7.00', '累计已用 · relay.example · 该站不提供剩余余额']]);
   assert.equal(vm.runInContext("displayRouteForWindow({ processName: 'NOTEPAD.EXE', title: '◇  Ready (fixture)' })", ctx), null);
   assert.equal(vm.runInContext("displayRouteForWindow({ processName: 'WindowsTerminal.exe', title: '✦  Untracked (fixture)' })", ctx), null);
   win = { ...cli, title: '✦  Working on the test (fixture)' };
@@ -3049,6 +3052,74 @@ test('panel character dropdown shares the tray caliber: absent characters vanish
   assert.match(quotaHtml, /gemini-3-pro<\/span>.*剩 25%/);
   assert.match(quotaHtml, /gemini-3-pro-preview<\/span>.*剩 50%.*后重置/);
   assert.doesNotMatch(quotaHtml, /Pro 模型/);
+});
+
+test('relay quota card falls back to cumulative usage with the source host, and keeps other states', () => {
+  // 共享口径：balance 优先，其次 usedTotal（不限额中转站），最后才是不可查询。
+  const usage = require('../src/shared/usage');
+  assert.equal(usage.providerHostname({ baseUrl: 'https://chat.ekti.cc/v1?token=hidden' }), 'chat.ekti.cc');
+  assert.equal(usage.providerHostname({ baseUrl: 'not a url' }), '');
+  assert.deepEqual(usage.relayMetric({ balance: null, usedTotal: 0 }, null),
+    { kind: 'used', label: '累计已用', value: 0, currency: 'USD', hint: '该站不提供剩余余额' });
+
+  const nodes = new Map();
+  function element() {
+    return { value: '', innerHTML: '', textContent: '', hidden: false, checked: false, title: '', style: {}, scrollWidth: 0, clientWidth: 10, scrollHeight: 300, children: [], listeners: {}, classList: { toggle() {} },
+      addEventListener(name, cb) { this.listeners[name] = cb; }, append(child) { this.children.push(child); }, replaceChildren() { this.children = []; }, setAttribute() {} };
+  }
+  const query = (selector) => { if (!nodes.has(selector)) nodes.set(selector, element()); return nodes.get(selector); };
+  let dataHandler = null;
+  const ctx = vm.createContext({
+    document: {
+      querySelector: query,
+      documentElement: { style: { setProperty() {} } },
+      createElement: element, createElementNS: (_ns, _tag) => element(),
+      addEventListener() {},
+    },
+    getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    localStorage: { getItem: () => '', setItem() {} },
+    requestAnimationFrame: (cb) => cb(),
+    window: {
+      pet: { invoke: async () => ({}), on(ch, cb) { if (ch === 'data') dataHandler = cb; }, send() {} },
+      PetUsage: usage,
+      addEventListener() {},
+    },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/renderer/panel.js'), 'utf8'), ctx);
+  assert.ok(dataHandler, 'panel.js registers a data handler');
+  const provider = { id: 'relay', type: 'newapi', name: 'Claude 中转', baseUrl: 'https://chat.ekti.cc/v1', enabled: true };
+  const payload = (snapshot) => ({
+    colors: ['#111111', '#222222', '#333333'], character: 'claude', why: '', giftClaims: [],
+    config: {
+      appearance: { character: 'claude', scale: 1, sound: 'off', volume: 0.5, peakMode: 'default', bubbleOn: true, quipsOn: true, snapWindows: true, alwaysOnTop: true },
+      providers: [provider],
+    },
+    snapshots: { relay: snapshot }, ledgers: {}, quotaProviderIds: ['relay'],
+    availableCharacters: [], characters: [], quotaOnly: false,
+  });
+  const card = (snapshot) => { dataHandler(payload(snapshot)); return query('#info').innerHTML; };
+
+  // unlimited 中转站：显示累计已用 + 来源域名 + 该站不提供剩余余额，不能只剩空值。
+  let html = card({ ok: true, currency: 'USD', balance: null, usedTotal: 1766.16, extra: { unlimited: true, used: 1766.16 } });
+  assert.match(html, /累计已用 \$1766/);
+  assert.match(html, /chat\.ekti\.cc/);
+  assert.match(html, /该站不提供剩余余额/);
+  assert.doesNotMatch(html, /余额不可查询|—/);
+
+  // 有余额：仍然优先显示余额，不拿累计值冒充剩余。
+  html = card({ ok: true, currency: 'USD', balance: 12.3, usedTotal: 1766.16 });
+  assert.match(html, /余额 \$12\.30/);
+  assert.doesNotMatch(html, /累计已用/);
+
+  // 没有 usedTotal：保持中性不可查询，并带上配置提示。
+  html = card({ ok: true, currency: 'USD', balance: null });
+  assert.match(html, /余额不可查询/);
+  assert.match(html, /需配置系统访问令牌/);
+
+  // 网络失败：仍走 q-network，不把失败伪装成不可查询。
+  html = card({ ok: false, currency: 'USD', balance: null, error: 'fetch failed: ERR_NETWORK timeout' });
+  assert.match(html, /q-network/);
+  assert.match(html, /网络失败/);
 });
 
 test('sessions started by a takeover prompt are named by its task label, not the whole command', () => {
