@@ -30,6 +30,20 @@ html, body { margin: 0; background: transparent; font-family: var(--font-sans); 
 .info .k { color: var(--panel-accent-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; min-width: 84px; }
 .info .v { color: var(--panel-ink-strong); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 0; max-width: 100%; margin-left: auto; display: flex; align-items: baseline; gap: 4px; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; text-align: right; }
 .info .v .k { flex: 0 1 auto; min-width: 0; color: var(--panel-ink-soft); font-weight: 500; white-space: normal; overflow-wrap: anywhere; }
+/* T-058：额度源徽标（官方/API/中转）。静态小圆角 chip，不跑动画；颜色全部来自令牌。 */
+.src-badge {
+  display: inline-block; margin-right: 4px; padding: 0 4px; border-radius: var(--radius-pill);
+  font-size: 9px; line-height: 12px; font-weight: 700; white-space: nowrap;
+  background: var(--panel-idle-soft); color: var(--panel-idle-ink);
+}
+.src-badge[data-kind="official"] { background: var(--panel-ok-soft); color: var(--panel-ok-ink); }
+.src-badge[data-kind="api"] {
+  --src-badge-api: color-mix(in srgb, var(--color-primary) 52%, var(--color-danger) 48%);
+  background: color-mix(in srgb, var(--src-badge-api) 15%, var(--color-surface));
+  color: color-mix(in srgb, var(--src-badge-api) 82%, var(--color-ink));
+}
+.src-badge[data-kind="relay"] { background: var(--panel-warn-soft); color: var(--panel-warn-ink); }
+.src-badge[data-kind="open"] { background: var(--panel-tint); color: var(--panel-ink-soft); }
 .info .v.stale { color: var(--panel-ink-faint); font-weight: 500; }
 .info .v.err { color: var(--panel-danger-ink); font-weight: 600; display: block; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .info .v.hot { color: var(--panel-hot-ink); }

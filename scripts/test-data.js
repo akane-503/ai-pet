@@ -18,6 +18,7 @@ const capabilityStubs = (enabled) => ({
   liveCapabilities: () => ({ handoff: enabled, pm: enabled, modelApi: enabled }),
 });
 const { isRelay, relayMetric } = require('../src/shared/usage');
+const harnessKind = require('../src/shared/harness-kind');
 
 test('project panel reads a selected workspace through the trusted CLI', async (t) => {
   const { readProjectStatus } = require('../src/main/project-status');
@@ -2734,6 +2735,12 @@ test('zcode quota route follows model switches recorded in the local ZCode DB', 
   hostModel.clearCache();
   assert.equal(hostModel.latest({ home }).provider, 'zhipu');
   assert.deepEqual(detectQuotaRoutes({ providers }, { home, env }).zcode, { mode: 'matched', id: 'zhipu-app' });
+  // 同一 DB 切到 Kimi K3：立绘映射跟着模型走，额度归源仍只认 providerId。
+  append(3000, 'kimi-k3', 'moonshot-kimi');
+  hostModel.clearCache();
+  const kimi = hostModel.latest({ home });
+  assert.equal(kimi.character, 'kimi');
+  assert.equal(kimi.label, 'ZCode · Kimi K3');
 });
 
 test('zcode quota attribution follows the actual providerId instead of the model name', (t) => {
@@ -2984,7 +2991,7 @@ test('kimi role picks the desktop source while a matched ZCode route brings the 
     enabledProviders: () => providers, mascotOf: (id) => id,
     quotaRoutes: {}, focusedQuotaRoute: () => null,
     foreground: {}, currentCharacter: 'kimi',
-    lastActivity: { details: {} },
+    lastActivity: { details: {} }, harnessKind,
   });
   vm.runInContext(main.slice(main.indexOf('function activeProviderIds('), main.indexOf('// ---------- 台词生成')), ctx);
   assert.deepEqual(Array.from(vm.runInContext('activeProviderIds()', ctx)), ['kimi-local'],
@@ -3024,7 +3031,7 @@ test('zcode role keeps its own Zhipu plan for rest and card while a deepseek rol
       quotaRoutes: route ? { [tool]: route } : {},
       portraitOnly: () => false,
       enabledProviders: () => providers,
-      portraitState, providerTool, errorKind,
+      portraitState, providerTool, errorKind, harnessKind,
       portraitQuotaChecks: new Map(),
       portraitRetrySources: new Set(),
       config: { data: { appearance: {}, refresh: { intervalSec: 300 }, notify: {} } },
@@ -3203,6 +3210,7 @@ test('Claude quota comes before concurrent ZCode, and changed page order resets 
     quotaRoutes: {}, focusedQuotaRoute: () => null,
     foreground: { tool: 'claude' }, currentCharacter: 'claude', character: 'claude',
     lastActivity: { details: { zcode: Date.now() } },
+    harnessKind,
     data: { config: { providers }, ledgers: {}, snapshots: {
       'claude-0011': { ok: true, balance: 27, currency: 'USD' },
       zhipu: { ok: true, windows: [{ label: '5h', usedPercent: 40 }] },
@@ -3227,7 +3235,8 @@ test('Claude quota comes before concurrent ZCode, and changed page order resets 
   vm.runInContext('refreshInfoPages()', ctx);
   assert.equal(ctx.pageIdx, 0);
   ctx.foreground.tool = 'cursor';
-  assert.deepEqual(Array.from(vm.runInContext('activeProviderIds()', ctx)), ['cursor', 'claude-0011', 'zhipu']);
+  // Cursor 是排他 harness：只认自己的官方订阅源，不因为立绘是同角色 Claude 就挂 Claude 中转。
+  assert.deepEqual(Array.from(vm.runInContext('activeProviderIds()', ctx)), ['cursor', 'zhipu']);
   ctx.data.quotaRoute = { mode: 'unmatched' };
   ctx.data.quotaProviderIds = ['zhipu'];
   vm.runInContext('refreshInfoPages()', ctx);
@@ -3293,7 +3302,7 @@ test('Gemini desktop, browser and CLI retain separate quota displays when the ma
     activity: require('../src/main/activity'), mascotOf: () => 'gemini', agentModel: { info: () => null },
     agents: () => [], config: { data: { activity: {}, providers } },
     enabledProviders: () => providers,
-    providerTool: require('../src/main/quota-route').providerTool,
+    providerTool: require('../src/main/quota-route').providerTool, harnessKind,
     quotaRoutes: { gemini: { mode: 'matched', id: 'route' }, pi: { mode: 'matched', id: 'route' } },
     currentLaunchTarget: 'gemini', portraitOnly: () => false,
     observeCodexCompletion: () => 0, displayedClaudeSignin: false,
@@ -3386,6 +3395,7 @@ test('pushData carries the tray-caliber character list and falls back before res
     launchCfg: () => ({}),
     whyCharacter: () => '',
     activeProviderIds: () => [], focusedQuotaRoute: () => null,
+    providers: require('../src/main/providers'), harnessKind,
   });
   vm.runInContext(source.slice(source.indexOf('function pushData('), source.indexOf('function panelPlace(')), ctx);
   vm.runInContext('pushData()', ctx);
@@ -3394,8 +3404,16 @@ test('pushData carries the tray-caliber character list and falls back before res
   assert.deepEqual(payload.availableCharacters, [{ id: 'grok', name: 'Grok 娘 · xAI' }], 'payload 携带托盘同口径清单供面板下拉使用');
   assert.deepEqual(payload.characters, [{ id: 'kimi', name: 'Kimi 娘 · 月之暗面' }, { id: 'grok', name: 'Grok 娘 · xAI' }], '全量清单照旧携带，设置页等其他消费者不受影响');
   assert.deepEqual(payload.usageRates, { relay: { perHour: 2 } });
+  // T-058：数据源 family 与当前宿主类型随 payload 下发，渲染层不再各自维护表。
+  assert.equal(payload.providerFamilies.codex, 'harness');
+  assert.equal(payload.providerFamilies.moonshot, 'api');
+  assert.equal(payload.providerFamilies.newapi, 'relay');
+  assert.equal(payload.currentHarness, null, '没有前台/额度卡宿主时不编造 harness');
   ctx.focusedQuotaRoute = () => ({ tool: 'codex', mode: 'matched', id: 'relay' });
   vm.runInContext('pushData()', ctx);
+  assert.equal(sent.at(-1)[2].currentHarness.kind, 'exclusive');
+  assert.equal(sent.at(-1)[2].currentHarness.host, 'codex');
+  assert.deepEqual({ ...sent.at(-1)[2].harnessKinds.codex }, { kind: 'exclusive', label: 'Codex' });
   assert.deepEqual(sent.at(-1)[2].usageRates, {});
   ctx.codexWorking = true;
   vm.runInContext('pushData()', ctx);
@@ -5778,3 +5796,114 @@ test('portrait resolver covers HY and other approved portraits without a static 
   assert.match(charrailSource, /addEventListener\('error'[\s\S]*?node\.dataset\.mono = '1'/);
 });
 
+
+test('exclusive harnesses keep only official sources while open hosts may use API routes', () => {
+  const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const providers = [
+    { id: 'kimi-local', type: 'kimi', enabled: true, character: 'kimi' },
+    { id: 'kimi-api', type: 'moonshot', enabled: true, character: 'kimi' },
+    { id: 'codex-app', type: 'codex', enabled: true, character: 'codex' },
+    { id: 'deepseek-app', type: 'deepseek', enabled: true, character: 'deepseek' },
+    { id: 'relay', type: 'newapi', enabled: true, character: 'codex' },
+    { id: 'cursor', type: 'cursor', enabled: true, character: 'claude' },
+    { id: 'zhipu-app', type: 'zhipu', enabled: true, character: 'zcode' },
+  ];
+  const active = (character, focused, foregroundTool) => {
+    const ctx = vm.createContext({
+      enabledProviders: () => providers, mascotOf: (id) => id,
+      quotaRoutes: {}, focusedQuotaRoute: () => focused,
+      foreground: { tool: foregroundTool }, currentCharacter: character,
+      lastActivity: { details: {} }, harnessKind,
+    });
+    vm.runInContext(main.slice(main.indexOf('function activeProviderIds('), main.indexOf('// ---------- 台词生成')), ctx);
+    return Array.from(vm.runInContext('activeProviderIds()', ctx));
+  };
+  assert.deepEqual(active('kimi', null, 'kimi'), ['kimi-local'], 'Kimi Work 不因角色相同挂 Kimi API');
+  assert.deepEqual(active('codex', null, 'codex'), ['codex-app'], 'Codex 不因同角色挂 DeepSeek');
+  assert.deepEqual(active('codex', { tool: 'codex', mode: 'matched', id: 'relay' }, 'codex'),
+    ['codex-app', 'relay'], '用户显式配置的中转仍保留（展示层标中转）');
+  assert.deepEqual(active('zcode', { tool: 'zcode', mode: 'matched', id: 'kimi-api' }, 'zcode'),
+    ['kimi-api'], '通用 ZCode 可以接 Kimi API');
+  assert.deepEqual(active('zcode', { tool: 'zcode', mode: 'manual' }, 'zcode'),
+    ['zhipu-app'], '通用 ZCode 保留自己的官方计划');
+  assert.deepEqual(active('claude', null, 'cursor'), ['cursor'],
+    'Cursor 排他：不把同角色 Claude 源算成 Cursor 额度');
+});
+
+test('ZCode foreground uses the actual model portrait but keeps ZCode as the launch target', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const pushes = [];
+  const ctx = vm.createContext({
+    foreground: {}, recent: {}, currentCharacter: 'zcode', currentLaunchTarget: 'zcode',
+    knownAgentWins: null, lastAgentWin: null,
+    winsnap: {
+      foregroundWindow: () => ({ hwnd: 'zcode-win', processName: 'ZCode.exe', title: 'ZCode' }),
+      titledWindows: () => [],
+    },
+    updatePetFullscreenVisibility: () => {}, ownHwnd: () => 'pet',
+    activity: { routeForWindow: () => 'zcode', characterForWindow: () => 'zcode', isBrowserWindow: () => false },
+    agents: () => [{ id: 'zcode', name: 'ZCode' }],
+    agentModel: { info: () => null },
+    hostModel: { latest: () => ({ character: 'kimi', label: 'ZCode · Kimi K3', modelId: 'kimi-k3' }) },
+    config: { data: {} }, quotaRoutes: {},
+    observeCodexCompletion: () => 0, displayedClaudeSignin: false,
+    currentPortraitState: () => null, portraitOnly: () => false,
+    resolveCharacter: () => 'kimi',
+    charRailEnabled: () => false, sendCharRailActive: () => {},
+    pushData: () => pushes.push(1),
+    lastActivity: { details: {} },
+    log: (_tag, error) => { throw new Error(error); },
+  });
+  vm.runInContext(source.slice(source.indexOf('function characterFocus('), source.indexOf('function claudeCredentialRevision(')), ctx);
+  vm.runInContext(source.slice(source.indexOf('function checkWindows('), source.indexOf('// ---------- 渲染进程通信')), ctx);
+  vm.runInContext('checkWindows()', ctx);
+  // 立绘/标题跟随实际模型，前台工具与额度归属仍是 ZCode。
+  assert.equal(ctx.foreground.character, 'kimi');
+  assert.equal(ctx.foreground.label, 'ZCode · Kimi K3');
+  assert.equal(ctx.foreground.tool, 'zcode');
+  assert.equal(ctx.foreground.quotaTool, 'zcode');
+  assert.equal(ctx.recent.character, 'kimi');
+  assert.equal(ctx.recent.label, 'ZCode · Kimi K3');
+  assert.equal(ctx.recent.tool, 'zcode');
+  assert.equal(vm.runInContext('launchCharacterFor("kimi")', ctx), 'zcode',
+    '画的是 Kimi 娘，点击仍然启动 ZCode，不能变成 Kimi Work');
+  assert.equal(vm.runInContext('launchCharacterFor("zcode")', ctx), 'zcode');
+  assert.equal(ctx.currentLaunchTarget, 'zcode');
+  assert.ok(pushes.length >= 1);
+});
+
+test('Kimi Work bubble shows official-only quota and never falls back to Kimi API', () => {
+  const pet = fs.readFileSync(path.join(__dirname, '../src/renderer/pet.js'), 'utf8');
+  const providers = [
+    { id: 'kimi-api', type: 'moonshot', name: 'Kimi API', character: 'kimi', enabled: true },
+    { id: 'kimi-local', type: 'kimi', name: 'Kimi', character: 'kimi', enabled: true },
+  ];
+  const pagesFor = (snapshots, activeProviders) => {
+    const data = {
+      config: { providers }, snapshots, ledgers: {},
+      quotaProviderIds: providers.map((p) => p.id), activeProviders,
+      currentHarness: { host: 'kimi', kind: 'exclusive', label: 'Kimi Work' },
+      providerFamilies: { kimi: 'harness', moonshot: 'api' },
+      quotaRoute: null,
+    };
+    const ctx = vm.createContext({
+      data, character: 'kimi', fmtMoney: (v) => '¥' + v, fmtLeft: () => '',
+      window: { PetUsage: require('../src/shared/usage') },
+    });
+    vm.runInContext(pet.slice(pet.indexOf('  function quotaProviders('), pet.indexOf('  function updatePortrait(')), ctx);
+    vm.runInContext(pet.slice(pet.indexOf('  function amountStyle('), pet.indexOf('  function randomLines(')), ctx);
+    return JSON.parse(vm.runInContext('JSON.stringify(buildPages().map((p) => p.lines.map((l) => l.t)))', ctx));
+  };
+  // 官方源读不到时写「官方额度不可读」，绝不拿同角色 Kimi API 余额冒充。
+  const unreadable = pagesFor({
+    'kimi-local': { ok: false, error: '无权读取会员额度' },
+    'kimi-api': { ok: true, balance: 20, currency: 'CNY' },
+  }, ['kimi-local']);
+  assert.equal(unreadable[0][1], '官方额度不可读');
+  assert.ok(!JSON.stringify(unreadable).includes('Kimi API'));
+
+  // activeProviders 为空时也不能靠「同角色」兜底把 Kimi API 拉进来。
+  const none = pagesFor({ 'kimi-api': { ok: true, balance: 20, currency: 'CNY' } }, []);
+  assert.equal(none[0][1], '官方额度不可读');
+  assert.ok(!JSON.stringify(none).includes('Kimi API'));
+});

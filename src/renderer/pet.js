@@ -244,6 +244,21 @@
   function amountStyle(t) { return t.length > 9 ? 'S' : t.length > 6 ? 'P' : 'B'; }
   function shortName(p) { const n = String(p.name || '').replace(/\s*\/.*$/, '').replace(/^中转站\s*/, '').replace(/^https?:\/\//, '').trim(); return n.length > 13 ? n.slice(0, 12) + '…' : n; }
   function quotaHostname(provider) { return window.PetUsage.providerHostname(provider); }
+  // T-058：气泡是 SVG 文本，不做 DOM chip；用「官方 · / API · / 中转 ·」短前缀标清额度源。
+  function sourceFamily(provider) {
+    const families = data.providerFamilies || {};
+    return families[provider && provider.type] || null;
+  }
+  function sourceBadgeText(family) {
+    return family === 'harness' ? '官方' : family === 'api' ? 'API' : family === 'relay' ? '中转' : '';
+  }
+  function sourceName(provider, label) {
+    const badge = sourceBadgeText(sourceFamily(provider));
+    return badge ? badge + ' · ' + label : label;
+  }
+  function currentHarness() {
+    return data.currentHarness && typeof data.currentHarness === 'object' ? data.currentHarness : null;
+  }
 
   function geminiQuotaLines(s, warnPercent, staleText) {
     const models = s.geminiModelWindows || [];
@@ -265,6 +280,8 @@
     const cfgP = quotaProviders();
     const route = data.quotaRoute;
     const portrait = activePortrait();
+    const exclusiveHost = currentHarness();
+    const exclusive = exclusiveHost?.kind === 'exclusive';
     if (route?.mode === 'external') return [{ lines: [{ t: route.label, s: 'S' }] }];
     if (route?.mode === 'direct') return [{ lines: [{ t: route.label, s: 'A' }, { t: '额度不可查询', s: 'S' }, { t: 'API Key 直连', s: 'C' }] }];
     const ids = Array.isArray(data.activeProviders) && data.activeProviders.length ? data.activeProviders : [];
@@ -281,7 +298,8 @@
         out.push({ lines: [{ t: toolTitle, s: 'A' }, { t: '尚未配置额度', s: 'S' }, { t: '可在设置添加 Gemini CLI', s: 'C' }] });
       }
     }
-    if (!ordered.length) { const cur = providerForCharacter(character); if (cur) ordered = [cur]; }
+    // 排他 harness 没有官方源时，不能靠「同角色」兜底把 Kimi API / Claude 中转挂进来。
+    if (!ordered.length && !exclusive) { const cur = providerForCharacter(character); if (cur) ordered = [cur]; }
     if (['retry', 'signin'].includes(portrait?.variant) && !ordered.some((p) => p.id === portrait.providerId)) {
       const source = cfgP.find((p) => p.id === portrait.providerId);
       if (source) ordered.unshift(source);
@@ -294,12 +312,18 @@
         ? ({ retry: '额度查询重试中', signin: '额度查询需重新登录' })[portrait.variant] : null;
       const staleText = statusText || (s.stale ? `刷新失败（${ek.label}），沿用最近值` : null);
       const current = toolTitle && (p.id === route?.id || p.id === currentSource?.id);
-      const name = current ? toolTitle : shortName(p);
+      const name = sourceName(p, current ? toolTitle : shortName(p));
+      const plain = sourceName(p, shortName(p));
       if (p.type === 'gemini' && s.source === 'api-key') {
         out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, { t: '额度不可查询', s: 'S' }, { t: 'API Key 直连', s: 'C' }] });
         continue;
       }
       if (!s.ok && !s.stale) {
+        // 排他 harness 的官方源读不到数值：如实写「官方额度不可读」，不能暗示用户去配第三方 API。
+        if (exclusive && sourceFamily(p) === 'harness') {
+          out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, { t: '官方额度不可读', s: 'S', w: true }, { t: '检查登录与权限状态', s: 'C', w: true }] });
+          continue;
+        }
         if (s.unconfigured) { out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, { t: '未配置', s: 'S' }, { t: '设置里配好或关掉', s: 'C' }] }); continue; }
         out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, { t: statusText || ek.label, s: 'S', c: '#e0433f' }, { t: (s.error || '').slice(0, 24), s: 'C' }] }); continue;
       }
@@ -324,27 +348,37 @@
         const metric = window.PetUsage.relayMetric(s, led), t = fmtMoney(metric.value, metric.currency);
         const used = metric.kind === 'used';
         const note = used ? [quotaHostname(p), metric.hint].filter(Boolean).join(' · ') : metric.hint;
-        out.push({ pid: p.id, lines: [{ t: shortName(p) + ' ' + metric.label, s: 'A', w: true }, { t, s: amountStyle(t), roll: Number.isFinite(metric.value) ? metric.value : undefined, cur: metric.currency }, { t: staleText || note, s: 'C', w: true }] });
+        out.push({ pid: p.id, lines: [{ t: plain + ' ' + metric.label, s: 'A', w: true }, { t, s: amountStyle(t), roll: Number.isFinite(metric.value) ? metric.value : undefined, cur: metric.currency }, { t: staleText || note, s: 'C', w: true }] });
       } else if (s.balance !== null && s.balance !== undefined) {
         const t = fmtMoney(s.balance, s.currency);
-        out.push({ pid: p.id, lines: [{ t: shortName(p) + ' 余额', s: 'A' }, { t, s: amountStyle(t), roll: s.balance, cur: s.currency }, { t: staleText || (led && Number.isFinite(led.todayUsage) ? '今日已用 ' + fmtMoney(led.todayUsage, s.currency) : ''), s: 'C' }] });
+        out.push({ pid: p.id, lines: [{ t: plain + ' 余额', s: 'A' }, { t, s: amountStyle(t), roll: s.balance, cur: s.currency }, { t: staleText || (led && Number.isFinite(led.todayUsage) ? '今日已用 ' + fmtMoney(led.todayUsage, s.currency) : ''), s: 'C' }] });
       } else if (s.windows && s.windows.length) {
         for (const w of s.windows) {
           const left = w.resetsAt ? fmtLeft(w.resetsAt - Date.now() / 1000) : '';
           const warn = w.usedPercent >= (Number(p.warnPercent) || 90);
           const rem = Number.isFinite(w.remaining) ? `剩 ${w.remaining.toLocaleString()}` : '';
           const sub = statusText || [rem ? `已用 ${Math.round(w.usedPercent)}%` : '', left ? `${left}后重置` : ''].filter(Boolean).join(' · ') || (s.plan ? String(s.plan).toUpperCase() : '');
-          out.push({ pid: p.id, lines: [{ t: `${shortName(p)} ${w.label}`, s: 'A' }, { t: rem || `已用 ${Math.round(w.usedPercent)}%`, s: 'P', c: warn ? '#e0433f' : '' }, { t: sub, s: 'C', w: sub.length > 16 }] });
+          out.push({ pid: p.id, lines: [{ t: `${plain} ${w.label}`, s: 'A' }, { t: rem || `已用 ${Math.round(w.usedPercent)}%`, s: 'P', c: warn ? '#e0433f' : '' }, { t: sub, s: 'C', w: sub.length > 16 }] });
         }
       }
-      if (Number.isFinite(s.granted) && s.granted > 0) out.push({ pid: p.id, lines: [{ t: shortName(p) + ' 赠送余额', s: 'A' }, { t: fmtMoney(s.granted, s.currency), s: 'P' }, { t: Number.isFinite(s.toppedUp) ? '充值余额 ' + fmtMoney(s.toppedUp, s.currency) : '', s: 'C' }] });
-      if (!window.PetUsage.isRelay(p, s) && Number.isFinite(s.extra && s.extra.total) && !s.extra.unlimited) out.push({ pid: p.id, lines: [{ t: shortName(p) + ' 令牌额度', s: 'A' }, { t: fmtMoney(s.extra.total, s.currency), s: 'P' }, { t: Number.isFinite(s.extra.used) ? '累计已用 ' + fmtMoney(s.extra.used, s.currency) : '', s: 'C' }] });
+      if (Number.isFinite(s.granted) && s.granted > 0) out.push({ pid: p.id, lines: [{ t: plain + ' 赠送余额', s: 'A' }, { t: fmtMoney(s.granted, s.currency), s: 'P' }, { t: Number.isFinite(s.toppedUp) ? '充值余额 ' + fmtMoney(s.toppedUp, s.currency) : '', s: 'C' }] });
+      if (!window.PetUsage.isRelay(p, s) && Number.isFinite(s.extra && s.extra.total) && !s.extra.unlimited) out.push({ pid: p.id, lines: [{ t: plain + ' 令牌额度', s: 'A' }, { t: fmtMoney(s.extra.total, s.currency), s: 'P' }, { t: Number.isFinite(s.extra.used) ? '累计已用 ' + fmtMoney(s.extra.used, s.currency) : '', s: 'C' }] });
       const updated = s.at;
-      if (s.stale || s.source === 'session-log') out.push({ pid: p.id, lines: [{ t: shortName(p) + ' 数据来源', s: 'A' }, { t: staleText || '本地会话记录', s: 'S', w: true }, { t: updated ? new Date(updated).toLocaleTimeString() + ' 记录' : '时间未知', s: 'C' }] });
+      if (s.stale || s.source === 'session-log') out.push({ pid: p.id, lines: [{ t: plain + ' 数据来源', s: 'A' }, { t: staleText || '本地会话记录', s: 'S', w: true }, { t: updated ? new Date(updated).toLocaleTimeString() + ' 记录' : '时间未知', s: 'C' }] });
       // DeepSeek（DSH 模式）：额度后面紧跟峰谷时段页
       if (p.type === 'deepseek' && character === 'deepseek') { const pk = peakPage(); if (pk) out.push(pk); }
     }
-    if (!out.length) out.push({ lines: [{ t: '当前工具暂无额度数据', s: 'A', w: true }, { t: '≡ 面板 → 设置', s: 'S' }, { t: '配置对应数据源后显示', s: 'C', w: true }] });
+    if (!out.length) {
+      if (exclusive) {
+        out.push({ lines: [
+          { t: (exclusiveHost.label || '官方') + ' · 官方额度', s: 'A' },
+          { t: '官方额度不可读', s: 'S', w: true },
+          { t: '检查登录与权限状态', s: 'C', w: true },
+        ] });
+      } else {
+        out.push({ lines: [{ t: '当前工具暂无额度数据', s: 'A', w: true }, { t: '≡ 面板 → 设置', s: 'S' }, { t: '配置对应数据源后显示', s: 'C', w: true }] });
+      }
+    }
     return out;
   }
   function randomLines() {

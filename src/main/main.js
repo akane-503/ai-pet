@@ -9,6 +9,7 @@ const { detectQuotaRoutes, effectiveQuotaProviders, providerTool, pruneDisabledS
 const notifyEngine = require('./notify');
 const { errorKind } = require('../shared/usage');
 const portraitState = require('../shared/portrait-state');
+const harnessKind = require('../shared/harness-kind');
 const { codexTurnActive, createCodexCompletionTracker, createUsageRateTracker } = require('./usage-rate');
 const usageRate = createUsageRateTracker();
 const observeCodexCompletion = createCodexCompletionTracker();
@@ -380,7 +381,12 @@ function roleQuotaRoute(character, tool, route, providers) {
   return plans.length === 1 ? { mode: 'matched', id: plans[0].id } : { mode: 'manual' };
 }
 function launchCharacterFor(character) {
-  return portraitOnly(character) ? characterFocus(character)?.tool || character : character;
+  if (portraitOnly(character)) return characterFocus(character)?.tool || character;
+  // ZCode 按实际模型换立绘（Kimi K3 / DeepSeek / GLM）时，启动目标仍是 ZCode：
+  // 立绘只是同一宿主的脸，不能因为画的是 Kimi 娘就去启动 Kimi Work。
+  const host = (foreground && foreground.tool) || (recent && recent.character === character ? recent.tool : '') || '';
+  if (host === 'zcode' && character !== 'zcode') return 'zcode';
+  return character;
 }
 function claudeCredentialRevision(provider) {
   if (provider.type !== 'claude-oauth' || !provider.credentialsPath) return null;
@@ -461,20 +467,33 @@ function activeProviderIds() {
     if (types) ps.filter((p) => types.includes(p.type)).forEach(add);
     ps.filter((p) => p.character === c && (!types || p.type === 'custom')).forEach(add);
   };
+  // 排他 harness 只加自己的官方源，跳过后面的「同角色兜底」：
+  // Kimi Work 不会挂 Kimi API，Codex 不会挂 DeepSeek；用户显式配置的中转仍按 matched 保留。
+  const addForHost = (tool, route, character) => {
+    if (!tool) return;
+    if (harnessKind.isExclusive(tool)) {
+      for (const id of harnessKind.officialProviderIds({ host: tool, providers: ps, route }) || []) {
+        add(ps.find((p) => p.id === id));
+      }
+      if (route?.mode === 'matched') add(ps.find((p) => p.id === route.id));
+      return;
+    }
+    if (!route) { forChar(character); return; }
+    if (route.mode === 'matched') add(ps.find((p) => p.id === route.id));
+    else if (route.mode === 'official') ps.filter((p) => providerTool(p) === tool
+      && !(tool === 'gemini' && p.auth === 'relay')).forEach(add);
+    else if (route.mode !== 'unmatched' && route.mode !== 'direct') forChar(character);
+  };
   // Cursor 的额度属于 Cursor 本身，不跟模型娘绑定：正在用它就把它排最前
   if (foreground && foreground.tool === 'cursor') ps.filter((p) => p.type === 'cursor').forEach(add);
   const cur = currentCharacter || resolveCharacter();
   const focused = focusedQuotaRoute(cur);
   if (focused?.mode === 'external' || focused?.mode === 'direct') return [];
-  if (focused?.mode === 'matched') add(ps.find((p) => p.id === focused.id));
-  else if (focused?.mode === 'official') ps.filter((p) => providerTool(p) === focused.tool
-    && !(focused.tool === 'gemini' && p.auth === 'relay')).forEach(add);
-  else if (focused?.mode !== 'unmatched') forChar(cur);
+  // 当前宿主：额度卡优先（ZCode·Kimi K3 的 quotaTool 仍是 zcode），其次前台工具。
+  const currentHost = focused?.tool || (foreground && foreground.tool) || cur;
+  addForHost(currentHost, focused, cur);
   for (const [tool] of det) {
-    const route = quotaRoutes[tool];
-    if (route?.mode === 'matched') add(ps.find((p) => p.id === route.id));
-    else if (route?.mode === 'official') ps.filter((p) => providerTool(p) === tool).forEach(add);
-    else if (route?.mode !== 'unmatched' && route?.mode !== 'direct') forChar(mascotOf(tool));
+    addForHost(tool, quotaRoutes[tool], mascotOf(tool));
   }
   return out;
 }
@@ -549,7 +568,11 @@ function checkWindows() {
     const geminiTitle = geminiCliTitle(fg, previousForeground);
     const fgc = displayRouteForWindow(fg, previousForeground);
     if (fgc && fg.hwnd !== ownHwnd()) {
-      const mascot = mascotOf(fgc);
+      // ZCode 立绘跟随本机实际模型（hostModel.latest 自带 30 秒缓存，不扫全表）；
+      // 排他 harness 不猜模型：Kimi Work 固定 kimi、Codex 固定 codex、Cursor 仍走 cursor-model。
+      let actual = null;
+      if (fgc === 'zcode') { try { actual = hostModel.latest(); } catch (_) { actual = null; } }
+      const mascot = actual && actual.character ? actual.character : mascotOf(fgc);
       const quotaBrowser = activity.isBrowserWindow(fg);
       const geminiDesktop = fgc === 'gemini' && /^gemini\.exe$/i.test(fg.processName || '');
       const quotaDisplay = fgc === 'gemini' && quotaBrowser
@@ -563,7 +586,7 @@ function checkWindows() {
       const modelLabel = fgc === 'cursor'
         ? cursorModel.displayLabel(info)
         : info && info.ok ? info.label || info.model : '';
-      const label = ownLabel || (modelLabel ? `${toolName} · ${modelLabel}` : null);
+      const label = ownLabel || (actual && actual.label) || (modelLabel ? `${toolName} · ${modelLabel}` : null);
       const nativeTool = activity.characterForWindow(fg, agents());
       const quotaTool = quotaBrowser || geminiDesktop ? null : ['claude', 'codex'].includes(nativeTool) ? nativeTool : fgc;
       foreground = { hwnd: fg.hwnd, pid: fg.pid, character: mascot, at: Date.now(), tool: fgc, label, quotaBrowser, quotaTool, quotaDisplay, geminiTitle };
@@ -657,6 +680,24 @@ function pushData() {
   }
   const portrait = currentPortraitState(character, sources);
   displayedClaudeSignin = portrait?.variant === 'signin';
+  // 宿主徽标：当前宿主的 harness 类型（exclusive/open）+ 值守条里出现的宿主；
+  // 数据源 family 直接来自 TYPE_META，渲染层不再各自维护一张表。
+  const harnessHost = (quotaRoute && quotaRoute.tool)
+    || (typeof foreground !== 'undefined' && foreground && foreground.tool) || '';
+  const harnessInfo = (host) => {
+    const info = harnessKind.harnessKind(host);
+    return { kind: info.kind, label: info.label };
+  };
+  const harnessKinds = {};
+  if (harnessHost) harnessKinds[harnessHost] = harnessInfo(harnessHost);
+  const railHosts = typeof charRailRadar !== 'undefined' && charRailRadar && Array.isArray(charRailRadar.hosts)
+    ? charRailRadar.hosts : [];
+  for (const host of railHosts) {
+    if (host && host.host && !harnessKinds[host.host]) harnessKinds[host.host] = harnessInfo(host.host);
+  }
+  const currentHarness = harnessHost ? { host: harnessHost, ...harnessKinds[harnessHost] } : null;
+  const providerFamilies = Object.fromEntries(Object.entries(providers.TYPE_META)
+    .map(([type, meta]) => [type, meta.family]));
   // 已禁用 provider 的旧快照/通知不再下发给任何窗口（state.json 里残留也不渲染）。
   const enabledIds = new Set(sources.map((source) => source.id));
   const visibleNotifications = state.data.notifications.filter((n) => !n.providerId || enabledIds.has(n.providerId));
@@ -668,6 +709,7 @@ function pushData() {
     giftClaims: (state.data.giftClaims || []).filter((c) => !c.claimed && !c.resolved && (!c.providerId || enabledIds.has(c.providerId))),
     snapAvailable: winsnap.available(), refreshing, launchLabel: (launcher.resolve(launchTarget, launchCfg()) || {}).label || null,
     colors: (allCharacters().find((c) => c.id === character) || CHARACTERS[0]).colors, why: whyCharacter(), activeProviders: activeProviderIds(),
+    providerFamilies, harnessKinds, currentHarness,
     quips: canUseModelApi() ? state.data.quips?.byCharacter || {} : {},
   };
   sendPet('data', payload);
@@ -1756,6 +1798,9 @@ async function refreshCharRail(options = {}) {
       radar, rates: charRailRates(radar), now, currentHost, activityByHost,
       knownCharacters: rosterCharacters(),
       sourceLabels: Object.fromEntries(enabledProviders().map((provider) => [provider.id, provider.name || provider.label || provider.id])),
+      // providerId → TYPE_META.family；buildRail 把它写成 quotaSourceKind（官方/API/中转）。
+      sourceKinds: Object.fromEntries(enabledProviders().map((provider) => [provider.id,
+        (providers.TYPE_META[provider.type] || {}).family || null])),
     });
     // 角色立绘路径由主进程统一给出（含 asar 包内路径与用户自定义图），渲染层不再维护易漏的白名单。
     model.characterImages = characterImages();
@@ -3480,7 +3525,7 @@ ipcMain.handle('config:set', (e, next) => {
 });
 ipcMain.handle('provider:test', async (e, p) => providers.fetchSnapshot(p, { wantModels: false }));
 ipcMain.handle('importers:scan', async () => importers.scan());
-ipcMain.handle('meta', () => ({ types: providers.TYPE_META, characters: allCharacters(), characterImages: characterImages(), userData, root: ROOT, components: componentStatus, setupNeeded: !config.data.setupWizardDone, snapAvailable: winsnap.available(), version: app.getVersion(), electron: process.versions.electron }));
+ipcMain.handle('meta', () => ({ types: providers.TYPE_META, harnessKinds: harnessKind.all(), characters: allCharacters(), characterImages: characterImages(), userData, root: ROOT, components: componentStatus, setupNeeded: !config.data.setupWizardDone, snapAvailable: winsnap.available(), version: app.getVersion(), electron: process.versions.electron }));
 ipcMain.handle('state:get', () => state.data);
 ipcMain.handle('notifications:list', () => state.data.notifications);
 ipcMain.handle('news:check', async (e, cfg) => {
