@@ -109,6 +109,9 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
 #project-results > p { font-size: var(--font-size-2xs); color: var(--panel-ink-faint); }
 #project-message { color: var(--panel-ink-soft); }
 #project-source { white-space: pre-line; color: var(--panel-ink-faint); user-select: text; }
+.project-view .project-lock-row { margin: 6px 0 2px; }
+.project-view .project-lock { padding: 3px 8px; border-radius: var(--radius-pill); font-size: var(--font-size-2xs); }
+.project-view .project-lock[data-locked="1"] { border-color: var(--color-text); color: var(--color-text); background: var(--panel-tint); }
 #project-results { max-height: 190px; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--panel-line-strong) transparent; }
 
 /* —— 图形化任务树：根卡片 + 圆角肘形连线 + 状态卡片 —— */
@@ -378,6 +381,7 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
       <button id="project-refresh" type="submit">读取</button>
     </form>
     <div id="project-picks" class="project-picks" hidden></div>
+    <div class="project-lock-row"><button id="project-lock" class="project-lock" type="button" data-locked="0" aria-pressed="false">🔒 锁定当前项目</button></div>
     <p id="project-source">展开后自动识别当前项目。</p>
     <p id="project-message" role="status">输入包含 .team 的项目目录。</p>
     <div id="project-results"></div>

@@ -16,6 +16,7 @@
   const projectSource = $('#project-source');
   const projectResults = $('#project-results');
   const projectPicks = $('#project-picks');
+  const projectLock = $('#project-lock');
   const projectKey = 'aipet.projectRoot';
   const baseName = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop();
   // 菜单打开项目面板时，主进程把意图放进 URL query，首帧就能按 560 宽、项目打开的状态布局，
@@ -37,6 +38,25 @@
   let lastCockpit = null;
   let cockpitRoot = '';
   let cockpitTarget = null;
+  // 项目锁定：按钮文案 + 来源行。锁定后 root 固定，来源行写「已锁定：…」；
+  // 自动模式写「跟随最近输入 · 来源」，避免单窗口内切项目时误以为串项目。
+  function applyProjectLock(locked, root) {
+    if (!projectLock) return;
+    const on = !!locked;
+    if (projectLock.dataset) projectLock.dataset.locked = on ? '1' : '0';
+    // 离屏测试桩只有 setAttribute；真实 DOM 同时保留 dataset 供点击回调读取。
+    if (typeof projectLock.setAttribute === 'function') {
+      projectLock.setAttribute('data-locked', on ? '1' : '0');
+      projectLock.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    projectLock.textContent = on ? '🔓 解除锁定' : '🔒 锁定当前项目';
+    projectLock.title = on
+      ? '已锁定：' + (root || projectRoot.value.trim())
+      : '锁定当前项目，不再跟随最近真实输入';
+  }
+  const projectSourceText = (root) => projectOrigin.startsWith('已锁定')
+    ? '已锁定：' + (root || projectRoot.value.trim())
+    : projectOrigin + (root ? '\n' + root : '');
   // 首次显示要等数据/项目读取都落地；之后不再重播入场动画，重复点菜单也不会重新拉数据。
   let panelDataReady = false;
   let panelRevealed = false;
@@ -1028,7 +1048,7 @@
   async function readCockpit() {
     if (projectRefresh.disabled) return;
     const root = projectRoot.value.trim();
-    projectSource.textContent = projectOrigin + (root ? '\n' + root : '');
+    projectSource.textContent = projectSourceText(root);
     if (!root) {
       projectMessage.textContent = '输入包含 .team 的项目目录。';
       projectResults.replaceChildren();
@@ -1082,7 +1102,7 @@
   async function readProjectView() {
     if (projectRefresh.disabled) return;
     const root = projectRoot.value.trim();
-    projectSource.textContent = projectOrigin + (root ? '\n' + root : '');
+    projectSource.textContent = projectSourceText(root);
     if (!root) {
       projectMessage.textContent = '输入包含 .team 的项目目录。';
       projectResults.replaceChildren();
@@ -1215,7 +1235,8 @@
   const autoProjectOrigin = () => projectOrigin.startsWith('自动识别')
     || projectOrigin.startsWith('正在识别当前项目')
     || projectOrigin.startsWith('当前工具工作区')
-    || projectOrigin.startsWith('未识别到当前项目');
+    || projectOrigin.startsWith('未识别到当前项目')
+    || projectOrigin.startsWith('已锁定');
 
   async function readCurrentProject(options = {}) {
     const quiet = !!options.quiet;
@@ -1225,13 +1246,24 @@
       const current = await window.pet.invoke('project:workspace');
       if (selection !== projectSelection || !projectView.open) return;
       const nextRoot = typeof current?.project === 'string' ? current.project : '';
+      const locked = current?.locked === true;
+      const lockRoot = typeof current?.lockRoot === 'string' ? current.lockRoot : '';
+      // 按钮状态先跟主进程同步：锁定失效被自动清空时，轮询也要把「解除锁定」还原。
+      applyProjectLock(locked, lockRoot || nextRoot);
       // 自动轮询：识别不到 PM 项目就保持现状；同一个项目静默跳过，不闪、不重读。
       if (quiet && !nextRoot) return;
       if (quiet && nextRoot === projectRoot.value.trim() && projectDataRoot === nextRoot) return;
       if (nextRoot) {
         // 主进程只返回目录里真有 .team 的项目；否则不切换，保留上次有效目录。
         projectRoot.value = nextRoot;
-        projectOrigin = '自动识别当前项目' + (current.source ? ' · ' + current.source : '');
+        if (locked) {
+          // 锁定优先：来源行明确写「已锁定」，30 秒自动刷新也不覆盖。
+          projectOrigin = '已锁定当前项目';
+          projectSource.textContent = '已锁定：' + nextRoot;
+        } else {
+          projectOrigin = '跟随最近输入' + (current.source ? ' · ' + current.source : '');
+          projectSource.textContent = projectOrigin + '\n' + nextRoot;
+        }
       } else if (current?.skipped?.project) {
         projectOrigin = '当前工具工作区「' + baseName(current.skipped.project) + '」不是 PM 项目（没有 .team），保留上次目录';
       } else if (current?.stale?.project) {
@@ -1259,6 +1291,39 @@
     projectOrigin = '手选目录';
     cockpitTarget = null;
     projectSource.textContent = projectOrigin + '\n' + projectRoot.value.trim();
+  });
+  if (projectLock) projectLock.addEventListener('click', async () => {
+    const locked = projectLock.dataset.locked === '1';
+    const root = projectRoot.value.trim();
+    if (!locked && !root) {
+      projectSource.textContent = '先识别或输入项目目录，再锁定。';
+      return;
+    }
+    projectLock.disabled = true;
+    try {
+      // 空 root = 解除锁定；主进程校验绝对路径 + .team 后才写配置。
+      const result = await window.pet.invoke('project:lock', { root: locked ? '' : root });
+      if (!result || !result.ok) {
+        projectSource.textContent = (result && result.error) || '锁定失败，请重试。';
+        return;
+      }
+      projectSelection++;
+      applyProjectLock(!!result.locked, result.project);
+      if (result.locked) {
+        projectRoot.value = result.project;
+        projectOrigin = '已锁定当前项目';
+        projectSource.textContent = '已锁定：' + result.project;
+        void readProject();
+      } else {
+        projectOrigin = '跟随最近输入';
+        projectSource.textContent = projectOrigin;
+        void readCurrentProject();
+      }
+    } catch {
+      projectSource.textContent = '锁定失败，请重试。';
+    } finally {
+      projectLock.disabled = false;
+    }
   });
   $('#project-form').addEventListener('submit', (event) => {
     event.preventDefault();

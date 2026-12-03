@@ -190,7 +190,7 @@ test('project panel follows the current workspace while preserving a manual edit
   assert.deepEqual(reads, ['current-project']);
   // 打开项目管理 = 拉开模式：向主进程报扩宽后的面板尺寸
   assert.ok(sends.some((s) => s.ch === 'panel:size' && s.p.w === 560), '拉开模式应报 560 宽');
-  assert.match(query('#project-source').textContent, /自动识别当前项目\ncurrent-project/);
+  assert.match(query('#project-source').textContent, /跟随最近输入\ncurrent-project/);
   const text = (node) => node.textContent + '\n' + node.children.map(text).join('\n');
   assert.match(query('#project-message').textContent, /未检测到 Git 工作树/);
   assert.match(text(query('#project-results')), /PM 任务树/);
@@ -6047,4 +6047,53 @@ test('Kimi Work bubble shows official-only quota and never falls back to Kimi AP
   const none = pagesFor({ 'kimi-api': { ok: true, balance: 20, currency: 'CNY' } }, []);
   assert.equal(none[0][1], '官方额度不可读');
   assert.ok(!JSON.stringify(none).includes('Kimi API'));
+});
+
+test('default config keeps an empty project lock and project targeting stays automatic', (t) => {
+  const { defaultConfig } = require('../src/main/config');
+  const { resolveProject, MAX_AGE_MS } = require('../src/main/project-target');
+  const config = defaultConfig();
+  assert.equal(Object.hasOwn(config, 'projectLock'), true);
+  assert.equal(config.projectLock, '', '默认自动跟随，不能预置锁定');
+  assert.equal(typeof config.projectLock, 'string');
+
+  // resolveProject 行为不变：两个新鲜项目选更近输入，陈旧候选不抢。
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-project-default-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const older = path.join(root, 'older');
+  const newer = path.join(root, 'newer');
+  fs.mkdirSync(path.join(older, '.team'), { recursive: true });
+  fs.mkdirSync(path.join(newer, '.team'), { recursive: true });
+  const now = Date.now();
+  const picked = resolveProject([
+    { kind: 'claude', project: older, at: now - 5 * 60e3 },
+    { kind: 'zcode', project: newer, at: now - 60e3 },
+  ], { now });
+  assert.equal(picked.project.project, newer);
+  assert.equal(picked.project.kind, 'zcode');
+  const stale = resolveProject([{ kind: 'zcode', project: newer, at: now - MAX_AGE_MS - 60e3 }], { now });
+  assert.equal(stale.project, null);
+  assert.equal(stale.stale.project, newer);
+});
+
+test('projectLock survives a config reload and an explicit unlock clears it', (t) => {
+  const { JsonStore, defaultConfig } = require('../src/main/config');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-project-lock-store-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'config.json');
+  const first = new JsonStore(file, defaultConfig);
+  first.load();
+  assert.equal(first.data.projectLock, '', '全新配置未锁定');
+  first.data.projectLock = path.join(dir, 'fixture-project');
+  assert.equal(first.save(), true);
+
+  // 重启 = 新 JsonStore 再 load；锁定路径必须保留。
+  const second = new JsonStore(file, defaultConfig);
+  second.load();
+  assert.equal(second.data.projectLock, path.join(dir, 'fixture-project'), '重启后锁定仍在');
+  second.data.projectLock = '';
+  assert.equal(second.save(), true);
+  const third = new JsonStore(file, defaultConfig);
+  third.load();
+  assert.equal(third.data.projectLock, '', '解除锁定后重启保持自动');
 });

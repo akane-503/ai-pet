@@ -610,8 +610,12 @@
     const externalSessions = entry.external ? (entry.externalSessions || []).slice(0, 4) : [];
     const linkedTickets = entry.external ? (entry.linkedTickets || []).slice(0, 4) : [];
     const projectName = (model && model.project && model.project.name) || '';
+    // 项目来源：锁定后必须写明「已锁定」，自动模式写明「跟随最近输入」，
+    // 避免单窗口内切项目时把刚打字的别的项目误当成正在看的项目。
+    const projectMode = model && model.projectMode === 'locked' ? 'locked' : 'auto';
+    const projectModeLabel = projectMode === 'locked' ? '已锁定' : '跟随最近输入';
     // 轮询重建行时不重造卡片：内容没变就复用旧节点，避免白底和文字在数据刷新时闪一下。
-    const signature = [entry.host, entry.label, projectName, tickets.map((ticket) =>
+    const signature = [entry.host, entry.label, projectName, projectMode, tickets.map((ticket) =>
       [ticket.id, ticket.lane, ticket.title, ticket.worktree].join('\u0001')).join('\u0002'),
     externalSessions.map((session) => [session.project, session.title, session.active].join('\u0001')).join('\u0002'),
     linkedTickets.map((ticket) => [ticket.id, ticket.status].join('\u0001')).join('\u0002')].join('\u0003');
@@ -629,6 +633,13 @@
         who.textContent = [entry.label, projectName, entry.tickets.length + ' 张工单'].filter(Boolean).join(' · ');
       }
       who.title = [entry.label, projectName, entry.externalProject].filter(Boolean).join(' · ');
+      if (who.textContent) who.append(' ');
+      const mode = document.createElement('span');
+      mode.className = 'project-mode';
+      mode.dataset.mode = projectMode;
+      mode.textContent = projectModeLabel;
+      mode.title = projectMode === 'locked' ? '项目已锁定，不跟随最近输入' : '项目跟随最近真实输入自动切换';
+      who.append(mode);
       listBox.append(who);
       for (const session of externalSessions) {
         const button = document.createElement('button');

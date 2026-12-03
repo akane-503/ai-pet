@@ -1728,3 +1728,41 @@ test('live model label without a model id clears the stale radar id instead of m
   assert.equal(entry.quota.observedModel, '');
   assert.doesNotMatch(`${entry.observedModelLabel}（${entry.observedModel}）`, /deepseek-flash/);
 });
+
+test('project lock control and rail source badge stay static and visible', () => {
+  // 面板：来源行旁有锁定按钮，文案与样式使用既有令牌。
+  assert.match(panelHtml, /id="project-lock"/);
+  assert.match(panelHtml, /class="project-lock"/);
+  assert.match(panelCss, /\.project-view \.project-lock/);
+  assert.match(panelCss, /\.project-view \.project-lock\[data-locked="1"\]/);
+  for (const text of ['已锁定当前项目', '跟随最近输入', '锁定当前项目', '解除锁定']) {
+    assert.match(panelJs, new RegExp(text), 'panel source missing ' + text);
+  }
+  assert.match(panelJs, /window\.pet\.invoke\('project:lock'/);
+  // 锁定来源参与 30 秒刷新；同 root 静默跳过，不覆盖锁定。
+  assert.match(panelJs, /projectOrigin\.startsWith\('已锁定'\)/);
+  assert.match(panelJs, /const locked = current\?\.locked === true;/);
+  assert.match(panelJs, /projectOrigin = '已锁定当前项目';/);
+  assert.match(panelJs, /projectSource\.textContent = '已锁定：' \+ nextRoot;/);
+
+  // 值守条模型：缺省 auto，锁定模式写入 projectMode/projectLocked。
+  const auto = charrail.buildRail({ radar: railRadar([], []), now: NOW });
+  assert.equal(auto.projectMode, 'auto');
+  assert.equal(auto.projectLocked, false);
+  const locked = charrail.buildRail({ radar: railRadar([], []), now: NOW, projectMode: 'locked' });
+  assert.equal(locked.projectMode, 'locked');
+  assert.equal(locked.projectLocked, true, '锁定模式必须同时标记 projectLocked');
+  assert.equal(charrail.buildRail({ radar: railRadar([], []), now: NOW, projectLocked: true }).projectLocked, true);
+
+  // 悬停卡来源行：两态都有样式，且不引入动画/infinite。
+  assert.match(charRailCss, /\.project-mode\[data-mode="locked"\]/);
+  assert.match(charRailCss, /\.project-mode\[data-mode="auto"\]/);
+  const modeRules = charRailCss.match(/\.project-mode[^{]*\{[^}]*\}/g) || [];
+  assert.ok(modeRules.length >= 3, 'project-mode 基础与两态样式缺失');
+  for (const rule of modeRules) assert.doesNotMatch(rule, /animation|\binfinite\b/, '项目模式徽标必须静态');
+  assert.doesNotMatch(charRailCss, /@keyframes\s+project-mode/);
+  assert.match(charRailJs, /mode\.className = 'project-mode'/);
+  assert.match(charRailJs, /mode\.dataset\.mode = projectMode/);
+  assert.match(charRailJs, /已锁定/);
+  assert.match(charRailJs, /跟随最近输入/);
+});

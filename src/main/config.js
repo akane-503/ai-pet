@@ -22,6 +22,9 @@ const AGENT_PRESETS = [
 function defaultConfig() {
   return {
     version: 1,
+    // 顶层：项目锁定（绝对路径；空字符串 = 自动跟随最近真实输入）。
+    // ZCode 单窗口内切项目时焦点不可读，锁定后不再跟随，重启保持。
+    projectLock: '',
     appearance: {
       scale: 1.25,
       character: 'auto',          // auto | deepseek | codex | claude | glm | gemini | cat ...
