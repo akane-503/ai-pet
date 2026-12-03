@@ -320,6 +320,12 @@ function effectiveQuotaProviders(providers) {
   return (Array.isArray(providers) ? providers : []).filter((provider) => provider && provider.enabled);
 }
 
+function quotaSourceIdentity(provider) {
+  // Display and reminder settings can change without replacing the underlying account.
+  const { id, enabled, name, character, quotaTool, lowBalance, warnPercent, announcements, ...source } = provider;
+  return JSON.stringify(Object.fromEntries(Object.entries(source).sort(([first], [second]) => first.localeCompare(second))));
+}
+
 // 启动/配置变更/刷新后清理停用数据源的旧快照、模型列表与账本，避免旧文案继续被渲染。
 function pruneDisabledState(state, activeIds) {
   if (!state || typeof state !== 'object') return false;
@@ -338,4 +344,4 @@ function pruneDisabledState(state, activeIds) {
   return changed;
 }
 
-module.exports = { detectQuotaRoutes, effectiveQuotaProviders, providerTool, pruneDisabledState };
+module.exports = { detectQuotaRoutes, effectiveQuotaProviders, providerTool, pruneDisabledState, quotaSourceIdentity };

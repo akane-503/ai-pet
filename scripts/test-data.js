@@ -2868,6 +2868,68 @@ test('a quota route change keeps every enabled source and its in-flight result',
   assert.deepEqual(Object.keys(state.data.snapshots).sort(), ['new', 'old', 'other']);
 });
 
+test('replacing a quota account under the same ID discards old balances and refreshes the new account', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const quotaRoute = require('../src/main/quota-route');
+  const before = { id: 'relay', type: 'newapi', enabled: true, apiKey: 'fixture-old' };
+  const after = { ...before, apiKey: 'fixture-new' };
+  const unchanged = { id: 'other', type: 'custom', enabled: true };
+  const saved = { ok: true, balance: 101 };
+  const oldLedger = { todayUsage: 17 };
+  const state = {
+    data: { snapshots: { relay: saved }, ledgers: { relay: oldLedger }, maxBalanceSeen: { relay: 110 } },
+    saveSoon() {},
+  };
+  const requests = [];
+  const quotaDiffs = [];
+  let finishOld;
+  let applyConfig;
+  const ctx = vm.createContext({
+    ...quotaRoute, detectQuotaRoutes: () => ({}), quotaRoutes: {}, quotaRouteRevision: 0,
+    portraitQuotaChecks: new Map(), portraitRetrySources: new Set(), claudeCredentialRevision: () => null,
+    refreshing: false, lastModelsCheck: Date.now(), lastRssCheck: Date.now(), failRetryTimer: null,
+    config: {
+      data: { providers: [before, unchanged], refresh: {}, notify: {}, features: {}, components: {} },
+      save: () => true,
+    },
+    state, deepMerge,
+    components: { componentSettings: () => ({}) },
+    usageRate: require('../src/main/usage-rate').createUsageRateTracker(),
+    notifyEngine: {
+      updateLedger: (previous) => previous || {},
+      diffSnapshots: (previous, next, provider) => {
+        quotaDiffs.push({ previous, balance: next.balance, key: provider.apiKey });
+        return [];
+      },
+    },
+    providers: { fetchSnapshot: (p) => {
+      requests.push(p.apiKey || p.id);
+      if (p.apiKey === before.apiKey) return new Promise((resolve) => { finishOld = resolve; });
+      return Promise.resolve({ ok: true, balance: 1, currency: 'USD' });
+    } },
+    ipcMain: { handle: (_channel, callback) => { applyConfig = callback; } },
+    news: { feedsFor: () => [] }, pushData() {}, clearTimeout() {}, log() {},
+    updateComponentServices() {}, updateTrayMenu() {}, pruneDisabledNotifications() {},
+  });
+  vm.runInContext(source.slice(source.indexOf('function enabledProviders('), source.indexOf('function focusedQuotaRoute(')), ctx);
+  vm.runInContext(source.slice(source.indexOf('async function refreshAll('), source.indexOf('function scheduleRefresh(')), ctx);
+  vm.runInContext(source.slice(source.indexOf("ipcMain.handle('config:set'"), source.indexOf("ipcMain.handle('provider:test'")), ctx);
+  const first = vm.runInContext('refreshAll()', ctx);
+  applyConfig(null, { providers: [after, unchanged] });
+  const stateAfterConfig = { ...state.data.snapshots };
+  finishOld({ ok: true, balance: 102, currency: 'USD' });
+  await first;
+  await new Promise(setImmediate);
+
+  assert.equal(stateAfterConfig.relay, undefined, 'the previous account is cleared immediately after saving');
+  assert.equal(requests.filter((key) => key === after.apiKey).length, 1, 'the replacement is fetched');
+  assert.deepEqual(quotaDiffs.filter(({ key }) => key), [{ previous: undefined, balance: 1, key: after.apiKey }]);
+  assert.equal(state.data.snapshots.relay.balance, 1);
+  assert.equal(state.data.ledgers.relay.todayUsage, undefined);
+  assert.equal(state.data.maxBalanceSeen.relay, 1);
+  assert.equal(state.data.snapshots.other.balance, 1);
+});
+
 test('Claude quota comes before concurrent ZCode, and changed page order resets the open bubble', () => {
   const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const pet = fs.readFileSync(path.join(__dirname, '../src/renderer/pet.js'), 'utf8');

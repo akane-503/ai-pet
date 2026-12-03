@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const { JsonStore, defaultConfig, defaultState, deepMerge, AGENT_PRESETS } = require('./config');
 const providers = require('./providers');
-const { detectQuotaRoutes, effectiveQuotaProviders, providerTool, pruneDisabledState } = require('./quota-route');
+const { detectQuotaRoutes, effectiveQuotaProviders, providerTool, pruneDisabledState, quotaSourceIdentity } = require('./quota-route');
 const notifyEngine = require('./notify');
 const { errorKind } = require('../shared/usage');
 const portraitState = require('../shared/portrait-state');
@@ -310,6 +310,22 @@ function pruneDisabledProviderState() {
   if (pruneDisabledState(state.data, active)) state.saveSoon();
   for (const id of portraitQuotaChecks.keys()) if (!active.has(id)) portraitQuotaChecks.delete(id);
   return active;
+}
+
+function resetChangedQuotaSources(previousProviders) {
+  const current = new Map(enabledProviders().map((provider) => [provider.id, quotaSourceIdentity(provider)]));
+  const retained = new Set(current.keys());
+  let changed = current.size !== previousProviders.length;
+  for (const previous of previousProviders) {
+    if (current.get(previous.id) === quotaSourceIdentity(previous)) continue;
+    changed = true;
+    retained.delete(previous.id);
+    portraitQuotaChecks.delete(previous.id);
+    usageRate.sample(previous, null);
+  }
+  if (!changed) return;
+  if (pruneDisabledState(state.data, retained)) state.saveSoon();
+  quotaRouteRevision++;
 }
 
 function syncQuotaRoutes() {
@@ -862,10 +878,15 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
     const results = await Promise.all(list.map((p) => providers.fetchSnapshot(p, { wantModels })));
     syncQuotaRoutes();
     const active = enabledProviders();
+    const activeById = new Map(active.map((provider) => [provider.id, provider]));
     let failedCount = 0;
     const networkFailures = new Set();
     for (let i = 0; i < list.length; i++) {
       const p = list[i]; const s = results[i];
+      const activeSource = activeById.get(p.id);
+      if (!activeSource) continue;
+      const sameDefinition = JSON.stringify(activeSource) === requestedSources[i];
+      if (!sameDefinition && quotaSourceIdentity(activeSource) !== quotaSourceIdentity(JSON.parse(requestedSources[i]))) continue;
       const prev = state.data.snapshots[p.id];
       usageRate.sample(p, s, config.data.refresh.intervalSec);
       if (s.ok) {
@@ -907,8 +928,7 @@ async function refreshAll({ force = false, reason = 'timer' } = {}) {
         else state.data.snapshots[p.id] = { ...s, stale: false };
         if (!prev || prev.error !== s.error) log('provider failed', p.id, s.error); // 同一错误每轮刷新只记一次
       }
-      const activeSource = active.find((source) => source.id === p.id);
-      if (activeSource && JSON.stringify(activeSource) === requestedSources[i]) {
+      if (sameDefinition) {
         const snapshot = state.data.snapshots[p.id];
         portraitQuotaChecks.set(p.id, {
           source: requestedSources[i], snapshot, at: s.at,
@@ -3404,6 +3424,7 @@ ipcMain.on('pet:recover', () => {
 });
 ipcMain.handle('config:get', () => config.data);
 ipcMain.handle('config:set', (e, next) => {
+  const previousProviders = next.providers ? enabledProviders() : null;
   const appearance = next.appearance;
   const rest = { ...next }; delete rest.appearance;
   config.data = deepMerge(config.data, rest);
@@ -3412,6 +3433,7 @@ ipcMain.handle('config:set', (e, next) => {
   }
   config.data.components = components.componentSettings(config.data);
   config.data.features.handoff = config.data.components.handoff;
+  if (previousProviders) resetChangedQuotaSources(previousProviders);
   // 先保留原外观，让 setAppearance 能比较前后值并真正改变窗口大小。
   if (appearance) setAppearance(appearance);
   if (!config.save()) throw new Error('设置未能写入，请检查本机文件是否可写');
