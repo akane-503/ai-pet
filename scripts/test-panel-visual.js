@@ -1504,9 +1504,22 @@ test('clicking a rail confirm item opens the cockpit confirm lane with that card
   assert.match(panelJs, /scroll\.addEventListener\('wheel', watch\.stop/);
   assert.match(panelJs, /watch\.timer = setTimeout\(watch\.stop, 2500\)/);
   // 同一个入口连点时不能因为签名相同就停在别的视图/折叠状态。
-  assert.match(panelJs, /const same = projectView\.open && signature === projectOpenSignature && !projectLoadFailed;/);
+  assert.match(panelJs, /const sameRoot = !hasTarget \|\| cockpitRoot === target\.root;/);
+  assert.match(panelJs, /const same = projectView\.open && signature === projectOpenSignature && !projectLoadFailed && sameRoot;/);
   assert.match(panelJs, /if \(projectMode === 'cockpit'\) \{/);
   assert.match(panelJs, /if \(card\) \{ selectCockpitCard\(card\); return; \}/);
+});
+
+test('ack success returns focus to the same ticket or the status line', () => {
+  const ack = panelJs.slice(panelJs.indexOf('async function cpSubmitAck'), panelJs.indexOf('function cpCard(card)'));
+  // 验收后卡片可能换泳道；焦点要回到同一张卡，不能跳到另一张待确认卡，
+  // 也不能因为按钮被重渲染换掉而掉到 body。
+  assert.match(ack, /if \(focus && document\.activeElement === document\.body\) \{/);
+  assert.match(ack, /const acked = findCockpitCard\(\{ id: card\.id, source: card\.source \}\);/);
+  assert.match(ack, /if \(summary\) summary\.focus\(\{ preventScroll: true \}\);/);
+  assert.match(ack, /projectMessage\.tabIndex = -1;/);
+  assert.match(ack, /projectMessage\.focus\(\)/);
+  assert.doesNotMatch(ack, /projectResults\.querySelector\('\.cp-confirm > summary'\)/);
 });
 
 /* ---------- T-073：ziagent 小气泡/悬停卡显示时主气泡让位 ---------- */

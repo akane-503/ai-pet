@@ -97,6 +97,15 @@ function taskEvidence(task) {
   return last ? { head: last.head || '', exit: last.exit, at: last.at || '' } : null;
 }
 
+// 租约 ownerId 现为 `<workerId>:<ticketId>`（见 project-team-pm 的 codex 适配说明），
+// 旧数据也可能只写 workerId；先认本工单，再认只带 workerId 的写法。
+function leaseOf(status, worker, id) {
+  if (!worker) return null;
+  const leases = Array.isArray(status.leases) ? status.leases : [];
+  const exact = id ? worker + ':' + id : '';
+  return leases.find((item) => item && (item.ownerId === exact || item.ownerId === worker)) || null;
+}
+
 // 工作树可视化需要每棵树的落点证据：HEAD、未提交改动数和挂载其上的任务；单个树读失败不影响整体。
 async function describeWorktrees(location, tickets) {
   const base = ['--no-optional-locks', '--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath='];
@@ -183,7 +192,7 @@ async function projectTickets(root, tickets, status, worktrees) {
       Object.assign(assignment, { worktree: tree.path, branch, worktreeRegistered: true });
     }
     const worker = assignment?.workerId;
-    const lease = worker && status.leases?.find((item) => item.ownerId === worker);
+    const lease = leaseOf(status, worker, task.id);
     return {
       id: task.id, title: task.title, status: task.status,
       nodeId: combined.nodeId || worker || null,
@@ -243,4 +252,4 @@ async function readProjectStatus(directory) {
   return view;
 }
 
-module.exports = { readProjectStatus, locateProject, samePath, cliPath, pmCliAvailable, readLegacyProject };
+module.exports = { readProjectStatus, locateProject, samePath, cliPath, pmCliAvailable, readLegacyProject, projectTickets };
