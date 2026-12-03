@@ -220,6 +220,14 @@
     pointer-events: none;
   }
   .list .who { font-size: var(--font-size-2xs); color: var(--panel-ink-soft); }
+  /* 项目来源小胶囊：只在悬停卡里出现，不占值守条常驻空间；静态、无动画。 */
+  .project-mode {
+    display: inline-block; padding: 0 5px; border: 1px solid var(--panel-line);
+    border-radius: 999px; font-size: var(--font-size-2xs); line-height: 13px;
+    white-space: nowrap;
+  }
+  .project-mode[data-mode="locked"] { border-color: var(--color-text); color: var(--color-text); background: var(--panel-tint); }
+  .project-mode[data-mode="auto"] { border-color: var(--panel-line); color: var(--color-hint); }
   .ticket {
     display: flex; align-items: center; gap: 6px; padding: 3px 4px; border: 0;
     border-radius: var(--radius-xs); background: transparent; color: inherit; font: inherit;

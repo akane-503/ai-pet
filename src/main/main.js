@@ -1837,9 +1837,13 @@ async function refreshCharRail(options = {}) {
     const interacting = userInteracting(now);
     const currentHost = currentHostName();
     const railMode = charRailModeValue();
+    const lockRoot = lockedProjectRoot();
     const model = charrail.buildRail({
       radar, rates: charRailRates(radar), now, currentHost, activityByHost,
       knownCharacters: rosterCharacters(),
+      // 悬停卡需要区分「已锁定」与「跟随最近输入」，不能只显示项目名。
+      projectMode: lockRoot ? 'locked' : 'auto',
+      projectLocked: !!lockRoot,
       sourceLabels: Object.fromEntries(enabledProviders().map((provider) => [provider.id, provider.name || provider.label || provider.id])),
       // providerId → TYPE_META.family；buildRail 把它写成 quotaSourceKind（官方/API/中转）。
       sourceKinds: Object.fromEntries(enabledProviders().map((provider) => [provider.id,
@@ -2351,6 +2355,26 @@ async function workspaceForSource(source, session) {
 // 项目进度跟随「最近真实用户输入」：前台工具窗口仍是强信号，但它的会话必须有近期输入才可采用；
 // 同时开着的其它工具也参与比较，闲置数天的旧会话（如 11-20 的 Codex）不能把面板钉在旧项目上。
 const PROJECT_SOURCE_KINDS = new Set(['claude', 'codex', 'zcode', 'cursor', 'workbuddy']);
+// 锁定的项目根必须是绝对路径且是真的 PM 项目（目录里有 .team）；其它一律判无效。
+function validProjectRoot(root) {
+  if (typeof root !== 'string') return '';
+  const value = root.trim();
+  if (!value || !path.isAbsolute(value)) return '';
+  try {
+    return fs.statSync(value).isDirectory() && fs.existsSync(path.join(value, '.team')) ? value : '';
+  } catch (_) { return ''; }
+}
+// 锁定失效（目录被删/.team 被移走）自动回自动跟随，并清掉配置里的旧路径。
+function lockedProjectRoot() {
+  const locked = typeof config.data.projectLock === 'string' ? config.data.projectLock.trim() : '';
+  if (!locked) return '';
+  const valid = validProjectRoot(locked);
+  if (valid) return valid;
+  config.data.projectLock = '';
+  try { config.save(); } catch (_) { /* 保存失败也不能让失效锁定继续生效 */ }
+  log('project lock cleared:', locked);
+  return '';
+}
 function projectSourceCandidates() {
   const list = [], seen = new Set();
   const add = (src) => {
@@ -2372,6 +2396,10 @@ function projectSourceCandidates() {
 }
 function currentProjectWorkspace() {
   const now = Date.now();
+  // 锁定优先于所有自动候选：ZCode 单窗口内切项目时焦点读不到，
+  // 用户锁定的项目必须一直代表「当前项目」，不能在别的项目打字后切走。
+  const lockRoot = lockedProjectRoot();
+  if (lockRoot) return { project: lockRoot, source: 'locked', locked: true, lockRoot, at: now };
   const candidates = [];
   const kinds = new Set();
   for (const { kind, src } of projectSourceCandidates()) {
@@ -2390,10 +2418,10 @@ function currentProjectWorkspace() {
     } catch (_) { /* 读不到 transcript 就沿用窗口候选 */ }
   }
   const result = projectTarget.resolveProject(candidates, { now });
-  if (result.project) return { project: result.project.project, source: result.project.kind, title: result.project.title, at: result.project.at };
-  if (result.skipped) return { project: '', reason: 'no-team', skipped: { project: result.skipped.project, source: result.skipped.kind, title: result.skipped.title } };
-  if (result.stale) return { project: '', reason: 'stale', stale: { project: result.stale.project, source: result.stale.kind, at: result.stale.at } };
-  return { project: '', reason: 'none' };
+  if (result.project) return { project: result.project.project, source: result.project.kind, title: result.project.title, at: result.project.at, locked: false, lockRoot: '' };
+  if (result.skipped) return { project: '', reason: 'no-team', skipped: { project: result.skipped.project, source: result.skipped.kind, title: result.skipped.title }, locked: false, lockRoot: '' };
+  if (result.stale) return { project: '', reason: 'stale', stale: { project: result.stale.project, source: result.stale.kind, at: result.stale.at }, locked: false, lockRoot: '' };
+  return { project: '', reason: 'none', locked: false, lockRoot: '' };
 }
 let transferDialog = null;
 const TRANSFER_MAX_H = 440;
@@ -3427,19 +3455,41 @@ ipcMain.handle('cockpit:deliverable', async (e, payload) => {
   if (!card?.deliverable) return false;
   return components.openDeliverable({ project: root, value: card.deliverable, shell });
 });
+function projectWindowSender(e) {
+  return [panelWin, settingsWin, agentMapWin, moduleTreeWin]
+    .some((win) => win && !win.isDestroyed() && e.sender === win.webContents);
+}
 ipcMain.handle('project:workspace', (e) => {
-  const fromPanel = panelWin && !panelWin.isDestroyed() && e.sender === panelWin.webContents;
-  const fromSettings = settingsWin && !settingsWin.isDestroyed() && e.sender === settingsWin.webContents;
-  const fromAgentMap = agentMapWin && !agentMapWin.isDestroyed() && e.sender === agentMapWin.webContents;
-  const fromModuleTree = moduleTreeWin && !moduleTreeWin.isDestroyed() && e.sender === moduleTreeWin.webContents;
-  if (!fromPanel && !fromSettings && !fromAgentMap && !fromModuleTree) throw new Error('仅项目窗口或设置页可定位工作区');
-  if (!canUsePm()) return { project: '' };
+  if (!projectWindowSender(e)) throw new Error('仅项目窗口或设置页可定位工作区');
+  if (!canUsePm()) return { project: '', locked: false, lockRoot: '' };
   try {
     // 只影响「项目进度读哪个项目」：转接仍用 currentHandoffSource/lastAgentWin。
     return currentProjectWorkspace();
   } catch {
-    return { project: '', reason: 'error' };
+    return { project: '', reason: 'error', locked: false, lockRoot: '' };
   }
+});
+// 项目锁定：空 root 解除；有效绝对路径 + .team 才写入配置并持久化。
+ipcMain.handle('project:lock', (e, payload) => {
+  if (!projectWindowSender(e)) throw new Error('仅项目窗口或设置页可锁定项目');
+  if (!canUsePm()) return { ok: false, error: '项目管理组件未启用' };
+  const input = payload && typeof payload === 'object' ? payload : {};
+  const root = typeof input.root === 'string' ? input.root.trim() : '';
+  if (!root) {
+    config.data.projectLock = '';
+    config.save();
+    // 缓存的项目根立刻失效；锁定状态变化必须马上反映到值守条。
+    charRailRoot = ''; charRailRootAt = 0;
+    if (charRailEnabled()) refreshCharRail({ force: true });
+    return { ok: true, project: '', locked: false };
+  }
+  const valid = validProjectRoot(root);
+  if (!valid) return { ok: false, error: '目录不存在或不是 PM 项目' };
+  config.data.projectLock = valid;
+  config.save();
+  charRailRoot = ''; charRailRootAt = 0;
+  if (charRailEnabled()) refreshCharRail({ force: true });
+  return { ok: true, project: valid, locked: true };
 });
 ipcMain.on('cmd:pet', (e, c) => sendPet('cmd', c));
 ipcMain.on('open-settings', (e, tab) => openSettings(tab));

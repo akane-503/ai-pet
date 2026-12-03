@@ -463,3 +463,71 @@ test('harness registry separates exclusive official harnesses from open API-capa
   assert.equal(hk.sourceBadge(null), null);
   assert.equal(hk.all().kimi.kind, 'exclusive');
 });
+
+test('project lock wins over recent input, persists through config and clears when the PM project vanishes', (t) => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const start = source.indexOf('const PROJECT_SOURCE_KINDS');
+  const end = source.indexOf('let transferDialog = null;');
+  assert.ok(start > 0 && end > start, '项目解析器应独立于交接来源');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-project-lock-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const locked = path.join(root, 'locked');
+  const other = path.join(root, 'other');
+  const plain = path.join(root, 'plain');
+  fs.mkdirSync(path.join(locked, '.team'), { recursive: true });
+  fs.mkdirSync(path.join(other, '.team'), { recursive: true });
+  fs.mkdirSync(plain, { recursive: true });
+  const now = Date.now();
+  let saves = 0;
+  const config = { data: { projectLock: locked, activity: {}, providers: [] }, save() { saves++; } };
+  const ctx = vm.createContext({
+    fs, path, config,
+    lastAgentWin: null,
+    winsnap: { titledWindows: () => [] },
+    activity: { routeForWindow: () => 'zcode' },
+    agents: () => [],
+    handoffApi: {
+      KINDS: { claude: 'claude', zcode: 'zcode' },
+      projectSessions: () => [{ ref: 'r1', project: other, at: now - 1000, title: 'other' }],
+    },
+    projectTarget: require('../src/main/project-target'),
+    transcriptDirs: () => ['fixture'],
+    log: () => {},
+  });
+  vm.runInContext(source.slice(start, end), ctx);
+  const valid = (value) => vm.runInContext('validProjectRoot', ctx)(value);
+  const pick = () => vm.runInContext('currentProjectWorkspace()', ctx);
+
+  // 锁校验：绝对路径 + 目录里真有 .team。
+  assert.equal(valid('relative-project'), '', '相对路径不能锁定');
+  assert.equal(valid(path.join(root, 'missing')), '', '目录不存在不能锁定');
+  assert.equal(valid(plain), '', '没有 .team 的目录不能锁定');
+  assert.equal(valid(locked), locked);
+  assert.equal(valid('  ' + locked + '  '), locked, '首尾空白应被忽略');
+
+  // 锁定优先于更新鲜的自动候选；返回值带 locked/lockRoot 供面板与 IPC 使用。
+  const picked = pick();
+  assert.equal(picked.project, locked);
+  assert.equal(picked.source, 'locked');
+  assert.equal(picked.locked, true);
+  assert.equal(picked.lockRoot, locked);
+  assert.equal(saves, 0, '有效锁定不写配置');
+
+  // 锁定目录失去 .team：自动清空并保存，回落到最近输入的自动候选。
+  fs.rmSync(path.join(locked, '.team'), { recursive: true, force: true });
+  const fallback = pick();
+  assert.equal(fallback.project, other);
+  assert.equal(fallback.locked, false);
+  assert.equal(fallback.lockRoot, '');
+  assert.equal(config.data.projectLock, '');
+  assert.equal(saves, 1, '失效锁定只清空一次并持久化');
+
+  // IPC 契约：存在 project:lock；空 root 解除；无效路径不改配置；有效路径写盘。
+  assert.match(source, /ipcMain\.handle\('project:lock',/);
+  assert.match(source, /if \(!root\) \{\s*\n\s*config\.data\.projectLock = '';\s*\n\s*config\.save\(\);/);
+  assert.match(source, /const valid = validProjectRoot\(root\);/);
+  assert.match(source, /if \(!valid\) return \{ ok: false, error: '目录不存在或不是 PM 项目' \};/);
+  assert.match(source, /config\.data\.projectLock = valid;\s*\n\s*config\.save\(\);/);
+  assert.match(source, /projectMode: lockRoot \? 'locked' : 'auto',/);
+  assert.match(source, /projectLocked: !!lockRoot,/);
+});

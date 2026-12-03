@@ -392,6 +392,9 @@ function buildRail(options = {}) {
   const radar = asObject(options.radar) || {};
   const rates = asObject(options.rates) || {};
   const now = Number.isFinite(options.now) ? options.now : Date.now();
+  // 项目来源模式：locked = 用户锁定；auto = 跟随最近真实输入。缺省按 auto。
+  const projectMode = options.projectMode === 'locked' ? 'locked' : 'auto';
+  const projectLocked = projectMode === 'locked' || options.projectLocked === true;
   const hosts = hostFacts(radar);
   const activityByHost = asObject(options.activityByHost) || {};
   const recentHosts = new Map(Object.entries(activityByHost).filter(([, at]) =>
@@ -653,6 +656,8 @@ function buildRail(options = {}) {
   return {
     generatedAt: radar.generatedAt || iso(options.now),
     project: asObject(radar.project) ? radar.project : { name: '', goal: '' },
+    projectMode,
+    projectLocked,
     entries,
     collapsed: entries.slice(0, COLLAPSED),
     expanded: entries.slice(0, EXPANDED),
