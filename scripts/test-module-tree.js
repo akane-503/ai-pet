@@ -9,7 +9,7 @@ const { trayPulse, writeAck, readAckLedger, buildCockpit } = require('../src/mai
 const { buildModuleTree } = require('../src/main/module-tree');
 const { readModuleProgress, buildTeamboard } = require('../src/main/module-status');
 const { projectTickets } = require('../src/main/project-status');
-const { buildRadar, diffRadar, readAcks, cherryVerdict } = require('../src/main/team-radar');
+const { buildRadar, diffRadar, readAcks, readWorktrees, cherryVerdict } = require('../src/main/team-radar');
 
 test('module tree is the project goal, then modules, with one gap line', () => {
   const long = '缺口'.repeat(90);
@@ -698,6 +698,42 @@ test('radar classifies worktrees into active, landed, scratch and orphan', () =>
   assert.deepEqual(radar.worktrees.summary, {
     total: 4, active: 1, landed: 1, scratch: 1, orphan: 1, cleanable: 1,
   });
+});
+
+test('radar only enriches worktrees referenced by the board and can skip per-tree git', async (t) => {
+  try { execFileSync('git', ['--version'], { stdio: 'ignore', windowsHide: true }); }
+  catch { t.skip('Git is unavailable'); return; }
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-radar-wt-'));
+  const root = path.join(folder, 'control');
+  const one = path.join(folder, 'one');
+  const two = path.join(folder, 'two');
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: 'pipe', windowsHide: true });
+  git('init', '-q', root);
+  git('-C', root, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid',
+    'commit', '-q', '--allow-empty', '-m', 'fixture');
+  git('-C', root, 'worktree', 'add', '-q', '-b', 'task/one', one);
+  git('-C', root, 'worktree', 'add', '-q', '-b', 'task/two', two);
+  fs.writeFileSync(path.join(two, 'dirty.txt'), 'x');
+
+  // 只有被引用的 one 补 head/status/log；two 保持未知（-1 / 空）。
+  const key = (value) => path.resolve(value).toLowerCase();
+  const wanted = await readWorktrees(root, { wanted: new Set([key(one)]) });
+  const byPath = new Map(wanted.map((tree) => [key(tree.path), tree]));
+  assert.equal(wanted.length, 3, '主仓 + 两个工作树');
+  assert.match(byPath.get(key(one)).head, /^[0-9a-f]{7,}$/);
+  assert.equal(byPath.get(key(two)).head, '');
+  assert.equal(byPath.get(key(two)).dirty, -1);
+  assert.equal(byPath.get(key(two)).headAt, '');
+
+  // enrich:false 时一条 per-tree git 都不跑。
+  const bare = await readWorktrees(root, { enrich: false });
+  assert.equal(bare.length, 3);
+  for (const tree of bare) {
+    assert.equal(tree.head, '');
+    assert.equal(tree.dirty, -1);
+    assert.equal(tree.headAt, '');
+  }
 });
 
 test('radar reads the local ack ledger and ignores unknown decisions', () => {

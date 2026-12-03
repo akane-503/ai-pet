@@ -104,22 +104,39 @@ function pointerAddress(value) {
   try { return String(koffi.address(value)); } catch (_) { return ''; }
 }
 
+// pid → 进程名 60 秒缓存：每秒枚举窗口时不再对每个窗口都 OpenProcess + 查询镜像路径。
+// 标题/类名/矩形仍然实时读取（前台识别依赖标题变化），这里只缓存稳定的进程身份。
+const PROCESS_NAME_TTL_MS = 60 * 1000;
+const PROCESS_NAME_MAX = 512;
+const processNameCache = new Map();
+
+function processNameOf(a, pid) {
+  const key = String(pid);
+  const now = Date.now();
+  const hit = processNameCache.get(key);
+  if (hit && now - hit.at < PROCESS_NAME_TTL_MS) return hit.name;
+  let name = '';
+  const handle = a.OpenProcess(0x1000 /* QUERY_LIMITED_INFORMATION */, false, pid);
+  if (handle) {
+    try {
+      pathSize[0] = pathBuf.length / 2;
+      if (a.QueryFullProcessImageNameW(handle, 0, pathBuf, pathSize)) {
+        name = utf16(pathBuf, pathSize[0]).split(/[\\/]/).pop();
+      }
+    } finally { a.CloseHandle(handle); }
+  }
+  processNameCache.delete(key);
+  processNameCache.set(key, { at: now, name });
+  while (processNameCache.size > PROCESS_NAME_MAX) processNameCache.delete(processNameCache.keys().next().value);
+  return name;
+}
+
 function identityOf(hwnd, a = null) {
   a = a || init(); if (!a) return {};
   const pid = [0];
   const n = a.GetClassNameW(hwnd, classBuf, classBuf.length / 2);
   a.GetWindowThreadProcessId(hwnd, pid);
-  let processName = '';
-  const handle = a.OpenProcess(0x1000 /* QUERY_LIMITED_INFORMATION */, false, pid[0]);
-  if (handle) {
-    try {
-      pathSize[0] = pathBuf.length / 2;
-      if (a.QueryFullProcessImageNameW(handle, 0, pathBuf, pathSize)) {
-        processName = utf16(pathBuf, pathSize[0]).split(/[\\/]/).pop();
-      }
-    } finally { a.CloseHandle(handle); }
-  }
-  return { pid: pid[0], processName, cls: n > 0 ? utf16(classBuf, n) : '' };
+  return { pid: pid[0], processName: processNameOf(a, pid[0]), cls: n > 0 ? utf16(classBuf, n) : '' };
 }
 
 const SKIP_CLASSES = new Set(['Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd', 'Windows.UI.Core.CoreWindow', 'ApplicationFrameWindow_Hidden']);

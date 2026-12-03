@@ -113,22 +113,12 @@
   .host:hover { background: var(--pet-halo); z-index: 2; }
   .host.selected { background: var(--panel-idle-soft); }
   .host:focus-visible, .more:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
-  .host.active .ring { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 38%, transparent); }
   /* 展开 200ms + 头像 30ms stagger；收起 140ms 反向。
      entering 只在窗口重新出现时短暂挂上，轮询重建行不会重播动画。 */
   .rail.entering .host, .rail.entering .more { animation: host-in 200ms var(--ease-out-soft) both; animation-delay: calc(var(--i, 0) * 30ms); }
   .rail.closing .host, .rail.closing .more { animation: host-out 140ms ease-in both; }
   @keyframes host-in { from { opacity: 0; transform: scale(.92) translateY(4px); } to { opacity: 1; transform: none; } }
   @keyframes host-out { to { opacity: 0; transform: scale(.96) translateY(3px); } }
-  @keyframes rr-shake {
-    0%, 100% { transform: translateX(0); }
-    30% { transform: translateX(-2px); }
-    60% { transform: translateX(2px); }
-  }
-  @keyframes rr-bounce {
-    0%, 100% { transform: translateY(0); }
-    45% { transform: translateY(-3px); }
-  }
   /* 召唤态默认只露头像 + 状态环；工单 chip / 额度条 / 标题等详情点开才看。 */
   .rail.compact { max-width: 620px; }
   .rail.compact .chip, .rail.compact .title, .rail.compact .quota, .rail.compact .qtext,
@@ -151,18 +141,17 @@
   }
   .host[data-mono="1"] .face { display: none; }
   .host[data-mono="1"] .mono { display: flex; }
-  /* 四态：在做（呼吸） / 等你确认（剪贴板角标+数字） / 卡住（警示+灰罩） / 空闲（降饱和） */
-  .host[data-state="working"] .ring { border-color: var(--color-ok); animation: rr-breathe 1.8s var(--ease-out-soft) infinite; }
-  .host[data-state="confirm"] .ring { border-color: var(--color-warn); animation: rr-bounce 1.8s var(--ease-out-soft) infinite; }
-  .host[data-state="blocked"] .ring { border-color: var(--color-danger); animation: rr-shake 2.2s ease-in-out infinite; }
+  /* 四态：在做 / 等你确认 / 卡住 / 空闲。用静态边框色 + 轻微光晕表达，
+     不再跑 infinite 动画：值守条常驻置顶窗，持续出帧会白占 GPU。 */
+  .host[data-state="working"] .ring { border-color: var(--color-ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-ok) 16%, transparent); }
+  .host[data-state="confirm"] .ring { border-color: var(--color-warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-warn) 16%, transparent); }
+  .host[data-state="blocked"] .ring { border-color: var(--color-danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-danger) 16%, transparent); }
   .host[data-state="blocked"] .face, .host[data-state="blocked"] .mono { filter: grayscale(.85) brightness(.92); }
   .host[data-state="idle"][data-recent="true"] .ring { border-color: var(--color-ok); }
+  /* 当前宿主的高亮放在四态之后，保证它仍然最醒目。 */
+  .host.active .ring { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 38%, transparent); }
   .host[data-placeholder="true"] .face, .host[data-placeholder="true"] .mono {
     filter: grayscale(.65) saturate(.55); opacity: .82;
-  }
-  @keyframes rr-breathe {
-    0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-ok) 0%, transparent); }
-    50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-ok) 26%, transparent); }
   }
   .badge {
     position: absolute; top: -3px; right: -4px; min-width: 16px; height: 16px; padding: 0 3px;

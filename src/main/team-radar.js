@@ -15,7 +15,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 
-const { samePath, cliPath } = require('./project-status');
+const { cliPath } = require('./project-status');
 const { readAckLedger, ackProjectKey, ackForTicket } = require('./cockpit');
 const cursorModel = require('./cursor-model');
 const claudeSessions = require('./claude-sessions');
@@ -83,8 +83,40 @@ const HOST_STATES = new Set(['ok', 'low', 'exhausted']);
 const WORKTREE_SCRATCH_TOKENS = ['product-', 'install-', 'local-', '-local', 'before-'];
 
 const CACHE_MS = 60 * 1000;
+const GIT_FACT_TTL_MS = 5 * 60 * 1000;
+const STATUS_FAIL_TTL_MS = 10 * 60 * 1000;
+const WORKTREE_FACT_MAX = 128;
+const BRANCH_FACT_MAX = 256;
+const MERGE_FACT_MAX = 256;
+const PATH_CACHE_MAX = 512;
+const PATH_CACHE_TTL_MS = 5 * 60 * 1000;
+
 const radarCache = new Map();
 const statusCache = new Map();
+// 本机旧版 CLI 会把 status --json 报成 bad status：失败也记 10 分钟，
+// 免得每次 60 秒刷新都白等一次 1.8 秒的进程启动。
+const statusFailCache = new Map();
+// 工作树的 head/status/log：只给被看板/票据引用的树补，5 分钟内不重复 spawn。
+const worktreeFactsCache = new Map();
+// 分支落地事实与 mergeSha 祖先结论：key 带 main 头，main 一变自然失效。
+const branchFactsCache = new Map();
+const mergeFactsCache = new Map();
+// 工作树路径的 realpath：雷达里最热的系统调用，同一路径只算一次。
+const canonicalCache = new Map();
+
+function cacheRead(map, key, ttlMs, now = Date.now()) {
+  const hit = map.get(key);
+  if (!hit) return null;
+  if (now - hit.at >= ttlMs) { map.delete(key); return null; }
+  return hit.value;
+}
+
+/** 超过上限丢最旧（Map 插入序）：删掉再写回，命中会顺带续期顺序。 */
+function cacheWrite(map, key, value, max, now = Date.now()) {
+  map.delete(key);
+  map.set(key, { at: now, value });
+  while (max > 0 && map.size > max) map.delete(map.keys().next().value);
+}
 
 function oneLine(value, max) {
   const text = String(value ?? '').replace(/\s+/g, ' ').trim();
@@ -224,9 +256,38 @@ function landedOf(fact, mergeSha, gitFacts) {
   return 'unknown';
 }
 
-function treeFor(worktrees, worktree) {
+/** 工作树路径对比：realpath 只算一次并缓存；路径不存在时退回 resolve。 */
+function canonicalPath(value) {
+  const text = String(value || '');
+  if (!text) return '';
+  const cached = cacheRead(canonicalCache, text, PATH_CACHE_TTL_MS);
+  if (cached) return cached;
+  let resolved;
+  try { resolved = fs.realpathSync.native(text); } catch { resolved = path.resolve(text); }
+  cacheWrite(canonicalCache, text, resolved, PATH_CACHE_MAX);
+  return resolved;
+}
+
+function sameTreePath(a, b) {
+  return !!a && !!b && path.relative(canonicalPath(a), canonicalPath(b)) === '';
+}
+
+/** 一次建好 规范路径 → 树 的索引；140 张票 × 100 棵树不再逐对进系统调用。 */
+function treeIndexOf(trees) {
+  const index = new Map();
+  for (const tree of trees) {
+    const key = tree && canonicalPath(tree.path);
+    if (key && !index.has(key)) index.set(key, tree);
+  }
+  return index;
+}
+
+function treeFor(trees, index, worktree) {
   if (!worktree) return null;
-  return worktrees.find((tree) => samePath(tree.path, worktree)) || null;
+  const hit = index ? index.get(canonicalPath(worktree)) : null;
+  if (hit) return hit;
+  // 大小写/别名差异兜底；canonical 已缓存，这里只是字符串比较。
+  return trees.find((tree) => sameTreePath(tree.path, worktree)) || null;
 }
 
 function activityFromRun(run, now) {
@@ -250,7 +311,7 @@ function activityOf({ run, runLog, tree, now }) {
 }
 
 function pmItem(ticket, context) {
-  const { now, workers, modules, worktrees, gitFacts, runLogs, leases } = context;
+  const { now, workers, modules, worktrees, treeIndex, gitFacts, runLogs, leases } = context;
   const assignment = asObject(ticket.assignment) || {};
   const workerId = oneLine(assignment.workerId, 80);
   const worker = workers.find((item) => asObject(item) && (item.ticketId === ticket.id
@@ -263,7 +324,7 @@ function pmItem(ticket, context) {
   const host = oneLine(workerStatus.host, 24);
   const run = sanitizeRun(workerStatus.run);
   const runLog = workerId ? runLogs.get(workerId) || null : null;
-  const tree = treeFor(worktrees, worktree);
+  const tree = treeFor(worktrees, treeIndex, worktree);
   const activity = activityOf({ run, runLog, tree, now });
   const reports = Array.isArray(ticket.reports) ? ticket.reports.filter((report) => asObject(report)) : [];
   const last = reports.length ? reports[reports.length - 1] : null;
@@ -305,7 +366,7 @@ function pmItem(ticket, context) {
 }
 
 function legacyItem(id, task, context) {
-  const { now, worktrees, gitFacts, runLogs } = context;
+  const { now, worktrees, treeIndex, gitFacts, runLogs } = context;
   const key = oneLine(task.id || id, 40);
   const dispatch = asObject(task.dispatch) || {};
   const evidence = Array.isArray(task.evidence) ? task.evidence.filter((item) => asObject(item)) : [];
@@ -315,7 +376,7 @@ function legacyItem(id, task, context) {
   const branch = oneLine(dispatch.branch, 200);
   const mergeSha = oneLine(asObject(task.integration) && task.integration.mergeSha, 64);
   const needsHuman = !!task.needsHuman || !!(last && last.needsHuman);
-  const tree = treeFor(worktrees, worktree);
+  const tree = treeFor(worktrees, treeIndex, worktree);
   const runLog = runLogs.get(key) || null;
   const activity = activityOf({ run: null, runLog, tree, now });
   const lease = asObject(task.claim) && Number.isFinite(Number(task.claim.expiresAt))
@@ -520,11 +581,13 @@ function classifyWorktrees(trees, items) {
   const groups = { active: [], landed: [], scratch: [], orphan: [] };
   const referenced = new Set();
   const refs = new Map();
+  const index = treeIndexOf(trees);
   for (const item of items) {
     const owners = item.legacy ? [item, item.legacy] : [item];
     for (const owner of owners) {
       if (!owner.worktree) continue;
-      const tree = trees.find((candidate) => samePath(candidate.path, owner.worktree));
+      const tree = index.get(canonicalPath(owner.worktree))
+        || trees.find((candidate) => sameTreePath(candidate.path, owner.worktree));
       if (!tree) continue;
       const key = tree.path.toLowerCase();
       referenced.add(key);
@@ -644,6 +707,7 @@ function buildRadar(input = {}) {
     modules,
     leases: status && Array.isArray(status.leases) ? status.leases.filter((item) => asObject(item)) : [],
     worktrees,
+    treeIndex: treeIndexOf(worktrees),
     gitFacts,
     runLogs: input.runLogs instanceof Map ? input.runLogs : new Map(),
   };
@@ -853,12 +917,48 @@ function cherryVerdict(stdout) {
   return notUpstream === 0 && upstream > 0 ? 'content' : false;
 }
 
-async function readBranch(root, branch, main, mainSha = '') {
-  let head = '';
-  try { head = (await git(root, ['rev-parse', '--verify', branch], 4000)).trim(); } catch { head = ''; }
+/** 一次拿全部分支头；失败返回 null，调用方退回逐分支 rev-parse。 */
+async function readBranchHeads(root) {
+  try {
+    const out = await git(root, ['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads'], 6000);
+    const heads = new Map();
+    for (const line of String(out || '').split('\n')) {
+      const text = line.trim();
+      if (!text) continue;
+      const space = text.lastIndexOf(' ');
+      if (space <= 0) continue;
+      heads.set(text.slice(0, space).trim(), text.slice(space + 1).trim());
+    }
+    return heads;
+  } catch { return null; }
+}
+
+/** 一次问出所有已并入 main 的本地分支；失败返回 null，调用方退回逐分支 merge-base。 */
+async function readMergedBranches(root) {
+  try {
+    const out = await git(root, ['for-each-ref', '--merged=main', '--format=%(refname:short)', 'refs/heads'], 6000);
+    return new Set(String(out || '').split('\n').map((line) => line.trim()).filter(Boolean));
+  } catch { return null; }
+}
+
+/**
+ * @param {{ heads?: Map<string,string>|null, merged?: Set<string>|null }} [known]
+ *   heads/merged 是批量查询结果；缺失（null/undefined）时逐分支退回 rev-parse / merge-base。
+ */
+async function readBranch(root, branch, main, mainSha = '', known = {}) {
+  let head;
+  if (known.heads instanceof Map) head = known.heads.get(branch) || '';
+  else {
+    head = '';
+    try { head = (await git(root, ['rev-parse', '--verify', branch], 4000)).trim(); } catch { head = ''; }
+  }
+  // 分支不存在（或还是空分支）：与以前 rev-parse 失败后的结论一致。
+  if (!head) return { landed: 'unknown', changedFiles: null, head: '' };
   // 与 main 同头 = 还没有自己的提交，不算落地（见 landedOf 的说明）。
-  if (head && sameRevision(head, mainSha)) return { landed: false, changedFiles: 0, head };
-  const ancestor = await isAncestor(root, branch, main);
+  if (sameRevision(head, mainSha)) return { landed: false, changedFiles: 0, head };
+  let ancestor;
+  if (known.merged instanceof Set) ancestor = known.merged.has(branch) ? true : false;
+  else ancestor = await isAncestor(root, branch, main);
   let landed = 'unknown';
   if (ancestor === true) landed = 'ancestor';
   else if (ancestor === false) {
@@ -867,7 +967,10 @@ async function readBranch(root, branch, main, mainSha = '') {
     } catch { landed = 'unknown'; }
   }
   let changedFiles = null;
-  if (landed !== 'unknown') {
+  if (landed === 'ancestor') {
+    // 祖先分支的 main...branch 必为空，省掉一次 diff。
+    changedFiles = 0;
+  } else if (landed !== 'unknown') {
     try {
       const out = await git(root, ['diff', '--name-only', `${main}...${branch}`]);
       changedFiles = out.split('\n').map((line) => line.trim()).filter(Boolean).length;
@@ -876,7 +979,29 @@ async function readBranch(root, branch, main, mainSha = '') {
   return { landed, changedFiles, head };
 }
 
-async function readWorktrees(root) {
+/** 单棵树的 head/status/log 三条事实；同一路径 5 分钟内复用，避免每轮刷新都 spawn。 */
+async function readTreeFacts(treePath, now = Date.now()) {
+  const key = String(treePath).toLowerCase();
+  const cached = cacheRead(worktreeFactsCache, key, GIT_FACT_TTL_MS, now);
+  if (cached) return cached;
+  const opts = { timeout: 4000 };
+  const [head, status, headAt] = await Promise.all([
+    git(treePath, ['rev-parse', '--short', 'HEAD'], opts.timeout).then((out) => out.trim()).catch(() => ''),
+    git(treePath, ['status', '--porcelain', '-z'], opts.timeout)
+      .then((out) => out.split('\0').filter(Boolean).length).catch(() => -1),
+    git(treePath, ['log', '-1', '--format=%cI'], opts.timeout).then((out) => out.trim()).catch(() => ''),
+  ]);
+  const facts = { head, dirty: status < 0 ? -1 : status, headAt };
+  cacheWrite(worktreeFactsCache, key, facts, WORKTREE_FACT_MAX, now);
+  return facts;
+}
+
+/**
+ * 工作树列表。只跑一次 `git worktree list`；per-tree 的 head/status/log 只为
+ * `options.wanted`（小写绝对路径 Set）补齐，其余树保持 head:''、dirty:-1、headAt:''。
+ * `options.enrich === false` 时一条 per-tree git 都不跑；未给 wanted 的调试调用保留全量行为。
+ */
+async function readWorktrees(root, options = {}) {
   let stdout = '';
   try {
     stdout = await git(root, ['worktree', 'list', '--porcelain', '-z'], 4000);
@@ -893,17 +1018,15 @@ async function readWorktrees(root) {
       dirty: -1,
     };
   }).filter((tree) => path.isAbsolute(tree.path));
+  if (options.enrich === false) return trees;
+  const wanted = options.wanted instanceof Set ? options.wanted : null;
+  const now = Date.now();
   await Promise.all(trees.map(async (tree) => {
-    const opts = { timeout: 4000 };
-    const [head, status, headAt] = await Promise.all([
-      git(tree.path, ['rev-parse', '--short', 'HEAD'], opts.timeout).then((out) => out.trim()).catch(() => ''),
-      git(tree.path, ['status', '--porcelain', '-z'], opts.timeout)
-        .then((out) => out.split('\0').filter(Boolean).length).catch(() => -1),
-      git(tree.path, ['log', '-1', '--format=%cI'], opts.timeout).then((out) => out.trim()).catch(() => ''),
-    ]);
-    tree.head = head;
-    tree.dirty = status < 0 ? -1 : status;
-    tree.headAt = headAt;
+    if (wanted && !wanted.has(wantedKey(tree.path))) return;
+    const facts = await readTreeFacts(tree.path, now);
+    tree.head = facts.head;
+    tree.dirty = facts.dirty;
+    tree.headAt = facts.headAt;
   }));
   return trees;
 }
@@ -951,13 +1074,27 @@ async function readHostConfig(root) {
 
 async function readStatus(root, runStatus) {
   const run = typeof runStatus === 'function' ? runStatus : runTeamStatus;
+  const key = root.toLowerCase();
+  const now = Date.now();
+  // 默认 CLI 的确定性失败（例如旧版没有 status --json）10 分钟内直接复述，
+  // 不再每分钟白等一次进程启动。注入的 runStatus 不进失败缓存，保持可测。
+  if (run === runTeamStatus) {
+    const failed = cacheRead(statusFailCache, key, STATUS_FAIL_TTL_MS, now);
+    if (failed) {
+      const lastOk = statusCache.get(key);
+      if (lastOk) return lastOk.value;
+      throw failed;
+    }
+  }
   try {
     const status = await run(root);
     if (!asObject(status) || status.schemaVersion !== 1) throw new Error('bad status');
-    statusCache.set(root.toLowerCase(), { at: Date.now(), value: status });
+    statusCache.set(key, { at: now, value: status });
+    statusFailCache.delete(key);
     return status;
   } catch (error) {
-    const cached = statusCache.get(root.toLowerCase());
+    const cached = statusCache.get(key);
+    if (run === runTeamStatus) cacheWrite(statusFailCache, key, error, 0, now);
     if (cached) return cached.value;
     throw error;
   }
@@ -1004,18 +1141,41 @@ function mergedShasOf(legacyBoard) {
   return [...shas];
 }
 
-/** 每个分支的 git 事实可以并行；结果按 60 秒缓存由上层负责。 */
+/** 每个分支的 git 事实 5 分钟内复用；key 带 main 头，main 一变自然失效。 */
 async function readGitFacts(root, { branches = [], mergeShas = [] } = {}) {
   const facts = { main: '', branches: {}, merged: [], unknownShas: [], worktrees: [] };
+  const now = Date.now();
   try {
     facts.main = (await git(root, ['rev-parse', 'main'], 4000)).trim();
   } catch { facts.main = ''; }
   if (!facts.main) return facts;
-  await Promise.all(branches.filter(Boolean).map(async (branch) => {
-    facts.branches[branch] = await readBranch(root, branch, 'main', facts.main);
-  }));
+  const rootKey = root.toLowerCase();
+  const list = branches.filter(Boolean);
+  const pending = [];
+  for (const branch of list) {
+    const key = `${rootKey}\0${facts.main}\0${branch}`;
+    const cached = cacheRead(branchFactsCache, key, GIT_FACT_TTL_MS, now);
+    if (cached) facts.branches[branch] = cached;
+    else pending.push(branch);
+  }
+  // 有未命中时才批量取 heads / 已并入 main 的分支：127 条分支共用的两条事实
+  // 不再各自 spawn 一次 rev-parse + merge-base。
+  if (pending.length) {
+    const [heads, merged] = await Promise.all([readBranchHeads(root), readMergedBranches(root)]);
+    await Promise.all(pending.map(async (branch) => {
+      const fact = await readBranch(root, branch, 'main', facts.main, { heads, merged });
+      facts.branches[branch] = fact;
+      cacheWrite(branchFactsCache, `${rootKey}\0${facts.main}\0${branch}`, fact, BRANCH_FACT_MAX, now);
+    }));
+  }
   await Promise.all(mergeShas.filter(Boolean).map(async (sha) => {
-    const verdict = await isAncestor(root, sha, 'main');
+    const key = `${rootKey}\0${facts.main}\0${sha}`;
+    let verdict = cacheRead(mergeFactsCache, key, GIT_FACT_TTL_MS, now);
+    if (verdict === null) {
+      verdict = await isAncestor(root, sha, 'main');
+      // null 是「问不到」，不缓存；下次还要再问。
+      if (verdict !== null) cacheWrite(mergeFactsCache, key, verdict, MERGE_FACT_MAX, now);
+    }
     if (verdict === true) facts.merged.push(sha);
     else if (verdict === null) facts.unknownShas.push(sha);
   }));
@@ -1024,12 +1184,49 @@ async function readGitFacts(root, { branches = [], mergeShas = [] } = {}) {
   return facts;
 }
 
+/** 引用路径的缓存键：统一绝对路径/分隔符后再小写；git 与看板在 Windows 上的斜杠写法可能不同。 */
+function wantedKey(value) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  return path.resolve(text).toLowerCase();
+}
+
+/** 被看板/票据引用的工作树绝对路径（小写）；只有这些树值得补 per-tree git 事实。 */
+function wantedWorktrees(tickets, legacyBoard) {
+  const wanted = new Set();
+  const add = (value) => {
+    if (typeof value !== 'string') return;
+    const text = value.trim();
+    if (text && path.isAbsolute(text)) wanted.add(wantedKey(text));
+  };
+  for (const ticket of tickets) {
+    if (!asObject(ticket)) continue;
+    const assignment = asObject(ticket.assignment);
+    if (assignment) add(assignment.worktree);
+    add(ticket.worktree);
+    // pmItem 把 launch.cwd 当作 worktree 的兜底来源。
+    const launch = asObject(ticket.launch);
+    if (launch) add(launch.cwd);
+  }
+  const tasks = legacyBoard && asObject(legacyBoard.tasks) ? Object.values(legacyBoard.tasks) : [];
+  for (const task of tasks) {
+    if (!asObject(task)) continue;
+    add(task.worktree);
+    const dispatch = asObject(task.dispatch);
+    if (dispatch) add(dispatch.worktree);
+  }
+  return wanted;
+}
+
 async function collectInputs(root, options) {
-  const [status, tickets, legacyBoard, worktrees, runLogs, hostConfig] = await Promise.all([
+  // status/tickets/board 便宜，而且决定哪些工作树被引用：先并行读，再只给被引用的树补 git 事实。
+  const [status, tickets, legacyBoard] = await Promise.all([
     readStatus(root, options.runStatus).catch(() => null),
     readTickets(root),
     readLegacyBoard(root),
-    readWorktrees(root),
+  ]);
+  const [worktrees, runLogs, hostConfig] = await Promise.all([
+    readWorktrees(root, { wanted: wantedWorktrees(tickets, legacyBoard) }),
     readRunLogs(root),
     readHostConfig(root),
   ]);
@@ -1043,12 +1240,19 @@ async function collectInputs(root, options) {
 function clearRadarCache() {
   radarCache.clear();
   statusCache.clear();
+  statusFailCache.clear();
+  worktreeFactsCache.clear();
+  branchFactsCache.clear();
+  mergeFactsCache.clear();
+  canonicalCache.clear();
 }
 
 /**
- * 读一次真实项目，生成雷达。git/工作树/status 的事实缓存 60 秒（规格 2.4），
- * 每次调用都重新读验收台账并重算心跳，所以用户点完「通过/有问题」不用等缓存过期。
- * status --json 失败时回退上一份成功结果；再失败就只靠旧板与 git 出模型。
+ * 读一次真实项目，生成雷达。整份输入缓存 60 秒；其中工作树事实、分支事实与
+ * mergeSha 祖先结论各自缓存 5 分钟。每次调用都重新读验收台账并重算心跳，
+ * 所以用户点完「通过/有问题」不用等缓存过期。
+ * status --json 失败时回退上一份成功结果（失败结论缓存 10 分钟）；
+ * 再失败就只靠旧板与 git 出模型。
  */
 async function readRadar(options = {}) {
   const root = options.projectRoot;

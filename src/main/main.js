@@ -52,7 +52,8 @@ if (dataDirArg) app.setPath('userData', path.resolve(dataDirArg.slice('--data-di
 else app.setPath('userData', path.join(app.getPath('appData'), EDITION.oldName));
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
-app.commandLine.appendSwitch('disable-renderer-backgrounding');
+// 全局 disable-renderer-backgrounding 已移除：设置页/架构页等普通窗口该被节流就节流；
+// 桌宠与值守条窗口各自带 backgroundThrottling:false，前台跟手不受影响。
 if (IS_WIN) app.setAppUserModelId(app.isPackaged ? EDITION.id : process.execPath);
 app.on('browser-window-created', (_event, win) => {
   // 设置是普通窗口：要能最小化到任务栏。桌宠、面板、转接菜单仍不占任务栏。
@@ -1162,6 +1163,8 @@ let charRailRoot = '', charRailRootAt = 0, charRailLastError = '', charRailPrevR
 let charRailLoadDone = false, charRailNoProject = false, charRailLastResizeLog = '';
 let charRailRadar = null, charRailPrevConfirmTotal = null, charRailRelevant = 0, charRailCloseTimer = null;
 let charRailSummoned = false, charRailPinned = false, charRailHideTimer = null, charRailLeaveTimer = null;
+// 隐藏（summon 未召唤）时不必每 30 秒都跑雷达：距上次成功刷新 <90 秒直接跳过这一 tick。
+let charRailLastOkAt = 0;
 // T-073：ziagent 小气泡/悬停卡与桌宠主气泡互斥。卡片打开时先把值守条事件气泡收进 deferred，
 // 卡片收起后再按新鲜 TTL 补显；主气泡那边由 charrail-overlay 通知让位/恢复。
 let charRailOverlay = bubbleYield.overlayState(null);
@@ -1704,6 +1707,9 @@ function hideCharRail(reason = '') {
 async function refreshCharRail(options = {}) {
   if (!charRailEnabled()) return;
   if (!charRailWin || charRailWin.isDestroyed() || charRailBusy) return;
+  // 值守条隐藏且 90 秒内刚刷新成功：这次 30 秒 tick 直接跳过；展开/常显仍按 30 秒刷新。
+  if (!options.force && charRailModeValue() !== 'always' && !charRailSummoned
+    && charRailLastOkAt && Date.now() - charRailLastOkAt < 90000) return;
   const root = charRailProject();
   if (!root) { hideCharRail('没有找到带 .team 的项目'); return; }
   if (charRailPrevRoot && charRailPrevRoot !== root) clearCharRailPreview();
@@ -1793,6 +1799,7 @@ async function refreshCharRail(options = {}) {
     charRailRoot = root;
     charRailModel = model;
     charRailReadyData = model.entries.length > 0;
+    charRailLastOkAt = Date.now();
     charRailNoProject = !charRailReadyData;
     // 「N 项等你确认」每天最多一次；首次快照只记基线，避免启动就弹。
     const prevConfirm = sameProject ? charRailPrevConfirmTotal : null;
@@ -2336,6 +2343,9 @@ function openTransferPicker(source) {
   if (!canUseHandoff()) return;
   if (handoffJob) { lastSaid=''; pushHandoff(); return; }
   if (transferDialog && !transferDialog.win.isDestroyed()) {placeTransferMenu();transferDialog.win.focus();return;}
+  // 只有转接菜单用得到窗口/会话枚举：在这里 fire-and-forget 预热，失败按需再起，不占启动内存。
+  try { windowScan.warmup(); } catch (_) { /* 预热失败按需再起 */ }
+  try { sessionScan.warmup(); } catch (_) { /* 同上 */ }
   // 来源用最近一次前台识别结果，不再为了「复核窗口还在不在」等一次进程启动/枚举：
   // 菜单立刻出现；来源失效时 transfer:start 会给出错误，工作区探测也有超时降级。
   const resolved = source === undefined ? currentHandoffSource() : source;
@@ -3570,11 +3580,11 @@ app.whenReady().then(() => {
     config.save(); updateTrayMenu(); pushData();
   });
   refreshAll({ force: true, reason: 'startup' });
-  // 预热窗口/会话 worker：部分机器 utilityProcess 冷启动要 4 秒，别让第一次转接撞上。
-  setTimeout(() => { try { windowScan.warmup(); } catch (_) { /* 预热失败按需再起 */ } try { sessionScan.warmup(); } catch (_) { /* 同上 */ } }, 1200);
   scheduleRefresh();
   activityTimer = setInterval(checkActivity, 10000);
-  setInterval(() => { updateScreenAreas(); checkWindows(); }, 1000); checkWindows();
+  // 前台窗口 1 秒一次（角色跟手）；任务栏/工作区探测 5 秒一次即可，首次仍在 whenReady 开头立即跑。
+  setInterval(checkWindows, 1000); checkWindows();
+  setInterval(updateScreenAreas, 5000);
   setInterval(checkQuotaResets, 15000);
   setInterval(checkGiftReminders, 60000);
   powerMonitor.on('resume', () => setTimeout(() => refreshAll({ force: true, reason: 'resume' }), 5000));
