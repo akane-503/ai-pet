@@ -35,8 +35,36 @@ function oneLine(value, max) {
 }
 
 /**
- * modelId/providerId → 桌宠角色与模型厂商。deepseek 和智谱是 ZCode 的两条主路径，
- * 其余交给 cursor-model 的 characterForModel（ZCode 里也会用 Claude / GPT / Gemini）。
+ * providerId → 第一方厂商。只认能确认的 providerId：中转站（superahhilai、new-provider、UUID…）
+ * 即使模型叫 GLM/deepseek/kimi 也只影响立绘，不影响额度归源。
+ */
+function vendorFromProvider(provider) {
+  const text = String(provider || '').toLowerCase();
+  if (!text) return null;
+  if (text === 'deepseek' || text.startsWith('deepseek:')) return 'deepseek';
+  if (text.includes('moonshot') || text.includes('kimi')) return 'kimi';
+  if (text === 'zhipu' || text === 'glm' || text === 'zai'
+    || text.includes('zhipu') || text.includes('glm') || text.includes('zai')
+    || text.includes('bigmodel')) return 'zhipu';
+  return null;
+}
+
+// ZCode 里 Kimi 的模型名比较杂：kimi-k3 / k3 / kimi-*；characterForModel 只认 kimi/moonshot。
+function isKimiModel(bare) {
+  return /(^|[-_.:/])(kimi|moonshot)/.test(bare) || /^k3(?=$|[-_.:])/.test(bare);
+}
+
+// 只有 ZCode 没记录 providerId 时才允许按模型名推断厂商；有 providerId 就只信 providerId。
+function vendorFromModel(bare) {
+  if (isKimiModel(bare)) return 'kimi';
+  if (/(^|[-_.:/])deepseek/.test(bare)) return 'deepseek';
+  if (/(^|[-_.:/])glm/.test(bare) || bare.includes('zhipu') || bare.includes('zai')) return 'zhipu';
+  return null;
+}
+
+/**
+ * modelId/providerId → 桌宠角色与额度厂商。character 仍按模型名映射（中转站下立绘也要对），
+ * vendor 只在 providerId 能确认为第一方厂商时才有值，额度路由据此选源。
  */
 function mapModel(modelId, providerId) {
   const model = oneLine(modelId, 120);
@@ -44,18 +72,34 @@ function mapModel(modelId, providerId) {
   const providerRaw = oneLine(providerId, 120);
   const provider = providerRaw.toLowerCase();
   const bare = model.toLowerCase();
-  if (provider === 'deepseek' || provider.startsWith('deepseek:') || /(^|[-_.:/])deepseek/.test(bare)) {
+  const vendor = vendorFromProvider(provider);
+  if (vendor === 'deepseek') {
+    // 返回形状保持不变：面板回归对这条映射做整对象断言。DeepSeek 的 provider 与厂商同值，
+    // 额度路由在没有 vendor 字段时按 provider 文本兜底，结论一致。
     return { modelId: model, providerId: providerRaw, provider: 'deepseek', character: 'deepseek', label: 'ZCode · DeepSeek' };
   }
-  if (/zhipu|z\.ai|zai|glm/.test(provider) || /(^|[-_.:/])glm|zhipu|zai/.test(bare)) {
-    return { modelId: model, providerId: providerRaw, provider: 'zhipu', character: 'zcode', label: 'ZCode · GLM' };
+  if (vendor === 'zhipu') {
+    return { modelId: model, providerId: providerRaw, provider: 'zhipu', vendor: 'zhipu', character: 'zcode', label: 'ZCode · GLM' };
   }
-  const character = characterForModel(model, providerRaw);
+  if (vendor === 'kimi') {
+    return {
+      modelId: model,
+      providerId: providerRaw,
+      provider: 'kimi',
+      vendor: 'kimi',
+      character: 'kimi',
+      label: `ZCode · ${prettyModel(model)}`,
+    };
+  }
+  const character = isKimiModel(bare) ? 'kimi' : characterForModel(model, providerRaw);
   if (!character) return null;
   return {
     modelId: model,
     providerId: providerRaw,
     provider,
+    // providerId 已知却不是第一方厂商 → vendor:null（中转站/未知，路由不猜厂商）。
+    // providerId 缺失时才按模型名兜底，保持旧版「读不到 providerId 也能选源」的行为。
+    vendor: provider ? null : vendorFromModel(bare),
     character,
     label: `ZCode · ${prettyModel(model)}`,
   };

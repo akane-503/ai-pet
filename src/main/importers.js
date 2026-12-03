@@ -82,6 +82,15 @@ function geminiCandidates() {
   return [{ baseUrl, apiKey, from: '~/.gemini/.env' }];
 }
 
+// ZCode 的 providerRules 里也可能配了 Kimi API（moonshot-kimi / kimi-code-*）。
+// 只取 base/Key 供「填入」，不打印 Key；识别逻辑与启动补种共用 providers/moonshot。
+function kimiCandidates() {
+  try {
+    const found = require('./providers/moonshot').detectFromZcode({ home: HOME });
+    return found ? [{ baseUrl: found.baseUrl, apiKey: found.apiKey, from: found.from || 'ZCode Kimi API' }] : [];
+  } catch (_) { return []; }
+}
+
 function classify(baseUrl) {
   const u = String(baseUrl || '').toLowerCase();
   if (u.includes('bigmodel.cn') || u.includes('z.ai')) return 'zhipu';
@@ -94,7 +103,12 @@ function scan() {
   const relays = [...claudeSettingsCandidates(), ...ccSwitchCandidates()];
   return {
     deepseek: findDeepSeekKey(),
-    relays: [...relays.map((r) => ({ ...r, type: classify(r.baseUrl) })), ...zcodeCandidates().map((r) => ({ ...r, type: 'zhipu' })), ...geminiCandidates().map((r) => ({ ...r, type: 'gemini' }))],
+    relays: [
+      ...relays.map((r) => ({ ...r, type: classify(r.baseUrl) })),
+      ...zcodeCandidates().map((r) => ({ ...r, type: 'zhipu' })),
+      ...geminiCandidates().map((r) => ({ ...r, type: 'gemini' })),
+      ...kimiCandidates().map((r) => ({ ...r, type: 'moonshot' })),
+    ],
     codexAuth: exists(path.join(HOME, '.codex', 'auth.json')),
     claudeCreds: require('./activity').detectClaudeDirs({}).map((d) => path.join(d, '.credentials.json')).filter(exists),
     geminiCreds: exists(path.join(HOME, '.gemini', 'oauth_creds.json')),
