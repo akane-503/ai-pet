@@ -3089,6 +3089,40 @@ test('zcode role keeps its own Zhipu plan for rest and card while a deepseek rol
   assert.equal(portrait(context({ snapshots: { deepseek: low } }), 'zcode'), null);
 });
 
+test('char rail caches the project root for 20 seconds and force re-detects on summon', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  let now = 1_000_000;
+  let workspace = 'C:/projects/alpha';
+  const logs = [];
+  const ctx = vm.createContext({
+    Date: { now: () => now },
+    canUsePm: () => true,
+    currentProjectWorkspace: () => ({ project: workspace }),
+    log: (...args) => logs.push(args),
+  });
+  vm.runInContext('let charRailRoot = "", charRailRootAt = 0;', ctx);
+  const start = source.indexOf('const CHARRAIL_PROJECT_TTL');
+  const end = source.indexOf('function createCharRailWindow');
+  assert.ok(start >= 0 && end > start, 'charRailProject block missing');
+  vm.runInContext(source.slice(start, end), ctx);
+  const project = () => vm.runInContext('charRailProject()', ctx);
+  const forced = () => vm.runInContext('charRailProject(true)', ctx);
+
+  assert.equal(project(), 'C:/projects/alpha');
+  workspace = 'C:/projects/beta';
+  now += 19_990;
+  assert.equal(project(), 'C:/projects/alpha', '20 秒内沿用缓存');
+  now += 11; // 20 001ms：缓存过期，自动重算
+  assert.equal(project(), 'C:/projects/beta');
+  assert.deepEqual(logs.map((entry) => entry[1]), ['C:/projects/alpha', 'C:/projects/beta'], '根变化时打 project -> 日志');
+
+  workspace = 'C:/projects/gamma';
+  now += 1;
+  assert.equal(project(), 'C:/projects/beta', '刚重算过仍走缓存');
+  assert.equal(forced(), 'C:/projects/gamma', 'force 跳过缓存，悬停展开立即拿当前项目');
+  assert.deepEqual(logs.map((entry) => entry[1]), ['C:/projects/alpha', 'C:/projects/beta', 'C:/projects/gamma']);
+});
+
 test('project target picks the newer of two fresh projects', (t) => {
   const { resolveProject } = require('../src/main/project-target');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-project-fresh-'));
