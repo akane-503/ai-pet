@@ -1,0 +1,62 @@
+{
+  "candidateFiles": 192,
+  "oldFiles": 190,
+  "candidateDirs": 23,
+  "oldDirs": 23,
+  "worktreeSrcAssets": 136,
+  "baseSrcAssetsPresent": 124,
+  "absent": 12,
+  "absentExcluded": true,
+  "diff": [],
+  "unexpected": [],
+  "changed": [
+    "M src/main/charrail.js",
+    "A src/main/claude-sessions.js",
+    "M src/main/cockpit.js",
+    "M src/main/handoff-api.js",
+    "M src/main/main.js",
+    "M src/main/preload.js",
+    "M src/main/team-radar.js",
+    "M src/renderer/charrail.html",
+    "M src/renderer/charrail.js",
+    "M src/renderer/panel.html",
+    "M src/renderer/panel.js",
+    "M src/renderer/pet.css",
+    "M src/renderer/pet.html",
+    "M src/renderer/pet.js",
+    "A src/shared/bubble-yield.js"
+  ],
+  "changedCount": 15,
+  "integrity": {
+    "list": [
+      {
+        "file": "resources\\app.asar",
+        "alg": "SHA256",
+        "value": "5e404a881992e0978dd163cf7c181da8f099a0e8cc12c3093a98fec3de998dcf"
+      },
+      {
+        "file": "resources\\default_app.asar",
+        "alg": "SHA256",
+        "value": "f80143a17fad2075fe6cf176e07033a41a878dba7f31e7ab4f6f14fcc34162dc"
+      }
+    ],
+    "headerHash": "5e404a881992e0978dd163cf7c181da8f099a0e8cc12c3093a98fec3de998dcf",
+    "integrityMatch": true
+  },
+  "hashes": {
+    "exe": "D372572F75C9D3536CA68F9485BEB71E532776A2008276D36779273AC67A18B6",
+    "asar": "D7865707498E6C087269443EA75876EE11F546ED49F3F600631DC189CDD86082",
+    "catalog": "1735F65474617A40FC35E16D45FB8F983394FC438B165735C626DB8964D4F918",
+    "koffi": "DCB3048BBA5CF115AA19172F091CF005F8BE9D39FD42DFB5EA25103318784A44",
+    "oldExe": "C5A5DDEA2FF31A4C70074B20749D733C4BC17BB7BD519843D0AC4292E54CFC8E",
+    "oldAsar": "6A98F98B42A2D8039A6F56978DD74B69DC3A37FDDDCD6FB230E1933D3AF08056",
+    "oldCatalog": "1735F65474617A40FC35E16D45FB8F983394FC438B165735C626DB8964D4F918",
+    "oldKoffi": "DCB3048BBA5CF115AA19172F091CF005F8BE9D39FD42DFB5EA25103318784A44"
+  },
+  "sizes": {
+    "exe": 246116864,
+    "asar": 38211038,
+    "oldExe": 246116864,
+    "oldAsar": 38146248
+  }
+}

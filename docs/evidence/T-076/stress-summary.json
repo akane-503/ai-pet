@@ -1,0 +1,21 @@
+{
+  "durationSec": 1201,
+  "ticks": 1190,
+  "errors": 0,
+  "maxGapMs": 35,
+  "counts": {
+    "foregroundWindow": 1190,
+    "titledWindows": 1190,
+    "taskbars": 119,
+    "listWindows": 119,
+    "menuWindows": 119,
+    "windowRect": 119,
+    "findWindow": 119
+  },
+  "rssMinMiB": 44.7,
+  "rssMaxMiB": 52.5,
+  "endRssMiB": 51.2,
+  "available": true,
+  "slowOps": [],
+  "pid": 41248
+}

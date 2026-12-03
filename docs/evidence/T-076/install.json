@@ -1,0 +1,48 @@
+{
+  "installedAt": "2026-12-03T16:41:21+08:00",
+  "source": "main 64948a1",
+  "backupSuffix": "before-t076-main64948a1-20261203-162215",
+  "old": {
+    "identity": "T-071 / main 631324a",
+    "exeSha256": "C5A5DDEA2FF31A4C70074B20749D733C4BC17BB7BD519843D0AC4292E54CFC8E",
+    "exeBytes": 246116864,
+    "asarSha256": "6A98F98B42A2D8039A6F56978DD74B69DC3A37FDDDCD6FB230E1933D3AF08056",
+    "asarBytes": 38146248,
+    "catalogSha256": "1735F65474617A40FC35E16D45FB8F983394FC438B165735C626DB8964D4F918",
+    "koffiSha256": "DCB3048BBA5CF115AA19172F091CF005F8BE9D39FD42DFB5EA25103318784A44",
+    "mainPid": 45208,
+    "mainHandle": 3610534
+  },
+  "new": {
+    "identity": "main 64948a1 (T-073 + T-074 + T-075)",
+    "exeSha256": "D372572F75C9D3536CA68F9485BEB71E532776A2008276D36779273AC67A18B6",
+    "exeBytes": 246116864,
+    "asarSha256": "D7865707498E6C087269443EA75876EE11F546ED49F3F600631DC189CDD86082",
+    "asarBytes": 38211038,
+    "catalogSha256": "1735F65474617A40FC35E16D45FB8F983394FC438B165735C626DB8964D4F918",
+    "koffiSha256": "DCB3048BBA5CF115AA19172F091CF005F8BE9D39FD42DFB5EA25103318784A44",
+    "mainPid": 36432,
+    "mainHandle": 265976,
+    "processCount": 7
+  },
+  "asarIntegrity": {
+    "resource": "INTEGRITY/ELECTRONASAR",
+    "value": "5e404a881992e0978dd163cf7c181da8f099a0e8cc12c3093a98fec3de998dcf",
+    "headerSha256": "5e404a881992e0978dd163cf7c181da8f099a0e8cc12c3093a98fec3de998dcf",
+    "match": true
+  },
+  "launch": {
+    "removedEnvironmentVariables": [
+      "OPENAI_BASE_URL",
+      "ZCODE_BASE_URL",
+      "ANTHROPIC_BASE_URL",
+      "HTTP_PROXY",
+      "HTTPS_PROXY",
+      "ALL_PROXY",
+      "http_proxy",
+      "https_proxy",
+      "all_proxy"
+    ],
+    "removedVariablesPresentBeforeLaunch": []
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "start": "2026-12-03T16:41:38.9659557+08:00",
+  "end": "2026-12-03T16:56:41.0994237+08:00",
+  "durationSec": 902.1,
+  "samples": 31,
+  "mainPid": 36432,
+  "mainHandle": 265976,
+  "mainExited": false,
+  "newError1000": 0
+}

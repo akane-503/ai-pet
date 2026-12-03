@@ -1,0 +1,30 @@
+{
+  "resources": "D:/01_Projects/Active/ai-pet.wt/w-本机更新：气泡让位-+-Claude-接入/dist/installer/win-unpacked/resources",
+  "exe": "candidate win-unpacked",
+  "electron": "44.4.5",
+  "node": "24.21.0",
+  "koffiBytes": 1044992,
+  "koffiSha": "DCB3048BBA5CF115AA19172F091CF005F8BE9D39FD42DFB5EA25103318784A44",
+  "available": true,
+  "titledWindows": 25,
+  "foregroundProcess": "ZCode.exe",
+  "listWindows": 12,
+  "menuWindows": 0,
+  "taskbars": 2,
+  "windowScanTimeout": 6000,
+  "bubbleYieldApi": [
+    "MAIN_BUBBLE_MODES",
+    "overlayState",
+    "sameOverlay",
+    "enqueueNotice",
+    "restorePlan"
+  ],
+  "claude": {
+    "ms": 595,
+    "scanned": 32,
+    "sessions": 22,
+    "candidates": 9,
+    "external": 22,
+    "degraded": 0
+  }
+}

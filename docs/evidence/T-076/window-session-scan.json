@@ -1,0 +1,6 @@
+{
+  "runtime": "electron 44.4.5 dev harness, candidate app.asar, real utilityProcess",
+  "windowScan": { "ms": 235, "count": 25, "foregroundProcess": "ZCode.exe" },
+  "sessionScan": { "ms": 109, "scanned": 32, "sessions": 22, "failed": false },
+  "packagedProbe": { "available": true, "titledWindows": 25, "listWindows": 12, "menuWindows": 0, "taskbars": 2, "koffiBytes": 1044992 }
+}

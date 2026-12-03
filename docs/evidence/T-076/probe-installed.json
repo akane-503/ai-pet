@@ -1,0 +1,30 @@
+{
+  "resources": "E:/06_Software/ai-pet/resources",
+  "exe": "E:/06_Software/ai-pet/AI桌宠.exe",
+  "electron": "44.4.5",
+  "node": "24.21.0",
+  "koffiBytes": 1044992,
+  "koffiSha": "DCB3048BBA5CF115AA19172F091CF005F8BE9D39FD42DFB5EA25103318784A44",
+  "available": true,
+  "titledWindows": 27,
+  "foregroundProcess": "ChatGPT.exe",
+  "listWindows": 13,
+  "menuWindows": 0,
+  "taskbars": 2,
+  "windowScanTimeout": 6000,
+  "bubbleYieldApi": [
+    "MAIN_BUBBLE_MODES",
+    "overlayState",
+    "sameOverlay",
+    "enqueueNotice",
+    "restorePlan"
+  ],
+  "claude": {
+    "ms": 149,
+    "scanned": 32,
+    "sessions": 22,
+    "candidates": 9,
+    "external": 22,
+    "degraded": 0
+  }
+}
