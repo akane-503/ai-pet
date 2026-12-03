@@ -13,7 +13,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { EventEmitter } = require('node:events');
 const geometry = require('../src/shared/geometry');
+const { keepPetPointerPassthrough } = require('../src/main/window-policy');
 
 const dir = path.join(__dirname, '..', 'src', 'renderer');
 const read = (name) => fs.readFileSync(path.join(dir, name), 'utf8');
@@ -63,6 +65,108 @@ test('bubble stays click-through until open and keeps its pointer hit areas', ()
   assert.match(pet, /\.bubble \{[^}]*pointer-events: none/);
   assert.match(pet, /\.bubble\.open \{\s*pointer-events: auto;\s*\}/);
   assert.match(pet, /\.bubble\.open svg path, \.bubble\.open svg ellipse \{ pointer-events: visiblePainted; cursor: pointer; \}/);
+});
+
+test('pet startup, taskbar, window movement and renderer restart preserve native passthrough', () => {
+  const win = new EventEmitter();
+  const applied = [], messages = [];
+  let visible = false, dragging = false, bounds, cursor;
+  // All positions have already been converted from device pixels to DIPs by Electron.
+  const screen = {
+    getCursorScreenPoint: () => cursor,
+    getDisplayNearestPoint: () => ({ workArea: { x: -2000, y: 0, width: 2000, height: 900 } }),
+  };
+  win.isDestroyed = () => false;
+  win.isVisible = () => visible;
+  win.getContentBounds = () => bounds;
+  win.setIgnoreMouseEvents = (ignore, options) => applied.push([ignore, options]);
+  win.webContents = new EventEmitter();
+  win.webContents.send = (name, point) => messages.push([name, point]);
+  const pointer = keepPetPointerPassthrough(win, screen, () => dragging);
+  assert.deepEqual(applied, [[true, { forward: true }]]);
+  assert.equal(pointer.update(win.webContents, false), false);
+
+  visible = true;
+  for (const scale of [1, 1.25, 1.5]) {
+    const { width, height } = geometry.windowSize(scale);
+    bounds = { x: -width, y: 940 - height, width, height };
+    cursor = { x: bounds.x + 30, y: 905 };
+    win.emit('show');
+    assert.deepEqual(messages.at(-1), ['mouse:sample', null]);
+    assert.equal(pointer.update(win.webContents, false), false, 'taskbar kept outside the input surface');
+    cursor = { x: bounds.x + 36, y: bounds.y + 28 };
+    win.emit('move');
+    assert.deepEqual(messages.at(-1), ['mouse:sample', { x: 36, y: 28 }]);
+    assert.equal(pointer.update({}, false), false, 'must come from the pet renderer');
+    assert.equal(pointer.update(win.webContents, false), true);
+    assert.equal(applied.at(-1)[0], false);
+
+    dragging = true;
+    const samplesBeforeDrag = messages.length;
+    win.emit('move');
+    assert.equal(messages.length, samplesBeforeDrag);
+    dragging = false;
+    cursor = { x: bounds.x, y: bounds.y - 1 };
+    win.emit('move');
+    assert.equal(applied.at(-1)[0], true);
+    cursor = { x: bounds.x + 36, y: bounds.y + 28 };
+    assert.equal(pointer.update(win.webContents, false), true);
+    win.webContents.emit('render-process-gone');
+    assert.equal(applied.at(-1)[0], true);
+    assert.equal(pointer.update(win.webContents, false), true);
+    visible = false;
+    win.emit('hide');
+    assert.equal(applied.at(-1)[0], true);
+    visible = true;
+  }
+});
+
+test('pet samples opaque portrait pixels and open controls while passing transparent areas through', () => {
+  const renderer = read('pet.js');
+  const mouseCode = renderer.slice(renderer.indexOf('  let pointerHit = '), renderer.indexOf('  // 菜单固定贴'));
+  const events = new Map(), sent = [];
+  const background = { closest: () => null };
+  const targetFor = (selector) => ({ closest: (s) => selector === s ? {} : null });
+  let target = background, open = false, mirrored = false, alphaError = false;
+  const canvas = { width: 8, height: 8 };
+  const context = vm.createContext({
+    window: { pet: { send: (channel, value) => sent.push([channel, value]), on: (name, fn) => events.set(name, fn) } },
+    document: {
+      documentElement: {},
+      elementFromPoint: () => target,
+      addEventListener: (name, fn) => events.set(name, fn),
+    },
+    root: { classList: { contains: () => mirrored, toggle() {}, add() {} } },
+    bubble: { classList: { contains: () => open } },
+    body: { classList: { remove() {} } },
+    img: { naturalWidth: 8, naturalHeight: 8, getBoundingClientRect: () => ({ left: 10, top: 20, right: 18, bottom: 28, width: 8, height: 8 }) },
+    alphaCanvas: canvas,
+    alphaCtx: { getImageData(x, y) {
+      if (alphaError) throw Error('pixels unavailable');
+      return { data: [0, 0, 0, x === 3 && y === 3 ? 255 : 0] };
+    } },
+    getComputedStyle: () => ({ getPropertyValue: () => '1' }),
+  });
+  vm.runInContext(mouseCode, context);
+  function sample(x, y, ignore) {
+    events.get('mouse:sample')({ x, y });
+    assert.deepEqual(sent.filter(([ch]) => ch === 'mouse:ignore').at(-1), ['mouse:ignore', ignore]);
+  }
+  sample(0, 0, true);
+  sample(11, 23, true);
+  sample(13, 23, false);
+  events.get('mouseleave')();
+  assert.deepEqual(sent.filter(([ch]) => ch === 'mouse:ignore').at(-1), ['mouse:ignore', true]);
+  mirrored = true;
+  sample(14, 23, false);
+  alphaError = true;
+  sample(14, 23, true);
+  target = targetFor('#menu-btn');
+  sample(3, 4, false);
+  target = { tagName: 'path', closest: targetFor('#bubble').closest };
+  sample(3, 4, true);
+  open = true;
+  sample(3, 4, false);
 });
 
 test('renderer styling uses design tokens with no raw colors left', () => {

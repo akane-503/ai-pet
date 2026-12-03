@@ -613,7 +613,7 @@
   }
 
   // ---------- 鼠标穿透 ----------
-  let ignoring = null, pressing = false, rpress = false, dragging = false, start = null, pressAt = 0;
+  let pointerHit = false, pressing = false, rpress = false, dragging = false, start = null, pressAt = 0;
   let charRailHover = false, charRailSummonAt = 0;
   function hitTest(e) {
     const t = e.target; if (!t || !t.closest) return false;
@@ -621,21 +621,22 @@
     if (bubble.classList.contains('open') && t.closest('#bubble') && (t.tagName === 'path' || t.tagName === 'ellipse' || t.closest('#text') || t.closest('#handoff-content'))) return true;
     const r = img.getBoundingClientRect();
     if (e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom) return false;
-    if (!alphaCtx) return true;
+    if (!alphaCtx || !img.naturalWidth || !img.naturalHeight || !r.width || !r.height) return false;
     const chub = Number(getComputedStyle(document.documentElement).getPropertyValue('--chub')) || 1;
     const s = Math.min((r.width / chub) / img.naturalWidth, r.height / img.naturalHeight);
     const dw = img.naturalWidth * s * chub, dh = img.naturalHeight * s;
-    let px = (e.clientX - (r.left + (r.width - dw) / 2)) / (s * chub), py = (e.clientY - (r.bottom - dh)) / s;
-    if (root.classList.contains('left')) px = img.naturalWidth - px;
-    px = Math.floor(px); py = Math.floor(py);
+    let px = Math.floor((e.clientX - (r.left + (r.width - dw) / 2)) / (s * chub));
+    const py = Math.floor((e.clientY - (r.bottom - dh)) / s);
+    if (root.classList.contains('left')) px = img.naturalWidth - 1 - px;
     if (px < 0 || py < 0 || px >= alphaCanvas.width || py >= alphaCanvas.height) return false;
-    try { return alphaCtx.getImageData(px, py, 1, 1).data[3] > 24; } catch (_) { return true; }
+    try { return alphaCtx.getImageData(px, py, 1, 1).data[3] > 24; } catch (_) { return false; }
   }
-  document.addEventListener('mousemove', (e) => {
-    if (dragging) return;
-    const hit = hitTest(e);
+  function updatePointerHit(hit, sampled = false) {
     root.classList.toggle('hover', hit);
-    if (hit !== ignoring) { ignoring = hit; window.pet.send('mouse:ignore', !hit); }
+    if (sampled || hit !== pointerHit) {
+      pointerHit = hit;
+      window.pet.send('mouse:ignore', !hit);
+    }
     // 悬停/移开桌宠：值守条按需展开或收起（主进程在 always/off 模式下忽略）。
     if (hit !== charRailHover) {
       charRailHover = hit;
@@ -646,10 +647,26 @@
       charRailSummonAt = Date.now();
       window.pet.send('charrail:summon');
     }
+  }
+  document.addEventListener('mousemove', (e) => {
+    if (!pressing && !rpress) updatePointerHit(hitTest(e));
   });
   document.addEventListener('mouseleave', () => {
-    root.classList.remove('hover');
-    if (charRailHover) { charRailHover = false; window.pet.send('charrail:leave'); }
+    if (!pressing && !rpress) updatePointerHit(false);
+  });
+  function samplePointer(point) {
+    if (pressing || rpress) return;
+    const target = point && document.elementFromPoint(point.x, point.y);
+    updatePointerHit(!!target && hitTest({ target, clientX: point.x, clientY: point.y }), true);
+  }
+  window.pet.on('mouse:sample', samplePointer);
+  document.addEventListener('lostpointercapture', (e) => {
+    if (rpress) {
+      rpress = false;
+      body.classList.remove('pressed');
+      root.classList.add('idle');
+    }
+    samplePointer({ x: e.clientX, y: e.clientY });
   });
 
   // 菜单固定贴在桌宠身体上 1/4 高度那一行的实际边缘；右边放不下由主进程改放左边
@@ -712,7 +729,7 @@
   });
   document.addEventListener('dblclick', (e) => { if (hitTest(e) && !e.target.closest('#bubble')) {
     clearTimeout(refreshClickTimer); refreshClickTimer = null; hideBubble();
-    pressing = false; dragging = false; ignoring = false;
+    pressing = false; dragging = false; pointerHit = false;
     root.classList.remove('hover'); body.classList.remove('pressed');
     window.pet.send('mouse:ignore', true);
     window.pet.send('launch');

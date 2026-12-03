@@ -27,4 +27,52 @@ function keepOffTaskbar(win) {
   apply();win.on('show',apply);win.on('restore',apply);
   return apply;
 }
-module.exports={keepOffTaskbar};
+
+function petPointerClientPoint(win, screen) {
+  // Electron returns both positions in DIPs, including on mixed-DPI monitors.
+  const point = screen.getCursorScreenPoint();
+  const bounds = win.getContentBounds();
+  const area = screen.getDisplayNearestPoint(point).workArea;
+  const contains = (rect) => point.x >= rect.x && point.x < rect.x + rect.width
+    && point.y >= rect.y && point.y < rect.y + rect.height;
+  if (!contains(bounds) || !contains(area)) return null;
+  return { x: point.x - bounds.x, y: point.y - bounds.y };
+}
+
+function keepPetPointerPassthrough(win, screen, isDragging) {
+  let ignoring;
+  function apply(ignore) {
+    if (win.isDestroyed() || ignoring === ignore) return false;
+    win.setIgnoreMouseEvents(ignore, { forward: true });
+    ignoring = ignore;
+    return true;
+  }
+  function sample() {
+    if (win.isDestroyed() || !win.isVisible() || isDragging()) return;
+    const point = petPointerClientPoint(win, screen);
+    if (!point) apply(true);
+    win.webContents.send('mouse:sample', point);
+  }
+  const reset = () => apply(true);
+  reset();
+  win.on('show', () => { reset(); sample(); });
+  win.on('hide', reset);
+  win.on('move', sample);
+  win.on('resize', sample);
+  win.webContents.on('did-start-loading', reset);
+  win.webContents.on('render-process-gone', reset);
+  return {
+    sample,
+    update(sender, ignore) {
+      if (win.isDestroyed() || !win.isVisible() || sender !== win.webContents || typeof ignore !== 'boolean') return false;
+      if (!ignore && !isDragging() && !petPointerClientPoint(win, screen)) {
+        reset();
+        win.webContents.send('mouse:sample', null);
+        return false;
+      }
+      return apply(ignore) && !ignore;
+    },
+  };
+}
+
+module.exports={keepOffTaskbar, keepPetPointerPassthrough};

@@ -17,6 +17,7 @@ const activity = require('./activity');
 const importers = require('./importers');
 const news = require('./news');
 const winsnap = require('./winsnap');
+const { keepPetPointerPassthrough } = require('./window-policy');
 const launcher = require('./launcher');
 const windowScan = require('./window-scan');
 const sessionScan = require('./session-scan');
@@ -228,6 +229,7 @@ function characterImages() {
 }
 
 let petWin = null, settingsWin = null, panelWin = null, tray = null, agentMapWin = null, moduleTreeWin = null, charRailWin = null;
+let petPointer = null;
 let petReady = false, pendingNotices = [];
 let boxReceived = false;
 let petBox = { x: 0, y: 0, w: 200, h: 240 };
@@ -1070,6 +1072,7 @@ function createPetWindow() {
   if (config.data.appearance.alwaysOnTop) petWin.setAlwaysOnTop(true, 'screen-saver');
   petWin.setOpacity(Math.max(0.25, Math.min(1, Number(config.data.appearance.opacity) || 1)));
   petWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
+  petPointer = keepPetPointerPassthrough(petWin, screen, () => !!drag);
   // 置顶会被别的 topmost 窗口顶掉，隔几秒补一次；失焦时不重排窗口，避免干扰应用激活。
   // 始终启动：运行中再打开「始终置顶」也生效，关着时回调里直接跳过
   const keepTop = setInterval(() => {
@@ -1085,7 +1088,7 @@ function createPetWindow() {
   petWin.webContents.on('console-message', (ev) => { const { level, message, lineNumber, sourceId } = ev; if (level !== 'info' && level !== 'debug' || process.env.AIPET_DEBUG) log('[renderer]', message, sourceId ? `(${path.basename(String(sourceId))}:${lineNumber})` : ''); });
   petWin.webContents.on('render-process-gone', (e, d) => log('renderer gone', d.reason));
   if (process.env.AIPET_DEBUG) setTimeout(async () => { try { const img = await petWin.webContents.capturePage(); fs.writeFileSync(path.join(ROOT, 'debug-pet.png'), img.toPNG()); log('debug capture saved', petWin.getBounds(), petBox); } catch (e) { log('capture failed', e.message); } }, 8000);
-  petWin.on('closed', () => { petWin = null; });
+  petWin.on('closed', () => { petWin = null; petPointer = null; });
   petWin.webContents.on('before-input-event', (e, input) => { if (input.key === 'F12' && input.type === 'keyDown') petWin.webContents.toggleDevTools(); });
 }
 
@@ -3028,6 +3031,7 @@ ipcMain.on('pet:ready', () => {
   // 桌宠重载时同步一次让位状态：值守条可能已经开着悬停卡/事件泡。
   sendPetOverlay();
   for (const n of pendingNotices.splice(0)) sendPet('notify', n);
+  petPointer?.sample();
 });
 ipcMain.on('pet:box', (e, box) => {
   const prev = petBox; petBox = box;
@@ -3067,17 +3071,17 @@ ipcMain.on('pet:box', (e, box) => {
     ensureOnScreen();
   }
   updateCharRailPosition(true);
+  petPointer?.sample();
 });
 ipcMain.on('mouse:ignore', (e, ignore) => {
-  if (!petWin) return;
-  if (!ignore) markUserInteract();
-  petWin.setIgnoreMouseEvents(!!ignore, { forward: true });
+  if (!petPointer?.update(e.sender, ignore)) return;
+  markUserInteract();
   // 鼠标进到桌宠上：趁还没点，让后台先扫会话、主进程备好工具列表
-  if (!ignore && canUseHandoff() && !handoffJob) setImmediate(() => { try { sessionsFor(currentHandoffSource()); launchTargets(); } catch (_) { /* 右键时再扫 */ } });
+  if (canUseHandoff() && !handoffJob) setImmediate(() => { try { sessionsFor(currentHandoffSource()); launchTargets(); } catch (_) { /* 右键时再扫 */ } });
 });
 ipcMain.on('drag:start', (e, pt) => { if (!petWin) return; markUserInteract(); stopAnimation(); closePanel(); const b = petWin.getBounds(); drag = { sx: pt.x, sy: pt.y, wx: b.x, wy: b.y }; attach = null; pendingSettle = null; clearInterval(attachTimer); });
 ipcMain.on('drag:move', (e, pt) => { if (!petWin || !drag) return; movePet(drag.wx + pt.x - drag.sx, drag.wy + pt.y - drag.sy); });
-ipcMain.on('drag:end', () => { if (!petWin) return; drag = null; settle(); });
+ipcMain.on('drag:end', () => { if (!petWin) return; drag = null; settle(); petPointer?.sample(); });
 // 会话列表要扫 transcript（每种工具几十~上百 ms），右键按下时先建好，松开直接弹，跟左键一样跟手
 let preparedMenu = null;
 const PET_MENU_W = 260; // 实测 7 项原生菜单窗口宽 276（含阴影），取略小值宁可贴身体也别留缝
@@ -3211,6 +3215,7 @@ ipcMain.on('pet:bubble', (e, state) => {
   };
   const becameOpen = next.open && !petBubbleState.open;
   petBubbleState = next;
+  petPointer?.sample();
   if (charRailOverlay.open && next.open) {
     setCharRailOverlay(charRailOverlay, { force: true });
     if (becameOpen) armPetYieldFallback();
