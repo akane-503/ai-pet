@@ -43,7 +43,8 @@ function remember(rows, workspace, source, target, now = Date.now()) {
     cwd = drive ? drive[1] + ':\\' + drive[2].replace(/\//g, '\\') : '\\\\wsl.localhost\\' + source.spec.distro + cwd.replace(/\//g, '\\');
   }
   if (!boundProject && key(cwd) !== project && !key(cwd).startsWith(project + path.sep)) return rows || [];
-  return [{ ...source, project, to: target, at: now }, ...(Array.isArray(rows) ? rows : []).filter(r => !(r.project === project && r.tool === source.tool))].slice(0, 40);
+  // 同一来源转给不同目标时各留一条：只按来源去重会让第二次转接把上一次的「回原会话」路由顶掉。
+  return [{ ...source, project, to: target, at: now }, ...(Array.isArray(rows) ? rows : []).filter(r => !(r.project === project && r.tool === source.tool && r.to === target))].slice(0, 40);
 }
 function find(rows, workspace, target, from, spec) {
   if (!from || from === target) return null;
