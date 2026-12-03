@@ -239,6 +239,27 @@ test('the renderer expires a portrait in place, falls back to the same base and 
   assert.equal(ctx.gifTimer, 1);
 });
 
+test('the kimi role falls back to the desktop source and never borrows the Kimi API balance', () => {
+  const ctx = vm.createContext({
+    data: {
+      config: { providers: [
+        { id: 'kimi-api', type: 'moonshot', name: 'Kimi API', character: 'kimi', enabled: true },
+        { id: 'kimi-local', type: 'kimi', name: 'Kimi', character: 'kimi', enabled: true },
+      ] },
+      snapshots: { 'kimi-api': { ok: true, balance: 61.2, currency: 'CNY' }, 'kimi-local': { ok: true } },
+      quotaProviderIds: ['kimi-api', 'kimi-local'],
+    },
+    character: 'kimi',
+  });
+  evaluateBlock(renderer, '  function quotaProviders(', '  // ---------- 角色 ----------', ctx);
+  const pick = () => vm.runInContext('providerForCharacter("kimi")', ctx);
+  assert.equal(pick().id, 'kimi-local', '类型兜底只认 Kimi 桌面版');
+  ctx.data.quotaRoute = { tool: 'zcode', mode: 'matched', id: 'kimi-api' };
+  assert.equal(pick().id, 'kimi-api', 'ZCode 的 matched route 仍优先于类型兜底');
+  ctx.data.quotaRoute = { tool: 'zcode', mode: 'manual' };
+  assert.equal(pick().id, 'kimi-local');
+});
+
 test('hover preview shows the host base portrait and never borrows the foreground rest state', () => {
   const clock = simulateTimers();
   const updates = [];

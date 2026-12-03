@@ -220,8 +220,24 @@
   });
 
   // ---------- Providers ----------
+  // 官方 harness（订阅/登录）、模型 API（按量余额）、中转与自定义，三类分开免得混在一起。
+  const FAMILY_GROUPS = [['harness', '官方 harness'], ['api', '模型 API'], ['relay', '中转与自定义']];
+  const FAMILY_BADGES = { harness: '官方', api: 'API', relay: '中转' };
+  function providerTypeOptions() {
+    const types = Object.entries(meta.types || {});
+    const grouped = FAMILY_GROUPS.map(([family, label]) => {
+      const opts = types.filter(([, v]) => v.family === family)
+        .map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
+      return opts ? `<optgroup label="${esc(label)}">${opts}</optgroup>` : '';
+    }).join('');
+    // 旧主进程没有 family 字段时也要能选到：未分组项原样留在最后。
+    const rest = types.filter(([, v]) => !FAMILY_GROUPS.some(([family]) => family === v.family))
+      .map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
+    return grouped + rest;
+  }
   function providerCard(p, i) {
     const m = meta.types[p.type] || { label: p.type, fields: [] };
+    const family = FAMILY_BADGES[m.family];
     // 已停用的源只露名称 + 启用开关，不渲染旧快照/字段文案（Gemini 的旧中转站说明就藏在这里）。
     if (!p.enabled) {
       return `<div class="prov off prov-compact" data-i="${i}">
@@ -237,7 +253,7 @@
     }).join('');
     const chars = meta.characters.map((c) => `<option value="${c.id}" ${p.character === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
     return `<div class="prov ${p.enabled ? '' : 'off'}" data-i="${i}">
-      <div class="head"><input type="checkbox" data-f="enabled" ${p.enabled ? 'checked' : ''} title="启用"><input class="name" data-f="name" value="${esc(p.name)}"><span class="type">${esc(m.label)}</span></div>
+      <div class="head"><input type="checkbox" data-f="enabled" ${p.enabled ? 'checked' : ''} title="启用"><input class="name" data-f="name" value="${esc(p.name)}"><span class="type">${esc(m.label)}</span>${family ? `<span class="type" title="数据源类别" style="opacity:.75">${esc(family)}</span>` : ''}</div>
       <div class="prov-status hint"></div>
       <details class="provider-config"><summary>连接与提醒设置</summary><div class="fields">${fields}<label><span>对应角色</span><select data-f="character">${chars}</select></label></div></details>
       <div class="foot"><button data-act="test">测试</button><span class="test-result"></span><button class="danger" data-act="del">删除</button></div>
@@ -252,7 +268,7 @@
       ? `<details class="prov-disabled"><summary>已停用（${disabled.length}）</summary>${disabled.map((row) => providerCard(row.p, row.i)).join('')}</details>`
       : '';
     $('#providers').innerHTML = (enabled.length ? enabled.map((row) => providerCard(row.p, row.i)).join('') : empty) + folded;
-    $('#add-type').innerHTML = Object.entries(meta.types).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
+    $('#add-type').innerHTML = providerTypeOptions();
     renderProviderStatus();
     providersReady = true;
   }
@@ -307,8 +323,17 @@
     const box = $('#scan-result'); box.classList.remove('hidden'); box.innerHTML = '扫描中…';
     const r = await window.pet.invoke('importers:scan');
     const rows = [];
+    const scanLabel = (x) => {
+      if (x.type === 'moonshot') {
+        let host = x.baseUrl || '';
+        try { host = new URL(x.baseUrl).host; } catch (_) { /* 不是合法 URL 就原样显示 */ }
+        return 'Kimi API ' + host;
+      }
+      const name = x.type === 'zhipu' ? 'GLM' : x.type === 'newapi' ? '中转站' : x.type === 'gemini' ? 'Gemini 中转站' : x.type;
+      return name + ' ' + x.baseUrl;
+    };
     for (const d of r.deepseek) rows.push({ label: 'DeepSeek Key', from: d.from, apply: { type: 'deepseek', apiKey: d.key } });
-    for (const x of r.relays) rows.push({ label: (x.type === 'zhipu' ? 'GLM' : x.type === 'newapi' ? '中转站' : x.type === 'gemini' ? 'Gemini 中转站' : x.type) + ' ' + x.baseUrl, from: x.from, apply: { type: x.type === 'official' ? 'newapi' : x.type, baseUrl: x.baseUrl, apiKey: x.apiKey } });
+    for (const x of r.relays) rows.push({ label: scanLabel(x), from: x.from, apply: { type: x.type === 'official' ? 'newapi' : x.type, baseUrl: x.baseUrl, apiKey: x.apiKey } });
     rows.push({ label: 'Codex auth.json', from: r.codexAuth ? '已找到' : '未找到', apply: r.codexAuth ? { type: 'codex' } : null });
     for (const c of r.claudeCreds) rows.push({ label: 'Claude 登录凭据', from: c, apply: { type: 'claude-oauth', credentialsPath: c } });
     if (r.geminiCreds) rows.push({ label: 'Gemini CLI 登录凭据', from: '~/.gemini/oauth_creds.json', apply: { type: 'gemini', auth: 'oauth' } });

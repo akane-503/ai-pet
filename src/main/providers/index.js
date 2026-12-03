@@ -9,19 +9,22 @@ const impls = {
   'claude-oauth': require('./claude-oauth'),
   cursor: require('./cursor'),
   kimi: require('./kimi'),
+  moonshot: require('./moonshot'),
   custom: require('./custom'),
 };
 
+// family 只用于设置页分组与徽标：官方 harness（订阅/登录）、模型 API（按量余额）、中转与自定义。
 const TYPE_META = {
-  deepseek: { label: 'DeepSeek 官方', fields: ['apiKey', 'lowBalance'], kind: 'balance', defaultCharacter: 'deepseek' },
-  codex: { label: 'Codex / ChatGPT 账号', fields: ['codexHome', 'warnPercent'], kind: 'window', defaultCharacter: 'codex' },
-  newapi: { label: '中转站 (new-api / one-api)', fields: ['baseUrl', 'apiKey', 'accessToken', 'userId', 'lowBalance', 'announcements'], kind: 'balance', defaultCharacter: 'claude' },
-  gemini: { label: 'Gemini CLI（OAuth / 中转站）', fields: ['baseUrl', 'apiKey', 'accessToken', 'userId', 'credentialsPath', 'project', 'auth', 'warnPercent'], kind: 'window', defaultCharacter: 'gemini' },
-  zhipu: { label: '智谱 GLM / Z.ai Coding Plan', fields: ['baseUrl', 'apiKey', 'warnPercent'], kind: 'window', defaultCharacter: 'zcode' },
-  'claude-oauth': { label: 'Claude 订阅 (Claude Code 登录)', fields: ['credentialsPath', 'warnPercent'], kind: 'window', defaultCharacter: 'claude' },
-  cursor: { label: 'Cursor / Grok Bot 订阅（读 Cursor 本机登录）', fields: ['dbPath', 'cookie', 'warnPercent'], kind: 'window', defaultCharacter: 'grok' },
-  kimi: { label: 'Kimi 桌面版（Kimi Work）', fields: ['agentDir', 'warnPercent'], kind: 'window', defaultCharacter: 'kimi' },
-  custom: { label: '自定义 JSON 接口', fields: ['baseUrl', 'apiKey', 'balancePath', 'usedPath', 'limitPath', 'currency', 'warnPercent'], kind: 'window', defaultCharacter: 'deepseek' },
+  deepseek: { label: 'DeepSeek 官方', fields: ['apiKey', 'lowBalance'], kind: 'balance', defaultCharacter: 'deepseek', family: 'api' },
+  codex: { label: 'Codex / ChatGPT 账号', fields: ['codexHome', 'warnPercent'], kind: 'window', defaultCharacter: 'codex', family: 'harness' },
+  newapi: { label: '中转站 (new-api / one-api)', fields: ['baseUrl', 'apiKey', 'accessToken', 'userId', 'lowBalance', 'announcements'], kind: 'balance', defaultCharacter: 'claude', family: 'relay' },
+  gemini: { label: 'Gemini CLI（OAuth / 中转站）', fields: ['baseUrl', 'apiKey', 'accessToken', 'userId', 'credentialsPath', 'project', 'auth', 'warnPercent'], kind: 'window', defaultCharacter: 'gemini', family: 'harness' },
+  zhipu: { label: '智谱 GLM / Z.ai Coding Plan', fields: ['baseUrl', 'apiKey', 'warnPercent'], kind: 'window', defaultCharacter: 'zcode', family: 'harness' },
+  'claude-oauth': { label: 'Claude 订阅 (Claude Code 登录)', fields: ['credentialsPath', 'warnPercent'], kind: 'window', defaultCharacter: 'claude', family: 'harness' },
+  cursor: { label: 'Cursor / Grok Bot 订阅（读 Cursor 本机登录）', fields: ['dbPath', 'cookie', 'warnPercent'], kind: 'window', defaultCharacter: 'grok', family: 'harness' },
+  kimi: { label: 'Kimi 桌面版（Kimi Work）', fields: ['agentDir', 'warnPercent'], kind: 'window', defaultCharacter: 'kimi', family: 'harness' },
+  moonshot: { label: 'Kimi API（Moonshot 开放平台）', fields: ['baseUrl', 'apiKey', 'lowBalance'], kind: 'balance', defaultCharacter: 'kimi', family: 'api' },
+  custom: { label: '自定义 JSON 接口', fields: ['baseUrl', 'apiKey', 'balancePath', 'usedPath', 'limitPath', 'currency', 'warnPercent'], kind: 'window', defaultCharacter: 'deepseek', family: 'relay' },
 };
 
 async function fetchSnapshot(provider, ctx) {

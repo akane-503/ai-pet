@@ -157,6 +157,17 @@ try {
     config.save();
   }
 } catch (_) { /* 没有就是沿用现状 */ }
+// Kimi API（Moonshot 开放平台）：ZCode 的 providerRules 里有 moonshot/kimi 的 Key 时补一个余额源。
+// 与 Kimi 桌面版不同，这不依赖本机安装了什么：Key 是用户在 ZCode 里的配置证据。
+// 幂等：已有带 Key 的 moonshot 源完全不动（尊重名称/启停/地址）；缺 Key 的默认模板补 Key 并启用。
+// 用户显式删源后，若 ZCode 仍配置该 Key，下次启动会再次补种（与 Kimi 桌面版规则一致；
+// 想彻底停用请从 ZCode 移除该 provider 或清掉 Key）。读不到 ZCode 配置时不报错、不补种。
+try {
+  const ps = config.data.providers || [];
+  const moonshot = require('./providers/moonshot');
+  const detected = moonshot.detectFromZcode({ home: app.getPath('home') });
+  if (moonshot.seedProvider(ps, detected)) config.save();
+} catch (_) { /* 配置/用户目录还没成形就不迁移 */ }
 
 // colors: [描边/主色, 正文, 提示]
 const CHARACTERS = [
@@ -442,7 +453,8 @@ function activeProviderIds() {
   const det = Object.entries((lastActivity && lastActivity.details) || {}).filter(([, t]) => now - t < windowMs).sort((a, b) => b[1] - a[1]);
   const ps = enabledProviders(); const out = [];
   const add = (p) => { if (p && !out.includes(p.id)) out.push(p.id); };
-  const typesFor = { deepseek: ['deepseek'], codex: ['codex'], claude: ['claude-oauth', 'newapi', 'openai'], zcode: ['zhipu'], gemini: ['gemini'] };
+  // Kimi 桌面版只配桌面源；ZCode 用 Kimi 时由 matched route 带入 moonshot（Kimi API）源。
+  const typesFor = { deepseek: ['deepseek'], codex: ['codex'], claude: ['claude-oauth', 'newapi', 'openai'], zcode: ['zhipu'], gemini: ['gemini'], kimi: ['kimi'] };
   const forChar = (c) => {
     if (!c) return;
     const types = typesFor[c];
