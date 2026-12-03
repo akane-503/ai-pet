@@ -3121,6 +3121,21 @@ test('char rail caches the project root for 20 seconds and force re-detects on s
   assert.equal(project(), 'C:/projects/beta', '刚重算过仍走缓存');
   assert.equal(forced(), 'C:/projects/gamma', 'force 跳过缓存，悬停展开立即拿当前项目');
   assert.deepEqual(logs.map((entry) => entry[1]), ['C:/projects/alpha', 'C:/projects/beta', 'C:/projects/gamma']);
+  // 召唤入口确实传了 force：悬停展开看到的必须是当前项目。
+  assert.match(source, /if \(opening\) charRailProject\(true\);/);
+});
+
+test('panel follows the current project every 30 seconds unless the user picked a folder', () => {
+  const panelJs = fs.readFileSync(path.join(__dirname, '../src/renderer/panel.js'), 'utf8');
+  // 自动来源（自动识别/识别中/非 PM 工作区/未识别）30 秒重读；手选与外部会话来源不匹配，自动刷新自然停止。
+  assert.match(panelJs, /const autoProjectOrigin = \(\) => projectOrigin\.startsWith\('自动识别'\)/);
+  assert.match(panelJs, /projectOrigin\.startsWith\('正在识别当前项目'\)/);
+  assert.match(panelJs, /projectOrigin\.startsWith\('当前工具工作区'\)/);
+  assert.match(panelJs, /projectOrigin\.startsWith\('未识别到当前项目'\)/);
+  assert.match(panelJs, /window\.setInterval\(\(\) => \{\s*\n\s*if \(!projectView\.open \|\| document\.hidden \|\| !autoProjectOrigin\(\)\) return;\s*\n\s*void readCurrentProject\(\{ quiet: true \}\);\s*\n\s*\}, 30000\);/);
+  // 同一 root 静默：不重读、不闪。
+  assert.match(panelJs, /if \(quiet && nextRoot === projectRoot\.value\.trim\(\) && projectDataRoot === nextRoot\) return;/);
+  assert.match(panelJs, /projectDataRoot = root;/);
 });
 
 test('project target picks the newer of two fresh projects', (t) => {

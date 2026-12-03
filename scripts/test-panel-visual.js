@@ -353,27 +353,6 @@ test('summon mode shows only on pet hover/click and auto-hides after idle or lea
   assert.match(preloadSource, /unpin: \(\) => ipcRenderer\.send\('charrail:unpin'\)/);
 });
 
-test('char rail project root refreshes within 20 seconds and is forced on summon', () => {
-  // T-060：180 秒缓存 → 20 秒；悬停展开必须立刻用当前项目。
-  assert.match(mainSource, /const CHARRAIL_PROJECT_TTL = 20000;/);
-  assert.match(mainSource, /function charRailProject\(force = false\) \{/);
-  assert.match(mainSource, /if \(!force && charRailRoot && now - charRailRootAt < CHARRAIL_PROJECT_TTL\) return charRailRoot;/);
-  assert.match(mainSource, /if \(opening\) charRailProject\(true\);/);
-  assert.match(mainSource, /if \(root !== charRailRoot\) log\('project ->', root \|\| '\(none\)'\);/);
-});
-
-test('project view follows the current project every 30 seconds unless the user picked a folder', () => {
-  // 自动来源（自动识别/识别中/非 PM 工作区/未识别）30 秒重读；手选与外部会话来源不匹配，自动刷新自然停止。
-  assert.match(panelJs, /const autoProjectOrigin = \(\) => projectOrigin\.startsWith\('自动识别'\)/);
-  assert.match(panelJs, /projectOrigin\.startsWith\('正在识别当前项目'\)/);
-  assert.match(panelJs, /projectOrigin\.startsWith\('当前工具工作区'\)/);
-  assert.match(panelJs, /projectOrigin\.startsWith\('未识别到当前项目'\)/);
-  assert.match(panelJs, /window\.setInterval\(\(\) => \{\s*\n\s*if \(!projectView\.open \|\| document\.hidden \|\| !autoProjectOrigin\(\)\) return;\s*\n\s*void readCurrentProject\(\{ quiet: true \}\);\s*\n\s*\}, 30000\);/);
-  // 同一 root 静默：不重读、不闪。
-  assert.match(panelJs, /if \(quiet && nextRoot === projectRoot\.value\.trim\(\) && projectDataRoot === nextRoot\) return;/);
-  assert.match(panelJs, /projectDataRoot = root;/);
-});
-
 test('char rail window floats, follows the pet and never steals focus', () => {
   assert.match(mainSource, /transparent: true, frame: false, resizable: false, skipTaskbar: true, hasShadow: false,\s*\n\s*alwaysOnTop: true, show: false, focusable: false/);
   assert.match(mainSource, /charRailWin\.setIgnoreMouseEvents\(true, \{ forward: true \}\);/);
