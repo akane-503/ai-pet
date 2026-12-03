@@ -8,7 +8,6 @@ const vm = require('node:vm');
 const activity = require('../src/main/activity');
 const { diffSnapshots } = require('../src/main/notify');
 const gifts = require('../src/main/gifts');
-const vm = require('node:vm');
 const { breathMode, LOAD_LIMIT } = require('../src/shared/breath-mode');
 
 test('breath mode turns off while hidden, busy or motion is reduced', () => {
