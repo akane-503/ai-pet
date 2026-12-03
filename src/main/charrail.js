@@ -19,6 +19,8 @@ const path = require('node:path');
 
 const { diffRadar } = require('./team-radar');
 const harnessRegistry = require('../shared/harness-kind');
+const { errorKind } = require('../shared/usage');
+const { fmtMoney } = require('./providers/util');
 
 const COLLAPSED = 3;
 const EXPANDED = 6;
@@ -62,6 +64,63 @@ function sourceKindOf(sourceKinds, providerId) {
     : (sourceKinds && typeof sourceKinds === 'object' ? sourceKinds[providerId] : null);
   const badge = harnessRegistry.sourceBadge(raw);
   return badge ? badge.kind : null;
+}
+
+function badgeKind(value) {
+  const badge = harnessRegistry.sourceBadge(value);
+  return badge ? badge.kind : null;
+}
+
+function sameHost(a, b) {
+  return String(a || '').toLowerCase() === String(b || '').toLowerCase();
+}
+
+/** 前台 label 是「Harness · 模型」，悬停卡的模型行只放模型名。 */
+function modelOnly(label) {
+  const text = oneLine(label, 80);
+  if (!text) return '';
+  const cut = text.indexOf(' · ');
+  return cut > 0 ? text.slice(cut + 3).trim() : text;
+}
+
+/**
+ * 当前宿主的实时额度摘要。与 pet/panel 同口径：matched 源优先用它的余额/窗口，
+ * 不能再用 PM radar 的旧 provider（否则模型是 Kimi K3、额度源却还是 zhipu）。
+ */
+function liveQuota(live, host) {
+  const snapshot = asObject(live.snapshot);
+  if (!snapshot) {
+    return { state: 'unknown', percent: null, amountLabel: '', availability: live.providerId ? '正在读取额度' : '' };
+  }
+  if (!snapshot.ok) {
+    return {
+      state: 'unknown', percent: null, amountLabel: '',
+      // 排他 harness 读不到官方数值时不暗示用户去配第三方 API。
+      availability: harnessRegistry.isExclusive(host) ? '官方额度不可读' : (errorKind(snapshot.error).label || '额度不可读'),
+    };
+  }
+  if (Number.isFinite(snapshot.balance)) {
+    const low = Number.isFinite(live.lowBalance) ? live.lowBalance : null;
+    return {
+      state: low !== null && snapshot.balance < low ? 'low' : 'ok',
+      percent: null,
+      amountLabel: fmtMoney(snapshot.balance, snapshot.currency),
+      availability: '',
+    };
+  }
+  const windows = (Array.isArray(snapshot.windows) ? snapshot.windows : [])
+    .filter((window) => window && Number.isFinite(window.usedPercent));
+  if (windows.length) {
+    const used = Math.max(...windows.map((window) => window.usedPercent));
+    const warn = Number.isFinite(live.warnPercent) ? live.warnPercent : 90;
+    return {
+      state: used >= 100 ? 'exhausted' : used >= warn ? 'low' : 'ok',
+      percent: Math.round(Math.max(0, Math.min(100, 100 - used))),
+      amountLabel: '',
+      availability: '',
+    };
+  }
+  return { state: 'unknown', percent: null, amountLabel: '', availability: '额度不可读' };
 }
 
 function iso(now) {
@@ -206,7 +265,8 @@ function dedupeRoster(entries, currentHost = '') {
     + ((Number.isFinite(entry.quota.percent) || entry.quota.amountLabel) ? 2 : 0);
   const out = [];
   for (const list of groups.values()) {
-    list.sort((a, b) => score(b) - score(a));
+    // 同角色合并时当前宿主优先做主卡：它的 live 额度源/模型标签才是用户正在看的实时信息。
+    list.sort((a, b) => (Number(b.host === currentHost) - Number(a.host === currentHost)) || (score(b) - score(a)));
     const primary = { ...list[0], quota: { ...list[0].quota }, tickets: [] };
     const tickets = [];
     const linkedTickets = [];
@@ -434,11 +494,29 @@ function buildRail(options = {}) {
       ? (oneLine(sourceLabels[host.quotaSource], 40) || host.quotaSource) : '';
     const quotaSourceKind = sourceKindOf(options.sourceKinds, host.quotaSource);
     const hostKind = harnessRegistry.harnessKind(host.host);
+    // 当前宿主的悬停卡必须与桌宠/面板的实时路由一致：PM radar 的 provider 只是配置默认，
+    // 实际模型（如 ZCode · Kimi K3）matched 到 Kimi API 时，不能被旧的 zhipu 覆盖。
+    const live = options.live && sameHost(options.live.host, host.host) ? options.live : null;
+    const liveModel = live ? modelOnly(live.modelLabel) : '';
+    const liveHasSource = !!(live && live.providerId);
+    const effectiveSource = liveHasSource ? live.providerId : (host.quotaSource || '');
+    const effectiveSourceLabel = liveHasSource
+      ? (oneLine(live.sourceLabel, 40) || live.providerId)
+      : quotaSourceLabel;
+    const effectiveSourceKind = liveHasSource
+      ? (badgeKind(live.sourceKind) || sourceKindOf(options.sourceKinds, live.providerId))
+      : quotaSourceKind;
+    // 当前宿主的 Harness 行只写 registry 身份（ZCode），不再带 PM 的「（智谱 GLM）」旧模型。
+    const effectiveHarnessLabel = live
+      ? (oneLine(live.harnessLabel, 40) || hostKind.label || host.harnessLabel || host.label)
+      : (host.harnessLabel || host.label || hostKind.label);
+    const effectiveModelLabel = liveModel || host.observedModelLabel || '未知';
+    const liveQuotaFields = liveHasSource ? liveQuota(live, host.host) : null;
     const entry = {
       host: host.host,
       harness: host.harness || host.host,
       label: host.label,
-      harnessLabel: host.harnessLabel || host.label || hostKind.label,
+      harnessLabel: effectiveHarnessLabel,
       // 排他/通用由共享注册表判定；渲染层只按这两个字段画徽标，不再自己维护宿主名单。
       harnessKind: hostKind.kind,
       character: host.character,
@@ -448,13 +526,13 @@ function buildRail(options = {}) {
       sessionLabel: first ? oneLine(first.sessionLabel, 80) : oneLine(latestExternal && latestExternal.title, 80),
       parentSession: first ? oneLine(first.parentSession || first.parentSessionId || '', 80) : '',
       observedModel: host.observedModel || '',
-      observedModelLabel: host.observedModelLabel || '未知',
+      observedModelLabel: effectiveModelLabel,
       observedModelSource: host.observedModelSource || '',
       observedAt: host.observedAt || '',
       harnessModel: host.harnessModel || host.model || '',
-      quotaSource: host.quotaSource || '',
-      quotaSourceLabel,
-      quotaSourceKind,
+      quotaSource: effectiveSource,
+      quotaSourceLabel: effectiveSourceLabel,
+      quotaSourceKind: effectiveSourceKind,
       state,
       stateLabel,
       recentActivity,
@@ -489,24 +567,27 @@ function buildRail(options = {}) {
       lastActivityAt: firstAt ? iso(firstAt) : '',
       lastActivityLabel: agoText(idleMinutes),
       quota: {
-        state: host.state,
-        percent: host.percent,
-        headroom: host.headroom,
-        free: host.free,
-        note: host.quotaReason === '未绑定额度源' ? '' : host.note,
-        availability: host.state === 'unknown' && !host.free
-          ? host.quotaReason || '未匹配额度源' : '',
+        state: liveQuotaFields ? liveQuotaFields.state : host.state,
+        percent: liveQuotaFields ? liveQuotaFields.percent : host.percent,
+        headroom: liveQuotaFields
+          ? (liveQuotaFields.percent === null ? null : liveQuotaFields.percent / 100)
+          : host.headroom,
+        free: liveQuotaFields ? false : host.free,
+        note: liveQuotaFields ? '' : (host.quotaReason === '未绑定额度源' ? '' : host.note),
+        availability: liveQuotaFields
+          ? liveQuotaFields.availability
+          : (host.state === 'unknown' && !host.free ? host.quotaReason || '未匹配额度源' : ''),
         model: host.observedModel || '未知',
-        modelLabel: host.observedModelLabel || '未知',
+        modelLabel: effectiveModelLabel,
         observedModel: host.observedModel || '',
         observedModelSource: host.observedModelSource || '',
         harnessModel: host.harnessModel || host.model || '',
-        source: host.quotaSource || '',
-        sourceLabel: quotaSourceLabel,
-        sourceKind: quotaSourceKind,
+        source: effectiveSource,
+        sourceLabel: effectiveSourceLabel,
+        sourceKind: effectiveSourceKind,
         ratePerHour: rate,
         rateLabel: rate === null ? '' : `↓${rate}%/h`,
-        amountLabel: host.amountLabel || '',
+        amountLabel: liveQuotaFields ? liveQuotaFields.amountLabel : (host.amountLabel || ''),
       },
       tickets: tickets.map((item) => ({
         id: item.id,
@@ -553,8 +634,10 @@ function buildRail(options = {}) {
     return a.label.localeCompare(b.label, 'zh-CN');
   });
   // 召唤第一屏只露「相关角色」；没被用到的角色折叠进 +N，点 +N 才展开完整花名册。
-  const relevant = dedupeRoster(entries, options.currentHost || '');
-  const roster = dedupeRoster(entries, options.currentHost || '');
+  // live 指定了当前宿主时也以它为主卡，避免同角色合并时把实时信息并到别的 Harness 上。
+  const preferredHost = (options.live && options.live.host) || options.currentHost || '';
+  const relevant = dedupeRoster(entries, preferredHost);
+  const roster = dedupeRoster(entries, preferredHost);
   const have = new Set(roster.map((entry) => entry.character));
   for (const known of (Array.isArray(options.knownCharacters) ? options.knownCharacters : [])) {
     const character = oneLine(known && known.character, 24);
