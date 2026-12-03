@@ -419,28 +419,27 @@
     const hosts = compact
       ? (rosterOpen ? (model.roster || []) : (model.relevant || model.roster || []))
       : (expanded ? model.expanded : model.collapsed);
-    const more = compact
-      ? (rosterOpen ? (model.rosterMore || 0) : (model.relevantMore ?? model.rosterMore ?? 0))
-      : (expanded ? model.more.expanded : model.more.collapsed);
+    const more = compact ? (model.relevantMore ?? model.rosterMore ?? 0) : model.more.collapsed;
+    const isOpen = compact ? rosterOpen : expanded;
     warmFaces(hosts);
     hosts.forEach((entry, index) => row.append(hostNode(entry, index)));
-    if (more > 0) {
+    if (more > 0 || (compact && rosterOpen)) {
       const button = document.createElement('button');
       button.className = 'more';
       button.type = 'button';
-      button.textContent = '+' + more;
-      button.setAttribute('aria-label', '展开其余 ' + more + ' 个角色');
+      button.textContent = isOpen ? '收起' : '展开 +' + more;
+      button.setAttribute('aria-label', isOpen ? '收起角色列表' : '展开其余 ' + more + ' 个角色');
+      button.setAttribute('aria-expanded', String(isOpen));
       bindTip(button, '+more');
       button.addEventListener('click', (event) => {
         event.stopPropagation();
         if (compact) {
-          rosterOpen = true;
-          rail.classList.add('roster-open');
+          rosterOpen = !rosterOpen;
+          rail.classList.toggle('roster-open', rosterOpen);
           if (api.summon) api.summon();
-          render();
-          return;
+        } else {
+          setExpanded(!expanded);
         }
-        setExpanded(true);
         render();
       });
       row.append(button);

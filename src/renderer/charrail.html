@@ -10,7 +10,7 @@
   body { font-family: var(--font-sans); color: var(--panel-ink); }
   .rail {
     display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
-    padding: 6px; width: max-content; min-width: min(178px, 100vw); max-width: 460px; position: relative;
+    padding: 6px; width: max-content; min-width: min(178px, 100vw); max-width: 468px; position: relative;
   }
   .rail[data-side="left"] { align-items: flex-end; }
   /* 卡片高度按需留出车道（--tip-lane 只涨不缩）；主泡另占一层（--bubble-space）；
@@ -184,7 +184,8 @@
   .quota[data-quota="unknown"] { --quota-tone: var(--color-hint); }
   .qtext { font-size: 8px; line-height: 10px; color: var(--panel-ink-faint); white-space: nowrap; }
   .more {
-    width: 30px; flex: none; align-self: center; height: 50px; border: 0; border-radius: var(--radius-md);
+    box-sizing: border-box; width: 48px; padding: 0; flex: none; align-self: center; height: 50px;
+    border: 0; border-radius: var(--radius-md); white-space: nowrap;
     background: var(--panel-tint); color: var(--panel-ink-soft); font-size: var(--font-size-xs); font-weight: 700; cursor: pointer;
   }
   .more:hover { background: var(--panel-tint-strong); }

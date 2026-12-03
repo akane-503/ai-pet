@@ -722,13 +722,35 @@ async function main() {
   await wait(160);
 
   // T-058：HY 等新立绘不再靠静态白名单；展开花名册后要能真正解码出包内 hy.png。
-  await win.setContentSize(470, 240);
+  win.setContentSize(620, 240);
   await win.loadFile(path.join(ROOT, 'src', 'renderer', 'charrail.html'));
   await wait(240);
-  await win.webContents.executeJavaScript(`window.__event('data', ${JSON.stringify({ ...SUMMON, mode: 'summon' })}); true`);
-  await wait(260);
-  await win.webContents.executeJavaScript("document.querySelector('.more')?.click(); true");
+  await win.webContents.executeJavaScript("window.__push('summon', { relevantMore: 11, rosterMore: 0 }); true");
+  const readOverflow = () => win.webContents.executeJavaScript(`(() => {
+    const control = document.querySelector('.more');
+    const rect = control.getBoundingClientRect();
+    const x = Math.floor(rect.x + rect.width / 2);
+    const y = Math.floor(rect.y + rect.height / 2);
+    return {
+      text: control.textContent, expanded: control.getAttribute('aria-expanded'),
+      hosts: document.querySelectorAll('.host').length, focused: control === document.activeElement,
+      x, y, fits: rect.right <= window.__resize.at(-1).w,
+      hit: document.elementFromPoint(x, y) === control,
+    };
+  })()`);
+  const clickOverflow = async (text, hosts) => {
+    const state = await readOverflow();
+    assert.equal(state.text, text);
+    assert.equal(state.hosts, hosts);
+    assert.ok(state.fits && state.hit, text + ' 按钮在报告的窗口范围内，鼠标能命中');
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await dbg.sendCommand('Input.dispatchMouseEvent', { type, x: state.x, y: state.y, button: 'left', clickCount: 1 });
+    }
+  };
+  await clickOverflow('展开 +11', SUMMON.relevant.length);
   await wait(360);
+  const openedRoster = await readOverflow();
+  assert.ok(openedRoster.text === '收起' && openedRoster.expanded === 'true' && openedRoster.focused);
   const hyFace = await win.webContents.executeJavaScript(`(() => {
     const host = document.querySelector('.host[data-character="hy"]');
     const img = host && host.querySelector('.face');
@@ -740,6 +762,21 @@ async function main() {
   assert.notEqual(hyFace.mono, '1', 'HY 立绘加载成功后不能继续显示首字母');
   const hyImage = await win.webContents.capturePage();
   fs.writeFileSync(path.join(OUT, 'charrail-roster-hy.png'), hyImage.toPNG());
+  await win.webContents.executeJavaScript("window.__push('summon', { relevantMore: 12, rosterMore: 0 }); true");
+  assert.ok((await readOverflow()).focused, '刷新保留收起按钮焦点');
+  await clickOverflow('收起', SUMMON.roster.length);
+  const collapsedRoster = await readOverflow();
+  assert.ok(collapsedRoster.text === '展开 +12' && collapsedRoster.expanded === 'false' && collapsedRoster.focused);
+  assert.equal(collapsedRoster.hosts, SUMMON.relevant.length);
+  await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+  await wait(300);
+  const collapsedImage = await win.webContents.capturePage();
+  fs.writeFileSync(path.join(OUT, 'charrail-roster-collapsed.png'), collapsedImage.toPNG());
+  await clickOverflow('展开 +12', SUMMON.relevant.length);
+  const reopenedRoster = await readOverflow();
+  assert.ok(reopenedRoster.text === '收起' && reopenedRoster.focused, '再次展开仍保留原生按钮焦点');
+  await clickOverflow('收起', SUMMON.roster.length);
+  assert.equal((await readOverflow()).text, '展开 +12', '反复操作仍能收起');
 
   await dbg.sendCommand('Emulation.clearDeviceMetricsOverride');
   win.setContentSize(560, 700);

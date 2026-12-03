@@ -1234,7 +1234,8 @@ test('summon shows only relevant characters and folds the rest behind +N', () =>
   assert.equal(empty.relevant.length, 0);
   assert.match(mainSource, /charRailRelevant > 0/);
   assert.match(charRailJs, /rosterOpen \? \(model\.roster \|\| \[\]\) : \(model\.relevant \|\| model\.roster \|\| \[\]\)/);
-  assert.match(charRailJs, /rosterOpen = true;\s*\n\s*rail\.classList\.add\('roster-open'\)/);
+  assert.match(charRailJs, /rosterOpen = !rosterOpen/);
+  assert.match(charRailJs, /button\.textContent = isOpen \? '收起' : '展开 \+' \+ more/);
 });
 
 test('clicking an avatar focuses its tool window and foreground changes highlight the rail', () => {
