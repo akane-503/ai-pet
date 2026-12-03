@@ -1650,18 +1650,19 @@ test('current host live route overrides PM radar quota source and harness label'
     hostFact({
       host: 'zcode', label: 'Zcode（智谱 GLM）', harnessLabel: 'Zcode（智谱 GLM）', character: 'kimi',
       provider: 'zhipu', quotaSource: 'zhipu', state: 'unknown', headroom: null, percent: null,
-      note: '', free: false, observedModel: 'kimi-k3', observedModelLabel: 'Kimi K3',
+      note: '', free: false, observedModel: 'deepseek-flash', observedModelLabel: 'DeepSeek',
     }),
     hostFact({
       host: 'kimi', label: 'Kimi', harnessLabel: 'Kimi', character: 'kimi',
       provider: 'kimi-local', quotaSource: 'kimi-local', state: 'unknown', headroom: null, percent: null,
+      observedModel: 'kimi-k2', observedModelLabel: 'Kimi K2',
     }),
   ]);
   const model = charrail.buildRail({
     radar, currentHost: 'zcode', now: NOW,
     sourceKinds: { zhipu: 'harness', 'kimi-api': 'api', 'kimi-local': 'harness' },
     live: {
-      host: 'zcode', harnessLabel: 'ZCode', modelLabel: 'ZCode · Kimi K3',
+      host: 'zcode', harnessLabel: 'ZCode', modelLabel: 'ZCode · Kimi K3', modelId: 'kimi-k3',
       providerId: 'kimi-api', sourceLabel: 'Kimi API', sourceKind: 'api',
       snapshot: { ok: true, balance: 56, currency: 'CNY' }, lowBalance: 5, warnPercent: 90,
     },
@@ -1669,6 +1670,10 @@ test('current host live route overrides PM radar quota source and harness label'
   const zcode = model.entries.find((entry) => entry.host === 'zcode');
   assert.equal(zcode.harnessLabel, 'ZCode', '当前宿主用 registry 身份，不带 PM 的旧模型说明');
   assert.equal(zcode.observedModelLabel, 'Kimi K3');
+  // 实时模型 label 与 id 必须来自同一份记录：不能拼成「Kimi K3（deepseek-flash）」。
+  assert.equal(zcode.observedModel, 'kimi-k3');
+  assert.equal(zcode.quota.observedModel, 'kimi-k3');
+  assert.doesNotMatch(`${zcode.observedModelLabel}（${zcode.observedModel}）`, /deepseek-flash|DeepSeek/);
   assert.equal(zcode.quotaSource, 'kimi-api');
   assert.equal(zcode.quotaSourceLabel, 'Kimi API');
   assert.equal(zcode.quotaSourceKind, 'api');
@@ -1686,6 +1691,8 @@ test('current host live route overrides PM radar quota source and harness label'
   assert.equal(kimi.quotaSource, 'kimi-local');
   assert.equal(kimi.quotaSourceKind, 'official');
   assert.equal(kimi.quota.state, 'unknown');
+  assert.equal(kimi.observedModel, 'kimi-k2', '非当前宿主的观察模型不能被 live 覆盖');
+  assert.equal(kimi.observedModelLabel, 'Kimi K2');
 
   // 同角色合并组的主条目必须是当前宿主，live 信息不能被并到别的 Harness 上。
   const merged = model.roster.find((entry) => entry.character === 'kimi');
@@ -1693,4 +1700,31 @@ test('current host live route overrides PM radar quota source and harness label'
   assert.equal(merged.harnessLabel, 'ZCode');
   assert.equal(merged.quotaSourceKind, 'api');
   assert.equal(merged.quota.amountLabel, '¥56.00');
+});
+
+test('live model label without a model id clears the stale radar id instead of mixing', () => {
+  const radar = railRadar([
+    ['working', [railItem({ id: 'T-059', host: 'zcode', character: 'kimi' })]],
+  ], [
+    hostFact({
+      host: 'zcode', label: 'Zcode（智谱 GLM）', harnessLabel: 'Zcode（智谱 GLM）', character: 'kimi',
+      provider: 'zhipu', quotaSource: 'zhipu', state: 'unknown', headroom: null, percent: null,
+      note: '', free: false, observedModel: 'deepseek-flash', observedModelLabel: 'DeepSeek',
+    }),
+  ]);
+  const model = charrail.buildRail({
+    radar, currentHost: 'zcode', now: NOW,
+    sourceKinds: { zhipu: 'harness', 'kimi-api': 'api' },
+    live: {
+      host: 'zcode', harnessLabel: 'ZCode', modelLabel: 'ZCode · Kimi K3',
+      providerId: 'kimi-api', sourceLabel: 'Kimi API', sourceKind: 'api',
+      snapshot: { ok: true, balance: 72.51, currency: 'CNY' }, lowBalance: 5, warnPercent: 90,
+    },
+  });
+  const entry = model.entries.find((item) => item.host === 'zcode');
+  assert.equal(entry.observedModelLabel, 'Kimi K3', 'live label 仍是实时模型名');
+  assert.equal(entry.observedModel, '', '拿不到实时 id 时置空，不能回退雷达旧 id');
+  assert.equal(entry.quota.model, '未知');
+  assert.equal(entry.quota.observedModel, '');
+  assert.doesNotMatch(`${entry.observedModelLabel}（${entry.observedModel}）`, /deepseek-flash/);
 });
