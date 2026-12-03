@@ -1022,7 +1022,7 @@ async function readWorktrees(root, options = {}) {
   const wanted = options.wanted instanceof Set ? options.wanted : null;
   const now = Date.now();
   await Promise.all(trees.map(async (tree) => {
-    if (wanted && !wanted.has(tree.path.toLowerCase())) return;
+    if (wanted && !wanted.has(wantedKey(tree.path))) return;
     const facts = await readTreeFacts(tree.path, now);
     tree.head = facts.head;
     tree.dirty = facts.dirty;
@@ -1184,13 +1184,20 @@ async function readGitFacts(root, { branches = [], mergeShas = [] } = {}) {
   return facts;
 }
 
+/** 引用路径的缓存键：统一绝对路径/分隔符后再小写；git 与看板在 Windows 上的斜杠写法可能不同。 */
+function wantedKey(value) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  return path.resolve(text).toLowerCase();
+}
+
 /** 被看板/票据引用的工作树绝对路径（小写）；只有这些树值得补 per-tree git 事实。 */
 function wantedWorktrees(tickets, legacyBoard) {
   const wanted = new Set();
   const add = (value) => {
     if (typeof value !== 'string') return;
     const text = value.trim();
-    if (text && path.isAbsolute(text)) wanted.add(text.toLowerCase());
+    if (text && path.isAbsolute(text)) wanted.add(wantedKey(text));
   };
   for (const ticket of tickets) {
     if (!asObject(ticket)) continue;
