@@ -101,6 +101,16 @@ function deepMerge(base, extra) {
   return out;
 }
 
+// Windows 记事本 / PowerShell 5 保存 UTF-8 时会在开头写 BOM；JSON.parse 不认，
+// 会把正常配置误判为损坏并回退旧备份，导致用户最近的设置静默丢失。
+function parseJsonFile(file) {
+  return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+}
+
+function isConfigObject(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
 class JsonStore {
   constructor(file, defaults) {
     this.file = file;
@@ -110,13 +120,14 @@ class JsonStore {
   }
   load() {
     let raw = null;
-    try { raw = JSON.parse(fs.readFileSync(this.file, 'utf8')); if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('配置格式错误'); }
+    try { raw = parseJsonFile(this.file); if (!isConfigObject(raw)) throw new Error('配置格式错误'); }
     catch (e) {
       if (e.code !== 'ENOENT') {
         try { fs.copyFileSync(this.file, this.file + '.broken-' + Date.now(), fs.constants.COPYFILE_EXCL); } catch (_) { /* 保留原文件 */ }
         console.error('JSON 文件异常，尝试恢复备份:', path.basename(this.file));
       }
-      try { raw = JSON.parse(fs.readFileSync(this.file + '.bak', 'utf8')); } catch (_) { raw = null; }
+      try { raw = parseJsonFile(this.file + '.bak'); } catch (_) { raw = null; }
+      if (!isConfigObject(raw)) raw = null;
     }
     this.data = deepMerge(this.defaults(), raw || {});
     // 组件选择只认真实存盘值：旧版配置按当时生效的行为迁移，全新配置保持全部关闭。
@@ -125,7 +136,7 @@ class JsonStore {
     // providers 数组：补齐默认项缺失字段，并把新版本新增的内置服务商补进老配置
     if (Array.isArray(this.data.providers)) {
       const defs = this.defaults().providers;
-      this.data.providers = this.data.providers.map((p) => {
+      this.data.providers = this.data.providers.filter(isConfigObject).map((p) => {
         const d = defs.find((x) => x.id === p.id) || defs.find((x) => x.type === p.type) || {};
         return { ...d, ...p };
       });
@@ -144,7 +155,7 @@ class JsonStore {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
       const tmp = this.file + '.tmp';
       fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf8');
-      try { const prev = JSON.parse(fs.readFileSync(this.file, 'utf8')); if (prev && typeof prev === 'object' && !Array.isArray(prev)) fs.copyFileSync(this.file, this.file + '.bak'); } catch (_) { /* 首次保存或损坏文件不覆盖有效备份 */ }
+      try { const prev = parseJsonFile(this.file); if (isConfigObject(prev)) fs.copyFileSync(this.file, this.file + '.bak'); } catch (_) { /* 首次保存或损坏文件不覆盖有效备份 */ }
       fs.renameSync(tmp, this.file);
       return true;
     } catch (e) { console.error('save failed', this.file, e.message); return false; }

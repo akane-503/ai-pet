@@ -2,6 +2,62 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const geometry = require('../src/shared/geometry');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { JsonStore, defaultConfig } = require('../src/main/config');
+
+/* ---------- 共享配置加载与旧版迁移（T-092） ---------- */
+
+test('legacy configuration tolerates malformed provider entries without losing valid settings', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't092-config-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'config.json');
+  fs.writeFileSync(file, JSON.stringify({ providers: [null, 'invalid', { id: 'deepseek', type: 'deepseek', enabled: true }], layout: { x: 42, y: 75 } }));
+  const config = new JsonStore(file, defaultConfig).load();
+  assert.deepEqual(config.layout, { x: 42, y: 75, snapped: null });
+  assert.equal(config.providers.find((p) => p.id === 'deepseek').enabled, true);
+  assert.ok(config.providers.every((p) => p && typeof p === 'object' && !Array.isArray(p)));
+});
+
+test('invalid backup root falls back to defaults', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't092-config-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'config.json');
+  fs.writeFileSync(file + '.bak', JSON.stringify([{ unexpected: true }]));
+  const config = new JsonStore(file, defaultConfig).load();
+  assert.equal(Array.isArray(config), false);
+  assert.equal(config.layout.x, null);
+});
+
+test('configuration with a UTF-8 BOM is loaded instead of treated as corrupt', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't092-config-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'config.json');
+  fs.writeFileSync(file, '\uFEFF' + JSON.stringify({ appearance: { scale: 1.5 }, layout: { x: 12, y: 34 } }));
+  const config = new JsonStore(file, defaultConfig).load();
+  assert.equal(config.appearance.scale, 1.5);
+  assert.deepEqual(config.layout, { x: 12, y: 34, snapped: null });
+  assert.ok(!fs.readdirSync(dir).some((name) => name.startsWith('config.json.broken-')));
+});
+
+test('legacy config without components keeps its saved layout and handoff preference', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't092-config-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'config.json');
+  fs.writeFileSync(file, JSON.stringify({
+    version: 1,
+    appearance: { scale: 1.5 },
+    features: { handoff: true },
+    layout: { x: 100, y: 200, snapped: { h: 'left', v: 'bottom' } },
+    providers: [{ id: 'deepseek', type: 'deepseek', enabled: true }],
+  }));
+  const config = new JsonStore(file, defaultConfig).load();
+  assert.deepEqual(config.layout, { x: 100, y: 200, snapped: { h: 'left', v: 'bottom' } });
+  assert.deepEqual(config.components, { modelApi: false, handoff: true, pm: true });
+  assert.equal(config.features.handoff, true);
+  assert.equal(config.providers.find((p) => p.id === 'deepseek').enabled, true);
+});
 const display = { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1032 } };
 const bar = { displayId: 1, edge: 'bottom', visible: true, autoHide: false, rect: { left: 0, top: 1032, right: 1920, bottom: 1080 } };
 
