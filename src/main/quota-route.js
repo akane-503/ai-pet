@@ -256,11 +256,15 @@ function zcodeRoute(home, env, model) {
  * 最后在只有唯一启用源时兜底。没有厂商标识就不猜，交回 MANUAL。
  */
 function zcodeSelection(route, providers, home) {
-  // 厂商只认实际 providerId（host-model 的 vendor）。显式 vendor:null（中转站/未知 providerId）
-  // 时不再按模型名或配置顺序猜第一方厂商；没有 vendor 字段的旧映射才回退到 provider 文本。
+  // 厂商只认实际 providerId（host-model 的 vendor）。有 providerId 却认不出第一方厂商时，
+  // 不再按模型名或配置顺序猜；providerId 为空才允许按模型名兜底（旧配置/旧 DB 记录）。
   const mapping = route.model;
+  const providerId = mapping ? String(mapping.providerId || '').trim() : '';
+  const providerText = mapping ? String(mapping.provider || '').trim() : '';
   const modelVendor = mapping
-    ? (Object.hasOwn(mapping, 'vendor') ? mapping.vendor : zcodeVendor(mapping.provider))
+    ? (Object.hasOwn(mapping, 'vendor')
+      ? mapping.vendor
+      : (zcodeVendor(providerText) || ((providerId || providerText) ? null : zcodeVendor(mapping.modelId))))
     : null;
   if (mapping && !modelVendor) return { vendor: null, provider: null };
   const vendor = modelVendor || (mapping ? null : (zcodeVendorForUrl(route.baseUrl) || zcodeConfiguredVendor(home)));

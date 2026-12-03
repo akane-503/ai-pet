@@ -2799,6 +2799,15 @@ test('zcode model mapping keeps the character by model but the vendor only by pr
     assert.equal(relay.vendor, null, model);
     assert.equal(relay.provider, 'superahhilai', model);
   }
+  // 只有 providerId 缺失（旧 DB/旧配置）时才按模型名推断厂商。
+  const noProvider = hostModel.mapModel('GLM-5.3-Flash', '');
+  assert.equal(noProvider.vendor, 'zhipu');
+  assert.equal(hostModel.mapModel('claude-sonnet-4', '').vendor, null);
+  const { detectQuotaRoutes } = require('../src/main/quota-route');
+  const zhipuOnly = [{ id: 'zhipu-app', type: 'zhipu', enabled: true, character: 'zcode', baseUrl: 'https://api.z.ai', apiKey: 'plan' }];
+  assert.deepEqual(detectQuotaRoutes({ providers: zhipuOnly }, {
+    home: path.join(os.tmpdir(), 'aipet-kimi-no-provider-' + Date.now()), env: { ZCODE_BASE_URL: 'https://zcode.z.ai' }, zcodeModel: noProvider,
+  }).zcode, { mode: 'matched', id: 'zhipu-app' });
 
   let DatabaseSync;
   try { ({ DatabaseSync } = require('node:sqlite')); } catch (_) { t.skip('node:sqlite unavailable'); return; }

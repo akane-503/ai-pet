@@ -54,6 +54,14 @@ function isKimiModel(bare) {
   return /(^|[-_.:/])(kimi|moonshot)/.test(bare) || /^k3(?=$|[-_.:])/.test(bare);
 }
 
+// 只有 ZCode 没记录 providerId 时才允许按模型名推断厂商；有 providerId 就只信 providerId。
+function vendorFromModel(bare) {
+  if (isKimiModel(bare)) return 'kimi';
+  if (/(^|[-_.:/])deepseek/.test(bare)) return 'deepseek';
+  if (/(^|[-_.:/])glm/.test(bare) || bare.includes('zhipu') || bare.includes('zai')) return 'zhipu';
+  return null;
+}
+
 /**
  * modelId/providerId → 桌宠角色与额度厂商。character 仍按模型名映射（中转站下立绘也要对），
  * vendor 只在 providerId 能确认为第一方厂商时才有值，额度路由据此选源。
@@ -89,7 +97,9 @@ function mapModel(modelId, providerId) {
     modelId: model,
     providerId: providerRaw,
     provider,
-    vendor: null,
+    // providerId 已知却不是第一方厂商 → vendor:null（中转站/未知，路由不猜厂商）。
+    // providerId 缺失时才按模型名兜底，保持旧版「读不到 providerId 也能选源」的行为。
+    vendor: provider ? null : vendorFromModel(bare),
     character,
     label: `ZCode · ${prettyModel(model)}`,
   };
