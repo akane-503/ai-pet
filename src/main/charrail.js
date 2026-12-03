@@ -511,6 +511,10 @@ function buildRail(options = {}) {
       ? (oneLine(live.harnessLabel, 40) || hostKind.label || host.harnessLabel || host.label)
       : (host.harnessLabel || host.label || hostKind.label);
     const effectiveModelLabel = liveModel || host.observedModelLabel || '未知';
+    // live 有模型标签时 id 必须来自同一份实时记录；拿不到 id 就留空，绝不再拼雷达旧 id。
+    const effectiveObservedModel = live
+      ? (liveModel ? (oneLine(live.modelId, 80) || '') : (host.observedModel || ''))
+      : (host.observedModel || '');
     const liveQuotaFields = liveHasSource ? liveQuota(live, host.host) : null;
     const entry = {
       host: host.host,
@@ -525,7 +529,7 @@ function buildRail(options = {}) {
       session: first ? oneLine(first.sessionLabel, 80) : oneLine(latestExternal && latestExternal.title, 80),
       sessionLabel: first ? oneLine(first.sessionLabel, 80) : oneLine(latestExternal && latestExternal.title, 80),
       parentSession: first ? oneLine(first.parentSession || first.parentSessionId || '', 80) : '',
-      observedModel: host.observedModel || '',
+      observedModel: effectiveObservedModel,
       observedModelLabel: effectiveModelLabel,
       observedModelSource: host.observedModelSource || '',
       observedAt: host.observedAt || '',
@@ -577,9 +581,9 @@ function buildRail(options = {}) {
         availability: liveQuotaFields
           ? liveQuotaFields.availability
           : (host.state === 'unknown' && !host.free ? host.quotaReason || '未匹配额度源' : ''),
-        model: host.observedModel || '未知',
+        model: effectiveObservedModel || '未知',
         modelLabel: effectiveModelLabel,
-        observedModel: host.observedModel || '',
+        observedModel: effectiveObservedModel,
         observedModelSource: host.observedModelSource || '',
         harnessModel: host.harnessModel || host.model || '',
         source: effectiveSource,
