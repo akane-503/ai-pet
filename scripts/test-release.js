@@ -18,6 +18,9 @@ test('release allowlist has assets and launcher but excludes history and private
   assert.ok(files.includes('assets/characters/zcode.png'));
   assert.ok(files.includes('scripts/start.ps1'));
   assert.ok(files.includes('src/main/smoke-test.js'));
+  for (const script of require('../package.json').scripts.test.split(/\s+/).filter(arg => arg.startsWith('scripts/'))) {
+    assert.ok(files.includes(script), 'source package must contain the npm test entry ' + script);
+  }
   // 交接用的两个技能要跟着源码包一起发，否则新机器上「用 takeover 技能接手」会落空
   assert.ok(files.includes('skills/handoff/SKILL.md'));
   assert.ok(files.includes('skills/takeover/SKILL.md'));
@@ -106,6 +109,27 @@ test('base verification rejects a package that dropped the koffi native module',
   fs.mkdirSync(path.dirname(native), { recursive: true });
   fs.writeFileSync(native, Buffer.alloc(110 * 1024));
   assert.doesNotThrow(() => verifyKoffiNative(resources));
+});
+
+test('edition promotion keeps the prior batch on failure and replaces it on success', t => {
+  const { promoteEditions } = require('./build-components');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'toolperch-editions-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const editions = path.join(root, 'editions');
+  const staged = path.join(root, 'staged');
+  const previous = path.join(root, 'previous');
+  fs.mkdirSync(editions);
+  fs.writeFileSync(path.join(editions, 'old.exe'), 'old release');
+
+  assert.throws(() => promoteEditions(staged, editions, previous), { code: 'ENOENT' });
+  assert.deepEqual(fs.readdirSync(editions), ['old.exe']);
+  assert.equal(fs.existsSync(previous), false);
+
+  fs.mkdirSync(staged);
+  fs.writeFileSync(path.join(staged, 'new.exe'), 'new release');
+  promoteEditions(staged, editions, previous);
+  assert.deepEqual(fs.readdirSync(editions), ['new.exe']);
+  assert.deepEqual(fs.readdirSync(previous), ['old.exe']);
 });
 
 test('catalog hashes the exact approved bytes and rejects traversing paths', t => {
