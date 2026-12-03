@@ -2130,7 +2130,10 @@ let transferDialog = null;
 const TRANSFER_MAX_H = 440;
 function placeTransferMenu(height) {
   const dialog=transferDialog;if(!dialog||dialog.win.isDestroyed()||!petWin||petWin.isDestroyed())return;
-  const pet=petRect(),area=screen.getDisplayMatching(pet).workArea,flow=require('../shared/transfer-flow');
+  const pet=petRect(),area=screen.getDisplayMatching(pet).workArea;
+  // transfer-flow 属于交接组件，基础包按设计不打包它；这里必须从组件根加载，
+  // 否则安装版打开转接菜单会抛 MODULE_NOT_FOUND，菜单永远不显示。
+  const flow=require(path.join(componentRoots.handoff,'src','shared','transfer-flow.js'));
   const width=Math.min(300,area.width-16),limit=Math.min(TRANSFER_MAX_H,area.height-16);
   const requested=Math.max(100,Math.min(Number(height)||dialog.win.getBounds().height,limit));
   // 锚点按「最高一页」预留：先短后长时窗口只往下长。以前按首次高度算锚点，

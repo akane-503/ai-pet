@@ -1,0 +1,8 @@
+{
+  "runtime": "electron 44.4.5 dev harness, candidate app.asar, real utilityProcess",
+  "windowScan": { "ms": 132, "count": 30, "foregroundProcess": "WindowsTerminal.exe" },
+  "sessionScan": { "ms": 92, "failed": false, "hasList": true, "timedOut": false },
+  "windowScanTimeout": { "ms": 206, "count": 0, "activeAfter": false, "eventLoopTicks": 12 },
+  "sessionScanTimeout": { "ms": 204, "result": { "timedOut": true, "failed": true }, "activeAfter": false, "eventLoopTicks": 13 },
+  "packagedProbe": { "available": true, "titledWindows": 31, "listWindows": 14, "taskbars": 2, "koffiBytes": 1044992 }
+}

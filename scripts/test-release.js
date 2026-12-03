@@ -71,6 +71,20 @@ test('base build preserves the Windows identity and excludes component files', (
   assert.ok(!config.files.includes('!src/renderer/tokens.css'));
 });
 
+test('base main process never requires a file excluded from the base package', () => {
+  const { COMPONENT_FILES } = require('../src/main/components');
+  const excluded = new Set(Object.values(COMPONENT_FILES).flat());
+  const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+  const leaked = [];
+  for (const match of source.matchAll(/require\(['"](\.\.?\/[^'"]+)['"]\)/g)) {
+    let required = path.posix.normalize(path.posix.join('src/main', match[1]));
+    if (!required.endsWith('.js')) required += '.js';
+    if (excluded.has(required)) leaked.push(required);
+  }
+  // 交接组件按需安装，基础包主进程不能静态 require 它的文件。
+  assert.deepEqual(leaked, [], 'main.js must load component files from componentRoots: ' + leaked.join(', '));
+});
+
 test('handoff component ships every local module its files require', () => {
   const { COMPONENT_FILES } = require('../src/main/components');
   const shipped = new Set(COMPONENT_FILES.handoff);
