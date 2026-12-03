@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, Notification, shell, nativeImage, powerMonitor, dialog, clipboard, globalShortcut, utilityProcess } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, Notification, shell, nativeImage, powerMonitor, dialog, clipboard, globalShortcut } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -18,6 +18,8 @@ const importers = require('./importers');
 const news = require('./news');
 const winsnap = require('./winsnap');
 const launcher = require('./launcher');
+const windowScan = require('./window-scan');
+const sessionScan = require('./session-scan');
 const handoffEstimate = require('./handoff-estimate');
 const handoffApi = require('./handoff-api');
 const projectTarget = require('./project-target');
@@ -35,6 +37,9 @@ const EDITION = require('./edition');
 const components = require('./components');
 const projectStatus = require('./project-status');
 let handoff, handoffReturn, handoffExternal, desktopDraft, skills, quipsGen, handoffModel;
+// 交接启动前的「目标是否已开着」也走带超时的窗口枚举：枚举卡住时当作没开着继续启动，
+// 由用户看到目标窗口/错误气泡，而不是把主进程 Node 线程停住。
+launcher.setWindowLookup((pattern, processName) => windowScan.findWindow(pattern, processName, { timeoutMs: 1500, fallback: null }));
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const ASSETS = path.join(ROOT, 'assets');
@@ -2015,8 +2020,9 @@ function handoffSourceName(src) {
   return src.tool === 'cursor' ? 'Cursor' : (charOf(src.character) || src.character || '这个来源');
 }
 // 同一工具开着多个会话时，让人自己选一个：默认仍是「最近更新的」，但选错不再是静默的
-// 扫会话（WSL 下的 Claude 记录要几百 ms）放在后台进程：菜单只用现成结果，过期了先用旧的、后台再刷新
-let sessionCache = null, sessionWorker = null, sessionPending = '';
+// 扫会话（WSL 下的 Claude 记录、700 MB 的 Cursor 库）放在后台进程：菜单只用现成结果，
+// 过期了先用旧的、后台再刷新；每次扫描有上限，超时降级为空列表，不阻塞转接菜单。
+let sessionCache = null, sessionPending = '';
 function sessionsFor(src) {
   const kind = src && handoffApi.KINDS[handoffSourceKey(src)];
   if (!kind) return null;
@@ -2028,14 +2034,17 @@ function sessionsFor(src) {
 function refreshSessions(kind, key, title) {
   if (sessionPending === key) return;
   sessionPending = key;
-  try {
-    if (!sessionWorker) {
-      sessionWorker = utilityProcess.fork(path.join(__dirname, 'session-worker.js'));
-      sessionWorker.on('message', (r) => { if (r.key === sessionPending) sessionPending = ''; sessionCache = { ...r, at: Date.now() }; });
-      sessionWorker.on('exit', (code) => { sessionWorker = null; sessionPending = ''; if (code) log('session worker exit', code); });
+  const scanner = typeof sessionScan !== 'undefined' ? sessionScan : null;
+  if (!scanner || typeof scanner.recent !== 'function') { sessionPending = ''; return; }
+  scanner.recent({ kind, dirs: transcriptDirs(kind), title }, { timeoutMs: 8000 }).then((r) => {
+    if (sessionPending !== key) return;
+    if (!r || r.failed) {
+      sessionCache = { key, kind, list: [], auto: '', at: Date.now(), degraded: r && r.timedOut ? 'timeout' : 'failed' };
+      log('session scan degraded', kind, r && r.timedOut ? 'timeout' : (r && r.error) || 'failed');
+      return;
     }
-    sessionWorker.postMessage({ key, kind, dirs: transcriptDirs(kind), title });
-  } catch (e) { sessionPending = ''; log('session scan failed', e.message); }
+    sessionCache = { key, kind, list: r.list || [], auto: r.auto || '', at: Date.now() };
+  }).catch((e) => { log('session scan failed', e.message); }).finally(() => { if (sessionPending === key) sessionPending = ''; });
 }
 // 一键看「哪些工具现在读得到」：读得到的才会用 DeepSeek 整理，读不到的会退回让原 AI 自己写
 function probeSources() {
@@ -2066,11 +2075,15 @@ function probeSources() {
   } catch (_) { /* 窗口还没建好 */ }
   return rows;
 }
-function currentHandoffSource() { return lastAgentWin && winsnap.titledWindows().some((w) => w.hwnd === lastAgentWin.hwnd) ? lastAgentWin : null; }
-function workspaceForSource(source, session) {
+// 右键菜单每次构建都要问「有没有来源窗口」：这里只用最近一次前台识别结果，绝不再同步枚举。
+// 来源窗口刚关掉也不会把主进程卡住；真正读取会话/定位工作区时另走带超时的 worker。
+function currentHandoffSource() { return lastAgentWin || null; }
+async function workspaceForSource(source, session) {
   const kind=source&&handoffApi.KINDS[handoffSourceKey(source)];
   if(!kind)return null;
-  const pointer=handoffApi.sessionPointer(kind,transcriptDirs(kind),source.title,session);
+  const scanned=await handoffSessionPointer(kind,transcriptDirs(kind),source.title,session);
+  if(scanned.timedOut)return {timedOut:true};
+  const pointer=scanned.pointer;
   if(!pointer)return null;
   const key=handoffApi.referenceKey(pointer.ref),remembered=(state.data.handoffWorkspaces||[]).find(r=>(r.key||handoffApi.referenceKey(r.ref))===key);
   let project=pointer.project;
@@ -2156,15 +2169,23 @@ function modelCatalogFor(agent) {
 // 转接启动模型只允许干净的 id，拼命令行前先过正则，防注入。
 const MODEL_ID_RE = /^[\w][\w.\/:@+-]{0,120}$/;
 
-function openHandoffPicker(source) {
+function openTransferPicker(source) {
   if (!canUseHandoff()) return;
   if (handoffJob) { lastSaid=''; pushHandoff(); return; }
   if (transferDialog && !transferDialog.win.isDestroyed()) {placeTransferMenu();transferDialog.win.focus();return;}
+  // 来源用最近一次前台识别结果，不再为了「复核窗口还在不在」等一次进程启动/枚举：
+  // 菜单立刻出现；来源失效时 transfer:start 会给出错误，工作区探测也有超时降级。
+  const resolved = source === undefined ? currentHandoffSource() : source;
   closePanel();
+  if (process.env.AIPET_DEBUG) log('openTransferPicker source', resolved && resolved.title || '(none)');
   const win = new BrowserWindow({width:300,height:380,frame:false,transparent:true,resizable:false,skipTaskbar:true,alwaysOnTop:true,show:false,hasShadow:false,parent:petWin,title:'ToolPerch：工具转接',
     webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:false,spellcheck:false}});
-  transferDialog={win,source:source===undefined?currentHandoffSource():source,targets:launchTargets(),allowedSessions:new Map(),openPoint:screen.getCursorScreenPoint(),anchor:null,workspaceProbe:null};
+  const targetStarted = Date.now();
+  const targetList = launchTargets();
+  if (process.env.AIPET_DEBUG) log('openTransferPicker targets', targetList.length, Date.now() - targetStarted + 'ms');
+  transferDialog={win,source:resolved,targets:targetList,allowedSessions:new Map(),openPoint:screen.getCursorScreenPoint(),anchor:null,workspaceProbe:null};
   win.setMenu(null);win.setAlwaysOnTop(true,'screen-saver',1);win.loadFile(path.join(componentRoots.handoff,'src','renderer','transfer.html'));
+  if (process.env.AIPET_DEBUG) log('openTransferPicker load ready');
   const fallback=setTimeout(()=>{if(transferDialog?.win===win&&!win.isVisible())placeTransferMenu(380);},800);
   win.on('blur',()=>setTimeout(()=>{
     if(win.isDestroyed()||win.isFocused())return;
@@ -2176,16 +2197,19 @@ function openHandoffPicker(source) {
   sendPet('cmd',{name:'menu-open',on:true});
   win.on('closed',()=>{clearTimeout(fallback);if(transferDialog?.win===win)transferDialog=null;sendPet('cmd',{name:'menu-open',on:false});});
 }
+// 保留原函数名给菜单/IPC：内部同步建窗，调用方无需等 Promise。
+function openHandoffPicker(source) { return openTransferPicker(source); }
 function transferAccess(e) {return canUseHandoff() && transferDialog && !transferDialog.win.isDestroyed() && e.sender===transferDialog.win.webContents?transferDialog:null;}
 function registerTransferIpc() {
 ipcMain.on('transfer:size',(e,size)=>{if(transferAccess(e)&&Number.isFinite(size?.height))placeTransferMenu(size.height);});
 ipcMain.handle('transfer:data', e=>{
+  const startedAt=Date.now();
   const dialog=transferAccess(e);if(!dialog)throw new Error('仅转接窗口可读取此信息');
   const source=dialog.source, cache=sessionsFor(source), sourceKey=source&&handoffSourceKey(source);
   for(const session of cache?.list||[]) dialog.allowedSessions.set(session.file,{kind:cache.kind,file:session.file,name:session.name});
   const readable=!!(source&&handoffApi.KINDS[sourceKey]);
   const fromLatest=handoff.latest();
-  return {sourceLabel:source?.title||'',autoName:cache?.auto||'',readable,canSummarize:readable&&!!quipsKey(),loading:readable&&(!cache||!!sessionPending),hasFile:!!fromLatest,
+  const payload={sourceLabel:source?.title||'',autoName:cache?.auto||'',readable,canSummarize:readable&&!!quipsKey(),loading:readable&&(!cache||!!sessionPending),hasFile:!!fromLatest,
     // 用哪个交接文件要写在按钮上：latest.txt 里最后一条可能来自别的项目
     file:fromLatest?fromLatest.file:'',fileDir:fromLatest?path.basename(path.dirname(fromLatest.file)):'',
     colors:(allCharacters().find(c=>c.id===currentCharacter)||CHARACTERS[0]).colors,
@@ -2199,13 +2223,20 @@ ipcMain.handle('transfer:data', e=>{
         currentModel:cat.current};
     }),
     sessions:(cache?.list||[]).map(s=>({file:s.file,name:s.name,project:s.project||'',fresh:s.fresh||''}))};
+  const spent=Date.now()-startedAt;
+  if(process.env.AIPET_DEBUG)log('transfer data done',spent+'ms',sourceKey||'(no source)');
+  if(spent>300)log('transfer data slow',spent+'ms',sourceKey||'(no source)');
+  return payload;
 });
-ipcMain.handle('transfer:workspace',(e,request)=>{
+ipcMain.handle('transfer:workspace',async (e,request)=>{
+  const startedAt=Date.now();
   const dialog=transferAccess(e);if(!dialog)throw new Error('仅转接菜单可定位工作区');
   dialog.workspaceProbe=null;
   const pin=request?.session?dialog.allowedSessions.get(request.session):null;
   if(request?.session&&!pin)return {project:'',delegated:true};
-  const workspace=workspaceForSource(dialog.source,pin?.file);
+  const workspace=await workspaceForSource(dialog.source,pin?.file);
+  // 来源会话读取超时：降级为「由接手 AI 自动定位」，不让菜单一直转圈。
+  if(workspace?.timedOut){log('transfer workspace degraded: source timeout',Date.now()-startedAt+'ms');return {project:'',delegated:true,degraded:'source-timeout'};}
   if(!workspace)return {project:'',delegated:true};
   const {kind,pointer,project}=workspace;
   dialog.workspaceProbe={selection:request?.session||null,pin:{kind,file:pointer.ref,name:pointer.title||pin?.name||''}};
@@ -2233,22 +2264,6 @@ ipcMain.handle('transfer:start',(e,request)=>{
 ipcMain.on('transfer:close',e=>{const dialog=transferAccess(e);if(dialog)dialog.win.close();});
 ipcMain.on('transfer:open',e=>{if(e.sender===petWin?.webContents||e.sender===panelWin?.webContents||e.sender===settingsWin?.webContents)openHandoffPicker();});
 }
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function waitFor(fn, ms, job, step = 1000) {
-  for (const end = Date.now() + ms; Date.now() < end; await sleep(step)) { if (job.cancelled) return null; const v = fn(); if (v) return v; }
-  return null;
-}
-// 复制并发到指定窗口；切不到前台就只留在剪贴板，绝不往别的窗口按键
-async function pasteTo(hwnd, text, stopped = () => false) {
-  if (stopped()) return false;
-  await clipboard.writeText(text);
-  if (stopped()) return false;
-  if (!winsnap.bringToFront(hwnd)) return false;
-  await sleep(400);
-  if (stopped() || (winsnap.foregroundWindow() || {}).hwnd !== hwnd) return false;
-  return winsnap.pasteKeys(true, hwnd, stopped);
-}
-
 // 进度用桌宠自己的聊天气泡显示：只说当前这一步，结束后说结论
 let lastSaid = '';
 function pushHandoff(j = handoffJob) {
@@ -2488,7 +2503,8 @@ function watchReceived(job, targetId, spec) {
 }
 
 // 一键交接：让来源 AI 写 HANDOFF → 等 latest.txt 更新 → 在项目目录打开目标工具 → 粘贴接手指令
-async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnly = false, model = '' } = {}) {
+// targetWaitMs / launchTimeoutMs / sourceTimeoutMs 有生产默认值；测试可注入短值验证超时路径。
+async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnly = false, model = '', targetWaitMs = 60000, launchTimeoutMs = 20000, sourceTimeoutMs = 8000 } = {}) {
   if (!canUseHandoff()) return;
   if (handoffJob) { lastSaid = ''; pushHandoff(); return; }
   // 终端能自动粘贴。Codex / Cursor 用官方深链预填，等人确认后才发送。其余桌面应用打开工作区后由用户粘贴。
@@ -2514,7 +2530,10 @@ async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnl
       const srcKind = src && handoffApi.KINDS[handoffSourceKey(src)];
       if (!src || !srcKind) { jobStep(job, 0, 'fail', src ? '这个来源读不到会话记录，请改用普通交接' : '没找到正在用的 AI 窗口，请先用普通交接'); return; }
       jobStep(job, 0, 'run');
-      const p = handoffApi.sessionPointer(srcKind, transcriptDirs(srcKind), src.title, pin && pin.kind === srcKind ? pin.file : undefined);
+      const scanned = await handoffSessionPointer(srcKind, transcriptDirs(srcKind), src.title, pin && pin.kind === srcKind ? pin.file : undefined, sourceTimeoutMs);
+      if (job.cancelled) return;
+      if (scanned.timedOut) { jobStep(job, 0, 'fail', `读取来源会话超过 ${Math.round(sourceTimeoutMs / 1000)} 秒，请重试或改用普通交接；指令仍可复制`); return; }
+      const p = scanned.pointer;
       if (!p || !p.ref) { jobStep(job, 0, 'fail', '没找到来源会话记录'); return; }
       job.routeSource = sourceSession(p.ref);
       if (job.routeSource && p.project) job.routeSource.projectRoot = p.project;
@@ -2562,8 +2581,18 @@ async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnl
       job.viaApi = true; job.steps[0].t = '读对话记录'; job.steps[1].t = 'DeepSeek 整理'; jobStep(job, 0, 'run');
       let tick = null;
       try {
+        // 会话记录先交给后台进程读：Cursor 的 700 MB state.vscdb / WSL 目录都可能在主线程卡数秒。
+        // 超时直接出错误气泡；失败则回落到原流程（让来源 AI 自己写），不静默冒充成功。
+        let prepared = null;
+        const scanner = typeof sessionScan !== 'undefined' ? sessionScan : null;
+        if (scanner && typeof scanner.prepare === 'function') {
+          const prep = await scanner.prepare({ kind: srcKind, dirs: transcriptDirs(srcKind), title: src.title, session: pin && pin.kind === srcKind ? pin.file : undefined }, { timeoutMs: sourceTimeoutMs });
+          if (job.cancelled) return;
+          if (prep && prep.timedOut) { jobStep(job, 0, 'fail', `读取来源会话超过 ${Math.round(sourceTimeoutMs / 1000)} 秒，请重试或改用普通交接；指令仍可复制`); return; }
+          if (prep && prep.prepared) prepared = prep.prepared;
+        }
         const q = config.data.quips || {};
-        file = await handoffApi.run({ kind: srcKind, dirs: transcriptDirs(srcKind), winTitle: src.title, session: pin && pin.kind === srcKind ? pin.file : undefined, api: { apiKey: quipsKey(), baseUrl: q.baseUrl, model: q.model }, chat: handoffModel.chat, request: (url, options) => {
+        file = await handoffApi.run({ kind: srcKind, dirs: transcriptDirs(srcKind), winTitle: src.title, session: pin && pin.kind === srcKind ? pin.file : undefined, prepared, api: { apiKey: quipsKey(), baseUrl: q.baseUrl, model: q.model }, chat: handoffModel.chat, request: (url, options) => {
             if (!canUseHandoff()) throw new Error('交接扩展已停用');
             return modelRequest(url, options);
           },
@@ -2663,15 +2692,16 @@ async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnl
       // 目标 AI 就照着旧上下文（甚至旧 HANDOFF）开工。先在气泡里说清楚要新建会话。
       // Codex 走 codex://threads/new 本来就会新开线程，不用提示。
       let already = null;
-      if (!returnSession && spec.kind === 'app') { try { already = launcher.isRunning(spec) ? spec.label : null; } catch (_) { already = null; } }
+      if (!returnSession && spec.kind === 'app') { try { already = (await launcher.isRunning(spec)) ? spec.label : null; } catch (_) { already = null; } }
       if (already) job.already = already;
-      let r = await launchFor(targetId, spec, { cwd: direct&&!ws?null:ws, prompt: job.text, session: returnSession, handoff: true, model: job.model });
+      const launchTimeout = { ok: false, message: `启动 ${spec.label} 超过 ${Math.round(launchTimeoutMs / 1000)} 秒，指令在剪贴板` };
+      let r = await withTimeout(launchFor(targetId, spec, { cwd: direct&&!ws?null:ws, prompt: job.text, session: returnSession, handoff: true, model: job.model }), launchTimeoutMs, launchTimeout);
       if (!r.ok && returnSession && !job.cancelled) {
         job.returning = false;
         if (!direct) job.text = handoff.takeoverPrompt(job.handoffPath, { project: path.basename(ws), tool: targetId });
         await clipboard.writeText(job.text);
         if (job.cancelled) return;
-        r = await launchFor(targetId, spec, { cwd: ws, prompt: job.text, handoff: true, model: job.model });
+        r = await withTimeout(launchFor(targetId, spec, { cwd: ws, prompt: job.text, handoff: true, model: job.model }), launchTimeoutMs, launchTimeout);
       }
       if (job.cancelled) return;
       if (!r.ok) { jobStep(job, 2, 'fail', r.message || '工具没打开，指令在剪贴板'); return; }
@@ -2679,7 +2709,7 @@ async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnl
       if (desktopDraft.isDsh(spec)) {
         job.fillingDraft = true;
         jobStep(job, 2, 'ok'); job.steps[3].t = '填入接手指令'; jobStep(job, 3, 'run');
-        const window = await waitFor(() => winsnap.findWindow('.', path.basename(spec.target || 'DSH Desktop.exe')), 12000, job, 300);
+        const window = await waitFor(() => handoffScanFind('.', path.basename(spec.target || 'DSH Desktop.exe')), 12000, job, 300, sec => { if (sec && sec % 4 === 0) { job.steps[3].d = `已等 ${sec} 秒（最多 12）`; pushHandoff(); } });
         if (job.cancelled) return;
         if (window && winsnap.bringToFront(window.hwnd)) {
           job.draftController = new AbortController();
@@ -2700,16 +2730,18 @@ async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnl
       return;
     }
     // 等新开终端里的 Claude 起来（标题变成 Claude Code）
-    const existing = new Set(winsnap.titledWindows().map((w) => w.hwnd));
+    const existing = new Set((await handoffScanTitled()).map((w) => w.hwnd));
     // 自定义 agent（pi 等）以 agent id 为准：charOf('pi') 返回它的模型角色，拿去比对目标 id 永远不相等
     const routed = (w) => { const c = activity.routeForWindow(w, config.data.activity, config.data.providers, agents()); if (!c) return false; return agents().some((a) => a.id === targetId) ? c === targetId : (charOf(c) || c) === targetId; };
-    const findTarget = () => winsnap.titledWindows().find((w) => routed(w) && w.hwnd !== (src && src.hwnd) && w.hwnd !== ownHwnd() && !existing.has(w.hwnd));
-    const r = await launchFor(targetId, spec, { cwd: direct&&!ws?null:ws, session: returnSession, handoff: true, model: job.model });
+    const findTarget = async () => (await handoffScanTitled()).find((w) => routed(w) && w.hwnd !== (src && src.hwnd) && w.hwnd !== ownHwnd() && !existing.has(w.hwnd));
+    const r = await withTimeout(launchFor(targetId, spec, { cwd: direct&&!ws?null:ws, session: returnSession, handoff: true, model: job.model }), launchTimeoutMs, { ok: false, message: `启动 ${spec.label} 超过 ${Math.round(launchTimeoutMs / 1000)} 秒，指令在剪贴板` });
     if (job.cancelled) return;
     if (!r.ok) { jobStep(job, 2, 'fail', r.message || '终端没打开，指令在剪贴板'); return; }
-    const win = await waitFor(findTarget, 60000, job);
+    const win = await waitFor(findTarget, targetWaitMs, job, 1000, sec => {
+      if (sec && sec % 5 === 0) { job.steps[2].d = `已等 ${sec} 秒（最多 ${Math.round(targetWaitMs / 1000)}）`; pushHandoff(); }
+    });
     if (job.cancelled) return;
-    if (!win) { jobStep(job, 2, 'fail', '60 秒没等到目标窗口，指令在剪贴板'); return; }
+    if (!win) { jobStep(job, 2, 'fail', `${Math.round(targetWaitMs / 1000)} 秒没等到目标窗口，指令在剪贴板`); return; }
     jobStep(job, 2, 'ok'); jobStep(job, 3, 'run');
     await sleep(2500); // 等 Claude 输入框就绪
     if (job.cancelled) return;
@@ -2724,6 +2756,72 @@ async function runHandoff(targetId, spec, src, pin, { direct = false, summaryOnl
     finishJob(job);
     if (!job.cancelled && !job.error && !job.sent && job.handoffPath && !job.steps.some((x) => x.s === 'fail')) watchReceived(job, targetId, spec);
   }
+}
+// —— 交接异步助手：都放在 runHandoff 之后（函数声明会提升），这样单测按
+// 「async function runHandoff」切片加载时，超时/降级逻辑也在同一段脚本里。——
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 交接相关的窗口枚举统一走带超时的 utilityProcess；纯 Node/单测没有注入时退回 winsnap。
+async function handoffScanTitled(timeoutMs = 6000) {
+  const scanner = typeof windowScan !== 'undefined' ? windowScan : null;
+  if (scanner && typeof scanner.titledWindows === 'function') {
+    const list = await scanner.titledWindows({ timeoutMs, fallback: [] });
+    return Array.isArray(list) ? list : [];
+  }
+  try { return winsnap.titledWindows(); } catch (_) { return []; }
+}
+async function handoffScanFind(pattern, processName, timeoutMs = 6000) {
+  const scanner = typeof windowScan !== 'undefined' ? windowScan : null;
+  if (scanner && typeof scanner.findWindow === 'function') return scanner.findWindow(pattern, processName, { timeoutMs, fallback: null });
+  try { return winsnap.findWindow(pattern, processName); } catch (_) { return null; }
+}
+async function handoffScanForeground(timeoutMs = 3000) {
+  const scanner = typeof windowScan !== 'undefined' ? windowScan : null;
+  if (scanner && typeof scanner.foregroundWindow === 'function') return scanner.foregroundWindow({ timeoutMs, fallback: null });
+  try { return winsnap.foregroundWindow(); } catch (_) { return null; }
+}
+// 来源会话读取同样有上限：Cursor 的 state.vscdb 再大也只卡 worker，主进程拿到 timeout 标记后出错误气泡。
+async function handoffSessionPointer(kind, dirs, title, session, timeoutMs = 8000) {
+  const scanner = typeof sessionScan !== 'undefined' ? sessionScan : null;
+  if (scanner && typeof scanner.pointer === 'function') {
+    const r = await scanner.pointer({ kind, dirs, title, session }, { timeoutMs });
+    if (!r || r.failed) return { pointer: null, timedOut: !!(r && r.timedOut), error: r && r.error };
+    return { pointer: r.pointer || null };
+  }
+  try { return { pointer: handoffApi.sessionPointer(kind, dirs, title, session) }; } catch (e) { return { pointer: null, error: e.message }; }
+}
+// 目标等待：每次探测都是异步的（窗口枚举有自己的超时），整体也有上限；
+// onTick 用来把「已等 N 秒」写进气泡，避免看起来像卡死。
+async function waitFor(fn, ms, job, step = 1000, onTick = null) {
+  const started = Date.now();
+  for (;;) {
+    if (job.cancelled) return null;
+    let value = null;
+    try { value = await fn(); } catch (_) { value = null; }
+    if (value) return value;
+    const elapsed = Date.now() - started;
+    if (elapsed >= ms) return null;
+    if (onTick) { try { onTick(Math.floor(elapsed / 1000)); } catch (_) { /* 气泡更新失败不影响等待 */ } }
+    await sleep(Math.min(Math.max(1, step), ms - elapsed));
+  }
+}
+// 目标启动本身也必须有时限：spawn/事件回调丢一次不能把整个交接挂住。
+function withTimeout(promise, ms, fallback) {
+  let timer = null;
+  return Promise.race([
+    Promise.resolve(promise).catch((e) => ({ ok: false, message: e && e.message ? e.message : String(e) })),
+    new Promise((resolve) => { timer = setTimeout(() => resolve(fallback), Math.max(1, ms)); }),
+  ]).finally(() => { if (timer) { try { clearTimeout(timer); } catch (_) { /* 单测上下文可能没有 clearTimeout */ } } });
+}
+// 复制并发到指定窗口；切不到前台就只留在剪贴板，绝不往别的窗口按键
+async function pasteTo(hwnd, text, stopped = () => false) {
+  if (stopped()) return false;
+  await clipboard.writeText(text);
+  if (stopped()) return false;
+  if (!winsnap.bringToFront(hwnd)) return false;
+  await sleep(400);
+  const foreground = await handoffScanForeground(1000);
+  if (stopped() || (foreground || {}).hwnd !== hwnd) return false;
+  return winsnap.pasteKeys(true, hwnd, stopped);
 }
 function launchCurrent() { if (!canUseHandoff() && !canUsePm()) return openSettings('providers'); launchFor(launchCharacterFor(currentCharacter || resolveCharacter())); }
 
@@ -3205,8 +3303,7 @@ function updateComponentServices({ refresh = true } = {}) {
       handoffJob.draftController?.abort();
       finishJob(handoffJob);
     }
-    if (sessionWorker) sessionWorker.kill();
-    sessionWorker = null;
+    if (sessionScan) sessionScan.close();
     sessionPending = '';
   }
   if (componentStatus.modelApi.ready && config.data.quips.enabled) {
@@ -3230,7 +3327,7 @@ function updateComponentServices({ refresh = true } = {}) {
 // ---------- 生命周期 ----------
 app.on('second-instance', () => { setPetVisible(true); sendPet('cmd', { name: 'bubble' }); });
 app.on('window-all-closed', (e) => { /* 托盘常驻 */ });
-app.on('before-quit', () => { quitting = true; closePanel(); config.save(); state.save(); });
+app.on('before-quit', () => { quitting = true; closePanel(); config.save(); state.save(); try { windowScan.close(); } catch (_) { /* 已退出 */ } try { sessionScan.close(); } catch (_) { /* 已退出 */ } });
 
 app.whenReady().then(() => {
   updateScreenAreas();
@@ -3267,6 +3364,8 @@ app.whenReady().then(() => {
     config.save(); updateTrayMenu(); pushData();
   });
   refreshAll({ force: true, reason: 'startup' });
+  // 预热窗口/会话 worker：部分机器 utilityProcess 冷启动要 4 秒，别让第一次转接撞上。
+  setTimeout(() => { try { windowScan.warmup(); } catch (_) { /* 预热失败按需再起 */ } try { sessionScan.warmup(); } catch (_) { /* 同上 */ } }, 1200);
   scheduleRefresh();
   activityTimer = setInterval(checkActivity, 10000);
   setInterval(() => { updateScreenAreas(); checkWindows(); }, 1000); checkWindows();

@@ -506,6 +506,11 @@ function parseCursorRef(file) {
   const i = s.lastIndexOf('#');
   return { db: s.slice(0, i), id: s.slice(i + 1) };
 }
+// cursorDiskKV 有 5 万级行、单库 700 MB：`LIKE '前缀%'` 不走主键索引会全表扫，
+// 一次交接菜单能卡 2~8 秒。用主键范围查询，前缀后接 U+FFFF 作为上界。
+function cursorKvRange(q, prefix) {
+  return q.prepare('select key, value from cursorDiskKV where key >= ? and key < ? order by key').all(prefix, prefix + '\uffff');
+}
 function cursorComposer(q, id) {
   try { const r = q.prepare('select value from cursorDiskKV where key = ?').get('composerData:' + id); return r ? JSON.parse(String(r.value)) : null; } catch (_) { return null; }
 }
@@ -515,10 +520,8 @@ function cursorHeaders(q, id, data) {
   const inline = data && Array.isArray(data.fullConversationHeadersOnly) ? data.fullConversationHeadersOnly : [];
   if (inline.length || !q || !id) return inline;
   try {
-    const rows = q.prepare('select key, value from cursorDiskKV where key like ?').all('composerConvHeaders:' + id + ':%');
-    rows.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     const out = []; const seen = new Set();
-    for (const row of rows) {
+    for (const row of cursorKvRange(q, 'composerConvHeaders:' + id + ':')) {
       let chunk; try { chunk = JSON.parse(String(row.value)); } catch (_) { continue; }
       if (!Array.isArray(chunk)) continue;
       for (const h of chunk) {
@@ -538,7 +541,7 @@ function cursorWorkspace(d) {
 function cursorBubbles(q, id) {
   const map = new Map();
   try {
-    for (const r of q.prepare('select key, value from cursorDiskKV where key like ?').all('bubbleId:' + id + ':%')) {
+    for (const r of cursorKvRange(q, 'bubbleId:' + id + ':')) {
       const key = String(r.key); const bid = key.slice(key.lastIndexOf(':') + 1);
       try { map.set(bid, JSON.parse(String(r.value))); } catch (_) { /* skip */ }
     }
@@ -559,7 +562,7 @@ function cursorSessions(dbPath, n = 8) {
     } catch (_) { /* 旧版没有索引表 */ }
     if (!rows.length) {
       try {
-        rows = q.prepare("select key, value from cursorDiskKV where key like 'composerData:%'").all()
+        rows = cursorKvRange(q, 'composerData:')
           .map((r) => { try { const d = JSON.parse(String(r.value)); return { composerId: String(r.key).slice('composerData:'.length), recency: Number(d.lastUpdatedAt || d.createdAt || 0) }; } catch (_) { return null; } })
           .filter(Boolean).sort((a, b) => b.recency - a.recency).slice(0, Math.max(1, n));
       } catch (_) { /* */ }
@@ -623,7 +626,7 @@ function watchCursorSent(dbPath, want) {
       // 不能拼接历史文本：旧指令 + 任意新消息会误报，切换最近会话也会误报。
       if (!seen) {
         const baseline = new Set();
-        for (const row of q.prepare("select key, value from cursorDiskKV where key like 'composerData:%'").all()) {
+        for (const row of cursorKvRange(q, 'composerData:')) {
           let d; try { d = JSON.parse(String(row.value)); } catch (_) { continue; }
           const id = String(row.key).slice('composerData:'.length);
           for (const h of cursorHeaders(q, id, d)) if (h && h.type === 1 && h.bubbleId) baseline.add(`${id}:${h.bubbleId}`);
@@ -1210,9 +1213,9 @@ function pruneOldHandoffs(dir, keep = 10) {
     return moved;
   } catch (_) { return []; }
 }
-// 全流程：找记录 → 整理 → 写 HANDOFF.md（旧文件先备份）→ 追加 latest.txt；返回 HANDOFF 路径
-async function run({ kind, dirs, winTitle, api, request, chat, session, latestFile = LATEST, onRead, onWrite, onPhase, onTiming, history }) {
-  if (!api || !api.apiKey) throw new Error('没有可用的 DeepSeek Key');
+// 只做「找会话 → 读记录 → 解析」这一段：同步 IO 最重，交给 session-worker，
+// 主进程用 timeout 等待，超时就出错误气泡，不再把 Node 线程卡在 700 MB 的 Cursor 库上。
+function prepareSource({ kind, dirs, winTitle, session }) {
   if (kind === 'dsh' && !/DeepSeek Harness|DSH/i.test(winTitle || '')) throw new Error('来源不是 DSH 桌面版');
   // 菜单里选定了会话就用它，没选才按「最近更新的」猜
   const pinned = session && (String(session).startsWith(ZCODE) || String(session).startsWith(CURSOR) || fs.existsSync(session)) ? session : null;
@@ -1224,8 +1227,17 @@ async function run({ kind, dirs, winTitle, api, request, chat, session, latestFi
   if (!items.length) throw new Error('对话记录是空的');
   // 不是 git 仓库时退回会话自己记的工作目录（Codex 有）
   const root = projectRoot(items, distro, cwd);
-  const gitInfo = root ? git(root) : null;
   const label = threadLabel(kind, transcript, (dirs || [])[0], cwd);
+  return { transcript, distro, user, items, cwd, root, label };
+}
+
+// 全流程：找记录 → 整理 → 写 HANDOFF.md（旧文件先备份）→ 追加 latest.txt；返回 HANDOFF 路径
+async function run({ kind, dirs, winTitle, api, request, chat, session, prepared = null, latestFile = LATEST, onRead, onWrite, onPhase, onTiming, history }) {
+  if (!api || !api.apiKey) throw new Error('没有可用的 DeepSeek Key');
+  if (kind === 'dsh' && !/DeepSeek Harness|DSH/i.test(winTitle || '')) throw new Error('来源不是 DSH 桌面版');
+  const source = prepared || prepareSource({ kind, dirs, winTitle, session });
+  const { transcript, distro, user, items, cwd, root, label } = source;
+  const gitInfo = root ? git(root) : null;
   const total = items.reduce((n, it) => n + String(it.t || '').length, 0);
   let acc = 0, cut = items.length;
   while (cut > 0 && acc < DIGEST_CHARS) { cut--; acc += String(items[cut].t || '').length; }
@@ -1299,4 +1311,4 @@ function sessionPointer(kind, dirs, winTitle, session) {
   }
 }
 
-module.exports = { KINDS, sessionName, newestTranscript, readTranscript, watchSent, threadLabel, freshText, pickFile, recentSessions, zcodeProject, codexActiveRoot, codexThread, projectSessions, looksLikeProjectDir, digestFor, pruneOldHandoffs, commonDir, dominantDir, parseTranscript, pathsIn, projectRoot, buildDigest, compose, summarize, run, sessionPointer, sessionWorkspace, referenceKey:require('./session-reader').referenceKey };
+module.exports = { KINDS, sessionName, newestTranscript, readTranscript, watchSent, threadLabel, freshText, pickFile, recentSessions, zcodeProject, codexActiveRoot, codexThread, projectSessions, looksLikeProjectDir, digestFor, pruneOldHandoffs, commonDir, dominantDir, parseTranscript, pathsIn, projectRoot, buildDigest, compose, summarize, prepareSource, run, sessionPointer, sessionWorkspace, referenceKey:require('./session-reader').referenceKey };
