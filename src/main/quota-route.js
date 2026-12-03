@@ -11,7 +11,8 @@ const RELAY_TYPES = ['newapi', 'openai', 'custom', 'gemini'];
 // ZCode 客户端把 ZCODE_BASE_URL 固定写成应用地址，不是当前模型的 API 端点；
 // 这些域名只用于解释「不是中转站」，额度源要按实际模型/计划挑。
 const ZCODE_CLIENT_ORIGINS = new Set(['https://zcode.z.ai', 'https://api.z.ai', 'https://open.bigmodel.cn']);
-const ZCODE_TYPES = { deepseek: 'deepseek', zhipu: 'zhipu' };
+// Kimi 桌面版（type:'kimi'）永不参与 ZCode 候选：ZCode 的 Kimi 是 Moonshot API 余额。
+const ZCODE_TYPES = { deepseek: 'deepseek', zhipu: 'zhipu', kimi: 'moonshot' };
 const MANUAL = { mode: 'manual' };
 const OFFICIAL = { mode: 'official' };
 const UNMATCHED = { mode: 'unmatched' };
@@ -187,12 +188,19 @@ function matchRelayRoute(route, providers, home) {
   return matching.length === 1 ? { mode: 'matched', id: matching[0].id } : UNMATCHED;
 }
 
+/**
+ * ZCode providerId → 第一方厂商。只认能确认的 providerId 本身：
+ * 中转站（superahhilai / new-provider / UUID…）即使模型叫 GLM/deepseek 也不归厂商，
+ * 交给中转站 key+baseUrl 匹配或 MANUAL/UNMATCHED。
+ */
 function zcodeVendor(value) {
   const text = String(value || '').toLowerCase();
   if (!text) return null;
-  if (text === 'deepseek' || text.includes('deepseek')) return 'deepseek';
+  if (text === 'deepseek' || text.startsWith('deepseek:')) return 'deepseek';
+  if (text.includes('moonshot') || text.includes('kimi')) return 'kimi';
   if (text === 'zhipu' || text === 'glm' || text === 'zai'
-    || text.includes('zhipu') || text.includes('glm') || text.includes('zai')) return 'zhipu';
+    || text.includes('zhipu') || text.includes('glm') || text.includes('zai')
+    || text.includes('bigmodel')) return 'zhipu';
   return null;
 }
 
@@ -200,6 +208,7 @@ function zcodeVendorForUrl(value) {
   const url = urlFor(value);
   if (!url) return null;
   if (url.origin === 'https://zcode.z.ai') return null; // 客户端地址，不指向某一家
+  if (/moonshot/i.test(url.hostname) || /(^|\.)kimi\.(com|ai)$/i.test(url.hostname)) return 'kimi';
   if (/deepseek/i.test(url.hostname)) return 'deepseek';
   if (/(^|\.)z\.ai$/i.test(url.hostname) || /(^|\.)bigmodel\.cn$/i.test(url.hostname)) return 'zhipu';
   return null;
@@ -247,11 +256,14 @@ function zcodeRoute(home, env, model) {
  * 最后在只有唯一启用源时兜底。没有厂商标识就不猜，交回 MANUAL。
  */
 function zcodeSelection(route, providers, home) {
-  // 读到模型时只认模型；模型厂商不认识（Claude/GPT 等）不拿配置顺序去猜，
-  // 交回 MANUAL，免得把 DeepSeek/GLM 的余额冒充成当前工具的额度。
-  const modelVendor = zcodeVendor(route.model?.provider);
-  if (route.model && !modelVendor) return { vendor: null, provider: null };
-  const vendor = modelVendor || (route.model ? null : (zcodeVendorForUrl(route.baseUrl) || zcodeConfiguredVendor(home)));
+  // 厂商只认实际 providerId（host-model 的 vendor）。显式 vendor:null（中转站/未知 providerId）
+  // 时不再按模型名或配置顺序猜第一方厂商；没有 vendor 字段的旧映射才回退到 provider 文本。
+  const mapping = route.model;
+  const modelVendor = mapping
+    ? (Object.hasOwn(mapping, 'vendor') ? mapping.vendor : zcodeVendor(mapping.provider))
+    : null;
+  if (mapping && !modelVendor) return { vendor: null, provider: null };
+  const vendor = modelVendor || (mapping ? null : (zcodeVendorForUrl(route.baseUrl) || zcodeConfiguredVendor(home)));
   const candidates = providers.filter((p) => p && p.enabled
     && (vendor ? p.type === ZCODE_TYPES[vendor] : p.type === 'deepseek' || p.type === 'zhipu'));
   const hasKey = (p) => typeof p.apiKey === 'string' && !!p.apiKey.trim();
@@ -344,4 +356,4 @@ function pruneDisabledState(state, activeIds) {
   return changed;
 }
 
-module.exports = { detectQuotaRoutes, effectiveQuotaProviders, providerTool, pruneDisabledState, quotaSourceIdentity };
+module.exports = { detectQuotaRoutes, effectiveQuotaProviders, providerTool, pruneDisabledState, quotaSourceIdentity, zcodeVendor };

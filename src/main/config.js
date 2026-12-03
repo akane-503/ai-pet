@@ -55,6 +55,9 @@ function defaultConfig() {
       { id: 'claude-oauth', type: 'claude-oauth', name: 'Claude 订阅', enabled: false, credentialsPath: path.join(WIN_HOME, '.claude', '.credentials.json'), warnPercent: 90, character: 'claude' },
       { id: 'gemini', type: 'gemini', name: 'Gemini CLI', enabled: false, baseUrl: '', apiKey: '', accessToken: '', userId: '', credentialsPath: path.join(WIN_HOME, '.gemini', 'oauth_creds.json'), project: '', auth: 'auto', warnPercent: 90, character: 'gemini' },
       { id: 'kimi', type: 'kimi', name: 'Kimi', enabled: false, agentDir: '', warnPercent: 90, character: 'kimi' },
+      // Kimi API（Moonshot 开放平台）：按量余额，和 Kimi 桌面版不是同一个额度源。
+      // 默认停用；启动时若 ZCode 里配了 moonshot-kimi 的 Key，会补种 Key 并启用（见 main.js）。
+      { id: 'kimi-api', type: 'moonshot', name: 'Kimi API', enabled: false, baseUrl: 'https://api.moonshot.cn', apiKey: '', lowBalance: 5, warnPercent: 90, character: 'kimi' },
     ],
     providersSeen: [],         // 合入过配置的内置服务商 id；新版本新增项据此补进老配置，删除过的不会复活
     features: { handoff: false }, // 兼容旧版配置的交接偏好

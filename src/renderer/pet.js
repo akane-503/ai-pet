@@ -68,7 +68,8 @@
     if (ch === character && data.quotaRoute?.tool === 'gemini' && data.quotaRoute.mode === 'official') {
       return cfgP.find((p) => p.type === 'gemini' && p.auth !== 'relay' && data.snapshots[p.id] && !data.snapshots[p.id].relay) || null;
     }
-    const typesFor = { deepseek: ['deepseek'], codex: ['codex'], claude: ['claude-oauth', 'newapi', 'openai'], zcode: ['zhipu'], gemini: ['gemini'] };
+    // Kimi 桌面版只配桌面源；ZCode 用 Kimi 时靠 matched route 带入 Kimi API（moonshot）源。
+    const typesFor = { deepseek: ['deepseek'], codex: ['codex'], claude: ['claude-oauth', 'newapi', 'openai'], zcode: ['zhipu'], gemini: ['gemini'], kimi: ['kimi'] };
     for (const t of typesFor[ch] || []) { const p = cfgP.find((x) => x.type === t && data.snapshots[x.id]); if (p) return p; }
     return cfgP.find((x) => x.character === ch && data.snapshots[x.id]) || null;
   }
