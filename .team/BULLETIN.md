@@ -1,13 +1,13 @@
 # 公告栏（BULLETIN）
 
 > 项目：ai-pet · 唯一交接渠道 · 由 `team` CLI 维护，勿手改
-> 协议见 [PROTOCOL.md](PROTOCOL.md)；状态真相在 `.team/local/board.json`；生成于 2026-12-03T15:23:53.894Z
+> 协议见 [PROTOCOL.md](PROTOCOL.md)；状态真相在 `.team/local/board.json`；生成于 2026-12-03T16:13:46.762Z
 
 ## 待认领
 
 | 任务 | 认领者（会话） | 状态 | 证据 | 阻塞 / 下一步 | 更新 |
 |---|---|---|---|---|---|
-| T-056 降低桌宠空闲 CPU 与常驻内存占用 | — | 待认领 | — | 等 manager dispatch | 12-03 23:23 |
+| T-057 区分模型 API 与官方 harness 并接入 Kimi API 额度 | — | 待认领 | — | 等 manager dispatch | 12-04 00:13 |
 
 ## 待验收
 
@@ -34,6 +34,12 @@
 | T-053 接入 MiniMax 模型娘和五个角色额度休息差分 | `新角色与额度休息差分接入` | 待验收 | `333abdd` · 通过 · 5 文件 | 等 manager 验收 / integrate | 12-01 01:49 |
 | T-054 绘制 Llama、Composer、BigModel 白狐与 Mistral 常态 | `四张社区风格立绘验收与提交` | 待验收 | `a5f7221` · 通过 · 4 文件 | 等 manager 验收 / integrate | 12-01 18:48 |
 | T-055 按 Harness 实际模型与 BigModel 来源切换桌宠角色 | `常用 Harness 模型识别与角色` | 待验收 | `766a6c8` · 通过 · 7 文件 | 等 manager 验收 / integrate | 12-01 18:25 |
+
+## 已集成
+
+| 任务 | 认领者（会话） | 状态 | 证据 | 阻塞 / 下一步 | 更新 |
+|---|---|---|---|---|---|
+| T-056 降低桌宠空闲 CPU 与常驻内存占用 | `Exec·T-056·空闲占用优化` | 已集成 | `7f9b4ee` · 通过 · 9 文件 | 集成冲突：.gitignore, .team/BULLETIN.md, .team/CURSOR_SESSIONS.md, .team/cursor-sessions/SESSION_MAP.md, .team/cursor-sessions/roles.json, .team/tools/team.mjs, CHANGELOG.md, README.md, SESSION_MAP.md, START_HERE.md, ai-pet-team.code-workspace, package.json, scripts/build-editions.js, scripts/installer-latest.js, scripts/open-cursor-sessions.ps1, scripts/release-files.js, scripts/team-auto.ps1, scripts/test-data.js, scripts/test-release.js, scripts/test-skills.js, src/main/config.js, src/main/launcher.js, src/main/main.js, src/main/providers/cursor.js, src/main/skills.js, src/main/smoke-test.js, src/renderer/onboarding.js, src/renderer/panel.js, src/renderer/pet.html, src/renderer/pet.js, src/renderer/settings.html, src/renderer/settings.js, src/renderer/transfer.css, src/renderer/transfer.html, src/renderer/transfer.js | 12-03 23:52 |
 
 ## 已完成
 
@@ -66,7 +72,6 @@
 
 ## 公告 / 通知
 
-- 11-30 16:59 [manager] 应用变更 CR-020（additive）：无任务改动
 - 11-30 17:01 [manager] 模型娘与状态差分从当前 main 派单并串行验收。预合并检查确认旧 team/integration 与当前发布基线在主进程、桌宠渲染等多处有历史冲突；沿用上一版本做法，在当前 main 基线候选验证两项后纳入本地 main，旧集成分支另行对账。两项视觉验收保留 needsHuman。
 - 11-30 17:11 [manager] 模型娘立绘与额度状态差分已纳入本地 main c5bc681（素材 9263b6a，接入 370f9fe）。合并候选通过 npm test 247/247、专项 7/7、Electron 离屏实际渲染 12 场景及重试气泡。ZCode 常态与差分点击边框最大偏移 1 DIP。旧 team/integration 的历史冲突未纳入本次；当前安装版未覆盖，桌面观感待人工验收。
 - 11-30 17:19 [manager] 已将 MiMo、HY 及 ZCode/DeepSeek 状态立绘更新至 E:/06_Software/ai-pet。候选基于已装 Gemini 版只增加 CR-020 内容，ASAR 逐文件比对仅 11 项预期差异，EXE 与 ASAR 完整性匹配。244 项回归、7 项专项和包内 12 项离屏渲染及 Windows 原生模块通过。仅重启桌宠，PID 54172 响应正常，备份 before-portrait-20261130-171912。前台实机观感保留 needsHuman。
@@ -106,6 +111,7 @@
 - 12-03 01:44 [manager] 应用变更 CR-043（modify）：无任务改动
 - 12-03 01:45 [manager] CR-042/043：T-061 先修通知挡主立绘与 +11 收起，匹配归属及入口；T-058 复核 Harness/HY，T-059 复核额度速度，T-060 复核项目管理开场与风格。旧 T-056、T-057 的 DSH 进程已退出且未回写；新 Worker 可核对状态与租约后在无重叠租约时按已分配写集推进，旧票此时不重拉。先用实际安装版验证差异，再提交前后图、短录屏和回归给 PM；需人工验收如实标记。
 - 12-03 13:24 [manager] T-070 写集追加 scripts/test-panel-visual.js，按 CR-042 已批准路径及独立租约更新过期的单向展开断言，保留回归门禁。
+- 12-04 00:09 [manager] T-056 已按 ARB-025 直接合入 main（78ad2eb），发布 2.0.1（27f5a3f, tag v2.0.1）并覆盖安装到 E:\06_Software\ai-pet。实机复测：5 进程、空闲 4.84% CPU（main 3.49/GPU 1.15/桌宠 0.21）、工作集约 597MB（原 804MB）；呼吸与值守条视觉已确认。待用户人工验收后 accept --human-ok。
 
 ## 外包 / 血缘（engagements）
 
