@@ -12,6 +12,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const geometry = require('../src/shared/geometry');
 
 const dir = path.join(__dirname, '..', 'src', 'renderer');
@@ -158,6 +159,31 @@ test('bubble box and its center stay inside the window for all 12 combos', () =>
       assert.ok(center.x > rect.x && center.x < rect.x + rect.w && center.y > rect.y && center.y < rect.y + rect.h);
     }
   }
+});
+
+test('watch-rail portraits fall back to the packaged image when a custom file cannot decode', () => {
+  const source = read('charrail.js');
+  const start = source.indexOf('  const FACE_FILE = {');
+  const end = source.indexOf('  function warmFaces(');
+  assert.ok(start >= 0 && end > start, 'face candidate block missing');
+  const assetsDir = 'D:/app/assets';
+  const ctx = vm.createContext({
+    window: { pet: { assetsDir } },
+    model: { characterImages: { codex: 'C:/custom/broken.png' } },
+  });
+  vm.runInContext(source.slice(start, end), ctx);
+  const urls = (character) => [...vm.runInContext(`faceUrls(${JSON.stringify(character)})`, ctx)];
+  // 首选自定义图，失败后按顺序退回包内立绘；deepseek 的包内文件名是 deepseek-classic。
+  assert.deepEqual(urls('codex'), [
+    'file:///C:/custom/broken.png',
+    'file:///D:/app/assets/characters/codex.png',
+  ]);
+  assert.deepEqual(urls('deepseek'), ['file:///D:/app/assets/characters/deepseek-classic.png']);
+  assert.deepEqual(urls('no-such-character'), ['file:///D:/app/assets/characters/no-such-character.png']);
+  assert.deepEqual(urls('not a character id'), [], 'unsafe ids never become file paths');
+  ctx.model.characterImages.codex = 'D:/app/assets/characters/codex.png';
+  assert.deepEqual(urls('codex'), ['file:///D:/app/assets/characters/codex.png'],
+    'an identical package path is not retried twice');
 });
 
 test('pet.html loads tokens first and keeps the renderer script order', () => {
