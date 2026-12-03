@@ -440,7 +440,8 @@ test('char rail state classes and reduced motion are present in the renderer', (
   for (const state of ['working', 'confirm', 'blocked', 'idle']) {
     assert.match(charRailCss, new RegExp('\\.host\\[data-state="' + state + '"\\]'), state + ' ring state missing');
   }
-  assert.match(charRailCss, /\.host\[data-state="working"\] \.ring \{[^}]*animation: rr-breathe/);
+  // 四态改为静态边框色 + 轻微光晕：值守条常驻窗口不再跑 infinite 动画。
+  assert.match(charRailCss, /\.host\[data-state="working"\] \.ring \{[^}]*border-color: var\(--color-ok\);[^}]*box-shadow: 0 0 0 3px/);
   assert.match(charRailCss, /\.host\[data-state="blocked"\] \.face[^{]*\{[^}]*grayscale/);
   assert.match(charRailCss, /\.host\[data-placeholder="true"\] \.face[^{]*\{[^}]*grayscale/);
   assert.match(charRailCss, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*animation: none !important;[\s\S]*transition: none !important;/);
@@ -1321,10 +1322,11 @@ test('summon animations, stagger and state motion degrade to static under reduce
   // 悬停只换底色，不改命中框几何（曾经 scale(1.06) 让相邻头像互相抢 hover）。
   assert.match(charRailCss, /\.host:hover \{[^}]*background: var\(--pet-halo\);[^}]*\}/);
   assert.doesNotMatch(charRailCss, /\.host:hover \{[^}]*scale\(/);
-  assert.match(charRailCss, /@keyframes rr-shake/);
-  assert.match(charRailCss, /\.host\[data-state="blocked"\] \.ring \{[^}]*rr-shake/);
-  assert.match(charRailCss, /@keyframes rr-bounce/);
-  assert.match(charRailCss, /\.host\[data-state="confirm"\] \.ring \{[^}]*rr-bounce/);
+  // 四态环不再动画：rr-* keyframes 已删除，状态只用静态边框色 + 光晕表达。
+  assert.doesNotMatch(charRailCss, /@keyframes rr-/);
+  assert.doesNotMatch(charRailCss, /\.host\[data-state="[^"]+"\] \.ring \{[^}]*animation:/);
+  assert.match(charRailCss, /\.host\[data-state="blocked"\] \.ring \{[^}]*border-color: var\(--color-danger\);[^}]*box-shadow: 0 0 0 3px/);
+  assert.match(charRailCss, /\.host\[data-state="confirm"\] \.ring \{[^}]*border-color: var\(--color-warn\);[^}]*box-shadow: 0 0 0 3px/);
   assert.match(charRailCss, /\.host\.active \.ring \{ box-shadow:/);
   assert.match(charRailCss, /\.tip \{[^}]*animation: bubble-in/);
   assert.match(charRailCss, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*animation: none !important;[\s\S]*transition: none !important;/);

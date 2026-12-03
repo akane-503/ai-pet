@@ -9,8 +9,8 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 .img { position: absolute; left: 0; bottom: 0; width: 100%; height: 100%; object-fit: contain; object-position: center bottom; pointer-events: none; transform-origin: 50% 100%; transform: scaleX(var(--chub)); filter: drop-shadow(0 2px 3px var(--pet-figure-shadow)); transition: filter var(--dur-quick) ease; }
 /* 悬停反馈只改投影与亮度，不动几何，避免影响命中测试与吸附框 */
 .root.hover .img { filter: drop-shadow(0 3px 5px var(--pet-figure-shadow)) brightness(1.03); }
-.idle .img { animation: breathe 3.4s ease-in-out infinite; }
-@keyframes breathe { 0%, 100% { transform: scale(var(--chub), 1); } 50% { transform: scale(calc(var(--chub) * 1.01), 1.022); } }
+/* 呼吸由 pet.js 每 5～8 秒短暂驱动一次（约 10fps、1.3～1.5 秒）；
+   常驻 infinite 动画会让透明置顶窗按刷新率持续出帧，GPU 常驻 20%+。 */
 .hop .body { animation: hop .5s cubic-bezier(.3,1.5,.6,1); }
 @keyframes hop { 0% { transform: translateY(0) } 35% { transform: translateY(calc(var(--u) * -40)) scale(1.03) } 70% { transform: translateY(0) scale(.99) } 100% { transform: none } }
 /* 前后台/切换工具：旧立绘淡出 + 轻微上滑，新立绘 200ms 淡入下滑，避免硬切 */

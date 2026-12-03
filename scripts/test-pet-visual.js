@@ -298,6 +298,19 @@ test('hover feedback is shadow/brightness only and keeps geometry still', () => 
   assert.match(pet, /\.menu-btn:hover \{[^}]*background: color-mix\(in srgb, var\(--line\) 84%, var\(--color-surface\)\)/);
 });
 
+test('pet breathing is a short low-frequency JS pulse instead of a perpetual CSS animation', () => {
+  // 常驻 infinite 动画会让透明置顶窗按刷新率出帧；呼吸改由 JS 每 5～8 秒短促驱动。
+  assert.doesNotMatch(pet, /@keyframes breathe/);
+  assert.doesNotMatch(pet, /\.idle \.img \{[^}]*animation/);
+  const renderer = read('pet.js');
+  assert.match(renderer, /function breathOnce\(\)/);
+  assert.match(renderer, /setTimeout\(breathOnce, 5000 \+ Math\.random\(\) \* 3000\)/);
+  assert.match(renderer, /scale\(calc\(var\(--chub\) \* /);
+  assert.match(renderer, /img\.style\.transform = ''/);
+  assert.match(renderer, /document\.hidden \|\| !root\.classList\.contains\('idle'\) \|\| root\.classList\.contains\('char-swap'\) \|\| reducedMotion\(\)/);
+  assert.match(renderer, /prefers-reduced-motion: reduce/);
+});
+
 test('window sizes stay on whole DIPs with even padding at 100/125/150%', () => {
   const expected = { 1: [260, 12], 1.25: [328, 14], 1.5: [392, 16] };
   for (const [scale, [base, padding]] of Object.entries(expected)) {

@@ -894,6 +894,56 @@
   });
   // T-073：主进程转发的让位状态；同一状态重复到达只做幂等确认。
   window.pet.on('charrail-overlay', applyOverlay);
+
+  // ---------- 呼吸：低频短促，替代常驻 CSS 无限动画 ----------
+  // 透明置顶窗 + backgroundThrottling:false 下，infinite 动画会按刷新率持续出帧。
+  // 改为每 5～8 秒随机一次、约 10fps、1.3～1.5 秒的缩放；只写 #char-img 的内联 transform，
+  // 结束清空回落到 .img 的 scaleX(var(--chub)) 基线。命中测试与吸附用布局值，不受影响。
+  const reducedMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  let breathTimer = null, breathFrame = null;
+  function breathBlocked() {
+    return document.hidden || !root.classList.contains('idle') || root.classList.contains('char-swap') || reducedMotion();
+  }
+  function stopBreath() {
+    clearTimeout(breathFrame);
+    breathFrame = null;
+    img.style.transform = '';
+  }
+  function scheduleBreath() {
+    clearTimeout(breathTimer);
+    breathTimer = setTimeout(breathOnce, 5000 + Math.random() * 3000);
+  }
+  function breathOnce() {
+    breathTimer = null;
+    if (breathBlocked()) { scheduleBreath(); return; }
+    const started = Date.now();
+    const duration = 1300 + Math.random() * 200;
+    const frame = () => {
+      breathFrame = null;
+      if (breathBlocked()) { stopBreath(); scheduleBreath(); return; }
+      const t = Math.min(1, (Date.now() - started) / duration);
+      const k = Math.sin(Math.PI * t);
+      img.style.transform = `scale(calc(var(--chub) * ${(1 + k * 0.01).toFixed(4)}), ${(1 + k * 0.022).toFixed(4)})`;
+      if (t >= 1) { stopBreath(); scheduleBreath(); return; }
+      breathFrame = setTimeout(frame, 100);
+    };
+    frame();
+  }
+  // idle / char-swap 变化时立刻停（不必等下一帧）；隐藏时连定时器一起停，可见后重新排。
+  new MutationObserver(() => {
+    if (breathFrame !== null && breathBlocked()) { stopBreath(); scheduleBreath(); }
+  }).observe(root, { attributes: true, attributeFilter: ['class'] });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      stopBreath();
+      clearTimeout(breathTimer);
+      breathTimer = null;
+    } else if (!breathTimer && breathFrame === null) {
+      scheduleBreath();
+    }
+  });
+  scheduleBreath();
+
   (function idleLoop() {
     const ap = data.config && data.config.appearance; const min = ap ? Number(ap.idleQuipMin) : 6;
     const wait = (min > 0 ? min : 6) * 60000 * (0.7 + Math.random() * 0.8);
