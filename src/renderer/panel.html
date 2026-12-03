@@ -75,6 +75,13 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
 .project-view form label { grid-column: 1 / -1; color: var(--panel-ink-soft); font-size: var(--font-size-xs); }
 .project-view input, .project-view button { min-width: 0; border: 1px solid var(--panel-line-strong); border-radius: var(--radius-sm); padding: 5px 7px; font: inherit; font-size: var(--font-size-xs); background: var(--panel-field); color: var(--panel-ink); transition: background-color var(--dur-panel), border-color var(--dur-panel), color var(--dur-panel); }
 .project-view input { user-select: text; }
+.project-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; max-height: 92px; overflow-y: auto; margin-top: 6px; scrollbar-width: thin; scrollbar-color: var(--panel-line-strong) transparent; }
+.project-picks[hidden] { display: none; }
+.project-picks-label { flex: none; font-size: var(--font-size-2xs); color: var(--panel-ink-faint); }
+.project-view .project-pick { flex: 0 1 auto; max-width: 100%; padding: 2px 7px; border-radius: var(--radius-pill); font-size: var(--font-size-2xs); color: var(--panel-accent-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-view .project-pick.on { border-color: var(--color-text); background: var(--panel-tint); color: var(--panel-ink-strong); }
+.project-view .project-pick.no-team { opacity: .55; }
+.project-view .project-pick.stale { border-style: dashed; }
 .project-view button:not(:disabled) { cursor: pointer; }
 .project-view button:hover:not(:disabled) { background: var(--panel-tint); border-color: var(--color-text); color: var(--panel-ink-strong); }
 .project-view input:focus-visible, .project-view button:focus-visible, .project-view summary:focus-visible { outline: 2px solid var(--color-text); outline-offset: 1px; }
@@ -217,6 +224,23 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
 .cp-empty { margin: var(--space-2) 0; padding: 8px 10px; border: 1px dashed var(--panel-line-strong); border-radius: var(--radius-md); background: var(--panel-tint); }
 .cp-empty b { display: block; font-size: var(--font-size-sm); color: var(--panel-ink); }
 .cp-empty p { margin: 3px 0 0 !important; color: var(--panel-ink-soft) !important; }
+/* 外部执行会话：Claude Code 的会话不是 ticket，单独一条带，不混进六泳道计数。 */
+.cp-external { margin: 0 0 var(--space-2); padding: 6px 8px 7px; border: 1px dashed var(--panel-line-strong); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--panel-tint) 60%, var(--color-surface)); }
+.cp-external-band { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
+.cp-external-band b { font-size: var(--font-size-xs); color: var(--panel-ink-strong); }
+.cp-external-band span { padding: 0 5px; border-radius: var(--radius-pill); background: var(--panel-idle-soft); color: var(--panel-idle-ink); font-size: var(--font-size-2xs); font-variant-numeric: tabular-nums; }
+.cp-external-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 5px; }
+.cp-external-card { min-width: 0; padding: 5px 7px; border: 1px solid var(--panel-line); border-radius: var(--radius-md); background: var(--color-surface); }
+.cp-external-card.on { border-color: var(--panel-ok-ink); }
+.cp-external-card.no-team { border-style: dashed; }
+.cp-external-head { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.cp-external-project { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-xs); color: var(--panel-ink-strong); }
+.cp-external-state { flex: none; margin-left: auto; font-size: var(--font-size-2xs); color: var(--panel-ink-soft); }
+.cp-external-title { margin: 3px 0 2px !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--panel-ink) !important; font-size: var(--font-size-xs) !important; }
+.cp-external-card .cp-meta { flex-wrap: wrap; }
+.cp-external-tickets { margin: 3px 0 0 !important; color: var(--panel-ink-faint) !important; font-size: var(--font-size-2xs) !important; overflow-wrap: anywhere; }
+.cp-external-open { margin-top: 4px; padding: 2px 7px; border: 1px solid var(--panel-line-strong); border-radius: var(--radius-pill); background: var(--panel-field); color: var(--panel-accent-ink); font-size: var(--font-size-2xs); cursor: pointer; }
+.cp-external-open:hover { background: var(--panel-tint); border-color: var(--color-text); color: var(--panel-ink); }
 /* 驾驶舱主体自己滚动：顶部一句话和六泳道计数留在滚动区外。 */
 .cp-scroll { max-height: min(420px, 60vh); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; margin: var(--space-2) 0; padding-right: 2px; scrollbar-width: thin; scrollbar-color: var(--panel-line-strong) transparent; }
 .cp-lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); align-items: start; gap: 6px; margin: 0; }
@@ -339,6 +363,7 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
       <input id="project-root" type="text" autocomplete="off" spellcheck="false" placeholder="自动识别，或输入项目目录" required>
       <button id="project-refresh" type="submit">读取</button>
     </form>
+    <div id="project-picks" class="project-picks" hidden></div>
     <p id="project-source">展开后自动识别当前项目。</p>
     <p id="project-message" role="status">输入包含 .team 的项目目录。</p>
     <div id="project-results"></div>

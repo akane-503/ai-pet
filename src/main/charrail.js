@@ -197,7 +197,11 @@ function dedupeRoster(entries, currentHost = '') {
     list.sort((a, b) => score(b) - score(a));
     const primary = { ...list[0], quota: { ...list[0].quota }, tickets: [] };
     const tickets = [];
+    const linkedTickets = [];
+    const externalSessions = [];
     const seen = new Set();
+    const seenLinked = new Set();
+    const seenSessions = new Set();
     for (const entry of list) {
       for (const ticket of entry.tickets) {
         const key = `${ticket.source}:${ticket.id}`;
@@ -205,8 +209,27 @@ function dedupeRoster(entries, currentHost = '') {
         seen.add(key);
         tickets.push(ticket);
       }
+      for (const ticket of (entry.linkedTickets || [])) {
+        const key = `${ticket.source}:${ticket.id}`;
+        if (seenLinked.has(key)) continue;
+        seenLinked.add(key);
+        linkedTickets.push(ticket);
+      }
+      for (const session of (entry.externalSessions || [])) {
+        const key = session.sessionId || session.id;
+        if (seenSessions.has(key)) continue;
+        seenSessions.add(key);
+        externalSessions.push(session);
+      }
     }
     primary.tickets = tickets;
+    primary.linkedTickets = linkedTickets;
+    primary.linkedTicketCount = linkedTickets.length;
+    primary.externalSessions = externalSessions;
+    if (externalSessions.length) {
+      primary.external = true;
+      if (!primary.externalTitle && externalSessions[0].title) primary.externalTitle = externalSessions[0].title;
+    }
     primary.count = tickets.length;
     primary.extra = Math.max(0, tickets.length - 1);
     // 同模型多 Harness：头像可以共用，但每个 Harness 的观察模型/额度源/会话要各自保留。
@@ -250,6 +273,12 @@ function activeHostSet(radar, now = Date.now(), extra = []) {
     if (item.run && item.run.running) { keep.add(item.host); continue; }
     const at = Date.parse(item.lastActivityAt || '');
     if (Number.isFinite(at) && now - at >= 0 && now - at <= HOST_ACTIVE_MS) keep.add(item.host);
+  }
+  // 外部 Claude Code 会话本身就是「正在干活」的证据；只按最近真人输入放进来，不借用 ticket 泳道。
+  for (const session of (radar && Array.isArray(radar.external) ? radar.external : [])) {
+    if (!asObject(session) || !session.host) continue;
+    const at = Date.parse(session.lastActivityAt || '');
+    if (session.active || (Number.isFinite(at) && now - at >= 0 && now - at <= HOST_ACTIVE_MS)) keep.add(session.host);
   }
   return keep;
 }
@@ -301,6 +330,18 @@ function buildRail(options = {}) {
     if (!grouped.has(host)) grouped.set(host, []);
     grouped.get(host).push(item);
   }
+  // 外部 Claude Code 会话按 host 聚合；只显示 30 分钟内仍有真人输入的会话。
+  const externalByHost = new Map();
+  for (const raw of (Array.isArray(radar.external) ? radar.external : [])) {
+    if (!asObject(raw) || !raw.host || !raw.active) continue;
+    const host = oneLine(raw.host, 24);
+    if (!host) continue;
+    if (!externalByHost.has(host)) externalByHost.set(host, []);
+    externalByHost.get(host).push(raw);
+  }
+  for (const list of externalByHost.values()) {
+    list.sort((a, b) => (Date.parse(b.lastActivityAt) || 0) - (Date.parse(a.lastActivityAt) || 0));
+  }
   const projectName = oneLine(radar.project && radar.project.name, 80);
   const sourceLabels = asObject(options.sourceLabels) || {};
   const entries = [];
@@ -312,28 +353,68 @@ function buildRail(options = {}) {
       costCny: null, amountLabel: '',
     });
   }
+  for (const [host, sessions] of externalByHost) if (host && !hosts.has(host)) {
+    const latest = sessions[0];
+    hosts.set(host, {
+      host, harness: host, label: oneLine(latest.hostLabel, 40) || 'Claude Code',
+      harnessLabel: oneLine(latest.hostLabel, 40) || 'Claude Code', character: oneLine(latest.character, 24) || 'claude',
+      provider: '', quotaSource: '', state: 'unknown', headroom: null, percent: null, note: '', free: false,
+      model: '', harnessModel: '', observedModel: '', observedModelLabel: '未知', observedModelSource: '',
+      observedAt: '', observedCharacter: '', costCny: null, amountLabel: '',
+    });
+  }
   for (const host of hosts.values()) {
     const tickets = (grouped.get(host.host) || []).slice().sort(compareTickets);
+    const externalSessions = (externalByHost.get(host.host) || []).slice(0, 6);
+    const latestExternal = externalSessions[0] || null;
     const working = tickets.filter((item) => item.lane === 'working');
     const blocked = tickets.filter((item) => item.lane === 'blocked');
     const confirm = tickets.filter((item) => item.lane === 'confirm');
     const review = tickets.filter((item) => item.lane === 'review');
     let state = 'idle';
     const recentAt = recentHosts.get(host.host);
-    const recentActivity = Number.isFinite(recentAt);
+    const externalAt = latestExternal ? Date.parse(latestExternal.lastActivityAt) : 0;
+    const externalActive = !!latestExternal && (latestExternal.active
+      || (Number.isFinite(externalAt) && now - externalAt >= 0 && now - externalAt <= HOST_ACTIVE_MS));
+    const recentActivity = Number.isFinite(recentAt) || externalActive;
+    const activityAt = Math.max(Number.isFinite(recentAt) ? recentAt : 0, Number.isFinite(externalAt) ? externalAt : 0);
     let stateLabel = recentActivity ? '最近活跃' : '空闲';
     if (blocked.length) { state = 'blocked'; stateLabel = '可能卡住'; }
     else if (working.length) { state = 'working'; stateLabel = '在做'; }
     else if (confirm.length) { state = 'confirm'; stateLabel = '等你确认'; }
     else if (review.length) { state = 'confirm'; stateLabel = '待验收'; }
+    else if (externalActive) { state = 'working'; stateLabel = '外部会话'; }
+    else if (latestExternal) stateLabel = '外部会话';
     const first = tickets[0] || null;
     const confirmCount = confirm.length;
-    const reason = blocked.length ? oneLine(blocked[0].gap || blocked[0].summary || blocked[0].title, 60) : '';
-    const firstAt = tickets
-      .map((item) => Date.parse(item.lastActivityAt))
-      .filter((ms) => Number.isFinite(ms))
-      .sort((a, b) => b - a)[0] || 0;
+    const reason = blocked.length ? oneLine(blocked[0].gap || blocked[0].summary || blocked[0].title, 60)
+      : latestExternal ? oneLine(latestExternal.title, 80) : '';
+    const firstAt = Math.max(
+      tickets.map((item) => Date.parse(item.lastActivityAt))
+        .filter((ms) => Number.isFinite(ms))
+        .sort((a, b) => b - a)[0] || 0,
+      Number.isFinite(externalAt) ? externalAt : 0,
+    );
     const idleMinutes = firstAt ? Math.max(0, Math.round((now - firstAt) / 60000)) : null;
+    const linkedTickets = [];
+    const linkedSeen = new Set();
+    for (const session of externalSessions) {
+      for (const ticket of (Array.isArray(session.tickets) ? session.tickets : [])) {
+        if (!asObject(ticket) || !ticket.id) continue;
+        const key = `${ticket.source || 'pm'}:${ticket.id}`;
+        if (linkedSeen.has(key)) continue;
+        linkedSeen.add(key);
+        linkedTickets.push({
+          id: oneLine(ticket.id, 40),
+          title: oneLine(ticket.title, 80),
+          status: oneLine(ticket.status, 24),
+          source: ticket.source === 'legacy' ? 'legacy' : 'pm',
+          scope: ticket.scope === 'worktree' ? 'worktree' : 'project',
+          project: oneLine(session.project, 400),
+          projectName: oneLine(session.projectName, 80),
+        });
+      }
+    }
     const rate = rateOf(rates, host.host);
     const quotaSourceLabel = host.quotaSource
       ? (oneLine(sourceLabels[host.quotaSource], 40) || host.quotaSource) : '';
@@ -343,10 +424,10 @@ function buildRail(options = {}) {
       label: host.label,
       harnessLabel: host.harnessLabel || host.label,
       character: host.character,
-      project: projectName,
+      project: latestExternal && !tickets.length ? oneLine(latestExternal.projectName, 80) : projectName,
       // 项目 / 会话 / Harness / 观察模型 / 额度源各自独立；没有证据就写「未知」，不互相顶替。
-      session: first ? oneLine(first.sessionLabel, 80) : '',
-      sessionLabel: first ? oneLine(first.sessionLabel, 80) : '',
+      session: first ? oneLine(first.sessionLabel, 80) : oneLine(latestExternal && latestExternal.title, 80),
+      sessionLabel: first ? oneLine(first.sessionLabel, 80) : oneLine(latestExternal && latestExternal.title, 80),
       parentSession: first ? oneLine(first.parentSession || first.parentSessionId || '', 80) : '',
       observedModel: host.observedModel || '',
       observedModelLabel: host.observedModelLabel || '未知',
@@ -358,8 +439,28 @@ function buildRail(options = {}) {
       state,
       stateLabel,
       recentActivity,
-      recentActivityLabel: recentActivity ? agoText((now - recentAt) / 60000) : '',
+      recentActivityLabel: recentActivity ? agoText((now - activityAt) / 60000) : '',
       reason,
+      external: !!latestExternal,
+      externalTitle: oneLine(latestExternal && latestExternal.title, 100),
+      externalProject: oneLine(latestExternal && latestExternal.project, 400),
+      externalProjectName: oneLine(latestExternal && latestExternal.projectName, 80),
+      externalLastActivityAt: oneLine(latestExternal && latestExternal.lastActivityAt, 40),
+      externalDegraded: oneLine(latestExternal && latestExternal.degraded, 40),
+      externalSessions: externalSessions.map((session) => ({
+        id: oneLine(session.id, 80),
+        sessionId: oneLine(session.sessionId, 80),
+        title: oneLine(session.title, 100),
+        project: oneLine(session.project, 400),
+        projectName: oneLine(session.projectName, 80),
+        lastActivityAt: oneLine(session.lastActivityAt, 40),
+        idleMinutes: Number.isFinite(session.idleMinutes) ? session.idleMinutes : null,
+        active: !!session.active,
+        stale: !!session.stale,
+        degraded: oneLine(session.degraded, 40),
+      })),
+      linkedTickets,
+      linkedTicketCount: linkedTickets.length,
       count: tickets.length,
       extra: Math.max(0, tickets.length - 1),
       confirmCount,
@@ -422,7 +523,7 @@ function buildRail(options = {}) {
   entries.length = 0;
   entries.push(...visible);
   entries.sort((a, b) => {
-    const rank = (entry) => (entry.workingCount ? 0 : entry.blockedCount ? 1
+    const rank = (entry) => ((entry.workingCount || (entry.external && entry.recentActivity)) ? 0 : entry.blockedCount ? 1
       : (entry.reviewCount || entry.confirmCount) ? 2
         : (entry.quota.state === 'ok' || entry.quota.state === 'low') ? 3 : 4);
     const diff = rank(a) - rank(b);
@@ -461,6 +562,7 @@ function buildRail(options = {}) {
       working: entries.filter((entry) => entry.workingCount > 0).length,
       blocked: entries.filter((entry) => entry.blockedCount > 0).length,
       confirm: entries.reduce((sum, entry) => sum + entry.confirmCount, 0),
+      external: entries.filter((entry) => entry.external).length,
     },
   };
 }

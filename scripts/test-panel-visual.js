@@ -864,6 +864,62 @@ test('cockpit renders an empty six-lane model without throwing', () => {
   assert.equal(cockpit.buildCockpit(null, { now: CP_NOW }).empty, true);
 });
 
+test('panel exposes Claude Code project candidates and external-session cards', () => {
+  assert.match(panelHtml, /id="project-picks"/);
+  assert.match(panelCss, /\.project-pick/);
+  assert.match(panelJs, /function loadProjectPicks/);
+  assert.match(panelJs, /window\.projectPanel\.candidates/);
+  assert.match(panelJs, /projectOrigin = '来自 Claude 会话'/);
+  assert.match(panelJs, /function cpExternal/);
+  assert.match(panelJs, /外部执行会话/);
+  assert.match(panelCss, /\.cp-external/);
+  assert.match(preloadSource, /candidates: \(\) => ipcRenderer\.invoke\('project:candidates'\)/);
+  assert.match(mainSource, /ipcMain\.handle\('project:candidates'/);
+  assert.match(mainSource, /claudeSessions\.projectCandidates/);
+  assert.match(mainSource, /claudeDirs: transcriptDirs\('claude'\)/);
+});
+
+test('charrail shows active Claude Code sessions as external entries, not fake tickets', () => {
+  const now = Date.parse('2026-12-03T08:00:00.000Z');
+  const radar = teamRadar.buildRadar({
+    projectRoot: 'D:/ai-pet',
+    now,
+    externalSessions: [{
+      id: 'claude:session-1', host: 'claude', hostLabel: 'Claude Code', character: 'claude',
+      project: 'E:/07_Study/School/具身智能', projectName: '具身智能',
+      title: 'Claude Code 建会话方式疑问', sessionId: 'session-1',
+      lastActivityAt: new Date(now - 2 * 60000).toISOString(),
+      active: true, hasTeam: true,
+      projectTickets: [{ id: 'T-061', title: '运动预检', status: 'assigned', source: 'pm', scope: 'project' }],
+    }],
+  });
+  const model = charrail.buildRail({ radar, now });
+  const entry = model.entries.find((item) => item.host === 'claude');
+  assert.ok(entry, 'active Claude session must produce a host=claude entry');
+  assert.equal(entry.external, true);
+  assert.equal(entry.stateLabel, '外部会话');
+  assert.equal(entry.externalSessions[0].title, 'Claude Code 建会话方式疑问');
+  assert.equal(entry.linkedTicketCount, 1);
+  assert.equal(entry.tickets.length, 0, '项目内工单不能冒充分配给该会话的 ticket');
+  assert.match(charRailJs, /entry\.external/);
+  assert.match(charRailJs, /kind: 'external'/);
+  assert.match(charRailCss, /\.ticket\.session/);
+  assert.match(charRailCss, /\.list \.linked/);
+
+  const staleRadar = teamRadar.buildRadar({
+    projectRoot: 'D:/ai-pet',
+    now,
+    externalSessions: [{
+      id: 'claude:session-2', host: 'claude', project: 'E:/old', projectName: 'old',
+      title: '旧会话', sessionId: 'session-2',
+      lastActivityAt: new Date(now - 2 * 3600e3).toISOString(),
+      active: false, stale: true, hasTeam: true,
+    }],
+  });
+  assert.equal(charrail.buildRail({ radar: staleRadar, now }).entries.some((item) => item.host === 'claude'), false,
+    '超过活动窗口的 Claude 会话不能一直占着值守条');
+});
+
 /* ---------- 提醒门槛（T-018 用户反馈） ---------- */
 
 const alertEmpty = () => alertPolicy.emptyPolicy();

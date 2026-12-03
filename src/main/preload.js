@@ -16,6 +16,7 @@ const isAppPage = (file) => process.isMainFrame
 if (isAppPage('panel.html') || isAppPage('agentmap.html')) {
   contextBridge.exposeInMainWorld('projectPanel', {
     read: (directory) => ipcRenderer.invoke('project:read', directory),
+    candidates: () => ipcRenderer.invoke('project:candidates'),
     copyReference(id) {
       if (typeof id !== 'string' || !/^[TE]-[a-z0-9-]{1,48}$/i.test(id)) return false;
       clipboard.writeText(id);

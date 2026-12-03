@@ -36,6 +36,7 @@ const alertPolicy = require('./alert-policy');
 const EDITION = require('./edition');
 const components = require('./components');
 const projectStatus = require('./project-status');
+const claudeSessions = require('./claude-sessions');
 let handoff, handoffReturn, handoffExternal, desktopDraft, skills, quipsGen, handoffModel;
 // 交接启动前的「目标是否已开着」也走带超时的窗口枚举：枚举卡住时当作没开着继续启动，
 // 由用户看到目标窗口/错误气泡，而不是把主进程 Node 线程停住。
@@ -1570,7 +1571,7 @@ async function refreshCharRail(options = {}) {
   }
   charRailBusy = true;
   try {
-    const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
+    const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData, claudeDirs: transcriptDirs('claude') });
     const now = Date.now();
     // ZCode 的 zhipu 默认映射先按 DB 实际模型改掉，再挡掉已禁用 provider 与不活跃耗尽源。
     await applyActualHostModel(radar, root);
@@ -2115,10 +2116,21 @@ function projectSourceCandidates() {
 function currentProjectWorkspace() {
   const now = Date.now();
   const candidates = [];
+  const kinds = new Set();
   for (const { kind, src } of projectSourceCandidates()) {
+    kinds.add(kind);
     let list = [];
-    try { list = handoffApi.projectSessions(kind, transcriptDirs(kind), 3); } catch (_) { list = []; }
+    try { list = handoffApi.projectSessions(kind, transcriptDirs(kind), kind === 'claude' ? 5 : 3); } catch (_) { list = []; }
     for (const hit of list) candidates.push({ kind, project: hit.project, at: hit.at, title: hit.title || src.title || '' });
+  }
+  // Claude Code 的 transcript 即使窗口没在前台，也代表用户真实在哪个项目里输入。
+  // 不能只等前台窗口候选，否则具身智能这类会话永远不会进入项目面板。
+  if (!kinds.has('claude')) {
+    try {
+      for (const hit of handoffApi.projectSessions('claude', transcriptDirs('claude'), 5)) {
+        candidates.push({ kind: 'claude', project: hit.project, at: hit.at, title: hit.title || '' });
+      }
+    } catch (_) { /* 读不到 transcript 就沿用窗口候选 */ }
   }
   const result = projectTarget.resolveProject(candidates, { now });
   if (result.project) return { project: result.project.project, source: result.project.kind, title: result.project.title, at: result.project.at };
@@ -2995,6 +3007,11 @@ ipcMain.on('charrail:open', (e, target) => {
   if (target.kind === 'quota') {
     const provider = providerById(target.providerId);
     openSettings(provider ? 'providers?source=' + encodeURIComponent(provider.id) : 'providers');
+  } else if (target.kind === 'external') {
+    // 外部 Claude Code 会话没有 ticket 状态：只切到它真实所在的项目，不伪造卡片。
+    if (typeof target.project === 'string' && path.isAbsolute(target.project)) {
+      openProjectPanel({ kind: 'external', root: target.project });
+    }
   } else if (target.kind === 'item' && charRailPrevRoot) {
     openProjectPanel({ root: charRailPrevRoot, id: target.id, source: target.source, lane: target.lane });
   }
@@ -3060,11 +3077,17 @@ ipcMain.handle('project:read', (e, directory) => {
   if (!canUsePm() || !isProjectWindow) throw new Error('请在设置中连接 Project Team PM');
   return projectStatus.readProjectStatus(directory);
 });
+// Claude Code 会话候选：窗口不在前台也能从 transcript 认出项目/标题/最近真人输入。
+ipcMain.handle('project:candidates', (e) => {
+  const isProjectWindow = [panelWin, agentMapWin].some((window) => window && !window.isDestroyed() && e.sender === window.webContents);
+  if (!canUsePm() || !isProjectWindow) throw new Error('请在设置中连接 Project Team PM');
+  return claudeSessions.projectCandidates({ dirs: transcriptDirs('claude'), now: Date.now() });
+});
 
 ipcMain.handle('cockpit:read', async (e, directory) => {
   assertPmPanel(e);
   const root = await cockpitProjectRoot(directory);
-  const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
+  const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData, claudeDirs: transcriptDirs('claude') });
   await applyActualHostModel(radar, root);
   filterDisabledHosts(radar);
   visibleRadarHosts(radar);
@@ -3075,7 +3098,7 @@ ipcMain.handle('cockpit:ack', async (e, payload) => {
   assertPmPanel(e);
   const input = payload && typeof payload === 'object' ? payload : {};
   const root = await cockpitProjectRoot(input.root);
-  const currentRadar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
+  const currentRadar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData, claudeDirs: transcriptDirs('claude') });
   const confirm = currentRadar.lanes.find((lane) => lane.key === 'confirm');
   const item = confirm?.items.find((item) => item.id === input.id && item.head === input.head &&
     (!input.source || item.source === input.source));
@@ -3088,7 +3111,7 @@ ipcMain.handle('cockpit:ack', async (e, payload) => {
     head: item.head,
   });
   // 台账每次 buildRadar 都重新读，写完立即重算即可看到条目换泳道。
-  const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
+  const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData, claudeDirs: transcriptDirs('claude') });
   await applyActualHostModel(radar, root);
   filterDisabledHosts(radar);
   visibleRadarHosts(radar);
@@ -3109,7 +3132,7 @@ ipcMain.handle('cockpit:deliverable', async (e, payload) => {
   assertPmPanel(e);
   const { root: location } = payload || {};
   const root = await cockpitProjectRoot(location);
-  const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData });
+  const radar = await teamRadar.readRadar({ projectRoot: root, userDataDir: userData, claudeDirs: transcriptDirs('claude') });
   const card = components.acceptanceCard(radar, payload);
   if (!card?.deliverable) return false;
   return components.openDeliverable({ project: root, value: card.deliverable, shell });

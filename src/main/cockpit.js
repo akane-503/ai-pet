@@ -154,15 +154,20 @@ function laneItemsOf(radar, key) {
 
 /**
  * 顶部一句：现在 N 个 Agent 在干 · M 项等你确认。
- * N 取「正在做」与 radar.live 里去重后的宿主数；没有宿主记录时退回条目数。
+ * N 取「正在做」与 radar.live 里去重后的宿主数，再加活跃的外部 Claude Code 会话；
+ * 没有宿主记录时退回条目数。
  */
-function summaryOf(radar, laneCounts) {
+function summaryOf(radar, laneCounts, external = []) {
   const working = laneItemsOf(radar, 'working');
   const live = radar && Array.isArray(radar.live) ? radar.live.filter((item) => asObject(item)) : [];
   const hosts = new Set();
   for (const item of working) if (item.host) hosts.add(item.host);
   for (const item of live) if (item.host) hosts.add(item.host);
-  const agents = hosts.size || working.length;
+  // 外部会话是独立的执行实例；同一 host 已经有 PM 条目时不重复算一个 Agent。
+  const activeExternal = external.filter((item) => item.active).length;
+  const duplicateHost = external.some((item) => item.active && hosts.has(item.host)) ? 1 : 0;
+  const baseAgents = hosts.size || working.length;
+  const agents = baseAgents + Math.max(0, activeExternal - duplicateHost);
   const confirm = laneCounts.confirm;
   const blocked = laneCounts.blocked;
   return {
@@ -170,6 +175,8 @@ function summaryOf(radar, laneCounts) {
     working: working.length,
     confirm,
     blocked,
+    external: activeExternal,
+    externalTotal: external.length,
     items: Object.values(laneCounts).reduce((sum, value) => sum + value, 0),
     headline: `现在 ${agents} 个 Agent 在干 · ${confirm} 项等你确认`,
   };
@@ -223,6 +230,40 @@ function worktreesOf(radar) {
   };
 }
 
+function externalOf(item, now) {
+  const source = asObject(item) || {};
+  const at = oneLine(source.lastActivityAt, 40);
+  return {
+    id: oneLine(source.id, 80),
+    kind: 'session',
+    source: 'external',
+    host: oneLine(source.host, 24) || 'claude',
+    hostLabel: oneLine(source.hostLabel, 40) || 'Claude Code',
+    character: oneLine(source.character, 24) || 'claude',
+    project: oneLine(source.project, 400),
+    projectName: oneLine(source.projectName, 80),
+    title: oneLine(source.title, 120) || 'Claude Code 会话',
+    sessionId: oneLine(source.sessionId, 80),
+    lastActivityAt: at,
+    lastActivityLabel: activityLabel(at, now),
+    idleMinutes: Number.isFinite(source.idleMinutes) ? source.idleMinutes : (at ? Math.max(0, Math.round((now - Date.parse(at)) / 60000)) : null),
+    active: !!source.active,
+    stale: !!source.stale,
+    hasTeam: !!source.hasTeam,
+    large: !!source.large,
+    degraded: oneLine(source.degraded, 40),
+    userText: oneLine(source.userText, 200),
+    ticketMatch: oneLine(source.ticketMatch, 20),
+    tickets: (Array.isArray(source.tickets) ? source.tickets : []).filter((ticket) => asObject(ticket)).slice(0, 8).map((ticket) => ({
+      id: oneLine(ticket.id, 40),
+      title: oneLine(ticket.title, 80),
+      status: oneLine(ticket.status, 24),
+      source: ticket.source === 'legacy' ? 'legacy' : 'pm',
+      scope: ticket.scope === 'worktree' ? 'worktree' : 'project',
+    })),
+  };
+}
+
 /**
  * 纯函数：雷达 → 驾驶舱视图模型。
  *
@@ -248,15 +289,19 @@ function buildCockpit(radar, options = {}) {
   const laneCounts = {};
   for (const lane of lanes) laneCounts[lane.key] = lane.count;
   const worktrees = worktreesOf(source);
+  const external = (Array.isArray(source.external) ? source.external : [])
+    .filter((item) => asObject(item))
+    .map((item) => externalOf(item, now));
   return {
     generatedAt: oneLine(source.generatedAt, 40) || new Date(now).toISOString(),
     project: asObject(source.project) || { name: '', goal: '', charterConfirmed: false },
     sources: asObject(source.sources) || { pm: 'failed', legacy: 'missing', git: 'partial' },
-    summary: summaryOf(source, laneCounts),
+    summary: summaryOf(source, laneCounts, external),
     counts: laneCounts,
     lanes,
+    external,
     worktrees,
-    empty: lanes.every((lane) => lane.count === 0) && worktrees.summary.total === 0,
+    empty: lanes.every((lane) => lane.count === 0) && worktrees.summary.total === 0 && external.length === 0,
   };
 }
 
