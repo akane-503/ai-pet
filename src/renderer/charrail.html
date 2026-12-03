@@ -23,10 +23,10 @@
   .tip {
     position: absolute; bottom: calc(7px + var(--bubble-space, 0px) + var(--list-space, 0px)); left: var(--tip-x, 0px);
     box-sizing: border-box; width: max-content; max-width: min(224px, 100%);
-    padding: 8px 10px; border-radius: 12px;
+    padding: 7px 9px; border-radius: 12px;
     border: 1px solid var(--panel-line); background: var(--panel-surface);
     box-shadow: 0 3px 9px var(--panel-line-strong);
-    color: var(--panel-ink); font-size: var(--font-size-xs); line-height: 16px;
+    color: var(--panel-ink); font-size: var(--font-size-xs); line-height: 15px;
     overflow-wrap: anywhere; pointer-events: auto; animation: bubble-in var(--dur-quick) var(--ease-out-soft) both;
   }
   /* 主泡或工单卡在卡片下方时，尾巴会指向别的卡而不是头像，改为不画尾巴。 */
@@ -52,10 +52,17 @@
   .tip[data-status="working"] .tip-status::before { background: var(--color-ok); }
   .tip[data-status="confirm"] .tip-status::before { background: var(--color-warn); }
   .tip[data-status="blocked"] .tip-status::before { background: var(--color-danger); }
-  .tip-head + .tip-meta { margin-top: 4px; }
-  .tip-meta, .tip-model { color: var(--panel-ink-soft); font-size: var(--font-size-2xs); line-height: 14px; }
-  .tip-task { color: var(--panel-ink-strong); }
-  .tip-details { margin-top: 5px; padding-top: 4px; border-top: 1px solid var(--panel-line); }
+  .tip-head + .tip-meta { margin-top: 3px; }
+  .tip-meta, .tip-model { color: var(--panel-ink-soft); font-size: var(--font-size-2xs); line-height: 13px; }
+  .tip-task {
+    color: var(--panel-ink-strong); line-height: 14px;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  }
+  .tip-reason {
+    color: var(--panel-danger-ink); font-size: var(--font-size-2xs); line-height: 13px;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  }
+  .tip-details { margin-top: 4px; padding-top: 3px; border-top: 1px solid var(--panel-line); }
   .tip-quota { font-size: var(--font-size-2xs); color: var(--panel-ink-soft); }
   .tip-quota[data-tone="exhausted"] { color: var(--panel-danger-ink); }
   .tip-quota[data-tone="low"] { color: var(--panel-warn-ink); }
@@ -252,6 +259,7 @@
   </div>
   <div id="row" class="row"></div>
 </div>
+<script src="../shared/bubble-yield.js"></script>
 <script src="charrail.js"></script>
 </body>
 </html>

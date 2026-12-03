@@ -1508,3 +1508,68 @@ test('clicking a rail confirm item opens the cockpit confirm lane with that card
   assert.match(panelJs, /if \(projectMode === 'cockpit'\) \{/);
   assert.match(panelJs, /if \(card\) \{ selectCockpitCard\(card\); return; \}/);
 });
+
+/* ---------- T-073：ziagent 小气泡/悬停卡显示时主气泡让位 ---------- */
+
+test('bubble yield state machine queues events and restores after cards collapse', () => {
+  const bubbleYield = require('../src/shared/bubble-yield');
+  const empty = bubbleYield.overlayState(null);
+  assert.deepEqual([empty.open, empty.cards, empty.event], [false, false, false]);
+
+  const tip = bubbleYield.overlayState({ tip: true });
+  assert.deepEqual([tip.open, tip.cards, tip.event, tip.kinds.join(',')], [true, true, false, 'tip']);
+  const list = bubbleYield.overlayState({ list: true });
+  assert.deepEqual([list.open, list.cards, list.event], [true, true, false]);
+  const event = bubbleYield.overlayState({ event: true });
+  assert.deepEqual([event.open, event.cards, event.event], [true, false, true]);
+  assert.equal(bubbleYield.sameOverlay(tip, { tip: true }), true);
+  assert.equal(bubbleYield.sameOverlay(tip, event), false);
+
+  const queue = [];
+  bubbleYield.enqueueNotice(queue, { id: 'a' });
+  bubbleYield.enqueueNotice(queue, { id: 'b' });
+  bubbleYield.enqueueNotice(queue, { id: 'a' }); // 同一条事件不重复排队
+  assert.deepEqual(queue.map((item) => item.id), ['a', 'b']);
+  bubbleYield.enqueueNotice(queue, { id: 'c' }, true); // 正在显示的通知插回队首
+  assert.deepEqual(queue.map((item) => item.id), ['c', 'a', 'b']);
+
+  assert.equal(bubbleYield.restorePlan({ overlay: { mode: 'info' }, queue: [{ id: 'n' }] }).kind, 'notice');
+  assert.equal(bubbleYield.restorePlan({ overlay: { mode: 'info' }, queue: [] }).kind, 'info');
+  assert.equal(bubbleYield.restorePlan({ overlay: { mode: 'usage-rate' }, queue: [], rateValid: false }).kind, 'none');
+  assert.equal(bubbleYield.restorePlan({ overlay: { mode: 'usage-rate' }, queue: [], rateValid: true }).kind, 'usage-rate');
+  assert.equal(bubbleYield.restorePlan({ overlay: { mode: 'handoff', handoff: { id: 'h' } }, queue: [] }).kind, 'handoff');
+  assert.equal(bubbleYield.restorePlan({ overlay: { mode: 'info' }, queue: [], bubbleOn: false }).kind, 'none');
+  assert.equal(bubbleYield.restorePlan({ overlay: null, queue: [] }).kind, 'none');
+});
+
+test('main, preload and renderers wire card visibility to main-bubble yielding', () => {
+  // 渲染层上报 -> 主进程转发 -> 桌宠让位/恢复。
+  assert.match(charRailJs, /function overlaySnapshot\(\)/);
+  assert.match(charRailJs, /api\.overlay\(state\)/);
+  assert.match(preloadSource, /overlay: \(state\) => ipcRenderer\.send\('charrail:overlay'/);
+  assert.match(mainSource, /ipcMain\.on\('charrail:overlay'[\s\S]*?setCharRailOverlay\(state\)/);
+  assert.match(mainSource, /function sendPetOverlay\(force = false\) \{[\s\S]*?sendPet\('charrail-overlay'/);
+  assert.match(read('pet.js'), /window\.pet\.on\('charrail-overlay', applyOverlay\)/);
+  assert.match(read('pet.js'), /window\.pet\.send\('pet:bubble'/);
+  assert.match(mainSource, /ipcMain\.on\('pet:bubble'[\s\S]*?petBubbleState = next;[\s\S]*?armPetYieldFallback\(\)/);
+
+  // 卡片期间事件气泡不渲染；主进程把事件气泡 deferred，卡片收起后按顺序补显。
+  assert.match(charRailJs, /if \(!bubble \|\| cardVisible\(\)\) \{/);
+  assert.match(charRailJs, /renderBubble\(\);\s*\n\s*reportOverlay\(\);/);
+  assert.match(mainSource, /if \(charRailOverlay\.cards\) \{[\s\S]*?deferCharRailBubbles\(planned\.active\)/);
+  assert.match(mainSource, /function showNextCharRailDeferredBubble\(delay = 0\)/);
+
+  // 桌宠：通知排队、卡片收起后补显或恢复原模式；极端同显时 CSS 兜底不可见。
+  assert.match(read('pet.js'), /function concealForOverlay\(\)/);
+  assert.match(read('pet.js'), /function resumeFromOverlay\(\)/);
+  assert.match(read('pet.js'), /if \(overlayOpen\) \{ queueNotice\(n, true\); return; \}/);
+  assert.match(read('pet.js'), /if \(overlayOpen\) \{ shownRate = null; return; \}/);
+  assert.match(read('pet.css'), /\.bubble\.yielding \{[^}]*visibility: hidden !important/);
+  assert.match(mainSource, /charrail overlay fallback: hide main bubble/);
+
+  // 悬停卡信息层级压缩：任务标题最多两行，Harness/模型/额度源合并为一行，关键字段仍在。
+  assert.match(charRailCss, /\.tip-task \{[^}]*-webkit-line-clamp: 2/);
+  assert.match(charRailCss, /\.tip-reason \{[^}]*-webkit-line-clamp: 2/);
+  assert.match(charRailJs, /'Harness · ' \+ harness[\s\S]*?' · 模型 ' \+ modelText[\s\S]*?' · 额度源 ' \+ source/);
+  assert.match(charRailJs, /tipPart\('div', 'tip-task', \[entry\.chip\.id, entry\.chip\.title\]/);
+});
