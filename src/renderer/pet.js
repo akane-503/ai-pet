@@ -631,9 +631,10 @@
     if (px < 0 || py < 0 || px >= alphaCanvas.width || py >= alphaCanvas.height) return false;
     try { return alphaCtx.getImageData(px, py, 1, 1).data[3] > 24; } catch (_) { return false; }
   }
-  function updatePointerHit(hit, sampled = false) {
-    root.classList.toggle('hover', hit);
-    if (sampled || hit !== pointerHit) {
+  function updatePointerHit(hit, sync = false) {
+    const changed = hit !== pointerHit;
+    if (changed) root.classList.toggle('hover', hit);
+    if (sync || changed) {
       pointerHit = hit;
       window.pet.send('mouse:ignore', !hit);
     }
@@ -654,19 +655,19 @@
   document.addEventListener('mouseleave', () => {
     if (!pressing && !rpress) updatePointerHit(false);
   });
-  function samplePointer(point) {
+  function samplePointer(point, sync = false) {
     if (pressing || rpress) return;
     const target = point && document.elementFromPoint(point.x, point.y);
-    updatePointerHit(!!target && hitTest({ target, clientX: point.x, clientY: point.y }), true);
+    updatePointerHit(!!target && hitTest({ target, clientX: point.x, clientY: point.y }), sync);
   }
-  window.pet.on('mouse:sample', samplePointer);
+  window.pet.on('mouse:sample', ({ point, sync }) => samplePointer(point, sync));
   document.addEventListener('lostpointercapture', (e) => {
     if (rpress) {
       rpress = false;
       body.classList.remove('pressed');
       root.classList.add('idle');
     }
-    samplePointer({ x: e.clientX, y: e.clientY });
+    samplePointer({ x: e.clientX, y: e.clientY }, true);
   });
 
   // 菜单固定贴在桌宠身体上 1/4 高度那一行的实际边缘；右边放不下由主进程改放左边

@@ -67,9 +67,10 @@ test('bubble stays click-through until open and keeps its pointer hit areas', ()
   assert.match(pet, /\.bubble\.open svg path, \.bubble\.open svg ellipse \{ pointer-events: visiblePainted; cursor: pointer; \}/);
 });
 
-test('pet startup, taskbar, window movement and renderer restart preserve native passthrough', () => {
+test('pet startup, taskbar, window movement and renderer restart preserve native passthrough', async () => {
   const win = new EventEmitter();
   const applied = [], messages = [];
+  const flushMove = () => new Promise(resolve => setImmediate(resolve));
   let visible = false, dragging = false, bounds, cursor;
   // All positions have already been converted from device pixels to DIPs by Electron.
   const screen = {
@@ -81,7 +82,7 @@ test('pet startup, taskbar, window movement and renderer restart preserve native
   win.getContentBounds = () => bounds;
   win.setIgnoreMouseEvents = (ignore, options) => applied.push([ignore, options]);
   win.webContents = new EventEmitter();
-  win.webContents.send = (name, point) => messages.push([name, point]);
+  win.webContents.send = (name, payload) => messages.push([name, payload]);
   const pointer = keepPetPointerPassthrough(win, screen, () => dragging);
   assert.deepEqual(applied, [[true, { forward: true }]]);
   assert.equal(pointer.update(win.webContents, false), false);
@@ -92,11 +93,12 @@ test('pet startup, taskbar, window movement and renderer restart preserve native
     bounds = { x: -width, y: 940 - height, width, height };
     cursor = { x: bounds.x + 30, y: 905 };
     win.emit('show');
-    assert.deepEqual(messages.at(-1), ['mouse:sample', null]);
+    assert.deepEqual(messages.at(-1), ['mouse:sample', { point: null, sync: true }]);
     assert.equal(pointer.update(win.webContents, false), false, 'taskbar kept outside the input surface');
     cursor = { x: bounds.x + 36, y: bounds.y + 28 };
     win.emit('move');
-    assert.deepEqual(messages.at(-1), ['mouse:sample', { x: 36, y: 28 }]);
+    await flushMove();
+    assert.deepEqual(messages.at(-1), ['mouse:sample', { point: { x: 36, y: 28 }, sync: false }]);
     assert.equal(pointer.update({}, false), false, 'must come from the pet renderer');
     assert.equal(pointer.update(win.webContents, false), true);
     assert.equal(applied.at(-1)[0], false);
@@ -104,10 +106,12 @@ test('pet startup, taskbar, window movement and renderer restart preserve native
     dragging = true;
     const samplesBeforeDrag = messages.length;
     win.emit('move');
+    await flushMove();
     assert.equal(messages.length, samplesBeforeDrag);
     dragging = false;
     cursor = { x: bounds.x, y: bounds.y - 1 };
     win.emit('move');
+    await flushMove();
     assert.equal(applied.at(-1)[0], true);
     cursor = { x: bounds.x + 36, y: bounds.y + 28 };
     assert.equal(pointer.update(win.webContents, false), true);
@@ -119,6 +123,58 @@ test('pet startup, taskbar, window movement and renderer restart preserve native
     assert.equal(applied.at(-1)[0], true);
     visible = true;
   }
+});
+
+test('pet coalesces identical move bursts, ignores duplicate native replies and resamples stationary content', async () => {
+  const win = new EventEmitter();
+  const calls = { cursor: 0, bounds: 0, display: 0, ipc: 0 };
+  const applied = [];
+  let visible = true, cursor = { x: 44, y: 35 };
+  const screen = {
+    getCursorScreenPoint() { calls.cursor++; return cursor; },
+    getDisplayNearestPoint() { calls.display++; return { workArea: { x: 0, y: 0, width: 500, height: 500 } }; },
+  };
+  win.isDestroyed = () => false;
+  win.isVisible = () => visible;
+  win.getContentBounds = () => { calls.bounds++; return { x: 10, y: 5, width: 200, height: 200 }; };
+  win.setIgnoreMouseEvents = ignore => applied.push(ignore);
+  win.webContents = new EventEmitter();
+  win.webContents.send = () => { calls.ipc++; };
+  const pointer = keepPetPointerPassthrough(win, screen, () => false);
+  const flushMove = () => new Promise(resolve => setImmediate(resolve));
+
+  for (let i = 0; i < 60; i++) win.emit('move');
+  await flushMove();
+  assert.deepEqual(calls, { cursor: 1, bounds: 1, display: 1, ipc: 1 });
+
+  assert.equal(pointer.update(win.webContents, false), true);
+  for (let i = 0; i < 60; i++) assert.equal(pointer.update(win.webContents, false), false);
+  assert.deepEqual(calls, { cursor: 2, bounds: 2, display: 2, ipc: 1 });
+  assert.deepEqual(applied, [true, false]);
+
+  for (let i = 0; i < 60; i++) win.emit('move');
+  await flushMove();
+  assert.deepEqual(calls, { cursor: 3, bounds: 3, display: 3, ipc: 1 });
+
+  win.emit('move');
+  win.emit('resize');
+  win.emit('resize');
+  await flushMove();
+  assert.deepEqual(calls, { cursor: 4, bounds: 4, display: 4, ipc: 2 }, 'geometry may change under a stationary pointer');
+  pointer.sample();
+  assert.deepEqual(calls, { cursor: 5, bounds: 5, display: 5, ipc: 3 }, 'content changes still recheck the same position');
+
+  cursor = { x: 400, y: 400 };
+  win.emit('move');
+  await flushMove();
+  assert.deepEqual(calls, { cursor: 6, bounds: 6, display: 5, ipc: 4 }, 'outside the window needs no display lookup');
+  assert.deepEqual(applied, [true, false, true]);
+
+  win.emit('move');
+  visible = false;
+  win.emit('hide');
+  await flushMove();
+  assert.equal(calls.ipc, 4, 'hiding retires a queued sample');
 });
 
 test('pet samples opaque portrait pixels and open controls while passing transparent areas through', () => {
@@ -148,13 +204,18 @@ test('pet samples opaque portrait pixels and open controls while passing transpa
     getComputedStyle: () => ({ getPropertyValue: () => '1' }),
   });
   vm.runInContext(mouseCode, context);
-  function sample(x, y, ignore) {
-    events.get('mouse:sample')({ x, y });
+  function sample(x, y, ignore, sync = false) {
+    events.get('mouse:sample')({ point: { x, y }, sync });
     assert.deepEqual(sent.filter(([ch]) => ch === 'mouse:ignore').at(-1), ['mouse:ignore', ignore]);
   }
-  sample(0, 0, true);
+  sample(0, 0, true, true);
   sample(11, 23, true);
   sample(13, 23, false);
+  const ackCount = sent.filter(([ch]) => ch === 'mouse:ignore').length;
+  for (let i = 0; i < 60; i++) sample(13, 23, false);
+  assert.equal(sent.filter(([ch]) => ch === 'mouse:ignore').length, ackCount, 'unchanged hit samples have no IPC reply');
+  sample(13, 23, false, true);
+  assert.equal(sent.filter(([ch]) => ch === 'mouse:ignore').length, ackCount + 1, 'a native lifecycle reset has an explicit handshake');
   events.get('mouseleave')();
   assert.deepEqual(sent.filter(([ch]) => ch === 'mouse:ignore').at(-1), ['mouse:ignore', true]);
   mirrored = true;

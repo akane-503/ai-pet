@@ -32,42 +32,68 @@ function petPointerClientPoint(win, screen) {
   // Electron returns both positions in DIPs, including on mixed-DPI monitors.
   const point = screen.getCursorScreenPoint();
   const bounds = win.getContentBounds();
-  const area = screen.getDisplayNearestPoint(point).workArea;
   const contains = (rect) => point.x >= rect.x && point.x < rect.x + rect.width
     && point.y >= rect.y && point.y < rect.y + rect.height;
-  if (!contains(bounds) || !contains(area)) return null;
+  if (!contains(bounds) || !contains(screen.getDisplayNearestPoint(point).workArea)) return null;
   return { x: point.x - bounds.x, y: point.y - bounds.y };
 }
 
 function keepPetPointerPassthrough(win, screen, isDragging) {
   let ignoring;
+  let lastPoint;
+  let scheduled;
+  let geometryChanged = false;
+
   function apply(ignore) {
     if (win.isDestroyed() || ignoring === ignore) return false;
     win.setIgnoreMouseEvents(ignore, { forward: true });
     ignoring = ignore;
     return true;
   }
-  function sample() {
+  function clearScheduledSample() {
+    if (scheduled) clearImmediate(scheduled);
+    scheduled = undefined;
+    geometryChanged = false;
+  }
+
+  function sample(recheck = true, sync = false) {
+    clearScheduledSample();
     if (win.isDestroyed() || !win.isVisible() || isDragging()) return;
     const point = petPointerClientPoint(win, screen);
     if (!point) apply(true);
-    win.webContents.send('mouse:sample', point);
+    if (!recheck && lastPoint !== undefined && point?.x === lastPoint?.x && point?.y === lastPoint?.y) return;
+    lastPoint = point;
+    win.webContents.send('mouse:sample', { point, sync });
   }
-  const reset = () => apply(true);
+
+  function scheduleSample(recheck = false) {
+    if (win.isDestroyed() || !win.isVisible() || isDragging()) return;
+    geometryChanged ||= recheck;
+    scheduled ??= setImmediate(() => sample(geometryChanged));
+  }
+
+  function reset() {
+    clearScheduledSample();
+    lastPoint = undefined;
+    apply(true);
+  }
+
   reset();
-  win.on('show', () => { reset(); sample(); });
+  win.on('show', () => { reset(); sample(true, true); });
   win.on('hide', reset);
-  win.on('move', sample);
-  win.on('resize', sample);
+  win.on('closed', clearScheduledSample);
+  win.on('move', () => scheduleSample());
+  win.on('resize', () => scheduleSample(true));
   win.webContents.on('did-start-loading', reset);
   win.webContents.on('render-process-gone', reset);
   return {
-    sample,
+    sample: () => sample(),
     update(sender, ignore) {
       if (win.isDestroyed() || !win.isVisible() || sender !== win.webContents || typeof ignore !== 'boolean') return false;
+      if (ignoring === ignore) return false;
       if (!ignore && !isDragging() && !petPointerClientPoint(win, screen)) {
         reset();
-        win.webContents.send('mouse:sample', null);
+        win.webContents.send('mouse:sample', { point: null, sync: false });
         return false;
       }
       return apply(ignore) && !ignore;
