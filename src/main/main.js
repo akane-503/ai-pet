@@ -1506,15 +1506,20 @@ function resetCharRailOverlay() {
 }
 
 // 和快捷面板同一套「当前项目」判定：没有 .team 项目就整条隐藏。
-function charRailProject() {
+// T-060：缓存从 180 秒缩到 20 秒；悬停展开时 force 重算，切项目后不必等旧缓存过期。
+const CHARRAIL_PROJECT_TTL = 20000;
+function charRailProject(force = false) {
   if (!canUsePm()) return '';
   const now = Date.now();
-  if (charRailRoot && now - charRailRootAt < 3 * 60000) return charRailRoot;
+  if (!force && charRailRoot && now - charRailRootAt < CHARRAIL_PROJECT_TTL) return charRailRoot;
   charRailRootAt = now;
+  let root = '';
   try {
     const current = currentProjectWorkspace();
-    charRailRoot = current && typeof current.project === 'string' ? current.project : '';
-  } catch { charRailRoot = ''; }
+    root = current && typeof current.project === 'string' ? current.project : '';
+  } catch { root = ''; }
+  if (root !== charRailRoot) log('project ->', root || '(none)');
+  charRailRoot = root;
   return charRailRoot;
 }
 
@@ -1651,6 +1656,9 @@ function summonCharRail(reason = 'pet') {
   const opening = !charRailSummoned;
   charRailSummoned = true;
   if (opening) markUserInteract();
+  // 展开瞬间强制重算项目根（T-060）：悬停看到的值守条必须是当前项目；
+  // 悬停续命的 summon 不重复扫会话，仍走 20 秒缓存。
+  if (opening) charRailProject(true);
   clearCharRailTimers();
   if (!charRailWin || charRailWin.isDestroyed()) syncCharRail();
   applyCharRailVisibility('summon:' + reason);
