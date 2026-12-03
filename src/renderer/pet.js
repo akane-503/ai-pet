@@ -20,6 +20,9 @@
   let rollVersion = 0;
   let lastBalance = {}, readingBubble = false;
   let gifTimer = null, refreshClickTimer = null;
+  // T-073：ziagent 小气泡/悬停卡显示期间主气泡让位；卡片收起后恢复或补显排队事件。
+  let overlayOpen = false, overlayBefore = null, pendingHandoff = null, pendingSay = null;
+  let lastBubbleReport = null;
 
   const QUIPS_COMMON = ['老实赚钱，很枯燥吧', '不知道用户有什么用，先赶走吧~', '我...我...我也要挣钱吗？', '我去吃饭啦，测完叫我', '坏了...用户彻底怒了！', '真当我是便宜货啊...', '恭喜你实现token自由！token全跑了！', '上下文又满了，要不要压缩一下？', '你已经连续工作很久了，起来喝口水', '今天的 bug 都是昨天的我写的', '用户：能不能再快点？我：能不能再加点钱？'];
   const QUIPS = {
@@ -375,8 +378,107 @@
     renderPage(false);
   }
 
+  // ---------- 主气泡让位（T-073） ----------
+  // 只回报开合状态，不把气泡内容发给主进程；主进程用它在极端同显时补一次让位。
+  function reportBubbleState() {
+    const open = bubble.classList.contains('open');
+    const mode = bubbleMode || '';
+    if (lastBubbleReport && lastBubbleReport.open === open && lastBubbleReport.mode === mode) return;
+    lastBubbleReport = { open, mode };
+    window.pet.send('pet:bubble', lastBubbleReport);
+  }
+
+  function queueNotice(notice, front = false) {
+    if (!notice) return;
+    if (notice.id && noticeQueue.some((item) => item.id === notice.id)) return;
+    if (front) noticeQueue.unshift(notice); else noticeQueue.push(notice);
+  }
+
+  function clearBubbleVisual() {
+    clearTimeout(bubbleTimer); bubbleTimer = null;
+    clearTimeout(gifTimer); gifTimer = null;
+    gif.style.display = 'none'; gif.removeAttribute('src'); readingBubble = false;
+    rollVersion++;
+    bubble.classList.remove('open', 'compact', 'notice', 'handoff');
+    bubbleMode = null; noticeLink = null; noticeId = null;
+    bubble.title = ''; l2.title = ''; l3.title = '';
+    activeNotice = null;
+  }
+
+  // 让位：记下卡片出现前的主气泡模式；通知先插回队首，等卡片收起后再显示。
+  function concealForOverlay() {
+    bubble.classList.add('yielding');
+    if (bubble.classList.contains('open') || bubbleMode) {
+      // 每次真正收起当前气泡都以它为准，避免上一轮没消费完的 overlayBefore 污染恢复。
+      if (bubbleMode === 'notice' && activeNotice) {
+        queueNotice(activeNotice, true);
+        overlayBefore = null;
+      } else if (handoffView) {
+        overlayBefore = { mode: 'handoff', handoff: handoffView, page: 0 };
+      } else if (bubbleMode) {
+        overlayBefore = { mode: bubbleMode, page: pageIdx };
+      }
+      handoffView = null;
+      handoffContent.hidden = true;
+      clearBubbleVisual();
+      reportBubbleState();
+    }
+  }
+
+  function resumeFromOverlay() {
+    bubble.classList.remove('yielding');
+    const ap = data.config && data.config.appearance;
+    const before = overlayBefore;
+    overlayBefore = null;
+    if (!ap) {
+      pendingHandoff = null;
+      pendingSay = null;
+      return;
+    }
+    // 1) 卡片期间到达的交接状态优先；2) 未读事件气泡补显；3) 再恢复原主气泡。
+    if (pendingHandoff) {
+      const view = pendingHandoff; pendingHandoff = null;
+      renderHandoff(view);
+      return;
+    }
+    if (noticeQueue.length) { drainNotices(); return; }
+    if (!ap.bubbleOn) { pendingSay = null; return; }
+    if (pendingSay) {
+      const sayArgs = pendingSay; pendingSay = null;
+      say(sayArgs.lines, sayArgs.seconds, sayArgs.restoreInfo, sayArgs.compact);
+      return;
+    }
+    if (!before) return;
+    if (before.mode === 'usage-rate') { syncUsageBubble(); return; }
+    if (before.mode === 'handoff' && before.handoff) { renderHandoff(before.handoff); return; }
+    if (before.mode === 'notice' && before.notice) { showNotice(before.notice); return; }
+    showBubble({ random: before.mode === 'random' });
+    if (before.mode === 'info' && before.page > 0 && pageIdx === 0 && pages.length > before.page) {
+      pageIdx = before.page;
+      renderPage(false);
+    }
+  }
+
+  function applyOverlay(state) {
+    const next = !!(state && state.open);
+    const force = !!(state && state.force);
+    if (next === overlayOpen) {
+      // 极端同显：渲染层已经收到过让位却还有气泡开着，强制再收一次；事件泡先回队列。
+      if (next && force) concealForOverlay();
+      return;
+    }
+    overlayOpen = next;
+    if (next) {
+      concealForOverlay();
+    } else {
+      resumeFromOverlay();
+    }
+    reportBubbleState();
+  }
+
   function showBubble({ random = false, headpat = false } = {}) {
     const ap = data.config.appearance; if (!ap.bubbleOn) return;
+    if (overlayOpen) return;
     if (handoffView && !handoffView.done) { renderHandoff(handoffView); return; }
     if (handoffView) hideBubble();
     leaveHandoff();
@@ -387,6 +489,7 @@
     if (headpat) setLines({ gif: true }); else if (random) setLines(randomLines()); else renderPage(false);
     bubble.classList.add('open');
     armBubbleTimer();
+    reportBubbleState();
   }
   let rateTimer = null;
   let shownRate = null;
@@ -431,6 +534,8 @@
       shownRate = null;
       return;
     }
+    // 让位期间不显示，也不占用之后恢复时的“旧速率已收起”判断。
+    if (overlayOpen) { shownRate = null; return; }
     if (pressing || dragging || noticeQueue.length || handoffView
       || (bubbleMode && bubbleMode !== 'usage-rate')) return;
     // 来源/速率/窗口任一变化都重绘；切到共享同一额度的角色时文案相同，不闪。
@@ -441,6 +546,7 @@
       bubbleMode = 'usage-rate';
       bubble.classList.add('open');
       shownRate = current;
+      reportBubbleState();
     }
     rateTimer = setTimeout(syncUsageBubble, Math.min(Math.max(1000, rate.expiresAt - Date.now()), 2147483647));
   }
@@ -452,13 +558,20 @@
     bubbleTimer = setTimeout(hideBubble, bubbleMode === 'notice' ? 15000 : (Number(ap.bubbleSeconds) || 5) * 1000);
   }
   function hideBubble() {
+    // 让位兜底硬隐藏时不能把正在显示的事件气泡吞掉：插回队首，卡片收起后补显。
+    if (overlayOpen) {
+      if (activeNotice) queueNotice(activeNotice, true);
+      else if (handoffView && !overlayBefore) overlayBefore = { mode: 'handoff', handoff: handoffView, page: 0 };
+    }
     leaveHandoff();
     clearTimeout(bubbleTimer); bubbleTimer = null;
     clearTimeout(gifTimer); gifTimer = null; gif.style.display = 'none'; gif.removeAttribute('src'); readingBubble = false;
     rollVersion++;
-    bubble.classList.remove('open', 'compact'); bubbleMode = null; noticeLink = null; noticeId = null;
+    bubble.classList.remove('open', 'compact');
+    bubbleMode = null; noticeLink = null; noticeId = null;
     bubble.title = ''; l2.title = ''; l3.title = '';
     activeNotice = null;
+    reportBubbleState();
     setTimeout(drainNotices, 400);
   }
   function bubbleClick() {
@@ -477,6 +590,7 @@
     pages = buildPages(); pageIdx = 0; bubbleMode = 'info'; renderPage(true); armBubbleTimer();
   }
   function showNotice(n) {
+    if (overlayOpen) { queueNotice(n, true); return; }
     activeNotice = n;
     clearTimeout(bubbleTimer);
     bubble.classList.remove('compact'); bubble.classList.add('notice');
@@ -487,9 +601,10 @@
     bubble.classList.add('open');
     root.classList.add('hop'); setTimeout(() => root.classList.remove('hop'), 520);
     armBubbleTimer();
+    reportBubbleState();
   }
   function drainNotices() {
-    if (dragging) return;
+    if (dragging || overlayOpen) return;
     if (noticeQueue.length && (!bubble.classList.contains('open') || bubbleMode === 'usage-rate')) {
       showNotice(noticeQueue.shift());
     } else {
@@ -656,7 +771,12 @@
     syncUsageBubble();
     setTimeout(reportBox, 80);
   });
-  window.pet.on('notify', (n) => { if (n.id && seenNotices.has(n.id)) return; if (n.id) seenNotices.add(n.id); noticeQueue.push(n); drainNotices(); });
+  window.pet.on('notify', (n) => {
+    if (n.id && seenNotices.has(n.id)) return;
+    if (n.id) seenNotices.add(n.id);
+    queueNotice(n);
+    if (!overlayOpen) drainNotices();
+  });
   bubble.addEventListener('pointerenter', () => { readingBubble = true; if (bubbleMode !== 'status') clearTimeout(bubbleTimer); });
   bubble.addEventListener('pointerleave', () => { readingBubble = false; if (bubbleMode !== 'status' && bubble.classList.contains('open')) armBubbleTimer(); });
   setInterval(() => { if (bubbleMode === 'info') refreshInfoPages(); }, 30000);
@@ -669,6 +789,13 @@
     if (textBox.offsetHeight > unit * 260) bubble.classList.add('dense');
   }
   function say(lines, seconds, restoreInfo = false, compact = false) {
+    if (overlayOpen) {
+      // 让位期间到达的状态提示先存着；卡片收起后若没有未读事件再补显。
+      if (!handoffView && !(compact && bubbleMode === 'notice' && activeNotice)) {
+        pendingSay = { lines, seconds, restoreInfo, compact };
+      }
+      return;
+    }
     if (handoffView || (!compact && (bubbleMode === 'notice' || noticeQueue.length || bubble.classList.contains('compact')))) return;
     if (compact && bubbleMode === 'notice' && activeNotice) {
       noticeQueue.unshift(activeNotice); activeNotice = null; noticeId = null; noticeLink = null;
@@ -676,6 +803,7 @@
     clearTimeout(bubbleTimer); bubble.classList.remove('notice'); bubble.classList.toggle('compact', !!compact);
     if (compact) { puffText.textContent = lines[0] ? lines[0].t : ''; puffText.title = puffText.textContent; lines = [null, lines[1], lines[2]]; }
     setLines(lines, { fade: bubble.classList.contains('open') }); bubbleMode = 'status'; bubble.classList.add('open');
+    reportBubbleState();
     if (compact) { l2.title = l2.textContent; l3.title = l3.textContent; bubble.title = [puffText.textContent, l2.textContent, l3.textContent].join('\n'); fitCompact(); }
     bubbleTimer = setTimeout(() => {
       bubble.title = ''; l2.title = ''; l3.title = '';
@@ -689,6 +817,7 @@
     handoffView = null; handoffContent.hidden = true; bubble.classList.remove('handoff');
   }
   function renderHandoff(view) {
+    if (overlayOpen) { pendingHandoff = view; return; }
     if (activeNotice) { noticeQueue.unshift(activeNotice); activeNotice = null; noticeId = null; noticeLink = null; }
     const changed = !handoffView || handoffView.heading !== view.heading;
     handoffView = view;
@@ -699,6 +828,7 @@
     // 纯通知不挂复制指令气泡，避免挤占云朵气泡。
     bubble.classList.toggle('handoff-actions-on', window.PetHandoffView.actionsVisible(view));
     bubbleMode = 'status'; handoffContent.hidden = false;
+    reportBubbleState();
     puffText.textContent = '';
     puffText.title = '';
     $('#handoff-target').textContent = view.sponsorKind
@@ -740,7 +870,12 @@
     if (action === 'copy') { $('#handoff-copy').textContent = '已复制'; }
     if (action === 'return') { $('#handoff-return').hidden = true; $('#handoff-return').disabled = true; }
   });
-  window.pet.on('handoff', renderHandoff);
+  window.pet.on('handoff', (view) => {
+    if (overlayOpen) { pendingHandoff = view; return; }
+    renderHandoff(view);
+  });
+  // T-073：主进程转发的让位状态；同一状态重复到达只做幂等确认。
+  window.pet.on('charrail-overlay', applyOverlay);
   (function idleLoop() {
     const ap = data.config && data.config.appearance; const min = ap ? Number(ap.idleQuipMin) : 6;
     const wait = (min > 0 ? min : 6) * 60000 * (0.7 + Math.random() * 0.8);
@@ -748,6 +883,8 @@
   })();
   window.pet.on('cmd', (c) => { if (c.name === 'say') say(c.lines, c.seconds, c.restoreInfo, c.compact); else if (c.name === 'bubble') showBubble(); else if (c.name === 'headpat') showBubble({ headpat: true }); else if (c.name === 'random') showBubble({ random: true }); else if (c.name === 'page') bubbleClick(); else if (c.name === 'hide') hideBubble(); else if (c.name === 'menu-open') root.classList.toggle('menu-open', !!c.on); });
   window.addEventListener('resize', () => setTimeout(reportBox, 50));
+  // 任何路径改了 open/notice/compact 类，都把主气泡开合回报给主进程；只做状态同步，不改样式。
+  new MutationObserver(reportBubbleState).observe(bubble, { attributes: true, attributeFilter: ['class'] });
   window.__dbgPages = () => ({ active: data.activeProviders, pages: buildPages().map((p) => p.lines.filter(Boolean).map((l) => l.t)) });
   window.pet.send('pet:ready');
 })();

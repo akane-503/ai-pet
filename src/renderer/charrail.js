@@ -59,6 +59,30 @@
   let listSignature = '';
   let listNatural = 0;
   let previewKey = '';
+  let lastOverlayKey = '';
+
+  // T-073：悬停卡/工单卡出现时，值守条自己的事件气泡也要让位并排队。
+  function cardVisible() {
+    return !tipBox.hidden || !listBox.hidden;
+  }
+
+  function overlaySnapshot() {
+    return {
+      tip: !tipBox.hidden,
+      list: !listBox.hidden,
+      // 只看真正渲染出来的事件泡：卡片期间即使模型里还有气泡也算不可见。
+      event: !!(bubbleBox && bubbleBox.firstElementChild),
+    };
+  }
+
+  function reportOverlay() {
+    if (!api.overlay) return;
+    const state = overlaySnapshot();
+    const key = (state.tip ? '1' : '0') + (state.list ? '1' : '0') + (state.event ? '1' : '0');
+    if (key === lastOverlayKey) return;
+    lastOverlayKey = key;
+    api.overlay(state);
+  }
 
   function quotaTone(quota) {
     if (!quota) return 'unknown';
@@ -183,12 +207,13 @@
           tipBox.append(tipPart('div', 'tip-meta', '项目内没有可见的进行中工单'));
         }
       } else if (entry.chip) {
-        tipBox.append(
-          tipPart('div', 'tip-meta', [entry.project, session, entry.chip.id, entry.lastActivityLabel].filter(Boolean).join(' · ')),
-          tipPart('div', 'tip-task', entry.chip.title),
-        );
+        // 信息层级压缩：先给「哪个项目/会话 + 哪张工单」，再把 Harness/模型/额度源并成一行；
+        // 项目、工单号、标题、模型、额度源、额度这些关键字段都保留，只是不再各占一整行。
+        const where = [entry.project, session, entry.lastActivityLabel].filter(Boolean).join(' · ');
+        if (where) tipBox.append(tipPart('div', 'tip-meta', where));
+        tipBox.append(tipPart('div', 'tip-task', [entry.chip.id, entry.chip.title].filter(Boolean).join(' · ')));
         if (entry.reason && entry.reason !== entry.chip.title) {
-          tipBox.append(tipPart('div', 'tip-meta', entry.reason));
+          tipBox.append(tipPart('div', 'tip-reason', entry.reason));
         }
       } else if (!entry.placeholder) {
         tipBox.append(tipPart('div', 'tip-meta',
@@ -208,21 +233,23 @@
               + ' · 额度源 ' + (item.quotaSourceLabel || item.quotaSource || '未匹配')));
           }
         } else {
-          tipBox.append(
-            tipPart('div', 'tip-model', 'Harness · ' + harness),
-            tipPart('div', 'tip-model', '模型 · ' + modelText + rawModel + (age ? ' · ' + age : '')),
-            tipPart('div', 'tip-model', '额度源 · ' + source),
-          );
+          tipBox.append(tipPart('div', 'tip-model',
+            'Harness · ' + harness
+            + ' · 模型 ' + modelText + rawModel
+            + (age ? ' · ' + age : '')
+            + ' · 额度源 ' + source));
         }
         const details = tipPart('div', 'tip-details', '');
         const value = tipPart('span', 'tip-quota', tipQuota(entry));
         value.dataset.tone = quotaTone(entry.quota);
         details.append(value);
-        tipBox.append(details);
+        const recent = entry.recentActivityLabel ? '最近活动 ' + entry.recentActivityLabel : '';
+        if (recent) details.append(tipPart('span', 'tip-meta', recent));
         const note = entry.quota?.note;
         if (note && !entry.quota.availability && note !== value.textContent) {
-          tipBox.append(tipPart('div', 'tip-meta', note));
+          details.append(tipPart('span', 'tip-meta', note));
         }
+        tipBox.append(details);
       }
     }
     row.querySelector('[aria-describedby="tip"]')?.removeAttribute('aria-describedby');
@@ -251,6 +278,9 @@
       wrap.style.setProperty('--tip-lane', tipLane + 'px');
     }
     wrap.dataset.stacked = bubbleBox.firstElementChild ? '1' : '0';
+    // 悬停卡优先：事件气泡立即让位；卡片收起后由主进程补显排队事件。
+    renderBubble();
+    reportOverlay();
     resizeNow();
     syncPreview();
   }
@@ -262,6 +292,9 @@
     shownTip = '';
     if (tipBox.hidden) return;
     tipBox.hidden = true;
+    // 工单卡还开着时事件气泡继续等待；两张卡都收起后立即补显。
+    renderBubble();
+    reportOverlay();
     resizeNow();
     syncPreview();
   }
@@ -421,7 +454,7 @@
     }
     node.addEventListener('click', (event) => {
       event.stopPropagation();
-      if (bubble && bubble.host !== entry.host) dismissBubble();
+      if (bubble && bubble.host !== entry.host) dismissBubble(true);
       if (compact) {
         // 召唤态点头像 = 切到该工具：主进程负责激活窗口/打开面板并让桌宠换角色。
         selected = entry.host;
@@ -533,6 +566,8 @@
       wrap.style.removeProperty('--list-space');
       wrap.dataset.list = '0';
       rail.style.removeProperty('min-width');
+      renderBubble();
+      reportOverlay();
       return;
     }
     const tickets = entry.tickets.slice(0, 4);
@@ -635,6 +670,9 @@
     // 卡片宽度跟着内容走，车道高度也按卡片实际高度算；换票/收起时底板一起动。
     updateListLane();
     positionList();
+    // 工单卡也是让位触发源；卡片期间事件气泡不出，收起后由主进程补显。
+    renderBubble();
+    reportOverlay();
   }
 
   function bubbleNode(message, anchor) {
@@ -674,7 +712,7 @@
         lane: message.lane,
         providerId: message.providerId,
       });
-      dismissBubble();
+      dismissBubble(true);
     });
     return node;
   }
@@ -688,11 +726,21 @@
 
   function renderBubble() {
     const wrap = bubbleBox.parentElement;
+    // 卡片优先：事件气泡在悬停卡/工单卡期间不渲染，模型里的气泡由主进程 deferred 保存。
+    if (!bubble || cardVisible()) {
+      bubbleBox.replaceChildren();
+      wrap.style.removeProperty('--bubble-space');
+      wrap.dataset.stacked = '0';
+      reportOverlay();
+      resizeNow();
+      return;
+    }
     const anchor = bubble && Array.from(row.querySelectorAll('.host')).find((node) => node.dataset.host === bubble.host);
     if (!anchor) {
       bubbleBox.replaceChildren();
       wrap.style.removeProperty('--bubble-space');
       wrap.dataset.stacked = '0';
+      reportOverlay();
       resizeNow();
       return;
     }
@@ -714,14 +762,17 @@
       const tip = tipNode(shownTip);
       if (tip) positionTip(tip);
     }
+    reportOverlay();
     resizeNow();
   }
 
   let dismissedKey = '';
   let expiryTimer;
-  function dismissBubble() {
+  // userDismissed 只由用户点击触发：到期/切角色不算“用户收起”，
+  // 否则卡片期间刚好到期的事件被主进程 deferred 后补显时会被同一个 key 永久压掉。
+  function dismissBubble(userDismissed = false) {
     clearTimeout(expiryTimer);
-    if (bubble) dismissedKey = bubble.key;
+    if (bubble && userDismissed) dismissedKey = bubble.key;
     bubble = null;
     bubbleBox.replaceChildren();
     const wrap = bubbleBox.parentElement;
@@ -731,6 +782,7 @@
       const tip = tipNode(shownTip);
       if (tip) showTip(shownTip);
     }
+    reportOverlay();
     resizeNow();
   }
 
@@ -774,6 +826,7 @@
     positionList();
     resizeNow();
     syncPreview();
+    reportOverlay();
   }
 
   function apply(payload) {
@@ -785,7 +838,7 @@
     clearTimeout(expiryTimer);
     const next = model && model.bubbles?.[0];
     bubble = next && next.expiresAt > Date.now() && next.key !== dismissedKey ? next : null;
-    if (bubble) expiryTimer = setTimeout(dismissBubble, bubble.expiresAt - Date.now());
+    if (bubble) expiryTimer = setTimeout(() => dismissBubble(false), bubble.expiresAt - Date.now());
     if (compact && model && !(Array.isArray(model.relevant) ? model.relevant : model.entries).length) rosterOpen = false;
     rail.classList.toggle('roster-open', compact && rosterOpen);
     if (selected && model) {
@@ -809,6 +862,9 @@
     enterTimer = setTimeout(() => rail.classList.remove('entering'), 520);
   });
   api.on('closing', () => {
+    // 收起时把当前事件泡记为已读：重新召唤同一事件不再重播。
+    // 到期不走这里（dismissBubble(false)），避免卡片期间到期的事件被永久压掉。
+    if (bubble) dismissedKey = bubble.key;
     pointerTip = '';
     focusTip = '';
     hideTipNow();
@@ -825,10 +881,11 @@
     clearTimeout(enterTimer);
     rail.classList.remove('in', 'entering');
     rail.classList.add('closing');
+    reportOverlay();
   });
   api.on('active', (character) => {
     if (typeof character !== 'string' || !character) return;
-    if (bubble && currentActive !== character && bubble.character !== character) dismissBubble();
+    if (bubble && currentActive !== character && bubble.character !== character) dismissBubble(true);
     currentActive = character;
     render();
   });

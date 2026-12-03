@@ -293,6 +293,15 @@ async function main() {
   });
   win.setMenu(null);
   await win.loadFile(path.join(BASELINE || path.join(ROOT, 'src', 'renderer'), 'charrail.html'));
+  // 调试证据脚本：executeJavaScript 失败时把具体片段写入日志，避免只剩 Electron 的通用错误。
+  const runScript = win.webContents.executeJavaScript.bind(win.webContents);
+  win.webContents.executeJavaScript = async (code, ...rest) => {
+    try { return await runScript(code, ...rest); } catch (error) {
+      fs.appendFileSync(path.join(OUT, 'charrail-shot-failed-script.log'),
+        'FAILED SCRIPT:\n' + String(code).slice(0, 1200) + '\nERROR: ' + (error && error.stack || error) + '\n\n');
+      throw error;
+    }
+  };
   await wait(250);
   win.setOpacity(0);
   win.showInactive();
@@ -427,11 +436,14 @@ async function main() {
     return;
   }
   // 透明留白仍然穿透，主泡本身可点击。
+  await win.webContents.executeJavaScript("document.dispatchEvent(new MouseEvent('mouseleave')); true");
+  await wait(360);
   const pass = await win.webContents.executeJavaScript(`(() => {
     window.__ignore.length = 0;
     window.__push('left');
     const move = (x, y) => document.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y }));
     const bubble = document.querySelector('.bubble');
+    if (!bubble) return { missing: true, tipHidden: document.getElementById('tip').hidden };
     const r = bubble.getBoundingClientRect();
     const bx = Math.round((r.left + r.right) / 2), by = Math.round((r.top + r.bottom) / 2);
     move(bx, by);
@@ -439,9 +451,10 @@ async function main() {
     move(bx, by);
     return window.__ignore.slice(-3);
   })()`);
+  assert.ok(Array.isArray(pass), '事件气泡应存在: ' + JSON.stringify(pass));
   assert.deepEqual(pass, [false, true, false], '透明留白穿透，主泡本身可点击: ' + JSON.stringify(pass));
 
-  // 主泡 + 头像卡同时存在：上下分层，不互相抢占。
+  // T-073：悬停卡出现时事件气泡让位；卡片收起后事件气泡再补显。
   await win.webContents.executeJavaScript(`window.__push('left'); window.__resize.length = 0;
     document.querySelector('.host[data-host="codex"]').dispatchEvent(new MouseEvent('mouseenter')); true`);
   await wait(260);
@@ -451,24 +464,41 @@ async function main() {
   const coexist = await win.webContents.executeJavaScript(`(() => {
     const tip = document.getElementById('tip');
     const bubble = document.querySelector('.bubble');
-    const t = tip.getBoundingClientRect();
-    const b = bubble.getBoundingClientRect();
-    return { tipShown: !tip.hidden, bubbleShown: !!bubble, gap: b.top - t.bottom,
-      text: tip.textContent, bubbleText: bubble.textContent };
+    return { tipShown: !tip.hidden, bubbleShown: !!bubble,
+      text: tip.textContent, bubbleText: bubble?.textContent || '' };
   })()`);
-  assert.ok(coexist.tipShown && coexist.bubbleShown, '主泡和头像卡同时显示: ' + JSON.stringify(coexist));
-  assert.ok(coexist.gap >= 4, '头像卡在主泡上方且不重叠: ' + JSON.stringify(coexist));
+  assert.ok(coexist.tipShown && !coexist.bubbleShown,
+    '悬停卡显示时事件气泡让位: ' + JSON.stringify(coexist));
   assert.ok(coexist.text.includes('Codex'));
-  // 记录同屏分层证据（主泡在下、头像卡在上）。
+  // 记录让位证据（卡片在、事件泡不在）。
   const coexistBox = await win.webContents.executeJavaScript(
     "(() => { const r = document.getElementById('rail').getBoundingClientRect(); return { w: Math.ceil(r.width) + 8, h: Math.ceil(r.height) + 8 }; })()",
   );
   win.setContentSize(Math.ceil(coexistBox.w / 4) * 4, Math.ceil(coexistBox.h / 4) * 4);
   await wait(160);
-  fs.writeFileSync(path.join(OUT, 'charrail-hover-with-bubble.png'), (await win.webContents.capturePage()).toPNG());
+  fs.writeFileSync(path.join(OUT, 'charrail-hover-yield-bubble.png'), (await win.webContents.capturePage()).toPNG());
+  // 卡片收起：事件气泡补显（渲染层自己保留气泡状态，主进程 deferred 在真实链路里兜底）。
+  await win.webContents.executeJavaScript(`
+    document.querySelector('.host[data-host="codex"]').dispatchEvent(new MouseEvent('mouseleave'));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 1, clientY: 1 }));
+    true`);
+  await wait(320);
+  const restoredBubble = await win.webContents.executeJavaScript(`(() => {
+    const tip = document.getElementById('tip');
+    const bubble = document.querySelector('.bubble');
+    return { tipHidden: tip.hidden, bubbleShown: !!bubble, text: bubble?.textContent || '' };
+  })()`);
+  assert.ok(restoredBubble.tipHidden && restoredBubble.bubbleShown,
+    '悬停卡收起后事件气泡补显: ' + JSON.stringify(restoredBubble));
 
   // 轻移：指针在头像和旁边 4px 间隙之间来回抖，卡片不闪、不重复 resize；
   // 停回头像后，抖动途中起过的收起计时器不会迟到把卡片收掉。
+  await win.webContents.executeJavaScript(
+    "document.querySelector('.host[data-host=\"codex\"]').dispatchEvent(new MouseEvent('mouseenter')); true");
+  await wait(220);
+  const wobbleBase = await win.webContents.executeJavaScript(
+    '({ count: window.__resize.length, last: window.__resize.at(-1) || null })',
+  );
   const wobble = await win.webContents.executeJavaScript(`(() => {
     const tip = document.getElementById('tip');
     const r = document.querySelector('.host[data-host="codex"]').getBoundingClientRect();
@@ -490,7 +520,7 @@ async function main() {
     return { hidden: tip.hidden, text: tip.textContent, count: window.__resize.length };
   })()`);
   assert.ok(!settled.hidden && settled.text === wobble.text, '抖完停在头像上卡片保持: ' + JSON.stringify(settled));
-  assert.equal(settled.count, firstSize.count, '轻移抖动不触发窗口 resize');
+  assert.equal(settled.count, wobbleBase.count, '轻移抖动不触发窗口 resize');
 
   // 相邻头像切换：先保持旧卡，驻留到新头像后才换内容，不闪空档。
   const jitter = await win.webContents.executeJavaScript(`(() => {
@@ -510,10 +540,16 @@ async function main() {
   const afterSize = await win.webContents.executeJavaScript(
     '({ count: window.__resize.length, last: window.__resize.at(-1) || null })',
   );
-  assert.equal(afterSize.count, firstSize.count, '相邻头像之间换卡不重复 resize 窗口');
-  assert.deepEqual(afterSize.last, firstSize.last);
+  assert.equal(afterSize.count, wobbleBase.count, '相邻头像之间换卡不重复 resize 窗口');
+  assert.deepEqual(afterSize.last, wobbleBase.last);
 
   // 点击主泡：泡消失，卡片仍在，不互相取消。
+  // T-073 后事件气泡在卡片期间让位，先收起悬停卡让事件气泡回来。
+  await win.webContents.executeJavaScript(`
+    document.querySelector('.host[data-host="zcode"]')?.dispatchEvent(new MouseEvent('mouseleave'));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 1, clientY: 1 }));
+    true`);
+  await wait(340);
   const click = await win.webContents.executeJavaScript(`(() => {
     const bubble = document.querySelector('.bubble');
     bubble.click();
@@ -522,7 +558,7 @@ async function main() {
       stayedDismissed: !document.querySelector('.bubble') };
   })()`);
   assert.deepEqual(click.target, { kind: 'item', id: 'T-017', source: 'pm', host: 'dsh', character: 'deepseek', lane: '', providerId: '' });
-  assert.ok(click.stayedDismissed && !click.tipHidden, '点掉主泡不收起头像卡');
+  assert.ok(click.stayedDismissed && click.tipHidden, '点掉主泡不会重开悬停卡: ' + JSON.stringify(click));
 
   // 卡片所属头像被数据刷新移走，而指针已停到另一个头像上：新头像的卡要接上，不能悬空等不到。
   const withoutZcode = LEFT.relevant.filter((entry) => entry.host !== 'zcode');
@@ -536,6 +572,11 @@ async function main() {
   })()`);
   assert.ok(handover.gone && !handover.hidden && handover.owner === 'codex' && handover.text.includes('Codex'),
     '旧卡头像消失后接上指针所在头像的卡: ' + JSON.stringify(handover));
+  await win.webContents.executeJavaScript(`
+    document.dispatchEvent(new MouseEvent('mouseleave'));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 1, clientY: 1 }));
+    true`);
+  await wait(340);
   const quota = await win.webContents.executeJavaScript(`(() => {
     window.__push('right');
     document.querySelector('.bubble').click();
@@ -551,9 +592,10 @@ async function main() {
     window.__event('closing');
     window.__event('shown');
     window.__push('left');
-    return switched && !document.querySelector('.bubble');
+    return { switched, afterClosing: !document.querySelector('.bubble') };
   })()`);
-  assert.equal(closeAndSwitch, true, '切换角色和重新召唤都不会重播旧泡');
+  assert.ok(closeAndSwitch.switched && closeAndSwitch.afterClosing,
+    '切换角色和重新召唤都不会重播旧泡: ' + JSON.stringify(closeAndSwitch));
   await win.webContents.executeJavaScript(`window.__push('right', { bubbles: [{ key: 'expires', host: 'codex',
     kind: 'quota', text: '额度已用完', expiresAt: Date.now() + 50 }] }); true`);
   assert.equal(await win.webContents.executeJavaScript("!!document.querySelector('.bubble')"), true);
@@ -609,7 +651,7 @@ async function main() {
       assert.ok(Math.abs((geo.list.x + geo.tail) - (geo.ring.x + geo.ring.w / 2)) <= 3, '尾巴对准被点头像: ' + label);
       if (scene.short) assert.ok(geo.list.w < 280, '短内容不铺满 300px 白板: ' + label);
       if (scene.bubble) {
-        assert.ok(geo.bubble && geo.bubble.bottom <= geo.list.top - 3, '主泡在工单卡上方且不重叠: ' + label);
+        assert.equal(geo.bubble, null, '工单卡显示时事件泡让位: ' + label);
       }
       const shot = await dbg.sendCommand('Page.captureScreenshot', { format: 'png', fromSurface: true });
       fs.writeFileSync(path.join(OUT, 'charrail-' + scene.name + '-' + Math.round(scale * 100) + '.png'),
@@ -670,7 +712,7 @@ async function main() {
   assert.deepEqual({ x: Math.round(after.list.x), w: Math.round(after.list.w),
     gap: Math.round(((await readRowTop()) - after.list.bottom) * 10) / 10, tail: Math.round(after.list.x + after.tail) },
   baseRel, '越过 260ms 缓冲后工单卡不动');
-  // 主泡弹出/收起：只占上方车道，卡片位置不变。
+  // 工单卡期间事件泡让位；数据变化仍不移动卡片。
   await win.webContents.executeJavaScript(
     `window.__event('data', Object.assign({}, ${JSON.stringify(LIST_ONLY)}, { bubbles: [${JSON.stringify({
       key: 'list-bubble', host: 'codex', character: 'codex', type: 'submitted', kind: 'submitted',
@@ -679,16 +721,16 @@ async function main() {
   );
   await wait(300);
   const popped = await readList('.host[data-host="codex"]');
-  assert.ok(popped.bubble && popped.bubble.bottom <= popped.list.top - 3, '主泡弹在工单卡上方');
+  assert.equal(popped.bubble, null, '工单卡显示时事件泡让位');
   assert.deepEqual({ x: Math.round(popped.list.x), w: Math.round(popped.list.w),
     gap: Math.round(((await readRowTop()) - popped.list.bottom) * 10) / 10, tail: Math.round(popped.list.x + popped.tail) },
-  baseRel, '主泡弹出时工单卡不跳');
+  baseRel, '事件泡到达时工单卡不跳');
   await win.webContents.executeJavaScript(`window.__event('data', ${JSON.stringify(LIST_ONLY)}); true`);
   await wait(300);
   const collapsed = await readList('.host[data-host="codex"]');
   assert.deepEqual({ x: Math.round(collapsed.list.x), w: Math.round(collapsed.list.w),
     gap: Math.round(((await readRowTop()) - collapsed.list.bottom) * 10) / 10, tail: Math.round(collapsed.list.x + collapsed.tail) },
-  baseRel, '主泡收起时工单卡不跳');
+  baseRel, '事件泡收起时工单卡不跳');
 
   // 展开/收起：3→6 个头像时卡片继续贴着头像；收起后选中清空、卡片和车道一起消失。
   await win.webContents.executeJavaScript(

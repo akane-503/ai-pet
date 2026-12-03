@@ -50,6 +50,9 @@ contextBridge.exposeInMainWorld('charRail', {
     height: Math.max(1, Math.round(Number(size && size.height) || 0)),
   }),
   ignoreMouse: (ignore) => ipcRenderer.send('charrail:ignore', !!ignore),
+  overlay: (state) => ipcRenderer.send('charrail:overlay', {
+    tip: !!(state && state.tip), list: !!(state && state.list), event: !!(state && state.event),
+  }),
   summon: () => ipcRenderer.send('charrail:summon'),
   leave: () => ipcRenderer.send('charrail:leave'),
   pin: () => ipcRenderer.send('charrail:pin'),

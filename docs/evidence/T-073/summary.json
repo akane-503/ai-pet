@@ -1,0 +1,1272 @@
+{
+  "ticket": "T-073",
+  "generatedAt": "2026-12-03T08:11:58.377Z",
+  "cover": {
+    "hover": true,
+    "pin": true,
+    "eventQueue": true,
+    "longText": true,
+    "multiHost": true,
+    "dpi": [
+      100,
+      125,
+      150
+    ],
+    "fallback": true
+  },
+  "results": [
+    {
+      "scale": 1,
+      "before": {
+        "rail": {
+          "tip": true,
+          "list": false,
+          "event": false,
+          "tipText": "Codex在做ai-pet · T-073 · 主气泡让位 · 2 分钟前T-073 · 更新本机桌宠的五张常驻立绘并核对新版本保留当前模型Harness · Codex · 模型 GPT-5 Codex（gpt-5-codex） · 额度源 Codex 官方额度余量 82%7 天已用 18%",
+          "listText": "",
+          "eventText": "",
+          "dbg": null
+        },
+        "pet": {
+          "open": true,
+          "yielding": false,
+          "visible": "visible",
+          "mode": "bubble open",
+          "l1": "chat.ekti.cc 消耗速度",
+          "l2": "$91.9/h",
+          "l3": "chat.ekti.cc · 近 15 分钟的平均速度",
+          "dbg": null
+        }
+      },
+      "after": {
+        "rail": {
+          "tip": true,
+          "list": false,
+          "event": false,
+          "tipText": "Codex在做ai-pet · T-073 · 主气泡让位 · 2 分钟前T-073 · 更新本机桌宠的五张常驻立绘并核对新版本保留当前模型Harness · Codex · 模型 GPT-5 Codex（gpt-5-codex） · 额度源 Codex 官方额度余量 82%7 天已用 18%",
+          "listText": "",
+          "eventText": "",
+          "dbg": null
+        },
+        "pet": {
+          "open": false,
+          "yielding": true,
+          "visible": "hidden",
+          "mode": "bubble yielding",
+          "l1": "chat.ekti.cc 消耗速度",
+          "l2": "$91.9/h",
+          "l3": "chat.ekti.cc · 近 15 分钟的平均速度",
+          "dbg": null
+        }
+      },
+      "queued": {
+        "rail": {
+          "tip": false,
+          "list": false,
+          "event": false,
+          "tipText": "Codex在做ai-pet · T-073 · 主气泡让位 · 2 分钟前T-073 · 更新本机桌宠的五张常驻立绘并核对新版本保留当前模型Harness · Codex · 模型 GPT-5 Codex（gpt-5-codex） · 额度源 Codex 官方额度余量 82%7 天已用 18%",
+          "listText": "",
+          "eventText": "",
+          "dbg": null
+        },
+        "pet": {
+          "open": true,
+          "yielding": false,
+          "visible": "visible",
+          "mode": "bubble notice open",
+          "l1": "T-073 验收通知",
+          "l2": "主气泡让位已就绪，卡片收起后补显这条事件。",
+          "l3": "点击收起 · 消息中心可回看",
+          "dbg": null
+        }
+      },
+      "infoRestored": {
+        "open": true,
+        "yielding": false,
+        "visible": "visible",
+        "mode": "bubble open",
+        "l1": "chat.ekti.cc",
+        "l2": "$123.45",
+        "l3": "账户余额 · chat.ekti.cc",
+        "dbg": null
+      },
+      "pin": {
+        "rail": {
+          "tip": false,
+          "list": true,
+          "event": false,
+          "tipText": "Codex在做ai-pet · T-073 · 主气泡让位 · 2 分钟前T-073 · 更新本机桌宠的五张常驻立绘并核对新版本保留当前模型Harness · Codex · 模型 GPT-5 Codex（gpt-5-codex） · 额度源 Codex 官方额度余量 82%7 天已用 18%",
+          "listText": "Codex · ai-pet · 1 张工单T-073更新本机桌宠的五张常驻立绘并核对新版本保留当前模型等你确认",
+          "eventText": "",
+          "dbg": null
+        },
+        "pet": {
+          "open": false,
+          "yielding": true,
+          "visible": "hidden",
+          "mode": "bubble yielding",
+          "l1": "chat.ekti.cc 消耗速度",
+          "l2": "$91.9/h",
+          "l3": "chat.ekti.cc · 近 15 分钟的平均速度",
+          "dbg": null
+        }
+      },
+      "timeout": {
+        "queued": {
+          "open": false,
+          "yielding": true,
+          "visible": "hidden",
+          "mode": "bubble yielding",
+          "l1": "chat.ekti.cc",
+          "l2": "$123.45",
+          "l3": "账户余额 · chat.ekti.cc",
+          "dbg": null
+        },
+        "shown": {
+          "open": true,
+          "yielding": false,
+          "visible": "visible",
+          "mode": "bubble open",
+          "l1": "气泡超时验证",
+          "l2": "1 秒后自动收起",
+          "l3": "",
+          "dbg": null
+        },
+        "gone": {
+          "open": false,
+          "yielding": false,
+          "visible": "visible",
+          "mode": "bubble",
+          "l1": "气泡超时验证",
+          "l2": "1 秒后自动收起",
+          "l3": "",
+          "dbg": null
+        }
+      }
+    },
+    {
+      "scale": 1.25,
+      "before": {
+        "rail": {
+          "tip": true,
+          "list": false,
+          "event": false,
+          "tipText": "Codex在做ai-pet · T-073 · 主气泡让位 · 2 分钟前T-073 · 更新本机桌宠的五张常驻立绘并核对新版本保留当前模型Harness · Codex · 模型 GPT-5 Codex（gpt-5-codex） · 额度源 Codex 官方额度余量 82%7 天已用 18%",
+          "listText": "",
+          "eventText": "",
+          "dbg": null
+        },
+        "pet": {
+          "open": true,
+          "yielding": false,
+          "visible": "visible",
+          "mode": "bubble open",
+          "l1": "chat.ekti.cc 消耗速度",
+          "l2": "$91.9/h",
+          "l3": "chat.ekti.cc · 近 15 分钟的平均速度",
+          "dbg": null
+        }
+      },
+      "after": {
+        "rail": {
+          "tip": true,
+          "list": false,
+          "event": false,
+          "tipText": "Codex在做ai-pet · T-073 · 主气泡让位 · 2 分钟前T-073 · 更新本机桌宠的五张常驻立绘并核对新版本保留当前模型Harness · Codex · 模型 GPT-5 Codex（gpt-5-codex） · 额度源 Codex 官方额度余量 82%7 天已用 18%",
+          "listText": "",
+          "eventText": "",
+          "dbg": null
+        },
+        "pet": {
+          "open": false,
+          "yielding": true,
+          "visible": "hidden",
+          "mode": "bubble yielding",
+          "l1": "chat.ekti.cc 消耗速度",
+          "l2": "$91.9/h",
+          "l3": "chat.ekti.cc · 近 15 分钟的平均速度",
+          "dbg": null
+        }
+      },
+      "queued": {
+        "rail": {
+          "tip": false,
+          "list": false,
+          "event": false,
+          "tipText": "Codex在做ai-pet · T-073 · 主气泡让位 · 2 分钟前T-073 · 更新本机桌宠的五张常驻立绘并核对新版本保留当前模型Harness · Codex · 模型 GPT-5 Codex（gpt-5-codex） · 额度源 Codex 官方额度余量 82%7 天已用 18%",
+          "listText": "",
+          "eventText": "",
+          "dbg": null
+        },
+        "pet": {
+          "open": true,
+          "yielding": false,
+          "visible": "visible",
+          "mode": "bubble notice open",
+          "l1": "T-073 验收通知",
+          "l2": "主气泡让位已就绪，卡片收起后补显这条事件。",
+          "l3": "点击收起 · 消息中心可回看",
+          "dbg": null
+        }
+      },
+      "infoRestored": {
+        "open": true,
+        "yielding": false,
+        "visible": "visible",
+        "mode": "bubble open",
+        "l1": "chat.ekti.cc",
+        "l2": "$123.45",
+        "l3": "账户余额 · chat.ekti.cc",
+        "dbg": null
+      },
+      "pin": {
+        "rail": {
+          "tip": false,
+          "list": true,
+          "event": false,
+          "tipText": "Codex在做ai-pet · T-073 · 主气泡让位 · 2 分钟前T-073 · 更新本机桌宠的五张常驻立绘并核对新版本保留当前模型Harness · Codex · 模型 GPT-5 Codex（gpt-5-codex） · 额度源 Codex 官方额度余量 82%7 天已用 18%",
+          "listText": "Codex · ai-pet · 1 张工单T-073更新本机桌宠的五张常驻立绘并核对新版本保留当前模型等你确认",
+          "eventText": "",
+          "dbg": null
+        },
+        "pet": {
+          "open": false,
+          "yielding": true,
+          "visible": "hidden",
+          "mode": "bubble yielding",
+          "l1": "chat.ekti.cc 消耗速度",
+          "l2": "$91.9/h",
+          "l3": "chat.ekti.cc · 近 15 分钟的平均速度",
+          "dbg": null
+        }
+      },
+      "timeout": {
+        "queued": {
+          "open": false,
+          "yielding": true,
+          "visible": "hidden",
+          "mode": "bubble yielding",
+          "l1": "chat.ekti.cc",
+          "l2": "$123.45",
+          "l3": "账户余额 · chat.ekti.cc",
+          "dbg": null
+        },
+        "shown": {
+          "open": true,
+          "yielding": false,
+          "visible": "visible",
+          "mode": "bubble open",
+          "l1": "气泡超时验证",
+          "l2": "1 秒后自动收起",
+          "l3": "",
+          "dbg": null
+        },
+        "gone": {
+          "open": false,
+          "yielding": false,
+          "visible": "visible",
+          "mode": "bubble",
+          "l1": "气泡超时验证",
+          "l2": "1 秒后自动收起",
+          "l3": "",
+          "dbg": null
+        }
+      }
+    },
+    {
+      "scale": 1.5,
+      "before": {
+        "rail": {
+          "tip": true,
+          "list": false,
+          "event": false,
+          "tipText": "Codex在做ai-pet · T-073 · 主气泡让位 · 2 分钟前T-073 · 更新本机桌宠的五张常驻立绘并核对新版本保留当前模型Harness · Codex · 模型 GPT-5 Codex（gpt-5-codex） · 额度源 Codex 官方额度余量 82%7 天已用 18%",
+          "listText": "",
+          "eventText": "",
+          "dbg": null
+        },
+        "pet": {
+          "open": true,
+          "yielding": false,
+          "visible": "visible",
+          "mode": "bubble open",
+          "l1": "chat.ekti.cc 消耗速度",
+          "l2": "$91.9/h",
+          "l3": "chat.ekti.cc · 近 15 分钟的平均速度",
+          "dbg": null
+        }
+      },
+      "after": {
+        "rail": {
+          "tip": true,
+          "list": false,
+          "event": false,
+          "tipText": "Codex在做ai-pet · T-073 · 主气泡让位 · 2 分钟前T-073 · 更新本机桌宠的五张常驻立绘并核对新版本保留当前模型Harness · Codex · 模型 GPT-5 Codex（gpt-5-codex） · 额度源 Codex 官方额度余量 82%7 天已用 18%",
+          "listText": "",
+          "eventText": "",
+          "dbg": null
+        },
+        "pet": {
+          "open": false,
+          "yielding": true,
+          "visible": "hidden",
+          "mode": "bubble yielding",
+          "l1": "chat.ekti.cc 消耗速度",
+          "l2": "$91.9/h",
+          "l3": "chat.ekti.cc · 近 15 分钟的平均速度",
+          "dbg": null
+        }
+      },
+      "queued": {
+        "rail": {
+          "tip": false,
+          "list": false,
+          "event": false,
+          "tipText": "Codex在做ai-pet · T-073 · 主气泡让位 · 2 分钟前T-073 · 更新本机桌宠的五张常驻立绘并核对新版本保留当前模型Harness · Codex · 模型 GPT-5 Codex（gpt-5-codex） · 额度源 Codex 官方额度余量 82%7 天已用 18%",
+          "listText": "",
+          "eventText": "",
+          "dbg": null
+        },
+        "pet": {
+          "open": true,
+          "yielding": false,
+          "visible": "visible",
+          "mode": "bubble notice open",
+          "l1": "T-073 验收通知",
+          "l2": "主气泡让位已就绪，卡片收起后补显这条事件。",
+          "l3": "点击收起 · 消息中心可回看",
+          "dbg": null
+        }
+      },
+      "infoRestored": {
+        "open": true,
+        "yielding": false,
+        "visible": "visible",
+        "mode": "bubble open",
+        "l1": "chat.ekti.cc",
+        "l2": "$123.45",
+        "l3": "账户余额 · chat.ekti.cc",
+        "dbg": null
+      },
+      "pin": {
+        "rail": {
+          "tip": false,
+          "list": true,
+          "event": false,
+          "tipText": "Codex在做ai-pet · T-073 · 主气泡让位 · 2 分钟前T-073 · 更新本机桌宠的五张常驻立绘并核对新版本保留当前模型Harness · Codex · 模型 GPT-5 Codex（gpt-5-codex） · 额度源 Codex 官方额度余量 82%7 天已用 18%",
+          "listText": "Codex · ai-pet · 1 张工单T-073更新本机桌宠的五张常驻立绘并核对新版本保留当前模型等你确认",
+          "eventText": "",
+          "dbg": null
+        },
+        "pet": {
+          "open": false,
+          "yielding": true,
+          "visible": "hidden",
+          "mode": "bubble yielding",
+          "l1": "chat.ekti.cc 消耗速度",
+          "l2": "$91.9/h",
+          "l3": "chat.ekti.cc · 近 15 分钟的平均速度",
+          "dbg": null
+        }
+      },
+      "timeout": {
+        "queued": {
+          "open": false,
+          "yielding": true,
+          "visible": "hidden",
+          "mode": "bubble yielding",
+          "l1": "chat.ekti.cc",
+          "l2": "$123.45",
+          "l3": "账户余额 · chat.ekti.cc",
+          "dbg": null
+        },
+        "shown": {
+          "open": true,
+          "yielding": false,
+          "visible": "visible",
+          "mode": "bubble open",
+          "l1": "气泡超时验证",
+          "l2": "1 秒后自动收起",
+          "l3": "",
+          "dbg": null
+        },
+        "gone": {
+          "open": false,
+          "yielding": false,
+          "visible": "visible",
+          "mode": "bubble",
+          "l1": "气泡超时验证",
+          "l2": "1 秒后自动收起",
+          "l3": "",
+          "dbg": null
+        }
+      }
+    },
+    {
+      "scale": 1.25,
+      "railEvent": {
+        "before": {
+          "tip": false,
+          "list": false,
+          "event": true,
+          "tipText": "Codex在做ai-pet · T-073 · 主气泡让位 · 2 分钟前T-073 · 更新本机桌宠的五张常驻立绘并核对新版本保留当前模型Harness · Codex · 模型 GPT-5 Codex（gpt-5-codex） · 额度源 Codex 官方额度余量 82%7 天已用 18%",
+          "listText": "",
+          "eventText": "等你确认T-073 验收有缺口：安装包签名还没在本机验证；换目录安装会清掉现有安装，需要先确认备份路径ZCode",
+          "dbg": null
+        },
+        "deferred": {
+          "tip": true,
+          "list": false,
+          "event": false,
+          "tipText": "Codex在做ai-pet · T-073 · 主气泡让位 · 2 分钟前T-073 · 更新本机桌宠的五张常驻立绘并核对新版本保留当前模型Harness · Codex · 模型 GPT-5 Codex（gpt-5-codex） · 额度源 Codex 官方额度余量 82%7 天已用 18%",
+          "listText": "",
+          "eventText": "",
+          "dbg": null
+        },
+        "restored": {
+          "tip": false,
+          "list": false,
+          "event": true,
+          "tipText": "Codex在做ai-pet · T-073 · 主气泡让位 · 2 分钟前T-073 · 更新本机桌宠的五张常驻立绘并核对新版本保留当前模型Harness · Codex · 模型 GPT-5 Codex（gpt-5-codex） · 额度源 Codex 官方额度余量 82%7 天已用 18%",
+          "listText": "",
+          "eventText": "等你确认T-073 验收有缺口：安装包签名还没在本机验证；换目录安装会清掉现有安装，需要先确认备份路径ZCode",
+          "dbg": null
+        }
+      }
+    },
+    {
+      "scale": 1.25,
+      "fallback": {
+        "visibility": "hidden",
+        "opacity": "0",
+        "pointer": "none"
+      }
+    }
+  ],
+  "log": [
+    {
+      "at": 1796285461622,
+      "overlay": {
+        "tip": false,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": false,
+        "cards": false,
+        "event": false,
+        "tip": false,
+        "list": false,
+        "kinds": []
+      }
+    },
+    {
+      "at": 1796285462071,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "usage-rate"
+    },
+    {
+      "at": 1796285463310,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285463311,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "usage-rate"
+    },
+    {
+      "at": 1796285464194,
+      "overlay": {
+        "tip": true,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": false,
+        "cards": false,
+        "event": false,
+        "tip": false,
+        "list": false,
+        "kinds": []
+      }
+    },
+    {
+      "at": 1796285465737,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285467656,
+      "overlay": {
+        "tip": false,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": true,
+        "cards": true,
+        "event": false,
+        "tip": true,
+        "list": false,
+        "kinds": [
+          "tip"
+        ]
+      }
+    },
+    {
+      "at": 1796285467686,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "notice"
+    },
+    {
+      "at": 1796285469400,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285469842,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "info"
+    },
+    {
+      "at": 1796285470344,
+      "overlay": {
+        "tip": true,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": false,
+        "cards": false,
+        "event": false,
+        "tip": false,
+        "list": false,
+        "kinds": []
+      }
+    },
+    {
+      "at": 1796285470344,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285470997,
+      "overlay": {
+        "tip": false,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": true,
+        "cards": true,
+        "event": false,
+        "tip": true,
+        "list": false,
+        "kinds": [
+          "tip"
+        ]
+      }
+    },
+    {
+      "at": 1796285470998,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "info"
+    },
+    {
+      "at": 1796285472808,
+      "overlay": {
+        "tip": true,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": false,
+        "cards": false,
+        "event": false,
+        "tip": false,
+        "list": false,
+        "kinds": []
+      }
+    },
+    {
+      "at": 1796285472809,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285473714,
+      "overlay": {
+        "tip": false,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": true,
+        "cards": true,
+        "event": false,
+        "tip": true,
+        "list": false,
+        "kinds": [
+          "tip"
+        ]
+      }
+    },
+    {
+      "at": 1796285473715,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "status"
+    },
+    {
+      "at": 1796285474724,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285475930,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "usage-rate"
+    },
+    {
+      "at": 1796285476642,
+      "overlay": {
+        "tip": false,
+        "list": true,
+        "event": false
+      },
+      "before": {
+        "open": false,
+        "cards": false,
+        "event": false,
+        "tip": false,
+        "list": false,
+        "kinds": []
+      }
+    },
+    {
+      "at": 1796285477005,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285479155,
+      "overlay": {
+        "tip": false,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": true,
+        "cards": true,
+        "event": false,
+        "tip": false,
+        "list": true,
+        "kinds": [
+          "list"
+        ]
+      }
+    },
+    {
+      "at": 1796285479250,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "usage-rate"
+    },
+    {
+      "at": 1796285479250,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285479250,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "usage-rate"
+    },
+    {
+      "at": 1796285480118,
+      "overlay": {
+        "tip": true,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": false,
+        "cards": false,
+        "event": false,
+        "tip": false,
+        "list": false,
+        "kinds": []
+      }
+    },
+    {
+      "at": 1796285481489,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285483658,
+      "overlay": {
+        "tip": false,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": true,
+        "cards": true,
+        "event": false,
+        "tip": true,
+        "list": false,
+        "kinds": [
+          "tip"
+        ]
+      }
+    },
+    {
+      "at": 1796285483669,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "notice"
+    },
+    {
+      "at": 1796285485458,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285485886,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "info"
+    },
+    {
+      "at": 1796285486385,
+      "overlay": {
+        "tip": true,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": false,
+        "cards": false,
+        "event": false,
+        "tip": false,
+        "list": false,
+        "kinds": []
+      }
+    },
+    {
+      "at": 1796285486386,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285487041,
+      "overlay": {
+        "tip": false,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": true,
+        "cards": true,
+        "event": false,
+        "tip": true,
+        "list": false,
+        "kinds": [
+          "tip"
+        ]
+      }
+    },
+    {
+      "at": 1796285487042,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "info"
+    },
+    {
+      "at": 1796285488963,
+      "overlay": {
+        "tip": true,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": false,
+        "cards": false,
+        "event": false,
+        "tip": false,
+        "list": false,
+        "kinds": []
+      }
+    },
+    {
+      "at": 1796285488965,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285489865,
+      "overlay": {
+        "tip": false,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": true,
+        "cards": true,
+        "event": false,
+        "tip": true,
+        "list": false,
+        "kinds": [
+          "tip"
+        ]
+      }
+    },
+    {
+      "at": 1796285489867,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "status"
+    },
+    {
+      "at": 1796285490873,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285492076,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "usage-rate"
+    },
+    {
+      "at": 1796285492777,
+      "overlay": {
+        "tip": false,
+        "list": true,
+        "event": false
+      },
+      "before": {
+        "open": false,
+        "cards": false,
+        "event": false,
+        "tip": false,
+        "list": false,
+        "kinds": []
+      }
+    },
+    {
+      "at": 1796285493135,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285495289,
+      "overlay": {
+        "tip": false,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": true,
+        "cards": true,
+        "event": false,
+        "tip": false,
+        "list": true,
+        "kinds": [
+          "list"
+        ]
+      }
+    },
+    {
+      "at": 1796285495385,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "usage-rate"
+    },
+    {
+      "at": 1796285495385,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285495385,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "usage-rate"
+    },
+    {
+      "at": 1796285496248,
+      "overlay": {
+        "tip": true,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": false,
+        "cards": false,
+        "event": false,
+        "tip": false,
+        "list": false,
+        "kinds": []
+      }
+    },
+    {
+      "at": 1796285497641,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285499674,
+      "overlay": {
+        "tip": false,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": true,
+        "cards": true,
+        "event": false,
+        "tip": true,
+        "list": false,
+        "kinds": [
+          "tip"
+        ]
+      }
+    },
+    {
+      "at": 1796285499691,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "notice"
+    },
+    {
+      "at": 1796285501510,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285501953,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "info"
+    },
+    {
+      "at": 1796285502449,
+      "overlay": {
+        "tip": true,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": false,
+        "cards": false,
+        "event": false,
+        "tip": false,
+        "list": false,
+        "kinds": []
+      }
+    },
+    {
+      "at": 1796285502449,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285503106,
+      "overlay": {
+        "tip": false,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": true,
+        "cards": true,
+        "event": false,
+        "tip": true,
+        "list": false,
+        "kinds": [
+          "tip"
+        ]
+      }
+    },
+    {
+      "at": 1796285503108,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "info"
+    },
+    {
+      "at": 1796285504952,
+      "overlay": {
+        "tip": true,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": false,
+        "cards": false,
+        "event": false,
+        "tip": false,
+        "list": false,
+        "kinds": []
+      }
+    },
+    {
+      "at": 1796285504953,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285505847,
+      "overlay": {
+        "tip": false,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": true,
+        "cards": true,
+        "event": false,
+        "tip": true,
+        "list": false,
+        "kinds": [
+          "tip"
+        ]
+      }
+    },
+    {
+      "at": 1796285505849,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "status"
+    },
+    {
+      "at": 1796285506857,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285508060,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "usage-rate"
+    },
+    {
+      "at": 1796285508768,
+      "overlay": {
+        "tip": false,
+        "list": true,
+        "event": false
+      },
+      "before": {
+        "open": false,
+        "cards": false,
+        "event": false,
+        "tip": false,
+        "list": false,
+        "kinds": []
+      }
+    },
+    {
+      "at": 1796285509120,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285511268,
+      "overlay": {
+        "tip": false,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": true,
+        "cards": true,
+        "event": false,
+        "tip": false,
+        "list": true,
+        "kinds": [
+          "list"
+        ]
+      }
+    },
+    {
+      "at": 1796285511275,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "usage-rate"
+    },
+    {
+      "at": 1796285511453,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285511489,
+      "overlay": {
+        "tip": false,
+        "list": false,
+        "event": true
+      },
+      "before": {
+        "open": true,
+        "cards": false,
+        "event": true,
+        "tip": false,
+        "list": false,
+        "kinds": [
+          "event"
+        ]
+      }
+    },
+    {
+      "at": 1796285513170,
+      "overlay": {
+        "tip": true,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": true,
+        "cards": false,
+        "event": true,
+        "tip": false,
+        "list": false,
+        "kinds": [
+          "event"
+        ]
+      }
+    },
+    {
+      "at": 1796285514979,
+      "overlay": {
+        "tip": false,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": true,
+        "cards": true,
+        "event": false,
+        "tip": true,
+        "list": false,
+        "kinds": [
+          "tip"
+        ]
+      }
+    },
+    {
+      "at": 1796285514989,
+      "overlay": {
+        "tip": false,
+        "list": false,
+        "event": true
+      },
+      "before": {
+        "open": true,
+        "cards": false,
+        "event": true,
+        "tip": false,
+        "list": false,
+        "kinds": [
+          "event"
+        ]
+      }
+    },
+    {
+      "at": 1796285517303,
+      "overlay": {
+        "tip": false,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": true,
+        "cards": false,
+        "event": true,
+        "tip": false,
+        "list": false,
+        "kinds": [
+          "event"
+        ]
+      }
+    },
+    {
+      "at": 1796285517397,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "usage-rate"
+    },
+    {
+      "at": 1796285517397,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285517401,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": "usage-rate"
+    },
+    {
+      "at": 1796285518267,
+      "overlay": {
+        "tip": true,
+        "list": false,
+        "event": false
+      },
+      "before": {
+        "open": false,
+        "cards": false,
+        "event": false,
+        "tip": false,
+        "list": false,
+        "kinds": []
+      }
+    },
+    {
+      "at": 1796285518273,
+      "channel": "pet:bubble",
+      "open": false,
+      "mode": ""
+    },
+    {
+      "at": 1796285518376,
+      "channel": "pet:bubble",
+      "open": true,
+      "mode": ""
+    }
+  ]
+}

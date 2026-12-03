@@ -30,6 +30,7 @@ const geometry = require('../shared/geometry');
 const teamRadar = require('./team-radar');
 const cockpit = require('./cockpit');
 const charrail = require('./charrail');
+const bubbleYield = require('../shared/bubble-yield');
 const hostModel = require('./host-model');
 const harnessModel = require('./harness-model');
 const alertPolicy = require('./alert-policy');
@@ -1138,6 +1139,13 @@ let charRailRoot = '', charRailRootAt = 0, charRailLastError = '', charRailPrevR
 let charRailLoadDone = false, charRailNoProject = false, charRailLastResizeLog = '';
 let charRailRadar = null, charRailPrevConfirmTotal = null, charRailRelevant = 0, charRailCloseTimer = null;
 let charRailSummoned = false, charRailPinned = false, charRailHideTimer = null, charRailLeaveTimer = null;
+// T-073：ziagent 小气泡/悬停卡与桌宠主气泡互斥。卡片打开时先把值守条事件气泡收进 deferred，
+// 卡片收起后再按新鲜 TTL 补显；主气泡那边由 charrail-overlay 通知让位/恢复。
+let charRailOverlay = bubbleYield.overlayState(null);
+let charRailDeferredBubbles = [];
+let charRailDeferredTimer = null;
+let petBubbleState = { open: false, mode: '' };
+let petYieldFallbackTimer = null, petYieldHardTimer = null;
 // 悬停/点击值守条宿主时的主宠立绘预览。只影响送进桌宠渲染层的显示角色，
 // 不写 foreground/recent/currentCharacter，前台识别和 260ms 悬停缓冲保持原样。
 let charRailPreview = null;
@@ -1317,6 +1325,106 @@ function pruneDisabledNotifications() {
 function charRailEnabled() { return canUsePm() && charRailModeValue() !== 'off'; }
 function charRailOwns(e) { return !!(charRailWin && !charRailWin.isDestroyed() && e.sender === charRailWin.webContents); }
 
+// T-073：把值守条的“卡片/事件泡可见”状态转给桌宠。正常路径是渲染层上报后立即让位；
+// 兜底路径是桌宠回报主气泡仍开着时再催一次，最后 500ms 仍未收起才硬隐藏。
+function sendPetOverlay(force = false) {
+  sendPet('charrail-overlay', { ...charRailOverlay, force: !!force });
+}
+function clearPetYieldFallback() {
+  clearTimeout(petYieldFallbackTimer);
+  clearTimeout(petYieldHardTimer);
+  petYieldFallbackTimer = null;
+  petYieldHardTimer = null;
+}
+function armPetYieldFallback() {
+  clearPetYieldFallback();
+  if (!charRailOverlay.open) return;
+  petYieldFallbackTimer = setTimeout(() => {
+    petYieldFallbackTimer = null;
+    if (!charRailOverlay.open || !petBubbleState.open) return;
+    log('charrail overlay fallback: re-send main bubble yield');
+    sendPetOverlay(true);
+    petYieldHardTimer = setTimeout(() => {
+      petYieldHardTimer = null;
+      if (charRailOverlay.open && petBubbleState.open) {
+        log('charrail overlay fallback: hide main bubble');
+        sendPet('cmd', { name: 'hide' });
+      }
+    }, 500);
+  }, 180);
+}
+function deferCharRailBubbles(bubbles) {
+  const seen = new Set(charRailDeferredBubbles.map((bubble) => bubble && bubble.key));
+  for (const bubble of bubbles || []) {
+    if (!bubble || typeof bubble !== 'object') continue;
+    if (bubble.key && seen.has(bubble.key)) continue;
+    if (bubble.key) seen.add(bubble.key);
+    charRailDeferredBubbles.push(bubble);
+  }
+}
+function showNextCharRailDeferredBubble(delay = 0) {
+  clearTimeout(charRailDeferredTimer);
+  charRailDeferredTimer = null;
+  if (!charRailDeferredBubbles.length || charRailOverlay.cards) return;
+  const show = () => {
+    charRailDeferredTimer = null;
+    if (!charRailDeferredBubbles.length || charRailOverlay.cards) return;
+    if (charrail.activeBubbles(charRailBubbles, Date.now()).length) return;
+    charRailBubbles = [];
+    const bubble = charRailDeferredBubbles.shift();
+    if (!bubble || typeof bubble !== 'object') { showNextCharRailDeferredBubble(); return; }
+    // 事件在卡片期间过期也算“没丢”：恢复时重新给一个完整展示窗口。
+    charRailBubbles = [{ ...bubble, expiresAt: Date.now() + charrail.BUBBLE_MS }];
+    if (charRailModel) {
+      charRailModel.bubbles = charRailBubbles;
+      sendCharRailData();
+    }
+    if (!charRailOverlay.event) setCharRailOverlay({ ...charRailOverlay, event: true });
+  };
+  if (delay > 0) charRailDeferredTimer = setTimeout(show, delay);
+  else show();
+}
+function setCharRailOverlay(input, options = {}) {
+  const prev = charRailOverlay;
+  let next = bubbleYield.overlayState(input);
+  const cardsClosed = prev.cards && !next.cards;
+  const eventEnded = prev.event && !next.event && !next.cards;
+  // 卡片收起或上一条事件结束时还有排队事件：保持让位态直接接上下一条，避免主气泡闪一下。
+  const chain = (cardsClosed || eventEnded) && !next.event && charRailDeferredBubbles.length > 0;
+  if (chain) next = bubbleYield.overlayState({ ...next, event: true });
+  if (bubbleYield.sameOverlay(prev, next)) {
+    if (chain && eventEnded) showNextCharRailDeferredBubble(300);
+    if (next.open && options.force) sendPetOverlay(true);
+    return;
+  }
+  charRailOverlay = next;
+  sendPetOverlay(!!options.force);
+  if (next.cards && !prev.cards) {
+    // 悬停卡/工单卡优先：正在显示的事件气泡先收起来，卡片收起后按顺序补显。
+    if (charRailBubbles.length) {
+      deferCharRailBubbles(charRailBubbles);
+      charRailBubbles = [];
+      if (charRailModel) {
+        charRailModel.bubbles = [];
+        sendCharRailData();
+      }
+    }
+  } else if (cardsClosed) {
+    if (chain) showNextCharRailDeferredBubble();
+  } else if (eventEnded) {
+    showNextCharRailDeferredBubble(300);
+  }
+  if (next.open) armPetYieldFallback();
+  else clearPetYieldFallback();
+}
+function resetCharRailOverlay() {
+  clearTimeout(charRailDeferredTimer);
+  charRailDeferredTimer = null;
+  charRailDeferredBubbles = [];
+  setCharRailOverlay(null);
+  clearPetYieldFallback();
+}
+
 // 和快捷面板同一套「当前项目」判定：没有 .team 项目就整条隐藏。
 function charRailProject() {
   if (!canUsePm()) return '';
@@ -1354,8 +1462,14 @@ function createCharRailWindow() {
     const { level, message, lineNumber, sourceId } = ev;
     if ((level !== 'info' && level !== 'debug') || process.env.AIPET_DEBUG) log('[charrail]', message, sourceId ? `(${path.basename(String(sourceId))}:${lineNumber})` : '');
   });
-  charRailWin.webContents.on('render-process-gone', (e, details) => log('charrail renderer gone', details && details.reason));
-  charRailWin.webContents.on('did-fail-load', (e, code, description) => log('charrail load failed', code, description));
+  charRailWin.webContents.on('render-process-gone', (e, details) => {
+    resetCharRailOverlay();
+    log('charrail renderer gone', details && details.reason);
+  });
+  charRailWin.webContents.on('did-fail-load', (e, code, description) => {
+    resetCharRailOverlay();
+    log('charrail load failed', code, description);
+  });
   charRailWin.webContents.on('did-finish-load', () => {
     charRailLoadDone = true;
     log('charrail load done');
@@ -1363,7 +1477,7 @@ function createCharRailWindow() {
     applyCharRailVisibility('load');
   });
   charRailWin.loadFile(path.join(ROOT, 'src', 'renderer', 'charrail.html'));
-  charRailWin.on('closed', () => { charRailWin = null; charRailLoadDone = false; clearCharRailPreview(); });
+  charRailWin.on('closed', () => { charRailWin = null; charRailLoadDone = false; resetCharRailOverlay(); clearCharRailPreview(); });
   return charRailWin;
 }
 
@@ -1428,6 +1542,8 @@ function applyCharRailVisibility(reason = '') {
     charRailCloseTimer = setTimeout(() => {
       charRailCloseTimer = null;
       if (charRailWin && !charRailWin.isDestroyed() && !charRailShowable()) {
+        // 窗口已经不可见：主气泡立即恢复，悬停卡状态和排队事件一并作废。
+        resetCharRailOverlay();
         charRailWin.hide();
         log('charrail hidden:', reason || 'not showable');
       }
@@ -1472,6 +1588,7 @@ function dismissCharRail(reason = 'dismiss') {
   if (charRailModeValue() !== 'summon') return;
   charRailSummoned = false;
   charRailPinned = false;
+  resetCharRailOverlay();
   clearCharRailPreview();
   clearCharRailConversation();
   clearCharRailTimers();
@@ -1495,6 +1612,7 @@ function syncCharRail() {
   if (!charRailEnabled()) {
     stopCharRailPolling();
     clearCharRailTimers();
+    resetCharRailOverlay();
     clearCharRailPreview();
     charRailSummoned = false; charRailPinned = false;
     if (charRailWin && !charRailWin.isDestroyed()) charRailWin.destroy();
@@ -1532,6 +1650,7 @@ function charRailRates(radar) {
 }
 
 function hideCharRail(reason = '') {
+  resetCharRailOverlay();
   clearCharRailPreview();
   clearCharRailConversation();
   charRailPrev = null;
@@ -1635,7 +1754,13 @@ async function refreshCharRail(options = {}) {
       const event = planned.toast;
       notifyToast(`ToolPerch · ${event.hostLabel || event.host}`, charrail.bubbleText(event));
     }
-    charRailBubbles = planned.active;
+    // T-073：悬停卡/工单卡打开期间不抢事件气泡，先排队，卡片收起后补显。
+    if (charRailOverlay.cards) {
+      if (planned.added.length) deferCharRailBubbles(planned.active);
+      charRailBubbles = [];
+    } else {
+      charRailBubbles = planned.active;
+    }
     model.bubbles = charRailBubbles;
     model.mode = railMode;
     model.currentCharacter = currentCharacter || resolveCharacter();
@@ -2876,7 +3001,14 @@ function setAutostart(on) {
 }
 
 // ---------- IPC ----------
-ipcMain.on('pet:ready', () => { petReady = true; pushData(); for (const n of pendingNotices.splice(0)) sendPet('notify', n); });
+ipcMain.on('pet:ready', () => {
+  petReady = true;
+  petBubbleState = { open: false, mode: '' };
+  pushData();
+  // 桌宠重载时同步一次让位状态：值守条可能已经开着悬停卡/事件泡。
+  sendPetOverlay();
+  for (const n of pendingNotices.splice(0)) sendPet('notify', n);
+});
 ipcMain.on('pet:box', (e, box) => {
   const prev = petBox; petBox = box;
   if (pendingSettle && !drag && !!box.flipped === !!pendingSettle.flip) {
@@ -3044,6 +3176,27 @@ ipcMain.on('charrail:pin', (e) => {
 ipcMain.on('charrail:unpin', (e) => {
   if (!charRailOwns(e)) return;
   unpinCharRail();
+});
+// T-073：值守条渲染层上报“悬停卡/工单卡/事件泡是否可见”，主进程转给桌宠让位。
+ipcMain.on('charrail:overlay', (e, state) => {
+  if (!charRailOwns(e)) return;
+  setCharRailOverlay(state);
+});
+// 桌宠主气泡的开合回报：极端同显时主进程再催一次让位，仍开着才硬隐藏。
+ipcMain.on('pet:bubble', (e, state) => {
+  if (!petWin || petWin.isDestroyed() || e.sender !== petWin.webContents) return;
+  const next = {
+    open: !!(state && state.open),
+    mode: state && typeof state.mode === 'string' ? state.mode : '',
+  };
+  const becameOpen = next.open && !petBubbleState.open;
+  petBubbleState = next;
+  if (charRailOverlay.open && next.open) {
+    setCharRailOverlay(charRailOverlay, { force: true });
+    if (becameOpen) armPetYieldFallback();
+  } else if (!next.open) {
+    clearPetYieldFallback();
+  }
 });
 // ---------- 团队驾驶舱（面板首屏） ----------
 // 只读雷达 + 本地验收台账；台账只写 userData/team-acks.json，不碰 .team/**。
