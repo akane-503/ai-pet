@@ -18,6 +18,7 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 
 const { diffRadar } = require('./team-radar');
+const harnessRegistry = require('../shared/harness-kind');
 
 const COLLAPSED = 3;
 const EXPANDED = 6;
@@ -52,6 +53,15 @@ function bubbleLine(value) {
 
 function asObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+}
+
+/** providerId → TYPE_META.family（harness/api/relay）→ 徽标种类（official/api/relay）。 */
+function sourceKindOf(sourceKinds, providerId) {
+  if (!providerId) return null;
+  const raw = sourceKinds instanceof Map ? sourceKinds.get(providerId)
+    : (sourceKinds && typeof sourceKinds === 'object' ? sourceKinds[providerId] : null);
+  const badge = harnessRegistry.sourceBadge(raw);
+  return badge ? badge.kind : null;
 }
 
 function iso(now) {
@@ -141,6 +151,7 @@ function rosterPlaceholder(character, label) {
     harness: character,
     label: oneLine(label, 40) || character,
     harnessLabel: oneLine(label, 40) || character,
+    harnessKind: harnessRegistry.harnessKind(character).kind,
     character,
     project: '',
     session: '',
@@ -153,6 +164,7 @@ function rosterPlaceholder(character, label) {
     harnessModel: '',
     quotaSource: '',
     quotaSourceLabel: '',
+    quotaSourceKind: null,
     state: 'idle',
     stateLabel: '未检测到活动',
     placeholder: true,
@@ -168,7 +180,7 @@ function rosterPlaceholder(character, label) {
     quota: {
       state: 'unknown', percent: null, headroom: null, free: false,
       note: '', model: '', modelLabel: '未知', observedModel: '', observedModelSource: '',
-      harnessModel: '', source: '', sourceLabel: '', ratePerHour: null, rateLabel: '', amountLabel: '', availability: '',
+      harnessModel: '', source: '', sourceLabel: '', sourceKind: null, ratePerHour: null, rateLabel: '', amountLabel: '', availability: '',
     },
     tickets: [],
     workingCount: 0,
@@ -237,11 +249,13 @@ function dedupeRoster(entries, currentHost = '') {
       host: entry.host,
       harness: entry.harness || entry.host,
       harnessLabel: entry.harnessLabel || entry.label,
+      harnessKind: entry.harnessKind || '',
       observedModel: entry.observedModel || '',
       observedModelLabel: entry.observedModelLabel || '未知',
       observedAt: entry.observedAt || '',
       quotaSource: entry.quotaSource || '',
       quotaSourceLabel: entry.quotaSourceLabel || entry.quotaSource || '',
+      quotaSourceKind: entry.quotaSourceKind || null,
       session: entry.sessionLabel || entry.session || '',
       project: entry.project || '',
       state: entry.state,
@@ -418,11 +432,15 @@ function buildRail(options = {}) {
     const rate = rateOf(rates, host.host);
     const quotaSourceLabel = host.quotaSource
       ? (oneLine(sourceLabels[host.quotaSource], 40) || host.quotaSource) : '';
+    const quotaSourceKind = sourceKindOf(options.sourceKinds, host.quotaSource);
+    const hostKind = harnessRegistry.harnessKind(host.host);
     const entry = {
       host: host.host,
       harness: host.harness || host.host,
       label: host.label,
-      harnessLabel: host.harnessLabel || host.label,
+      harnessLabel: host.harnessLabel || host.label || hostKind.label,
+      // 排他/通用由共享注册表判定；渲染层只按这两个字段画徽标，不再自己维护宿主名单。
+      harnessKind: hostKind.kind,
       character: host.character,
       project: latestExternal && !tickets.length ? oneLine(latestExternal.projectName, 80) : projectName,
       // 项目 / 会话 / Harness / 观察模型 / 额度源各自独立；没有证据就写「未知」，不互相顶替。
@@ -436,6 +454,7 @@ function buildRail(options = {}) {
       harnessModel: host.harnessModel || host.model || '',
       quotaSource: host.quotaSource || '',
       quotaSourceLabel,
+      quotaSourceKind,
       state,
       stateLabel,
       recentActivity,
@@ -484,6 +503,7 @@ function buildRail(options = {}) {
         harnessModel: host.harnessModel || host.model || '',
         source: host.quotaSource || '',
         sourceLabel: quotaSourceLabel,
+        sourceKind: quotaSourceKind,
         ratePerHour: rate,
         rateLabel: rate === null ? '' : `↓${rate}%/h`,
         amountLabel: host.amountLabel || '',
