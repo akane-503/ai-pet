@@ -1,0 +1,12 @@
+{
+  "measuredAt": "2026-12-03T01:02:31.452Z",
+  "installedApp": "E:/06_Software/ai-pet @ main 3f092b6",
+  "method": "CDP transfer:open; app.log timing lines; Win32 WM_CLOSE by hwnd",
+  "results": [
+    { "i": 0, "evalMs": 95, "targetsMs": 59, "loadMs": 110, "dataMs": 267, "dataLogged": 4, "petPingMs": 1, "dialogVisible": true, "dialogSize": { "w": 300, "h": 440 }, "errorDialog": false, "closedMs": 14 },
+    { "i": 1, "evalMs": 25, "targetsMs": 1, "loadMs": 36, "dataMs": 156, "dataLogged": 2, "petPingMs": 2, "dialogVisible": true, "dialogSize": { "w": 300, "h": 440 }, "errorDialog": false, "closedMs": 29 },
+    { "i": 2, "evalMs": 46, "targetsMs": 1, "loadMs": 62, "dataMs": 221, "dataLogged": 1, "petPingMs": 1, "dialogVisible": true, "dialogSize": { "w": 300, "h": 440 }, "errorDialog": false, "closedMs": 28 },
+    { "i": 3, "evalMs": 39, "targetsMs": 2, "loadMs": 48, "dataMs": 174, "dataLogged": 0, "petPingMs": 2, "dialogVisible": true, "dialogSize": { "w": 300, "h": 440 }, "errorDialog": false, "closedMs": 28 },
+    { "i": 4, "evalMs": 51, "targetsMs": 2, "loadMs": 57, "dataMs": 217, "dataLogged": 1, "petPingMs": 2, "dialogVisible": true, "dialogSize": { "w": 300, "h": 440 }, "errorDialog": false, "closedMs": 30 }
+  ]
+}
