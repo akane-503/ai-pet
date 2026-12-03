@@ -309,13 +309,16 @@ test('pet breathing follows local power state instead of a perpetual CSS animati
   // 主进程供电/负载，30 秒轮询；隐藏/减动效由 breathMode 判 off。
   assert.match(renderer, /window\.pet\.invoke\('power:state'\)/);
   assert.match(renderer, /setInterval\(refreshPowerState, 30000\)/);
-  // smooth：250ms 一帧、3.4 秒正弦、scaleY 峰值 1.022（与原 .idle 动画一致）。
-  assert.match(renderer, /setTimeout\(smoothStep, 250\)/);
+  // smooth（T-060）：125ms 一帧（8fps）、3.4 秒正弦；幅度 scaleX 峰值 1.012、scaleY 峰值 1.04。
+  assert.match(renderer, /setTimeout\(smoothStep, 125\)/);
   assert.match(renderer, /\(Date\.now\(\) - smoothStarted\) % 3400/);
-  assert.match(renderer, /breathTransform\(k, 0\.022\)/);
-  // eco：保留低频脉冲，scaleY 峰值提高到 1.03。
-  assert.match(renderer, /breathTransform\(Math\.sin\(Math\.PI \* t\), 0\.03\)/);
-  assert.match(renderer, /setTimeout\(ecoPulse, 5000 \+ Math\.random\(\) \* 3000\)/);
+  assert.match(renderer, /breathTransform\(k, 0\.04\)/);
+  assert.match(renderer, /const x = \(1 \+ k \* 0\.012\)\.toFixed\(4\)/);
+  // eco：每 3.5～5.5 秒一次 1.6 秒脉冲，83ms 一帧（12fps），scaleY 峰值同为 1.04。
+  assert.match(renderer, /breathTransform\(Math\.sin\(Math\.PI \* t\), 0\.04\)/);
+  assert.match(renderer, /setTimeout\(ecoPulse, 3500 \+ Math\.random\(\) \* 2000\)/);
+  assert.match(renderer, /const duration = 1600;/);
+  assert.match(renderer, /ecoFrame = setTimeout\(frame, 83\)/);
   // 模式切换清内联 transform / 清旧定时器，任何时刻只留一个循环。
   assert.match(renderer, /function resetBreath\(\) \{[\s\S]*?clearBreathTimers\(\);[\s\S]*?img\.style\.transform = '';/);
   assert.match(renderer, /function applyBreathMode\(\) \{[\s\S]*?resetBreath\(\);/);

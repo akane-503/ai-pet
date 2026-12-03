@@ -30,6 +30,7 @@
   const reduceMotion = () => { try { return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
   let projectSelection = 0;
   let projectOrigin = '手选目录';
+  let projectDataRoot = ''; // 最近一次成功读进面板的项目根；自动轮询据此只在根变化时重读
   let projectMode = 'cockpit'; // cockpit = 六泳道驾驶舱（默认首屏）| tree = 任务树（血统）| map = Agent 架构图（血统）
   let projectWide = false;  // 拉开模式：折叠上方、面板向右扩宽
   let lastProjectData = null;
@@ -1050,6 +1051,7 @@
       if (projectRoot.value.trim() !== root) return;
       try { localStorage.setItem(projectKey, root); } catch {}
       lastCockpit = model;
+      projectDataRoot = root;
       renderCockpit();
       projectMessage.textContent = ((model.project && model.project.name) || '项目') + ' · 驾驶舱';
       if (cockpitTarget?.root === root) {
@@ -1097,6 +1099,7 @@
       if (projectRoot.value.trim() !== root) return;
       try { localStorage.setItem(projectKey, root); } catch {}
       lastProjectData = project;
+      projectDataRoot = root;
       projectMessage.textContent = project.name || '项目进度';
       // 工作树明细在「架构图」视图里看，这里只留一行指引
       if (project.worktrees?.length) projectMessage.textContent += ` · 工作树 ${project.worktrees.length} 个（切「架构图」视图）`;
@@ -1207,15 +1210,27 @@
     }
   }
 
-  async function readCurrentProject() {
+  // T-060：项目视图跟随当前项目。自动识别/暂不可用等自动来源每 30 秒重读一次；
+  // 用户手选目录或从 Claude 会话/值守条跳进来后停止自动刷新，避免覆盖手动选择。
+  const autoProjectOrigin = () => projectOrigin.startsWith('自动识别')
+    || projectOrigin.startsWith('正在识别当前项目')
+    || projectOrigin.startsWith('当前工具工作区')
+    || projectOrigin.startsWith('未识别到当前项目');
+
+  async function readCurrentProject(options = {}) {
+    const quiet = !!options.quiet;
     const selection = ++projectSelection;
-    projectSource.textContent = '正在识别当前项目…';
+    if (!quiet) projectSource.textContent = '正在识别当前项目…';
     try {
       const current = await window.pet.invoke('project:workspace');
       if (selection !== projectSelection || !projectView.open) return;
-      if (typeof current?.project === 'string' && current.project) {
+      const nextRoot = typeof current?.project === 'string' ? current.project : '';
+      // 自动轮询：识别不到 PM 项目就保持现状；同一个项目静默跳过，不闪、不重读。
+      if (quiet && !nextRoot) return;
+      if (quiet && nextRoot === projectRoot.value.trim() && projectDataRoot === nextRoot) return;
+      if (nextRoot) {
         // 主进程只返回目录里真有 .team 的项目；否则不切换，保留上次有效目录。
-        projectRoot.value = current.project;
+        projectRoot.value = nextRoot;
         projectOrigin = '自动识别当前项目' + (current.source ? ' · ' + current.source : '');
       } else if (current?.skipped?.project) {
         projectOrigin = '当前工具工作区「' + baseName(current.skipped.project) + '」不是 PM 项目（没有 .team），保留上次目录';
@@ -1226,9 +1241,18 @@
       } else projectOrigin = '未识别到当前项目，保留原目录';
     } catch {
       if (selection !== projectSelection || !projectView.open) return;
+      // 自动轮询失败不打扰当前视图，等下一轮；手动打开时给出原因。
+      if (quiet) return;
       projectOrigin = '自动识别暂不可用，保留原目录';
     }
     if (selection === projectSelection && projectView.open) void readProject();
+  }
+  // 浏览器环境才有 window.setInterval；离屏/测试桩没有时直接跳过。
+  if (typeof window.setInterval === 'function') {
+    window.setInterval(() => {
+      if (!projectView.open || document.hidden || !autoProjectOrigin()) return;
+      void readCurrentProject({ quiet: true });
+    }, 30000);
   }
   projectRoot.addEventListener('input', () => {
     projectSelection++;

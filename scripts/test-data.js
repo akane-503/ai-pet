@@ -3089,6 +3089,147 @@ test('zcode role keeps its own Zhipu plan for rest and card while a deepseek rol
   assert.equal(portrait(context({ snapshots: { deepseek: low } }), 'zcode'), null);
 });
 
+test('char rail caches the project root for 20 seconds and force re-detects on summon', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  let now = 1_000_000;
+  let workspace = 'C:/projects/alpha';
+  const logs = [];
+  const ctx = vm.createContext({
+    Date: { now: () => now },
+    canUsePm: () => true,
+    currentProjectWorkspace: () => ({ project: workspace }),
+    log: (...args) => logs.push(args),
+  });
+  vm.runInContext('let charRailRoot = "", charRailRootAt = 0;', ctx);
+  const start = source.indexOf('const CHARRAIL_PROJECT_TTL');
+  const end = source.indexOf('function createCharRailWindow');
+  assert.ok(start >= 0 && end > start, 'charRailProject block missing');
+  vm.runInContext(source.slice(start, end), ctx);
+  const project = () => vm.runInContext('charRailProject()', ctx);
+  const forced = () => vm.runInContext('charRailProject(true)', ctx);
+
+  assert.equal(project(), 'C:/projects/alpha');
+  workspace = 'C:/projects/beta';
+  now += 19_990;
+  assert.equal(project(), 'C:/projects/alpha', '20 秒内沿用缓存');
+  now += 11; // 20 001ms：缓存过期，自动重算
+  assert.equal(project(), 'C:/projects/beta');
+  assert.deepEqual(logs.map((entry) => entry[1]), ['C:/projects/alpha', 'C:/projects/beta'], '根变化时打 project -> 日志');
+
+  workspace = 'C:/projects/gamma';
+  now += 1;
+  assert.equal(project(), 'C:/projects/beta', '刚重算过仍走缓存');
+  assert.equal(forced(), 'C:/projects/gamma', 'force 跳过缓存，悬停展开立即拿当前项目');
+  assert.deepEqual(logs.map((entry) => entry[1]), ['C:/projects/alpha', 'C:/projects/beta', 'C:/projects/gamma']);
+  // 召唤入口确实传了 force：悬停展开看到的必须是当前项目。
+  assert.match(source, /if \(opening\) charRailProject\(true\);/);
+});
+
+test('panel follows the current project every 30 seconds unless the user picked a folder', () => {
+  const panelJs = fs.readFileSync(path.join(__dirname, '../src/renderer/panel.js'), 'utf8');
+  // 自动来源（自动识别/识别中/非 PM 工作区/未识别）30 秒重读；手选与外部会话来源不匹配，自动刷新自然停止。
+  assert.match(panelJs, /const autoProjectOrigin = \(\) => projectOrigin\.startsWith\('自动识别'\)/);
+  assert.match(panelJs, /projectOrigin\.startsWith\('正在识别当前项目'\)/);
+  assert.match(panelJs, /projectOrigin\.startsWith\('当前工具工作区'\)/);
+  assert.match(panelJs, /projectOrigin\.startsWith\('未识别到当前项目'\)/);
+  assert.match(panelJs, /window\.setInterval\(\(\) => \{\s*\n\s*if \(!projectView\.open \|\| document\.hidden \|\| !autoProjectOrigin\(\)\) return;\s*\n\s*void readCurrentProject\(\{ quiet: true \}\);\s*\n\s*\}, 30000\);/);
+  // 同一 root 静默：不重读、不闪。
+  assert.match(panelJs, /if \(quiet && nextRoot === projectRoot\.value\.trim\(\) && projectDataRoot === nextRoot\) return;/);
+  assert.match(panelJs, /projectDataRoot = root;/);
+});
+
+test('project target picks the newer of two fresh projects', (t) => {
+  const { resolveProject } = require('../src/main/project-target');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-project-fresh-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const older = path.join(root, 'older');
+  const newer = path.join(root, 'newer');
+  fs.mkdirSync(path.join(older, '.team'), { recursive: true });
+  fs.mkdirSync(path.join(newer, '.team'), { recursive: true });
+  const now = Date.now();
+  const options = { now };
+  const candidates = [
+    { kind: 'claude', project: older, at: now - 5 * 60e3 },
+    { kind: 'zcode', project: newer, at: now - 60e3 },
+  ];
+  const picked = resolveProject(candidates, options);
+  assert.equal(picked.project.project, newer, '两个项目都新鲜时选 at 更新的');
+  assert.equal(picked.project.kind, 'zcode');
+  assert.equal(picked.fresh.length, 2);
+  // 候选顺序不影响结论：排序只看最近真实输入时间。
+  const reversed = resolveProject([...candidates].reverse(), options);
+  assert.equal(reversed.project.project, newer);
+});
+
+test('every portrait variant declared in portrait-state ships a PNG', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/shared/portrait-state.js'), 'utf8');
+  const start = source.indexOf('const variants = {');
+  assert.ok(start >= 0, 'variants table missing');
+  const end = source.indexOf('};', start);
+  assert.ok(end > start, 'variants table end missing');
+  // 把声明表本身当真相源执行，新增 variant 忘了补图会在这里失败。
+  const sandbox = {};
+  vm.runInNewContext(source.slice(start, end + 2).replace('const variants', 'variants'), sandbox);
+  const declared = sandbox.variants;
+  assert.ok(declared && typeof declared === 'object', 'variants table not readable');
+  const assets = path.join(__dirname, '..', 'assets', 'characters');
+  const expected = [];
+  const missing = [];
+  for (const [skin, list] of Object.entries(declared)) {
+    for (const variant of list) {
+      const file = skin + '-' + variant + '.png';
+      expected.push(file);
+      if (!fs.existsSync(path.join(assets, file))) missing.push(file);
+    }
+  }
+  assert.deepEqual(missing, [], 'declared variants without a shipped PNG');
+  // 用户实机反馈缺图的五张休息差分 + 既有状态差分必须在册且真实存在。
+  for (const file of [
+    'kimi-rest.png', 'mimo-rest.png', 'hy-rest.png', 'qwen-rest.png', 'grok-rest.png',
+    'zcode-rest.png', 'deepseek-classic-rest.png', 'codex-complete.png', 'claude-signin.png', 'gemini-working.png',
+  ]) {
+    assert.ok(expected.includes(file), file + ' must stay a declared variant');
+    assert.ok(fs.existsSync(path.join(assets, file)), file + ' missing from assets/characters');
+  }
+});
+
+test('kimi rest portrait resolves to kimi-rest.png', () => {
+  const portraitState = require('../src/shared/portrait-state');
+  const assets = path.join(__dirname, '..', 'assets', 'characters');
+  const images = {};
+  for (const file of fs.readdirSync(assets)) {
+    const match = /^([a-z0-9_-]+)\.(png|webp|gif)$/i.exec(file);
+    if (match) images[match[1]] = path.join(assets, file).replace(/\\/g, '/');
+  }
+  const now = Date.parse('2026-12-04T00:00:00.000Z');
+  const picked = portraitState.selectImage({
+    character: 'kimi', appearance: {}, images,
+    portrait: { variant: 'rest', expiresAt: now + 60000 }, now,
+  });
+  assert.equal(path.basename(picked.src), 'kimi-rest.png');
+  assert.equal(path.basename(picked.base), 'kimi.png');
+  // 普通状态仍回到常态立绘，rest 只在画像有效期命中。
+  assert.equal(path.basename(portraitState.selectImage({ character: 'kimi', appearance: {}, images, portrait: null, now }).src), 'kimi.png');
+});
+
+test('kimi API zero balance yields the rest variant and the rest portrait', () => {
+  const portraitState = require('../src/shared/portrait-state');
+  const assets = path.join(__dirname, '..', 'assets', 'characters');
+  const images = {};
+  for (const file of fs.readdirSync(assets)) {
+    const match = /^([a-z0-9_-]+)\.(png|webp|gif)$/i.exec(file);
+    if (match) images[match[1]] = path.join(assets, file).replace(/\\/g, '/');
+  }
+  const now = Date.parse('2026-12-04T00:00:00.000Z');
+  const kimiApi = { id: 'kimi-api', type: 'moonshot', name: 'Kimi API', character: 'kimi', enabled: true };
+  const snapshot = { ok: true, balance: 0, currency: 'CNY' };
+  assert.equal(portraitState.supportsQuotaRest(kimiApi.character), true);
+  const variant = portraitState.quotaVariant({ character: kimiApi.character, snapshot, now, freshUntil: now + 120000 });
+  assert.deepEqual({ ...variant }, { variant: 'rest', expiresAt: now + 120000 });
+  const picked = portraitState.selectImage({ character: kimiApi.character, appearance: {}, images, portrait: variant, now });
+  assert.equal(path.basename(picked.src), 'kimi-rest.png');
+});
+
 test('a quota route change keeps every enabled source and its in-flight result', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const { effectiveQuotaProviders } = require('../src/main/quota-route');

@@ -12,8 +12,8 @@
   if (root) root.BreathMode = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   const MODES = Object.freeze(['off', 'smooth', 'eco']);
-  // 本机负载达到该百分比就退回省电节奏。
-  const LOAD_LIMIT = 60;
+  // 本机负载达到该百分比就退回省电节奏（T-060：60 → 75，编译/多 Agent 的短时负载不再压掉呼吸）。
+  const LOAD_LIMIT = 75;
 
   /**
    * @param {{ hidden?: boolean, idle?: boolean, swapping?: boolean, reducedMotion?: boolean,

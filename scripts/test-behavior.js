@@ -22,10 +22,11 @@ test('breath mode turns off while hidden, busy or motion is reduced', () => {
 
 test('breath mode follows battery and local load with null-safe boundaries', () => {
   const idle = { hidden: false, idle: true, swapping: false, reducedMotion: false };
-  assert.equal(LOAD_LIMIT, 60);
+  // T-060：60 → 75，只有明显高负载才退回省电脉冲。
+  assert.equal(LOAD_LIMIT, 75);
   assert.equal(breathMode({ ...idle, onBattery: false, loadPercent: 0 }), 'smooth');
-  assert.equal(breathMode({ ...idle, onBattery: false, loadPercent: 59 }), 'smooth');
-  assert.equal(breathMode({ ...idle, onBattery: false, loadPercent: 60 }), 'eco', '负载 60 是省电边界');
+  assert.equal(breathMode({ ...idle, onBattery: false, loadPercent: 74 }), 'smooth');
+  assert.equal(breathMode({ ...idle, onBattery: false, loadPercent: 75 }), 'eco', '负载 75 是省电边界');
   assert.equal(breathMode({ ...idle, onBattery: true, loadPercent: 0 }), 'eco');
   assert.equal(breathMode({ ...idle, onBattery: true, loadPercent: null }), 'eco');
   assert.equal(breathMode({ ...idle, onBattery: false, loadPercent: null }), 'smooth');
