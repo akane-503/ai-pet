@@ -407,6 +407,17 @@
     }
   }
 
+  // 验收卡最后一行：现在该做什么。雷达没有「下一步」字段，只按卡片已有事实推导，不编状态。
+  function cpNextStep(card) {
+    if (card.ack?.decision === 'ok') {
+      return card.lineage?.merged ? '已确认；需要返工时点「有问题」写一行原因。' : '已确认；分支还没合入 main，交给 PM 合入。';
+    }
+    if (card.ack?.decision === 'issue') return '按缺口改完重新提交，再看一次。';
+    if (card.canAck) return '对照交付物看实际效果，点「通过」，或点「有问题」写一行原因。';
+    if (card.needsHuman) return '等你看过实际效果后确认；证据在下面按需展开。';
+    return '等 PM 验收，不需要你操作。';
+  }
+
   function cpCard(card) {
     const detail = document.createElement('details');
     detail.className = 'cp-card cp-' + card.lane;
@@ -472,6 +483,7 @@
       });
       outcome.append(open, notice);
     }
+    if (isReview) cpFact(outcome, '下一步', cpNextStep(card));
     if (outcome.childElementCount) body.append(outcome);
     if (card.canAck) body.append(cpAckBox(card));
     if (isReview) {

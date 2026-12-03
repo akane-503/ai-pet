@@ -555,6 +555,18 @@
   });
 
   // ---------- Init ----------
+  // 首启引导和「关于 → 重新打开引导」共用同一套保存/完成回调；是否自动弹由 onboarding.js 判定。
+  const guideHooks = {
+    invoke: (name, p) => window.pet.invoke(name, p),
+    apply: async (patch) => { cfg = await window.pet.invoke('config:set', patch); baseline = clone(cfg); meta = await window.pet.invoke('meta'); renderComponents(); renderProviders(); },
+    done: () => { renderProviders(); window.pet.send('refresh'); },
+  };
+  function openGuide(reopen) {
+    if (!cfg || !meta) { $('#restart-guide-msg').textContent = '设置还没加载完，稍后再试。'; return; }
+    $('#restart-guide-msg').textContent = '';
+    window.PetOnboarding.mount({ cfg, meta, reopen: !!reopen, ...guideHooks });
+  }
+  $('#restart-guide').addEventListener('click', () => openGuide(true));
   window.pet.on('data', (d) => { data = d; applyTheme(d); renderProviderStatus(); renderNotifications(); });
   window.pet.on('notification', () => { window.pet.invoke('notifications:list').then((l) => { data = data || {}; data.notifications = l; renderNotifications(); }); });
   (async () => {
@@ -566,14 +578,7 @@
     $('#about-meta').textContent = `版本 ${meta.version} · Electron ${meta.electron} · 窗口吸附 ${meta.snapAvailable ? '可用' : '不可用（koffi 未加载）'} · 程序目录 ${meta.root}`;
     renderComponents();
     // 向导先挂上：本机扫描（launch:defaults）可能要几秒，不能让首启先看见半张设置页
-    if (meta.setupNeeded) {
-      window.PetOnboarding.mount({
-        cfg, meta,
-        invoke: (name, p) => window.pet.invoke(name, p),
-        apply: async (patch) => { cfg = await window.pet.invoke('config:set', patch); baseline = clone(cfg); meta = await window.pet.invoke('meta'); renderComponents(); renderProviders(); },
-        done: () => { renderProviders(); window.pet.send('refresh'); },
-      });
-    }
+    openGuide(false);
     const st = await window.pet.invoke('state:get');
     data = { ...(data || {}), snapshots: st.snapshots, ledgers: st.ledgers, notifications: st.notifications, newsStatus: st.newsStatus, giftClaims: st.giftClaims };
     renderProviders(); renderNotify(); renderAppearance(); renderActivity(); renderAgents(); renderNotifications();
