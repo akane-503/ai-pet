@@ -1,0 +1,18 @@
+{
+  "command": "NODE_PATH=D:/01_Projects/Active/ai-pet/node_modules npm test",
+  "tests": 369,
+  "pass": 369,
+  "fail": 0,
+  "skipped": 0,
+  "durationMs": 21663.9,
+  "t073": [
+    "bubble yield state machine queues events and restores after cards collapse",
+    "main, preload and renderers wire card visibility to main-bubble yielding"
+  ],
+  "t074": [
+    "Claude Code transcripts feed project candidates by last real input, not file mtime",
+    "project:workspace includes Claude Code transcripts even without a foreground Claude window",
+    "panel exposes Claude Code project candidates and external-session cards",
+    "charrail shows active Claude Code sessions as external entries, not fake tickets"
+  ]
+}
