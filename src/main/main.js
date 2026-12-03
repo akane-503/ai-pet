@@ -3512,6 +3512,49 @@ ipcMain.handle('module-tree:open', async (e, request) => {
 ipcMain.handle('pick-dir', async () => { const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'showHiddenFiles'] }); return r.canceled ? null : r.filePaths[0]; });
 ipcMain.handle('activity:now', () => { checkActivity(); return lastActivity; });
 
+// ---------- 本机供电 / 负载（呼吸节奏用） ----------
+// os.cpus() 的累积时间做 20 秒滑窗：单次采样 <1ms，不 spawn 子进程。
+const POWER_SAMPLE_MS = 5000;
+const POWER_WINDOW_MS = 20000;
+let powerSamples = [];
+let powerLoadPercent = null;
+function cpuTimes() {
+  let idle = 0, total = 0;
+  for (const cpu of os.cpus()) {
+    const times = cpu && cpu.times;
+    if (!times) continue;
+    idle += Number(times.idle) || 0;
+    total += (Number(times.user) || 0) + (Number(times.nice) || 0) + (Number(times.sys) || 0)
+      + (Number(times.idle) || 0) + (Number(times.irq) || 0);
+  }
+  return { idle, total };
+}
+function samplePowerLoad() {
+  const now = Date.now();
+  const current = cpuTimes();
+  if (!(current.total > 0)) { powerSamples = []; powerLoadPercent = null; return; }
+  const last = powerSamples[powerSamples.length - 1];
+  // 累积计数器回退（热插拔/休眠）时丢掉旧窗口，避免算出负负载。
+  if (last && (current.total < last.total || current.idle < last.idle)) powerSamples = [];
+  powerSamples.push({ at: now, idle: current.idle, total: current.total });
+  while (powerSamples.length > 1 && now - powerSamples[0].at > POWER_WINDOW_MS) powerSamples.shift();
+  const first = powerSamples[0];
+  const totalDelta = current.total - first.total;
+  if (powerSamples.length < 2 || totalDelta <= 0) { powerLoadPercent = null; return; }
+  const idleDelta = Math.max(0, current.idle - first.idle);
+  powerLoadPercent = Math.max(0, Math.min(100, Math.round((1 - idleDelta / totalDelta) * 100)));
+}
+ipcMain.handle('power:state', () => {
+  let onBattery = null;
+  try { onBattery = powerMonitor.isOnBatteryPower(); } catch (_) { onBattery = null; }
+  // 本地复测用：AIPET_POWER_FORCE=battery|ac|load:NN 覆盖本机状态，平时不设置就没有影响。
+  const forced = process.env.AIPET_POWER_FORCE || '';
+  if (forced === 'battery') onBattery = true;
+  else if (forced === 'ac') onBattery = false;
+  const forcedLoad = /^load:(\d{1,3})$/.exec(forced);
+  return { onBattery, loadPercent: forcedLoad ? Math.min(100, Number(forcedLoad[1])) : powerLoadPercent };
+});
+
 // 组件切换后撤销入口和后台服务；已经写入的设置与历史记录留在用户目录。
 let quipsTimer = null, quipsInitial = null;
 function updateComponentServices({ refresh = true } = {}) {
@@ -3594,6 +3637,8 @@ app.whenReady().then(() => {
   refreshAll({ force: true, reason: 'startup' });
   scheduleRefresh();
   activityTimer = setInterval(checkActivity, 10000);
+  samplePowerLoad();
+  setInterval(samplePowerLoad, POWER_SAMPLE_MS);
   // 前台窗口 1 秒一次（角色跟手）；任务栏/工作区探测 5 秒一次即可，首次仍在 whenReady 开头立即跑。
   setInterval(checkWindows, 1000); checkWindows();
   setInterval(updateScreenAreas, 5000);

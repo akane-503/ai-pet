@@ -896,54 +896,128 @@
   // T-073：主进程转发的让位状态；同一状态重复到达只做幂等确认。
   window.pet.on('charrail-overlay', applyOverlay);
 
-  // ---------- 呼吸：低频短促，替代常驻 CSS 无限动画 ----------
-  // 透明置顶窗 + backgroundThrottling:false 下，infinite 动画会按刷新率持续出帧。
-  // 改为每 5～8 秒随机一次、约 10fps、1.3～1.5 秒的缩放；只写 #char-img 的内联 transform，
-  // 结束清空回落到 .img 的 scaleX(var(--chub)) 基线。命中测试与吸附用布局值，不受影响。
+  // ---------- 呼吸：按本机供电/负载自适应（T-056 返工 v2） ----------
+  // smooth（交流电且负载 <60）：3.4 秒正弦、250ms 一帧的连续呼吸，幅度与原 .idle 动画一致。
+  // eco（电池或负载 ≥60）：每 5～8 秒一次的短促脉冲（1.3～1.5 秒、10fps，scaleY 峰值 1.03）。
+  // 只写 #char-img 的内联 transform，结束清空回落到 .img 的 scaleX(var(--chub)) 基线；
+  // 命中测试与吸附用布局值，不受影响。pet.html 不在本任务写集，共享纯函数用
+  // same-origin <script> 动态挂载（window.BreathMode），加载完成前不跑任何循环。
   const reducedMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  let breathTimer = null, breathFrame = null;
+  let breathModeFn = null;
+  let breathMode = 'off';
+  let smoothTimer = null, smoothStarted = 0;
+  let ecoTimer = null, ecoFrame = null;
+  let powerState = { onBattery: null, loadPercent: null };
+
   function breathBlocked() {
-    return document.hidden || !root.classList.contains('idle') || root.classList.contains('char-swap') || reducedMotion();
+    return document.hidden || !root.classList.contains('idle')
+      || root.classList.contains('char-swap') || reducedMotion();
   }
-  function stopBreath() {
-    clearTimeout(breathFrame);
-    breathFrame = null;
+  function clearBreathTimers() {
+    clearTimeout(smoothTimer); smoothTimer = null;
+    clearTimeout(ecoTimer); ecoTimer = null;
+    clearTimeout(ecoFrame); ecoFrame = null;
+  }
+  function resetBreath() {
+    clearBreathTimers();
     img.style.transform = '';
   }
-  function scheduleBreath() {
-    clearTimeout(breathTimer);
-    breathTimer = setTimeout(breathOnce, 5000 + Math.random() * 3000);
+  function breathTransform(k, yPeak) {
+    const x = (1 + k * 0.01).toFixed(4);
+    const y = (1 + k * yPeak).toFixed(4);
+    img.style.transform = `scale(calc(var(--chub) * ${x}), ${y})`;
   }
-  function breathOnce() {
-    breathTimer = null;
-    if (breathBlocked()) { scheduleBreath(); return; }
+  function smoothStep() {
+    smoothTimer = null;
+    if (breathMode !== 'smooth' || breathBlocked()) { applyBreathMode(); return; }
+    const elapsed = (Date.now() - smoothStarted) % 3400;
+    const k = (1 - Math.cos((elapsed / 3400) * Math.PI * 2)) / 2;
+    breathTransform(k, 0.022);
+    smoothTimer = setTimeout(smoothStep, 250);
+  }
+  function scheduleEcoPulse() {
+    ecoTimer = null;
+    if (breathMode !== 'eco' || breathBlocked()) { applyBreathMode(); return; }
+    ecoTimer = setTimeout(ecoPulse, 5000 + Math.random() * 3000);
+  }
+  function ecoPulse() {
+    ecoTimer = null;
+    if (breathMode !== 'eco' || breathBlocked()) { applyBreathMode(); return; }
     const started = Date.now();
     const duration = 1300 + Math.random() * 200;
     const frame = () => {
-      breathFrame = null;
-      if (breathBlocked()) { stopBreath(); scheduleBreath(); return; }
+      ecoFrame = null;
+      if (breathMode !== 'eco' || breathBlocked()) { applyBreathMode(); return; }
       const t = Math.min(1, (Date.now() - started) / duration);
-      const k = Math.sin(Math.PI * t);
-      img.style.transform = `scale(calc(var(--chub) * ${(1 + k * 0.01).toFixed(4)}), ${(1 + k * 0.022).toFixed(4)})`;
-      if (t >= 1) { stopBreath(); scheduleBreath(); return; }
-      breathFrame = setTimeout(frame, 100);
+      breathTransform(Math.sin(Math.PI * t), 0.03);
+      if (t >= 1) { img.style.transform = ''; scheduleEcoPulse(); return; }
+      ecoFrame = setTimeout(frame, 100);
     };
     frame();
   }
-  // idle / char-swap 变化时立刻停（不必等下一帧）；隐藏时连定时器一起停，可见后重新排。
-  new MutationObserver(() => {
-    if (breathFrame !== null && breathBlocked()) { stopBreath(); scheduleBreath(); }
-  }).observe(root, { attributes: true, attributeFilter: ['class'] });
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      stopBreath();
-      clearTimeout(breathTimer);
-      breathTimer = null;
-    } else if (!breathTimer && breathFrame === null) {
-      scheduleBreath();
+  function desiredBreathMode() {
+    if (!breathModeFn) return 'off';
+    return breathModeFn({
+      hidden: document.hidden,
+      idle: root.classList.contains('idle'),
+      swapping: root.classList.contains('char-swap'),
+      reducedMotion: reducedMotion(),
+      onBattery: powerState.onBattery,
+      loadPercent: powerState.loadPercent,
+    });
+  }
+  // 模式切换：清空内联 transform、清掉旧循环，任何时刻只保留一个循环。
+  function applyBreathMode() {
+    const next = desiredBreathMode();
+    if (next === breathMode && (next === 'off' || smoothTimer !== null || ecoTimer !== null || ecoFrame !== null)) return;
+    resetBreath();
+    breathMode = next;
+    if (next === 'smooth') { smoothStarted = Date.now(); smoothStep(); }
+    else if (next === 'eco') scheduleEcoPulse();
+  }
+  function refreshPowerState() {
+    if (!window.pet || typeof window.pet.invoke !== 'function') return;
+    window.pet.invoke('power:state').then((state) => {
+      if (!state || typeof state !== 'object') return;
+      powerState = {
+        onBattery: state.onBattery === true ? true : state.onBattery === false ? false : null,
+        loadPercent: Number.isFinite(state.loadPercent) ? state.loadPercent : null,
+      };
+      applyBreathMode();
+    }).catch(() => { /* 旧版主进程没有该通道时保持当前节奏 */ });
+  }
+  function loadBreathMode() {
+    if (window.BreathMode && typeof window.BreathMode.breathMode === 'function') {
+      breathModeFn = window.BreathMode.breathMode;
+      return Promise.resolve();
     }
+    return new Promise((resolve) => {
+      const script = document.createElement('script');
+      script.src = '../shared/breath-mode.js';
+      script.onload = () => {
+        breathModeFn = window.BreathMode && typeof window.BreathMode.breathMode === 'function'
+          ? window.BreathMode.breathMode : null;
+        resolve();
+      };
+      script.onerror = () => resolve();
+      document.head.appendChild(script);
+    });
+  }
+  loadBreathMode().then(() => {
+    applyBreathMode();
+    refreshPowerState();
   });
-  scheduleBreath();
+  setInterval(refreshPowerState, 30000);
+  // idle / char-swap 变化时立刻重算（非 idle 停、回到 idle 继续）。
+  new MutationObserver(applyBreathMode).observe(root, { attributes: true, attributeFilter: ['class'] });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshPowerState(); // 回到前台立即拿最新供电状态并重算
+    applyBreathMode();
+  });
+  if (window.matchMedia) {
+    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (typeof motionQuery.addEventListener === 'function') motionQuery.addEventListener('change', applyBreathMode);
+  }
 
   (function idleLoop() {
     const ap = data.config && data.config.appearance; const min = ap ? Number(ap.idleQuipMin) : 6;

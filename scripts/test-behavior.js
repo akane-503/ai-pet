@@ -8,6 +8,40 @@ const vm = require('node:vm');
 const activity = require('../src/main/activity');
 const { diffSnapshots } = require('../src/main/notify');
 const gifts = require('../src/main/gifts');
+const { breathMode, LOAD_LIMIT } = require('../src/shared/breath-mode');
+
+test('breath mode turns off while hidden, busy or motion is reduced', () => {
+  const base = { hidden: false, idle: true, swapping: false, reducedMotion: false, onBattery: false, loadPercent: 12 };
+  assert.equal(breathMode(base), 'smooth');
+  assert.equal(breathMode({ ...base, hidden: true }), 'off');
+  assert.equal(breathMode({ ...base, idle: false }), 'off');
+  assert.equal(breathMode({ ...base, swapping: true }), 'off');
+  assert.equal(breathMode({ ...base, reducedMotion: true }), 'off');
+  assert.equal(breathMode(), 'off', '缺少 idle 证据时不呼吸');
+});
+
+test('breath mode follows battery and local load with null-safe boundaries', () => {
+  const idle = { hidden: false, idle: true, swapping: false, reducedMotion: false };
+  assert.equal(LOAD_LIMIT, 60);
+  assert.equal(breathMode({ ...idle, onBattery: false, loadPercent: 0 }), 'smooth');
+  assert.equal(breathMode({ ...idle, onBattery: false, loadPercent: 59 }), 'smooth');
+  assert.equal(breathMode({ ...idle, onBattery: false, loadPercent: 60 }), 'eco', '负载 60 是省电边界');
+  assert.equal(breathMode({ ...idle, onBattery: true, loadPercent: 0 }), 'eco');
+  assert.equal(breathMode({ ...idle, onBattery: true, loadPercent: null }), 'eco');
+  assert.equal(breathMode({ ...idle, onBattery: false, loadPercent: null }), 'smooth');
+  assert.equal(breathMode({ ...idle, onBattery: null, loadPercent: null }), 'smooth', '取不到供电状态按交流电');
+  assert.equal(breathMode({ ...idle, onBattery: null, loadPercent: 75 }), 'eco');
+  assert.equal(breathMode({ ...idle, onBattery: false, loadPercent: Number.NaN }), 'smooth');
+});
+
+test('breath mode module is usable from both require and the pet renderer global', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'shared', 'breath-mode.js'), 'utf8');
+  const sandbox = { module: { exports: {} } };
+  vm.runInNewContext(source, sandbox);
+  assert.equal(typeof sandbox.module.exports.breathMode, 'function');
+  assert.equal(typeof sandbox.BreathMode.breathMode, 'function');
+  assert.equal(sandbox.BreathMode.breathMode({ hidden: false, idle: true, onBattery: true }), 'eco');
+});
 
 test('foreground and recent user choices beat background session writes; manual mode remains available', () => {
   const now = Date.now();
