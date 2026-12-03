@@ -1755,6 +1755,30 @@ function hideCharRail(reason = '') {
 }
 
 /**
+ * 当前宿主的实时归源。PM radar 的 provider 只是配置默认；桌宠/面板看的是
+ * focusedQuotaRoute 的 matched 源（例如 ZCode 实际用 Kimi K3 时是 Kimi API）。
+ * 不改变其它宿主，也不写回 radar。
+ */
+function charRailLiveInfo(host) {
+  if (!host) return null;
+  const registry = harnessKind.harnessKind(host);
+  const live = { host, harnessLabel: registry.label };
+  if (foreground && foreground.tool === host && foreground.label) live.modelLabel = foreground.label;
+  const route = quotaRoutes[host];
+  const provider = route && route.mode === 'matched' ? providerById(route.id) : null;
+  if (!provider || provider.enabled === false) return live;
+  const family = (providers.TYPE_META[provider.type] || {}).family || null;
+  const badge = harnessKind.sourceBadge(family);
+  live.providerId = provider.id;
+  live.sourceLabel = provider.name || provider.label || provider.id;
+  live.sourceKind = badge ? badge.kind : null;
+  live.snapshot = state.data.snapshots[provider.id] || null;
+  live.lowBalance = Number(provider.lowBalance);
+  live.warnPercent = Number(provider.warnPercent);
+  return live;
+}
+
+/**
  * 轮询一次：读雷达 → diff 事件 → 预算气泡 → 写台账 → 渲染。
  * 雷达本身有 60 秒事实缓存，轮询 30 秒不会重复跑 git/team CLI。
  */
@@ -1801,6 +1825,8 @@ async function refreshCharRail(options = {}) {
       // providerId → TYPE_META.family；buildRail 把它写成 quotaSourceKind（官方/API/中转）。
       sourceKinds: Object.fromEntries(enabledProviders().map((provider) => [provider.id,
         (providers.TYPE_META[provider.type] || {}).family || null])),
+      // 当前宿主用实时 matched 源和快照，覆盖 PM radar 的配置默认；其它宿主不受影响。
+      live: charRailLiveInfo(currentHost),
     });
     // 角色立绘路径由主进程统一给出（含 asar 包内路径与用户自定义图），渲染层不再维护易漏的白名单。
     model.characterImages = characterImages();

@@ -1641,3 +1641,56 @@ test('quota source badges are static chips in the rail and panel', () => {
   assert.match(read('settings.js'), /data-harness-kind=/);
   assert.match(read('settings.js'), /class="type src-badge" data-kind="\$\{family\.kind\}"/);
 });
+
+test('current host live route overrides PM radar quota source and harness label', () => {
+  const radar = railRadar([
+    ['working', [railItem({ id: 'T-058', host: 'zcode', character: 'kimi' })]],
+    ['working', [railItem({ id: 'T-058b', host: 'kimi', character: 'kimi' })]],
+  ], [
+    hostFact({
+      host: 'zcode', label: 'Zcode（智谱 GLM）', harnessLabel: 'Zcode（智谱 GLM）', character: 'kimi',
+      provider: 'zhipu', quotaSource: 'zhipu', state: 'unknown', headroom: null, percent: null,
+      note: '', free: false, observedModel: 'kimi-k3', observedModelLabel: 'Kimi K3',
+    }),
+    hostFact({
+      host: 'kimi', label: 'Kimi', harnessLabel: 'Kimi', character: 'kimi',
+      provider: 'kimi-local', quotaSource: 'kimi-local', state: 'unknown', headroom: null, percent: null,
+    }),
+  ]);
+  const model = charrail.buildRail({
+    radar, currentHost: 'zcode', now: NOW,
+    sourceKinds: { zhipu: 'harness', 'kimi-api': 'api', 'kimi-local': 'harness' },
+    live: {
+      host: 'zcode', harnessLabel: 'ZCode', modelLabel: 'ZCode · Kimi K3',
+      providerId: 'kimi-api', sourceLabel: 'Kimi API', sourceKind: 'api',
+      snapshot: { ok: true, balance: 56, currency: 'CNY' }, lowBalance: 5, warnPercent: 90,
+    },
+  });
+  const zcode = model.entries.find((entry) => entry.host === 'zcode');
+  assert.equal(zcode.harnessLabel, 'ZCode', '当前宿主用 registry 身份，不带 PM 的旧模型说明');
+  assert.equal(zcode.observedModelLabel, 'Kimi K3');
+  assert.equal(zcode.quotaSource, 'kimi-api');
+  assert.equal(zcode.quotaSourceLabel, 'Kimi API');
+  assert.equal(zcode.quotaSourceKind, 'api');
+  assert.equal(zcode.quota.source, 'kimi-api');
+  assert.equal(zcode.quota.sourceKind, 'api');
+  assert.equal(zcode.quota.amountLabel, '¥56.00');
+  assert.equal(zcode.quota.state, 'ok');
+  assert.equal(zcode.quota.availability, '', 'matched 源不得再写「未绑定额度源」');
+  assert.doesNotMatch(JSON.stringify(zcode.quota), /未绑定额度源/);
+  assert.doesNotMatch(zcode.harnessLabel, /智谱 GLM/, 'Harness 行不再用 PM 的旧模型说明');
+
+  // 非当前宿主保持 PM radar 的额度源不变。
+  const kimi = model.entries.find((entry) => entry.host === 'kimi');
+  assert.equal(kimi.harnessLabel, 'Kimi');
+  assert.equal(kimi.quotaSource, 'kimi-local');
+  assert.equal(kimi.quotaSourceKind, 'official');
+  assert.equal(kimi.quota.state, 'unknown');
+
+  // 同角色合并组的主条目必须是当前宿主，live 信息不能被并到别的 Harness 上。
+  const merged = model.roster.find((entry) => entry.character === 'kimi');
+  assert.equal(merged.host, 'zcode');
+  assert.equal(merged.harnessLabel, 'ZCode');
+  assert.equal(merged.quotaSourceKind, 'api');
+  assert.equal(merged.quota.amountLabel, '¥56.00');
+});
