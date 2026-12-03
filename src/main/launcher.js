@@ -174,11 +174,23 @@ function resolve(characterId, userLaunch) {
 }
 
 // 只把真正可唤起的主窗口视为已打开；残留后台进程不能阻止系统入口重新激活应用。
-function isRunning(spec) {
+// 窗口枚举可能卡在 koffi 原生调用里：主进程通过 setWindowLookup 注入带超时的
+// utilityProcess 查询；单测/旧调用没有注入时退回同步 winsnap（行为不变）。
+let windowLookup = null;
+function setWindowLookup(fn) { windowLookup = typeof fn === 'function' ? fn : null; }
+// 没有注入超时查询时保持原同步语义：普通调用方/单测的启动顺序不变。
+function isRunningSync(spec) {
   let win = null;
   if (spec.match || spec.process) { try { win = winsnap.findWindow(spec.match || '.', spec.process); } catch (_) { /* */ } }
-  if (win) return { window: win };
-  return null;
+  return win ? { window: win } : null;
+}
+async function isRunning(spec) {
+  if (!windowLookup) return isRunningSync(spec);
+  let win = null;
+  if (spec.match || spec.process) {
+    try { win = await windowLookup(spec.match || '.', spec.process); } catch (_) { /* 枚举超时/失败：当作没开着 */ }
+  }
+  return win ? { window: win } : null;
 }
 
 async function focus(hwnd) { try { return await winsnap.activateWindow(hwnd); } catch (_) { return false; } }
@@ -240,7 +252,7 @@ async function launch(characterId, userLaunch, { cwd = '', prompt = '', session 
   // Codex 的系统入口和 ZCode、千问的单实例启动会由应用自己恢复、显示并聚焦窗口。
   // 直接 ShowWindow/SetForegroundWindow 会绕过它，即使 HWND 到了前台也可能无法交互。
   const managedActivation = appActivation || (spec.kind === 'store' && CODEX_STORE_ID.test(spec.target || ''));
-  const running = managedActivation ? null : isRunning(spec);
+  const running = managedActivation ? null : (windowLookup ? await isRunning(spec) : isRunningSync(spec));
   // Cursor 的全局深链不能指定项目，打开目录进程的 spawn 也不代表窗口已经切换。
   const cursorUrl = !ws && isCursorApp(spec) ? cursorPromptUrl(prompt) : '';
   if (running && !resume && !ws && !cursorUrl && (spec.kind === 'app' || spec.kind === 'store')) {
@@ -316,7 +328,7 @@ async function launch(characterId, userLaunch, { cwd = '', prompt = '', session 
       default:
         return { ok: false, message: '未知启动类型 ' + spec.kind };
     }
-  } catch (e) { return { ok: false, message: e.message }; }
+  } catch (e) { return { ok: false, message: `打不开 ${spec.label || characterId}：${e.message}` }; }
 }
 
-module.exports = { launch, resolve, defaults, isRunning, agentSpec, discover, claudeSpec, claudeWinSpec, supportsWorkspace, codexDraftUrl, cursorPromptUrl, menuAvailable, localAvailable, FIND_PS };
+module.exports = { launch, resolve, defaults, isRunning, setWindowLookup, agentSpec, discover, claudeSpec, claudeWinSpec, supportsWorkspace, codexDraftUrl, cursorPromptUrl, menuAvailable, localAvailable, FIND_PS };

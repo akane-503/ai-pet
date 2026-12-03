@@ -1,5 +1,7 @@
-// 在 utilityProcess 里扫会话：WSL 下的 Claude 记录一次要几百 ms，放主进程会卡住拖动、右键和窗口响应
+// 在 utilityProcess 里扫会话：WSL 下的 Claude 记录、Cursor 的 700 MB state.vscdb
+// 一次要几百毫秒到数秒，放主进程会卡住拖动、右键、转接菜单和窗口响应。
 const handoffApi = require('./handoff-api');
+
 function scan({ kind, dirs, title }) {
   let list = [];
   try { list = handoffApi.recentSessions(kind, dirs, 12); } catch (_) { /* 读不到就不列 */ }
@@ -10,5 +12,23 @@ function scan({ kind, dirs, title }) {
   }
   return { kind, list, auto };
 }
-if (process.parentPort) process.parentPort.on('message', (e) => process.parentPort.postMessage({ key: e.data.key, ...scan(e.data) }));
-module.exports = { scan };
+
+function handle(message) {
+  const { op, kind, dirs, title, session } = message || {};
+  if (op === 'pointer') return { pointer: handoffApi.sessionPointer(kind, dirs, title, session) };
+  if (op === 'prepare') return { prepared: handoffApi.prepareSource({ kind, dirs, winTitle: title, session }) };
+  return scan({ kind, dirs, title });
+}
+
+if (process.parentPort) {
+  process.parentPort.on('message', (event) => {
+    const message = (event && event.data) || {};
+    if (!message.id) return;
+    try {
+      process.parentPort.postMessage({ id: message.id, ok: true, value: handle(message) });
+    } catch (error) {
+      process.parentPort.postMessage({ id: message.id, ok: false, error: String(error && error.message || error) });
+    }
+  });
+}
+module.exports = { scan, handle };

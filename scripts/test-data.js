@@ -3918,6 +3918,135 @@ test('direct transfer auto-detected and session-remembered workspaces never open
 });
 
 
+test('window enumeration and session scans time out into a documented fallback', async () => {
+  const { createWindowScan } = require('../src/main/window-scan');
+  const { createSessionScan } = require('../src/main/session-scan');
+  const stuck = () => {
+    const worker = new EventEmitter();
+    let killed = 0, posted = 0;
+    worker.postMessage = () => { posted++; };
+    worker.kill = () => { killed++; };
+    return { worker, count: () => ({ killed, posted }) };
+  };
+
+  const windowWorker = stuck();
+  const windows = createWindowScan({ fork: () => windowWorker.worker, timeoutMs: 30 });
+  const t0 = Date.now();
+  assert.deepEqual(await windows.titledWindows(), []);
+  assert.equal(await windows.findWindow('.', 'Cursor.exe'), null);
+  assert.ok(Date.now() - t0 < 500, `窗口枚举超时没有及时降级：${Date.now() - t0}ms`);
+  assert.deepEqual(windowWorker.count(), { killed: 2, posted: 2 });
+
+  const sessionWorker = stuck();
+  const sessions = createSessionScan({ fork: () => sessionWorker.worker, timeoutMs: 30 });
+  const pointer = await sessions.pointer({ kind: 'cursor', dirs: [], title: 'Cursor' });
+  assert.equal(pointer.timedOut, true); assert.equal(pointer.failed, true);
+  const recent = await sessions.recent({ kind: 'cursor', dirs: [], title: 'Cursor' });
+  assert.equal(recent.timedOut, true); assert.equal(recent.failed, true);
+  assert.equal(sessionWorker.count().killed, 2);
+
+  // 正常响应不能被超时逻辑误杀
+  const okWorker = new EventEmitter();
+  okWorker.kill = () => { throw Error('healthy worker must stay alive'); };
+  okWorker.postMessage = (message) => queueMicrotask(() => okWorker.emit('message', { id: message.id, ok: true, value: [{ hwnd: '11', title: 'ZCode' }] }));
+  const healthy = createWindowScan({ fork: () => okWorker, timeoutMs: 500 });
+  assert.deepEqual(await healthy.titledWindows(), [{ hwnd: '11', title: 'ZCode' }]);
+});
+
+test('handoff start times out instead of hanging when the target launch never settles', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const sent = [];
+  const ctx = vm.createContext({
+    ...capabilityStubs(true), path, setTimeout, clearTimeout, Date, console, AbortController,
+    state: { data: {}, saveSoon: () => {} }, handoffJob: null, lastHandoffJob: null, handoffSerial: 0,
+    MODEL_ID_RE: /^[\w][\w.\/:@+-]{0,120}$/, updateTrayMenu: () => {}, escToCancel: () => {},
+    handoffEstimate: require('../src/main/handoff-estimate'), handoffReturn: { find: () => null },
+    launcher: { supportsWorkspace: () => true, isRunning: async () => null },
+    launchFor: () => new Promise(() => {}),
+    sendPet: (_ch, payload) => sent.push(payload), clipboard: { writeText: () => {} },
+    handoff: { latest: () => ({ file: 'D:\\fixture\\HANDOFF.md', at: 1 }), workspaceOf: () => 'D:\\fixture', takeoverPrompt: () => 'fixture prompt', goalOf: () => '' },
+    winsnap: { titledWindows: () => [], findWindow: () => null, foregroundWindow: () => null, bringToFront: () => true, pasteKeys: () => true },
+    handoffApi: { KINDS: {} }, charOf: (k) => k, log: () => {},
+  });
+  vm.runInContext(source.slice(source.indexOf("let lastSaid = '';"), source.indexOf('function launchCurrent()')), ctx);
+  await vm.runInContext("runHandoff('fixture',{kind:'app',label:'Fixture'},null,null,{launchTimeoutMs:30})", ctx);
+  const view = sent.at(-1);
+  assert.equal(view.failed, true, '启动超时必须进入失败气泡');
+  assert.match(view.detail, /超过 0 秒|超过 1 秒/);
+  assert.match(view.detail, /指令在剪贴板/);
+});
+
+test('handoff target wait reports a missing window bubble instead of holding the job', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const sent = [];
+  const ctx = vm.createContext({
+    ...capabilityStubs(true), path, setTimeout, clearTimeout, Date, console, AbortController,
+    state: { data: {}, saveSoon: () => {} }, handoffJob: null, lastHandoffJob: null, handoffSerial: 0,
+    MODEL_ID_RE: /^[\w][\w.\/:@+-]{0,120}$/, updateTrayMenu: () => {}, escToCancel: () => {},
+    handoffEstimate: require('../src/main/handoff-estimate'), handoffReturn: { find: () => null },
+    launcher: { supportsWorkspace: () => true, isRunning: async () => null },
+    launchFor: async () => ({ ok: true }),
+    sendPet: (_ch, payload) => sent.push(payload), clipboard: { writeText: () => {} },
+    handoff: { latest: () => ({ file: 'D:\\fixture\\HANDOFF.md', at: 1 }), workspaceOf: () => 'D:\\fixture', takeoverPrompt: () => 'fixture prompt', goalOf: () => '' },
+    winsnap: { titledWindows: () => [], findWindow: () => null, foregroundWindow: () => null, bringToFront: () => true, pasteKeys: () => true },
+    handoffApi: { KINDS: {} }, charOf: (k) => k, log: () => {},
+    activity: { routeForWindow: () => null }, agents: () => [], ownHwnd: () => 'own',
+  });
+  vm.runInContext(source.slice(source.indexOf("let lastSaid = '';"), source.indexOf('function launchCurrent()')), ctx);
+  await vm.runInContext("runHandoff('fixture',{kind:'cli',label:'Fixture CLI',command:'fixture'},null,null,{targetWaitMs:120,launchTimeoutMs:200})", ctx);
+  const view = sent.at(-1);
+  assert.equal(view.failed, true, '没等到目标窗口必须进入失败气泡');
+  assert.match(view.detail, /没等到目标窗口/);
+  assert.match(view.detail, /指令在剪贴板/);
+});
+
+test('direct handoff surfaces a source-session timeout as a failure bubble', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const sent = [];
+  const ctx = vm.createContext({
+    ...capabilityStubs(true), path, setTimeout, clearTimeout, Date, console, AbortController,
+    state: { data: {}, saveSoon: () => {} }, handoffJob: null, lastHandoffJob: null, handoffSerial: 0,
+    MODEL_ID_RE: /^[\w][\w.\/:@+-]{0,120}$/, updateTrayMenu: () => {}, escToCancel: () => {},
+    handoffEstimate: require('../src/main/handoff-estimate'), handoffReturn: { find: () => null },
+    handoffSourceKey: (src) => src.character, transcriptDirs: () => [], cursorDbPath: () => 'D:\\fixture\\state.vscdb',
+    sessionScan: { pointer: async () => ({ timedOut: true, failed: true }) },
+    launcher: { supportsWorkspace: () => true, isRunning: async () => null },
+    launchFor: async () => ({ ok: true }),
+    sendPet: (_ch, payload) => sent.push(payload), clipboard: { writeText: () => {} },
+    handoff: { latest: () => ({ file: 'D:\\fixture\\HANDOFF.md', at: 1 }), workspaceOf: () => 'D:\\fixture', takeoverPrompt: () => 'fixture prompt', goalOf: () => '' },
+    winsnap: { titledWindows: () => [], findWindow: () => null, foregroundWindow: () => null, bringToFront: () => true, pasteKeys: () => true },
+    handoffApi: { KINDS: { cursor: 'cursor' } }, charOf: (k) => k, log: () => {},
+  });
+  vm.runInContext(source.slice(source.indexOf("let lastSaid = '';"), source.indexOf('function launchCurrent()')), ctx);
+  await vm.runInContext("runHandoff('fixture',{kind:'app',label:'Fixture'},{character:'cursor',title:'Cursor'},null,{direct:true,sourceTimeoutMs:30})", ctx);
+  const view = sent.at(-1);
+  assert.equal(view.failed, true);
+  assert.match(view.detail, /读取来源会话超过/);
+});
+
+test('launcher treats a failed/timed-out window lookup as not running and starts the target', async () => {
+  let spawned = 0, synced = 0;
+  const impl = mockedModule('src/main/launcher.js', {
+    fs: { existsSync: () => true },
+    electron: { shell: {} },
+    './winsnap': { findWindow: () => { synced++; return { hwnd: 'must-not-use' }; }, activateWindow: async () => false },
+    child_process: {
+      spawn: () => {
+        spawned++;
+        const child = new EventEmitter();
+        child.unref = () => {};
+        process.nextTick(() => child.emit('spawn'));
+        return child;
+      },
+    },
+  });
+  impl.setWindowLookup(async () => null);
+  const result = await impl.launch('fixture', { fixture: { kind: 'app', target: 'fixture.exe', label: 'Fixture', process: 'fixture.exe' } });
+  assert.equal(result.ok, true);
+  assert.equal(spawned, 1);
+  assert.equal(synced, 0, '注入异步查询后不得再走同步枚举');
+});
+
 test('fullscreen display preference is monitor-scoped and ignores desktop and own windows', () => {
   const {shouldHideForFullscreen}=require('../src/main/visibility');const monitor={left:0,top:0,right:1920,bottom:1080},foreground={hwnd:'external',cls:'VideoWindow'};
   assert.equal(shouldHideForFullscreen({showOverFullscreen:false,foreground,rect:monitor,monitor}),true);
