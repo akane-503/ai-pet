@@ -134,12 +134,36 @@
     return node;
   }
 
+  // 官方 / API / 中转只做静态小徽标，不跑动画；open 宿主用中性的「通用」。
+  const BADGE_LABEL = { official: '官方', api: 'API', relay: '中转', open: '通用' };
+  function badgeNode(kind) {
+    if (!kind || !BADGE_LABEL[kind]) return null;
+    const node = tipPart('span', 'src-badge', BADGE_LABEL[kind]);
+    node.dataset.kind = kind;
+    return node;
+  }
+
+  // Harness / 模型 / 额度源一件事一行，但徽标各自标明来源，不能只写一个「额度源」。
+  function modelLine(harnessLabel, harnessKindValue, modelLabel, sourceLabel, sourceKind) {
+    const line = tipPart('div', 'tip-model', '');
+    line.append(document.createTextNode('Harness · ' + harnessLabel + ' '));
+    const hostBadge = badgeNode(harnessKindValue === 'exclusive' ? 'official' : (harnessKindValue ? 'open' : null));
+    if (hostBadge) line.append(hostBadge);
+    line.append(document.createTextNode(' · 模型 ' + modelLabel + ' · 额度源 '));
+    const sourceBadge = badgeNode(sourceKind);
+    if (sourceBadge) line.append(sourceBadge);
+    line.append(document.createTextNode((sourceBadge ? ' ' : '') + sourceLabel));
+    return line;
+  }
+
   function tipQuota(entry) {
     const quota = entry.quota || {};
     if (quota.state === 'exhausted') return '额度已用完';
     if (quota.amountLabel) return quota.amountLabel;
     if (Number.isFinite(quota.percent)) return '余量 ' + quota.percent + '%';
     if (quota.free) return '免费';
+    // 排他 harness 读不到官方数值时，不能写成「没额度」误导用户去充值第三方 API。
+    if (entry.harnessKind === 'exclusive') return '官方额度不可读';
     return quota.availability || '未匹配额度源';
   }
 
@@ -180,6 +204,10 @@
     tipBox.replaceChildren(header);
     tipBox.dataset.status = entry?.state || '';
     tipBox.dataset.recent = String(!!entry?.recentActivity);
+    // 排他 harness 的顶部说明：只认官方源；通用 harness 则可以接 API/中转。
+    if (entry && !entry.placeholder && entry.harnessKind) {
+      tipBox.append(tipPart('div', 'tip-meta', entry.harnessKind === 'exclusive' ? '仅官方' : '可接 API'));
+    }
     if (!entry) {
       tipBox.append(tipPart('div', 'tip-meta', node.getAttribute('aria-label')));
     } else {
@@ -232,17 +260,13 @@
         const harnesses = Array.isArray(entry.harnesses) && entry.harnesses.length > 1 ? entry.harnesses : null;
         if (harnesses) {
           for (const item of harnesses) {
-            tipBox.append(tipPart('div', 'tip-model',
-              'Harness · ' + (item.harnessLabel || item.host)
-              + ' · 模型 ' + (item.observedModelLabel || '未知')
-              + ' · 额度源 ' + (item.quotaSourceLabel || item.quotaSource || '未匹配')));
+            tipBox.append(modelLine(item.harnessLabel || item.host, item.harnessKind,
+              item.observedModelLabel || '未知', item.quotaSourceLabel || item.quotaSource || '未匹配',
+              item.quotaSourceKind));
           }
         } else {
-          tipBox.append(tipPart('div', 'tip-model',
-            'Harness · ' + harness
-            + ' · 模型 ' + modelText + rawModel
-            + (age ? ' · ' + age : '')
-            + ' · 额度源 ' + source));
+          tipBox.append(modelLine(harness, entry.harnessKind, modelText + rawModel + (age ? ' · ' + age : ''),
+            source, entry.quotaSourceKind));
         }
         const details = tipPart('div', 'tip-details', '');
         const value = tipPart('span', 'tip-quota', tipQuota(entry));

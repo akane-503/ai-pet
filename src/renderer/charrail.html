@@ -54,6 +54,20 @@
   .tip[data-status="blocked"] .tip-status::before { background: var(--color-danger); }
   .tip-head + .tip-meta { margin-top: 3px; }
   .tip-meta, .tip-model { color: var(--panel-ink-soft); font-size: var(--font-size-2xs); line-height: 13px; }
+  /* T-058：宿主/额度源徽标。静态小圆角 chip，不跑动画；颜色全部来自令牌。 */
+  .src-badge {
+    display: inline-block; margin: 0 1px; padding: 0 4px; border-radius: var(--radius-pill);
+    font-size: 9px; line-height: 12px; font-weight: 700; white-space: nowrap;
+    background: var(--panel-idle-soft); color: var(--panel-idle-ink);
+  }
+  .src-badge[data-kind="official"] { background: var(--panel-ok-soft); color: var(--panel-ok-ink); }
+  .src-badge[data-kind="api"] {
+    --src-badge-api: color-mix(in srgb, var(--color-primary) 52%, var(--color-danger) 48%);
+    background: color-mix(in srgb, var(--src-badge-api) 15%, var(--color-surface));
+    color: color-mix(in srgb, var(--src-badge-api) 82%, var(--color-ink));
+  }
+  .src-badge[data-kind="relay"] { background: var(--panel-warn-soft); color: var(--panel-warn-ink); }
+  .src-badge[data-kind="open"] { background: var(--panel-tint); color: var(--panel-ink-soft); }
   .tip-task {
     color: var(--panel-ink-strong); line-height: 14px;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
