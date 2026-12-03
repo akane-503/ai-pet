@@ -1582,9 +1582,62 @@ test('main, preload and renderers wire card visibility to main-bubble yielding',
   assert.match(read('pet.css'), /\.bubble\.yielding \{[^}]*visibility: hidden !important/);
   assert.match(mainSource, /charrail overlay fallback: hide main bubble/);
 
-  // 悬停卡信息层级压缩：任务标题最多两行，Harness/模型/额度源合并为一行，关键字段仍在。
+  // 悬停卡信息层级压缩：任务标题最多两行，Harness/模型/额度源合并为一行，关键字段仍在；
+  // T-058：宿主与额度源各带一个小徽标，不能只写一个「额度源」。
   assert.match(charRailCss, /\.tip-task \{[^}]*-webkit-line-clamp: 2/);
   assert.match(charRailCss, /\.tip-reason \{[^}]*-webkit-line-clamp: 2/);
-  assert.match(charRailJs, /'Harness · ' \+ harness[\s\S]*?' · 模型 ' \+ modelText[\s\S]*?' · 额度源 ' \+ source/);
+  assert.match(charRailJs, /modelLine\(harness, entry\.harnessKind, modelText[\s\S]*?source, entry\.quotaSourceKind\)/);
+  assert.match(charRailJs, /badgeNode\(harnessKindValue === 'exclusive' \? 'official'/);
+  assert.match(charRailJs, /badgeNode\(sourceKind\)/);
   assert.match(charRailJs, /tipPart\('div', 'tip-task', \[entry\.chip\.id, entry\.chip\.title\]/);
+});
+
+test('rail entries carry harness kind and quota source badge kind', () => {
+  const radar = railRadar([
+    ['working', [railItem({ id: 'T-058', host: 'kimi', character: 'kimi' })]],
+  ], [hostFact({ host: 'kimi', label: 'Kimi Work', character: 'kimi', provider: 'kimi-local', state: 'unknown', headroom: null, percent: null })]);
+  const model = charrail.buildRail({
+    radar, currentHost: 'kimi', now: NOW,
+    sourceKinds: { 'kimi-local': 'harness', 'kimi-api': 'api', relay: 'relay' },
+  });
+  const kimi = model.entries.find((entry) => entry.host === 'kimi');
+  assert.equal(kimi.harnessKind, 'exclusive');
+  assert.equal(kimi.quotaSourceKind, 'official');
+  assert.equal(kimi.quota.sourceKind, 'official');
+
+  const zcodeRadar = railRadar([
+    ['working', [railItem({ id: 'T-059', host: 'zcode', character: 'deepseek' })]],
+  ], [hostFact({ host: 'zcode', label: 'ZCode', character: 'deepseek', provider: 'zhipu', state: 'ok', headroom: 0.7, percent: 70 })]);
+  const zmodel = charrail.buildRail({
+    radar: zcodeRadar, currentHost: 'zcode', now: NOW, sourceKinds: { zhipu: 'harness' },
+  });
+  const zcode = zmodel.entries.find((entry) => entry.host === 'zcode');
+  assert.equal(zcode.harnessKind, 'open');
+  assert.equal(zcode.quotaSourceKind, 'official');
+
+  // 未知/缺失的源不编徽标；没有 sourceKinds 也不误判。
+  radar.hosts[0].quotaSource = 'unknown-src';
+  const unknown = charrail.buildRail({ radar, currentHost: 'kimi', now: NOW });
+  assert.equal(unknown.entries.find((entry) => entry.host === 'kimi').quotaSourceKind, null);
+});
+
+test('quota source badges are static chips in the rail and panel', () => {
+  for (const [name, css] of [['charrail', charRailCss], ['panel', panelCss]]) {
+    for (const kind of ['official', 'api', 'relay']) {
+      assert.match(css, new RegExp('\\.src-badge\\[data-kind="' + kind + '"\\]'), name + ' ' + kind + ' badge style missing');
+    }
+    assert.doesNotMatch(css, /@keyframes\s+src-badge/, name + ' badge must not animate');
+    // 只约束新徽标：页面既有动画不受影响，但徽标规则里不能出现 animation/infinite。
+    const badgeRules = css.match(/\.src-badge[^{]*\{[^}]*\}/g) || [];
+    assert.ok(badgeRules.length >= 3, name + ' badge rules missing');
+    for (const rule of badgeRules) assert.doesNotMatch(rule, /animation|\binfinite\b/, name + ' badge must stay static');
+  }
+  assert.match(charRailJs, /BADGE_LABEL = \{ official: '官方', api: 'API', relay: '中转', open: '通用' \}/);
+  assert.match(charRailJs, /entry\.harnessKind === 'exclusive' \? '仅官方' : '可接 API'/);
+  assert.match(panelJs, /const familyKind = \(family\) =>/);
+  assert.match(panelJs, /const badgeFor = \(p\) => srcBadge\(familyKind\(families\[p\.type\]\)\)/);
+  assert.match(read('pet.js'), /function sourceBadgeText\(family\)/);
+  assert.match(read('pet.js'), /官方额度不可读/);
+  assert.match(read('settings.js'), /data-harness-kind=/);
+  assert.match(read('settings.js'), /class="type src-badge" data-kind="\$\{family\.kind\}"/);
 });

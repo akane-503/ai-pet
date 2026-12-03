@@ -424,3 +424,41 @@ test('provider add-source dropdown groups official harness, model APIs and relay
   assert.match(html, /<option value="newapi">中转站/);
   assert.equal((html.match(/<option /g) || []).length, Object.keys(ctx.meta.types).length, '每个类型只出现一次');
 });
+
+test('harness registry separates exclusive official harnesses from open API-capable hosts', () => {
+  const hk = require('../src/shared/harness-kind');
+  for (const id of ['codex', 'kimi', 'cursor']) {
+    const info = hk.harnessKind(id);
+    assert.equal(info.kind, 'exclusive', id);
+    assert.equal(hk.isExclusive(id), true, id);
+    assert.ok(info.officialType, id);
+    assert.ok(info.note, id);
+  }
+  for (const id of ['zcode', 'claude', 'gemini', 'dsh', 'workbuddy', 'pi', 'opencode', 'qwen']) {
+    assert.equal(hk.harnessKind(id).kind, 'open', id);
+    assert.equal(hk.isExclusive(id), false, id);
+  }
+  assert.deepEqual(hk.harnessKind('mystery-agent'), { kind: 'open', label: 'mystery-agent', note: '' });
+  assert.equal(hk.harnessKind('').kind, 'open');
+
+  const providers = [
+    { id: 'kimi-local', type: 'kimi' }, { id: 'kimi-api', type: 'moonshot' },
+    { id: 'codex-app', type: 'codex' }, { id: 'deepseek-app', type: 'deepseek' },
+    { id: 'cursor', type: 'cursor' }, { id: 'relay', type: 'newapi' },
+  ];
+  assert.deepEqual(hk.officialProviderIds({ host: 'kimi', providers }), ['kimi-local']);
+  assert.deepEqual(hk.officialProviderIds({ host: 'codex', providers }), ['codex-app']);
+  assert.deepEqual(hk.officialProviderIds({ host: 'cursor', providers }), ['cursor']);
+  assert.equal(hk.officialProviderIds({ host: 'zcode', providers }), null, '通用宿主沿用现有路由规则');
+  assert.equal(hk.officialProviderIds({ host: 'mystery-agent', providers }), null);
+  // 显式配置的中转不在官方清单里；主进程按 matched route 另留，展示层标「中转」。
+  assert.deepEqual(hk.officialProviderIds({ host: 'codex', providers, route: { mode: 'matched', id: 'relay' } }), ['codex-app']);
+
+  assert.deepEqual(hk.sourceBadge('harness'), { kind: 'official', label: '官方' });
+  assert.deepEqual(hk.sourceBadge('api'), { kind: 'api', label: 'API' });
+  assert.deepEqual(hk.sourceBadge('relay'), { kind: 'relay', label: '中转' });
+  assert.deepEqual(hk.sourceBadge('official'), { kind: 'official', label: '官方' });
+  assert.equal(hk.sourceBadge('unknown'), null);
+  assert.equal(hk.sourceBadge(null), null);
+  assert.equal(hk.all().kimi.kind, 'exclusive');
+});
