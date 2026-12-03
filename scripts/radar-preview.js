@@ -86,8 +86,18 @@ async function main() {
   }
   console.log(`${radar.project.name} · 现在 ${radar.live.length} 个 Agent 在干 · ${radar.counts.confirm} 项等你确认`);
   console.log(`数据源：PM ${radar.sources.pm} · 旧板 ${radar.sources.legacy} · git ${radar.sources.git}` +
+    ` · Claude ${radar.sources.claude || 'missing'}` +
     `　泳道计数：${radar.lanes.map((lane) => lane.label + ' ' + lane.items.length).join(' · ')}`);
   for (const lane of radar.lanes) printLane(lane);
+  if (radar.external && radar.external.length) {
+    console.log(`\n外部执行会话（${radar.external.length}）`);
+    for (const item of radar.external.slice(0, 8)) {
+      const tickets = item.tickets && item.tickets.length
+        ? item.tickets.map((ticket) => ticket.id + '（' + ticket.status + '）').join(',') : '未关联工单';
+      console.log(`  ${cell(item.hostLabel || item.host, 14)} ${cell(item.projectName, 18)} ${cell(item.title, 30)} ` +
+        `${cell(clock(item.lastActivityAt), 12)} ${cell(tickets, 30)}${item.active ? ' 活跃' : item.stale ? ' 已过期' : ''}`);
+    }
+  }
   console.log(`\n工作树 ${radar.worktrees.summary.total} 棵：进行中 ${radar.worktrees.summary.active} · 已落地可清理 ${radar.worktrees.summary.cleanable}` +
     ` · 构建临时 ${radar.worktrees.summary.scratch} · 无主 ${radar.worktrees.summary.orphan}`);
   if (radar.attention.length) {

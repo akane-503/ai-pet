@@ -4895,6 +4895,86 @@ test('project progress keeps the last valid .team project when the active worksp
   assert.equal(stale.stale.project, valid);
 });
 
+test('Claude Code transcripts feed project candidates by last real input, not file mtime', (t) => {
+  const sessions = require('../src/main/claude-sessions');
+  const { resolveProject } = require('../src/main/project-target');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-claude-projects-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const now = Date.now();
+  const home = path.join(root, 'home');
+  const base = path.join(home, '.claude');
+  const encoded = path.join(base, 'projects', 'encoded');
+  fs.mkdirSync(encoded, { recursive: true });
+  const embodied = path.join(root, '具身智能');
+  const plain = path.join(root, '源码');
+  fs.mkdirSync(path.join(embodied, '.team'), { recursive: true });
+  fs.mkdirSync(plain, { recursive: true });
+  fs.writeFileSync(path.join(embodied, '.team', 'tickets.json'), JSON.stringify({
+    tickets: [{ id: 'T-061', title: '运动预检', status: 'assigned', assignment: { workerId: 'w-t061' } }],
+  }));
+  const line = (value) => JSON.stringify(value) + '\n';
+  const user = (at, cwd, text, extra = {}) => ({
+    type: 'user', cwd, sessionId: 's-' + path.basename(cwd), timestamp: new Date(at).toISOString(),
+    message: { role: 'user', content: text }, ...extra,
+  });
+  const fileA = path.join(encoded, 'a-old-input.jsonl');
+  fs.writeFileSync(fileA, [
+    line(user(now - 40 * 60000, embodied, '旧的任务')),
+    line({ type: 'ai-title', aiTitle: '旧标题' }),
+    line({ type: 'assistant', cwd: embodied, timestamp: new Date(now - 30 * 60000).toISOString(), message: { role: 'assistant', content: '好的' } }),
+    line(user(now - 60000, embodied, '', { message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tool-1', content: '工具输出' }] } })),
+  ].join(''));
+  const fileB = path.join(encoded, 'b-new-input.jsonl');
+  fs.writeFileSync(fileB, [
+    line(user(now - 5 * 60000, embodied, '继续干')),
+    line({ type: 'assistant', cwd: embodied, timestamp: new Date(now - 4 * 60000).toISOString(), message: { role: 'assistant', content: '收到' } }),
+  ].join(''));
+  const fileC = path.join(encoded, 'c-plain.jsonl');
+  fs.writeFileSync(fileC, [
+    line(user(now - 2 * 60000, plain, '临时看一下')),
+    line({ type: 'ai-title', aiTitle: '无 .team 的工作区' }),
+  ].join(''));
+  const fileD = path.join(encoded, 'd-large.jsonl');
+  fs.writeFileSync(fileD, [
+    line(user(now - 20 * 60000, embodied, '大会话也要能认出来')),
+    line({ type: 'assistant', cwd: embodied, timestamp: new Date(now - 19 * 60000).toISOString(), message: { role: 'assistant', content: 'x'.repeat(2000) } }),
+  ].join(''));
+  // 文件 mtime 和真人输入时间故意相反：旧输入的 a 刚被工具输出刷新过。
+  fs.utimesSync(fileA, new Date(now), new Date(now));
+  fs.utimesSync(fileB, new Date(now - 10 * 60000), new Date(now - 10 * 60000));
+  fs.utimesSync(fileC, new Date(now - 3 * 60000), new Date(now - 3 * 60000));
+  fs.utimesSync(fileD, new Date(now - 25 * 60000), new Date(now - 25 * 60000));
+
+  const got = sessions.scan({ dirs: [base], now, largeBytes: 1024 });
+  const byId = Object.fromEntries(got.sessions.map((session) => [session.sessionId, session]));
+  assert.equal(byId['a-old-input'].at, now - 40 * 60000, '工具结果不能顶替最近真人输入');
+  assert.equal(byId['a-old-input'].title, '旧标题');
+  assert.equal(byId['b-new-input'].title, '继续干', '没有 ai-title 时用最近真人输入兜底');
+  assert.equal(byId['b-new-input'].active, true);
+  assert.equal(byId['d-large'].degraded, 'large-transcript', '大 transcript 要标记降级但保留 cwd/输入时间');
+  assert.equal(byId['d-large'].project, embodied);
+  assert.equal(sessions.humanTextOf({ type: 'user', message: { role: 'user', content: '<command-name>/clear</command-name>' } }), '');
+  assert.equal(sessions.humanTextOf({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: 'x' }] } }), '');
+
+  // 项目候选按真人输入排序；无 .team 的最近工作区只作为 skipped，不抢 PM 项目。
+  const candidates = sessions.projectCandidates({ dirs: [base], now }).candidates;
+  assert.equal(candidates[0].project, plain);
+  assert.equal(candidates[0].hasTeam, false);
+  const chosen = resolveProject(candidates, { now });
+  assert.equal(chosen.project.project, embodied, '最近但无 .team 的工作区不能顶掉 PM 项目');
+  assert.equal(chosen.project.kind, 'claude');
+  assert.equal(chosen.project.title, '继续干');
+
+  // 外部会话带项目里真实存在的工单；不生成 lane/status 这类 ticket 字段。
+  const external = sessions.externalSessions({ dirs: [base], now, largeBytes: 1024 }).sessions;
+  const live = external.find((session) => session.sessionId === 'b-new-input');
+  assert.equal(live.host, 'claude');
+  assert.equal(live.hasTeam, true);
+  assert.equal(live.projectTickets[0].id, 'T-061');
+  assert.equal(live.projectTickets[0].status, 'assigned');
+  assert.equal(Object.hasOwn(live, 'lane'), false);
+});
+
 test('project:workspace picks the freshest tool input instead of the last handoff window', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-project-wire-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -4930,6 +5010,39 @@ test('project:workspace picks the freshest tool input instead of the last handof
   const stale = vm.runInContext('currentProjectWorkspace()', ctx);
   assert.equal(stale.project, '');
   assert.equal(stale.stale.project, old);
+});
+
+test('project:workspace includes Claude Code transcripts even without a foreground Claude window', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-project-claude-wire-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const claudeProject = path.join(root, '具身智能');
+  const oldProject = path.join(root, 'old');
+  fs.mkdirSync(path.join(claudeProject, '.team'), { recursive: true });
+  fs.mkdirSync(oldProject, { recursive: true });
+  const now = Date.now();
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const start = source.indexOf('const PROJECT_SOURCE_KINDS');
+  const end = source.indexOf('let transferDialog = null;');
+  const ctx = vm.createContext({
+    lastAgentWin: { hwnd: 'codex-window', title: 'Codex', tool: 'codex', character: 'codex' },
+    winsnap: { titledWindows: () => [] },
+    activity: { routeForWindow: () => 'codex' },
+    config: { data: { activity: {}, providers: [] } },
+    agents: () => [],
+    handoffApi: {
+      KINDS: { codex: 'codex', claude: 'claude' },
+      projectSessions: (kind) => kind === 'claude'
+        ? [{ ref: 'c1', project: claudeProject, at: now - 60e3, title: 'Claude Code 建会话方式疑问' }]
+        : [{ ref: 'x1', project: oldProject, at: now - 7 * 86400e3, title: 'old' }],
+    },
+    projectTarget: require('../src/main/project-target'),
+    transcriptDirs: () => ['fixture'],
+  });
+  vm.runInContext(source.slice(start, end), ctx);
+  const picked = vm.runInContext('currentProjectWorkspace()', ctx);
+  assert.equal(picked.project, claudeProject, '没有 Claude 前台窗口也要从 transcript 认出项目');
+  assert.equal(picked.source, 'claude');
+  assert.equal(picked.title, 'Claude Code 建会话方式疑问');
 });
 
 // ---------- Codex 活跃会话识别：当前项目 > UI 打开过 > 全局最新 ----------

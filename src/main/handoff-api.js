@@ -167,6 +167,17 @@ function codexProjectSessions(dirs, n = 3) {
 function projectSessions(kind, dirs, n = 3) {
   if (kind === 'zcode') return zcodeProjectSessions(dirs, n);
   if (kind === 'codex') return codexProjectSessions(dirs, n);
+  // Claude Code 的 jsonl 里 tool_result 也会被写成 role=user；文件 mtime 会被工具输出刷新，
+  // 只有「最后一次真人输入」才能代表用户还在用哪个项目。交给专用扫描器有界读取头尾。
+  if (kind === 'claude') {
+    return require('./claude-sessions').scan({ dirs, maxSessions: Math.max(3, n) }).sessions
+      .filter((session) => session.project && session.at)
+      .map((session) => ({
+        kind, ref: session.file, project: session.project, at: session.at,
+        title: session.title, sessionId: session.sessionId,
+      }))
+      .slice(0, n);
+  }
   if (kind === 'cursor') {
     return cursorSessions(cursorDb(dirs), Math.max(3, n)).map((s) => ({ kind, ref: s.ref, project: s.workspace || '', at: Number(s.at) || 0, title: s.name || '' }))
       .filter((s) => s.at && s.project && looksLikeProjectDir(s.project, dirs))

@@ -222,6 +222,12 @@
   .ticket[data-lane="blocked"] .lane { color: var(--panel-danger-ink); }
   .ticket[data-lane="confirm"] .lane, .ticket[data-lane="review"] .lane { color: var(--panel-warn-ink); }
   .ticket[data-lane="working"] .lane { color: var(--panel-ok-ink); }
+  .ticket.session .lane { color: var(--panel-ok-ink); }
+  .list .linked {
+    margin: 2px 4px 3px; padding-top: 3px; border-top: 1px dashed var(--panel-line);
+    font-size: var(--font-size-2xs); color: var(--panel-ink-soft);
+    overflow-wrap: anywhere;
+  }
   .empty { font-size: var(--font-size-xs); color: var(--panel-ink-faint); padding: 4px; }
   /* 每个宿主的无图头像用首字圆片兜底。 */
   [data-character="codex"] { --mono-tone: var(--color-primary); }

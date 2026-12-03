@@ -160,7 +160,29 @@
       const age = entry.observedModel ? observedAge(entry.observedAt) : '';
       const source = entry.quotaSourceLabel || entry.quotaSource || '未匹配';
       const session = entry.sessionLabel || entry.session || '';
-      if (entry.chip) {
+      if (entry.external) {
+        // 外部 Claude Code 会话：项目 / 标题 / 最近真人输入 / 真实工单关联分开写。
+        tipBox.append(tipPart('div', 'tip-meta',
+          ['Claude Code 外部会话', entry.externalProjectName || entry.project,
+            entry.recentActivityLabel ? '最近输入 ' + entry.recentActivityLabel : '最近输入未知']
+            .filter(Boolean).join(' · ')));
+        for (const item of (entry.externalSessions || []).slice(0, 3)) {
+          tipBox.append(tipPart('div', 'tip-task',
+            [item.projectName || item.project, item.title,
+              Number.isFinite(item.idleMinutes) ? item.idleMinutes + ' 分钟前' : ''].filter(Boolean).join(' · ')));
+        }
+        if (entry.externalDegraded === 'large-transcript') {
+          tipBox.append(tipPart('div', 'tip-meta', '大会话已降级读取'));
+        } else if (entry.externalDegraded === 'tail-limited') {
+          tipBox.append(tipPart('div', 'tip-meta', '尾部窗口没有真人输入'));
+        }
+        if (entry.linkedTicketCount) {
+          tipBox.append(tipPart('div', 'tip-meta', '项目内工单 · '
+            + (entry.linkedTickets || []).slice(0, 3).map((ticket) => ticket.id + '（' + ticket.status + '）').join(' · ')));
+        } else {
+          tipBox.append(tipPart('div', 'tip-meta', '项目内没有可见的进行中工单'));
+        }
+      } else if (entry.chip) {
         tipBox.append(
           tipPart('div', 'tip-meta', [entry.project, session, entry.chip.id, entry.lastActivityLabel].filter(Boolean).join(' · ')),
           tipPart('div', 'tip-task', entry.chip.title),
@@ -367,6 +389,8 @@
       const id = document.createElement('b');
       id.textContent = entry.chip.id;
       chip.append(id);
+    } else if (entry.external) {
+      chip.textContent = 'Claude Code';
     } else {
       chip.textContent = entry.quota?.observedModel
         ? (entry.quota.modelLabel || entry.quota.observedModel) : entry.stateLabel;
@@ -375,7 +399,7 @@
 
     const title = document.createElement('span');
     title.className = 'title';
-    title.textContent = entry.chip ? entry.chip.title : '';
+    title.textContent = entry.chip ? entry.chip.title : (entry.external ? entry.externalTitle : '');
     if (!title.textContent) title.hidden = true;
     node.append(title);
 
@@ -512,10 +536,14 @@
       return;
     }
     const tickets = entry.tickets.slice(0, 4);
+    const externalSessions = entry.external ? (entry.externalSessions || []).slice(0, 4) : [];
+    const linkedTickets = entry.external ? (entry.linkedTickets || []).slice(0, 4) : [];
     const projectName = (model && model.project && model.project.name) || '';
     // 轮询重建行时不重造卡片：内容没变就复用旧节点，避免白底和文字在数据刷新时闪一下。
     const signature = [entry.host, entry.label, projectName, tickets.map((ticket) =>
-      [ticket.id, ticket.lane, ticket.title, ticket.worktree].join('\u0001')).join('\u0002')].join('\u0003');
+      [ticket.id, ticket.lane, ticket.title, ticket.worktree].join('\u0001')).join('\u0002'),
+    externalSessions.map((session) => [session.project, session.title, session.active].join('\u0001')).join('\u0002'),
+    linkedTickets.map((ticket) => [ticket.id, ticket.status].join('\u0001')).join('\u0002')].join('\u0003');
     const changed = signature !== listSignature;
     if (changed) {
       listSignature = signature;
@@ -523,13 +551,50 @@
       // 多工具/多项目并行时，卡片标题必须带上宿主和项目，不能只写「N 张工单」。
       const who = document.createElement('div');
       who.className = 'who';
-      who.textContent = [entry.label, projectName, entry.tickets.length + ' 张工单'].filter(Boolean).join(' · ');
-      who.title = [entry.label, projectName].filter(Boolean).join(' · ');
+      if (entry.external) {
+        who.textContent = [entry.label, (externalSessions[0] && (externalSessions[0].projectName || externalSessions[0].project)) || projectName,
+          externalSessions.length + ' 个会话'].filter(Boolean).join(' · ');
+      } else {
+        who.textContent = [entry.label, projectName, entry.tickets.length + ' 张工单'].filter(Boolean).join(' · ');
+      }
+      who.title = [entry.label, projectName, entry.externalProject].filter(Boolean).join(' · ');
       listBox.append(who);
-      if (!tickets.length) {
+      for (const session of externalSessions) {
+        const button = document.createElement('button');
+        button.className = 'ticket session';
+        button.type = 'button';
+        button.dataset.host = entry.host;
+        button.dataset.project = session.project || '';
+        const id = document.createElement('span');
+        id.className = 'tid';
+        id.textContent = session.projectName || 'Claude Code';
+        const title = document.createElement('span');
+        title.className = 'ttl';
+        title.textContent = session.title;
+        const lane = document.createElement('span');
+        lane.className = 'lane';
+        lane.textContent = session.active ? '外部会话' : '已过期';
+        button.append(id, title, lane);
+        button.setAttribute('aria-label', [session.projectName, session.title,
+          Number.isFinite(session.idleMinutes) ? session.idleMinutes + ' 分钟前' : '', 'Claude Code 外部会话']
+          .filter(Boolean).join(' · '));
+        button.addEventListener('click', (event) => {
+          event.stopPropagation();
+          api.open({ kind: 'external', project: session.project });
+        });
+        listBox.append(button);
+      }
+      if (linkedTickets.length) {
+        const linked = document.createElement('div');
+        linked.className = 'linked';
+        linked.textContent = '项目内工单 · ' + linkedTickets
+          .map((ticket) => ticket.id + '（' + ticket.status + '）').join(' · ');
+        listBox.append(linked);
+      }
+      if (!tickets.length && !externalSessions.length) {
         const empty = document.createElement('div');
         empty.className = 'empty';
-        empty.textContent = '这个宿主暂时没有进行中的工单';
+        empty.textContent = entry.external ? '这个宿主暂时没有活跃会话' : '这个宿主暂时没有进行中的工单';
         listBox.append(empty);
       }
       for (const ticket of tickets) {

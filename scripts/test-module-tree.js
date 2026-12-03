@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { execFileSync } = require('node:child_process');
-const { trayPulse, writeAck, readAckLedger } = require('../src/main/cockpit');
+const { trayPulse, writeAck, readAckLedger, buildCockpit } = require('../src/main/cockpit');
 const { buildModuleTree } = require('../src/main/module-tree');
 const { readModuleProgress, buildTeamboard } = require('../src/main/module-status');
 const { buildRadar, diffRadar, readAcks, cherryVerdict } = require('../src/main/team-radar');
@@ -274,6 +274,43 @@ test('radar never shows a finished PM ticket as review or working', () => {
   const done = lanes.landed.items.find((item) => item.id === 'T-003');
   assert.equal(done.source, 'pm');
   assert.equal(done.stageLabel, '完成');
+});
+
+test('radar shows Claude Code sessions as external work without inventing ticket lanes', () => {
+  const radar = buildRadar({
+    projectRoot: 'D:/ai-pet',
+    externalSessions: [{
+      id: 'claude:session-1', host: 'claude', hostLabel: 'Claude Code', character: 'claude',
+      project: 'E:/07_Study/School/具身智能', projectName: '具身智能',
+      title: 'Claude Code 建会话方式疑问', sessionId: 'session-1',
+      lastActivityAt: new Date(RADAR_NOW - 2 * 60000).toISOString(),
+      active: true, hasTeam: true,
+      projectTickets: [
+        { id: 'T-061', title: '运动预检', status: 'assigned', source: 'pm', scope: 'project' },
+        { id: 'T-068', title: '全量核对', status: 'assigned', source: 'pm', scope: 'project' },
+      ],
+    }],
+    now: RADAR_NOW,
+  });
+  assert.equal(radar.external.length, 1);
+  const item = radar.external[0];
+  assert.equal(item.host, 'claude');
+  assert.equal(item.hostLabel, 'Claude Code');
+  assert.equal(item.projectName, '具身智能');
+  assert.equal(item.lastActivityAt, new Date(RADAR_NOW - 2 * 60000).toISOString());
+  assert.equal(item.tickets.length, 2);
+  assert.equal(item.tickets[0].status, 'assigned', '只透传真实工单状态');
+  assert.equal(item.lane, undefined);
+  assert.equal(item.status, undefined);
+  // 外部会话不能进入六泳道计数，否则会把「Claude 在某项目里打字」伪装成 PM 票。
+  assert.deepEqual(radar.counts, { confirm: 0, review: 0, working: 0, queued: 0, landed: 0, blocked: 0 });
+  assert.ok(radar.lanes.every((lane) => lane.items.length === 0));
+  const cockpit = buildCockpit(radar, { now: RADAR_NOW });
+  assert.equal(cockpit.external.length, 1);
+  assert.equal(cockpit.external[0].lastActivityLabel, '2 分钟前');
+  assert.equal(cockpit.external[0].tickets[0].status, 'assigned');
+  assert.equal(cockpit.summary.headline, '现在 1 个 Agent 在干 · 0 项等你确认');
+  assert.equal(cockpit.empty, false);
 });
 
 test('radar treats a cherry-picked branch as landed content', () => {

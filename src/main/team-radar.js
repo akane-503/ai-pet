@@ -18,6 +18,7 @@ const { promisify } = require('node:util');
 const { samePath, cliPath } = require('./project-status');
 const { readAckLedger, ackProjectKey, ackForTicket } = require('./cockpit');
 const cursorModel = require('./cursor-model');
+const claudeSessions = require('./claude-sessions');
 
 const exec = promisify(execFile);
 
@@ -567,11 +568,58 @@ function classifyWorktrees(trees, items) {
 }
 
 /**
+ * 外部执行会话：Claude Code 的 transcript 只证明「有人在哪个项目里工作」，
+ * 不证明任何 PM 票的阶段。这里不生成 lane/status，只带项目、标题、最近真人输入
+ * 和项目里真实存在的工单关联，避免把外部会话伪装成 ticket。
+ */
+function externalSessionOf(raw, now) {
+  const source = asObject(raw);
+  if (!source) return null;
+  const host = oneLine(source.host, 24) || 'claude';
+  const at = isoOf(source.lastActivityAt || source.lastRealInputAt || source.at);
+  const idleMinutes = at ? minutesBetween(at, now) : null;
+  const tickets = (Array.isArray(source.projectTickets) ? source.projectTickets : [])
+    .filter((ticket) => asObject(ticket) && ticket.id)
+    .slice(0, 8)
+    .map((ticket) => ({
+      id: oneLine(ticket.id, 40),
+      title: oneLine(ticket.title, 80) || '未命名工单',
+      status: oneLine(ticket.status, 24),
+      source: ticket.source === 'legacy' ? 'legacy' : 'pm',
+      scope: ticket.scope === 'worktree' ? 'worktree' : 'project',
+      worktree: oneLine(ticket.worktree, 400),
+    }));
+  return {
+    id: oneLine(source.id, 80) || `${host}:${oneLine(source.sessionId, 80)}`,
+    kind: 'session',
+    source: 'external',
+    host,
+    hostLabel: oneLine(source.hostLabel, 40) || hostLabelOf(host),
+    character: oneLine(source.character, 24) || hostCharacter(host),
+    project: oneLine(source.project, 400),
+    projectName: oneLine(source.projectName, 80) || (source.project ? path.basename(String(source.project)) : ''),
+    title: oneLine(source.title, 120) || 'Claude Code 会话',
+    sessionId: oneLine(source.sessionId, 80),
+    lastActivityAt: at,
+    idleMinutes,
+    active: !!source.active,
+    stale: !!source.stale,
+    hasTeam: !!source.hasTeam,
+    large: !!source.large,
+    degraded: oneLine(source.degraded, 40),
+    userText: oneLine(source.userText, 200),
+    ticketMatch: oneLine(source.ticketMatch, 20)
+      || (tickets.some((ticket) => ticket.scope === 'worktree') ? 'worktree' : tickets.length ? 'project' : ''),
+    tickets,
+  };
+}
+
+/**
  * 纯函数：由已经读到的数据生成六泳道雷达模型。
  *
  * @param {{ projectRoot?: string, userDataDir?: string, status?: object, tickets?: object[],
  *   legacyBoard?: object, worktrees?: object[], gitFacts?: object, runLogs?: Map<string, object>,
- *   now?: number }} input
+ *   externalSessions?: object[], now?: number }} input
  */
 function buildRadar(input = {}) {
   const now = Number.isFinite(input.now) ? input.now : Date.now();
@@ -659,6 +707,11 @@ function buildRadar(input = {}) {
   const charter = status && asObject(status.charter) ? status.charter : null;
   const repo = status && asObject(status.repo) ? status.repo : null;
   const hosts = buildHosts(status, asObject(input.hostConfig));
+  const external = (Array.isArray(input.externalSessions) ? input.externalSessions : [])
+    .map((item) => externalSessionOf(item, now))
+    .filter(Boolean)
+    .sort((a, b) => (Date.parse(b.lastActivityAt) || 0) - (Date.parse(a.lastActivityAt) || 0))
+    .slice(0, 12);
   const name = oneLine((charter && (charter.title || charter.goal)) || (repo && repo.name)
     || (legacyBoard && legacyBoard.project) || (input.projectRoot ? path.basename(input.projectRoot) : ''), 120) || '项目';
   return {
@@ -672,12 +725,14 @@ function buildRadar(input = {}) {
     live,
     lanes: uniqueLanes,
     hosts,
+    external,
     worktrees: classifyWorktrees(worktrees, merged),
     attention,
     sources: {
       pm: status ? 'ok' : 'failed',
       legacy: legacyBoard ? 'ok' : 'missing',
       git: gitFacts && gitFacts.main ? (gitFacts.partial ? 'partial' : 'ok') : 'partial',
+      claude: external.length ? 'ok' : 'missing',
     },
   };
 }
@@ -1008,10 +1063,21 @@ async function readRadar(options = {}) {
     inputs = await collectInputs(root, options);
     radarCache.set(key, { at: now, value: inputs });
   }
+  // Claude Code 会话不在 PM 板里：每次都重新扫（模块内 15 秒缓存），不受项目雷达缓存影响。
+  let externalSessions = [];
+  if (Array.isArray(options.externalSessions)) externalSessions = options.externalSessions;
+  else if (options.claudeDirs !== false) {
+    try {
+      externalSessions = claudeSessions.externalSessions({
+        dirs: options.claudeDirs, home: options.home, now,
+      }).sessions;
+    } catch (_) { externalSessions = []; }
+  }
   return buildRadar({
     projectRoot: root,
     userDataDir: options.userDataDir,
     ...inputs,
+    externalSessions,
     acks: options.acks,
     now,
   });

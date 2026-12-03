@@ -11,6 +11,7 @@
   const projectMessage = $('#project-message');
   const projectSource = $('#project-source');
   const projectResults = $('#project-results');
+  const projectPicks = $('#project-picks');
   const projectKey = 'aipet.projectRoot';
   const baseName = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop();
   // 菜单打开项目面板时，主进程把意图放进 URL query，首帧就能按 560 宽、项目打开的状态布局，
@@ -673,6 +674,80 @@
     return detail;
   }
 
+  function cpExternalCard(item) {
+    const card = document.createElement('div');
+    card.className = 'cp-external-card' + (item.active ? ' on' : '') + (item.hasTeam ? '' : ' no-team');
+    const head = document.createElement('div');
+    head.className = 'cp-external-head';
+    const host = cpChip('Claude Code', 'cp-badge-host');
+    const project = document.createElement('b');
+    project.className = 'cp-external-project';
+    project.textContent = item.projectName || baseName(item.project) || 'Claude Code 项目';
+    project.title = item.project;
+    const state = document.createElement('span');
+    state.className = 'cp-external-state';
+    state.textContent = item.active ? '活跃' : item.stale ? '已过期' : '最近';
+    head.append(host, project, state);
+    card.append(head);
+    const title = document.createElement('p');
+    title.className = 'cp-external-title';
+    title.textContent = item.title;
+    card.append(title);
+    const meta = document.createElement('div');
+    meta.className = 'cp-meta';
+    meta.append(cpMeta('最近真人输入 · ' + item.lastActivityLabel));
+    if (item.degraded === 'large-transcript') meta.append(cpMeta('大会话已降级读取'));
+    else if (item.degraded === 'tail-limited') meta.append(cpMeta('尾部窗口没有真人输入'));
+    if (!item.hasTeam) meta.append(cpMeta('没有 .team，不能读 PM 状态'));
+    card.append(meta);
+    if (item.tickets.length) {
+      const tickets = document.createElement('p');
+      tickets.className = 'cp-external-tickets';
+      tickets.textContent = '项目内工单 · ' + item.tickets
+        .map((ticket) => ticket.id + '（' + (ticket.status || '状态未知') + '）').join(' · ');
+      card.append(tickets);
+    } else {
+      const none = document.createElement('p');
+      none.className = 'cp-external-tickets';
+      none.textContent = item.hasTeam ? '项目内没有可见的进行中工单' : '外部会话 · 未关联工单';
+      card.append(none);
+    }
+    if (item.hasTeam) {
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'cp-external-open';
+      open.textContent = '切到项目';
+      open.addEventListener('click', () => {
+        projectSelection++;
+        cockpitTarget = null;
+        projectMode = 'cockpit';
+        projectRoot.value = item.project;
+        projectOrigin = '来自 Claude 会话';
+        void readProject();
+      });
+      card.append(open);
+    }
+    return card;
+  }
+
+  function cpExternal(model) {
+    const section = document.createElement('section');
+    section.className = 'cp-external';
+    const head = document.createElement('div');
+    head.className = 'cp-external-band';
+    const title = document.createElement('b');
+    title.textContent = '外部执行会话';
+    const count = document.createElement('span');
+    count.textContent = String(model.length);
+    head.append(title, count);
+    section.append(head);
+    const grid = document.createElement('div');
+    grid.className = 'cp-external-grid';
+    for (const item of model.slice(0, 4)) grid.append(cpExternalCard(item));
+    section.append(grid);
+    return section;
+  }
+
   function renderCockpit() {
     if (!lastCockpit) return;
     const model = lastCockpit;
@@ -698,6 +773,7 @@
     projectResults.append(top);
     const scroll = document.createElement('div');
     scroll.className = 'cp-scroll';
+    if (Array.isArray(model.external) && model.external.length) scroll.append(cpExternal(model.external));
     const lanes = document.createElement('div');
     lanes.className = 'cp-lanes';
     for (const lane of model.lanes) lanes.append(cpLane(lane));
@@ -1042,6 +1118,74 @@
       if (projectView.open && (projectRoot.value.trim() !== root || cockpitTarget)) void readProject();
     }
   }
+  // Claude Code 项目/会话候选：按最近真人输入排序；只切到真有 .team 的项目，无 .team/过期/大会话明确降级提示。
+  function pickAge(at) {
+    const ms = Date.parse(at || '');
+    if (!Number.isFinite(ms)) return '';
+    const minutes = Math.max(0, Math.round((Date.now() - ms) / 60000));
+    if (minutes < 1) return '刚刚';
+    if (minutes < 60) return minutes + ' 分钟前';
+    const hours = Math.round(minutes / 60);
+    if (hours < 24) return hours + ' 小时前';
+    return Math.round(hours / 24) + ' 天前';
+  }
+
+  function renderProjectPicks(data) {
+    if (!projectPicks) return;
+    const list = data && Array.isArray(data.candidates) ? data.candidates : [];
+    projectPicks.replaceChildren();
+    if (!list.length) { projectPicks.hidden = true; return; }
+    projectPicks.hidden = false;
+    const label = document.createElement('span');
+    label.className = 'project-picks-label';
+    label.textContent = 'Claude 会话';
+    projectPicks.append(label);
+    for (const pick of list) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'project-pick'
+        + (projectRoot.value.trim() && pick.project && projectRoot.value.trim().toLowerCase() === pick.project.toLowerCase() ? ' on' : '')
+        + (pick.hasTeam ? '' : ' no-team')
+        + (pick.stale ? ' stale' : '');
+      const title = pick.latestTitle || (pick.sessions && pick.sessions[0] && pick.sessions[0].title) || 'Claude Code 会话';
+      const shortTitle = Array.from(title).length > 28 ? Array.from(title).slice(0, 27).join('') + '…' : title;
+      button.textContent = [pick.projectName || baseName(pick.project), shortTitle, pickAge(pick.at)].filter(Boolean).join(' · ');
+      const bits = [pick.project, title,
+        pick.sessionCount + ' 个会话',
+        pick.hasTeam ? 'PM 项目' : '没有 .team，不能读 PM 状态',
+        pick.stale ? '超过 24 小时没有真人输入' : '',
+        pick.degraded === 'large-transcript' ? '大会话已降级读取' : pick.degraded === 'tail-limited' ? '尾部窗口没有真人输入' : '']
+        .filter(Boolean);
+      button.title = bits.join('\n');
+      button.setAttribute('aria-label', bits.join(' · '));
+      button.addEventListener('click', () => {
+        if (!pick.hasTeam) {
+          projectMessage.textContent = '「' + (pick.projectName || baseName(pick.project)) + '」没有 .team，无法读取 PM 状态。';
+          return;
+        }
+        projectSelection++;
+        cockpitTarget = null;
+        projectMode = 'cockpit';
+        projectRoot.value = pick.project;
+        projectOrigin = '来自 Claude 会话' + (pick.sessionCount > 1 ? ' · ' + pick.sessionCount + ' 个会话' : '');
+        void readProject();
+      });
+      projectPicks.append(button);
+    }
+    resize();
+  }
+
+  async function loadProjectPicks() {
+    if (!projectPicks || !window.projectPanel?.candidates) return;
+    try {
+      const data = await window.projectPanel.candidates();
+      if (!projectView.open) return;
+      renderProjectPicks(data);
+    } catch {
+      projectPicks.hidden = true;
+    }
+  }
+
   async function readCurrentProject() {
     const selection = ++projectSelection;
     projectSource.textContent = '正在识别当前项目…';
@@ -1083,6 +1227,7 @@
     applyWide();
     if (projectView.open) {
       projectSettled = false;
+      void loadProjectPicks();
       if (cockpitTarget) void readProject();
       else void readCurrentProject();
     } else {
@@ -1173,14 +1318,17 @@
   window.pet.on('data', render);
   // 托盘「N 项等你确认」/ 角色气泡点进来：直接展开项目进度（默认驾驶舱首屏）。
   window.pet.on('project:open', (target) => {
-    const hasTarget = !!(target && target.root && target.id && target.source);
+    const externalTarget = !!(target && target.kind === 'external' && target.root);
+    const hasTarget = externalTarget || !!(target && target.root && target.id && target.source);
     const signature = hasTarget
-      ? [target.root, target.id, target.source, target.lane || ''].join('|') : 'menu';
+      ? (externalTarget ? [target.root, 'external', '', '', ''].join('|')
+        : [target.root, target.id, target.source, target.lane || ''].join('|')) : 'menu';
     const same = projectView.open && signature === projectOpenSignature && !projectLoadFailed;
     // 同一个入口连点：面板已经在驾驶舱且上次读取成功时只重新选中，不重新清空结果/重播尺寸补间。
     // 但停在其他视图时仍要回到驾驶舱，否则点了确认卡却看不到「通过 / 有问题」。
     if (same) {
       if (!hasTarget) return;
+      if (externalTarget) return;
       if (projectMode === 'cockpit') {
         const card = findCockpitCard(target);
         if (card) { selectCockpitCard(card); return; }
@@ -1189,14 +1337,15 @@
     projectOpenSignature = signature;
     if (hasTarget) {
       projectSelection++;
-      cockpitTarget = target;
+      cockpitTarget = externalTarget ? null : target;
       projectMode = 'cockpit';
       projectRoot.value = target.root;
-      projectOrigin = '来自角色值守条';
+      projectOrigin = externalTarget ? '来自 Claude 会话' : '来自角色值守条';
     }
     if (projectView.hidden) return;
     if (!projectView.open) projectView.open = true;
     else void readProject();
+    void loadProjectPicks();
   });
   // 菜单路径的首次打开：query 里带着「打开项目」的意图，页面在数据落地前保持隐藏；
   // 这里先展开项目区，让首次 size 上报就是 560 宽。
@@ -1208,6 +1357,7 @@
     projectOrigin = initialRoot && initialId && initialSource ? '来自角色值守条' : '来自项目菜单';
     projectSettled = false;
     projectView.open = true;
+    void loadProjectPicks();
   }
   window.pet.send('panel:ready');
 })();
