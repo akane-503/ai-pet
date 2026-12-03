@@ -1654,7 +1654,10 @@ function summonCharRail(reason = 'pet') {
   clearCharRailTimers();
   if (!charRailWin || charRailWin.isDestroyed()) syncCharRail();
   applyCharRailVisibility('summon:' + reason);
-  if (opening || !charRailModel) refreshCharRail({ force: true });
+  // 重新展开时实时数据超过 30 秒就强制刷新，避免隐藏期 90 秒节流让首次悬停看到旧模型/额度源。
+  if (opening || !charRailModel || !charRailLastOkAt || Date.now() - charRailLastOkAt > 30000) {
+    refreshCharRail({ force: true });
+  }
   armCharRailHideTimer();
 }
 
@@ -1763,7 +1766,15 @@ function charRailLiveInfo(host) {
   if (!host) return null;
   const registry = harnessKind.harnessKind(host);
   const live = { host, harnessLabel: registry.label };
-  if (foreground && foreground.tool === host && foreground.label) live.modelLabel = foreground.label;
+  if (foreground && foreground.tool === host) {
+    // ZCode 的实时模型只认本机 DB（hostModel.latest 自带 30 秒缓存）；别的宿主不能拿 ZCode 的记录冒充。
+    let actual = null;
+    if (host === 'zcode') { try { actual = hostModel.latest(); } catch (_) { actual = null; } }
+    if (actual) {
+      live.modelId = actual.modelId || '';
+      live.modelLabel = actual.label || foreground.label || '';
+    } else if (foreground.label) live.modelLabel = foreground.label;
+  }
   const route = quotaRoutes[host];
   const provider = route && route.mode === 'matched' ? providerById(route.id) : null;
   if (!provider || provider.enabled === false) return live;
