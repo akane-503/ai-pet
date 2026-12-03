@@ -1,42 +1,123 @@
 'use strict';
-// 首次启动只配置额度来源。扩展在设置中单独启用。
+// 首次启动短引导：基础功能 → 可选组件 → 额度来源。可整段跳过，也能从「设置 → 关于」重开。
+// 看过或跳过都写进配置（setupGuideSeen / setupWizardDone），升级老用户和重开都不会反复弹。
 (function (root) {
   const usable = s => !!(s && s.ok && (Number.isFinite(s.balance) || (s.windows || []).some(w => Number.isFinite(w.usedPercent))));
   const fieldsFor = p => ({ deepseek: ['apiKey'], codex: ['codexHome'], newapi: ['baseUrl', 'accessToken', 'userId'], zhipu: ['baseUrl', 'apiKey'], 'claude-oauth': ['credentialsPath'], gemini: p.auth === 'relay' ? ['baseUrl', 'accessToken', 'userId'] : ['credentialsPath'] }[p.type] || []);
   const LABELS = { baseUrl: '中转站地址', accessToken: '系统访问令牌', userId: '用户 ID', apiKey: 'API Key', codexHome: 'Codex 配置目录', credentialsPath: '本机登录凭据路径' };
   const TITLES = { deepseek: 'DeepSeek 账户余额', codex: 'Codex / ChatGPT 订阅', newapi: '中转站账户余额', zhipu: 'GLM Coding Plan', 'claude-oauth': 'Claude Code 订阅', gemini: 'Gemini CLI' };
+  const STEPS = [
+    { key: 'basics', label: '基础功能', title: '先认识一下 ToolPerch' },
+    { key: 'components', label: '可选组件', title: '可选组件按需打开' },
+    { key: 'provider', label: '额度来源', title: '连上一个额度来源' },
+  ];
+  // 基础版不装扩展也能用；这里只解释三个组件，勾选结果随完成一起保存。
+  const COMPONENTS = [
+    { key: 'modelApi', name: '模型 API', hint: '用你自己的模型生成桌宠台词。' },
+    { key: 'handoff', name: 'Handoff / Takeover', hint: '把一个 AI 的会话交给另一个接着做。' },
+    { key: 'pm', name: 'Project Team PM', hint: '在快捷面板里看项目进度、任务树和验收。' },
+  ];
 
-  function mount({ cfg, meta, invoke, apply, done }) {
-    if (!meta.setupNeeded) return;
+  // 自动打开只认真正的首次配置：老配置由主进程把 setupWizardDone 迁移成 true。
+  function shouldOpen(cfg, meta) {
+    if (meta && meta.setupNeeded === false) return false;
+    return !(cfg && (cfg.setupWizardDone === true || cfg.setupGuideSeen === true));
+  }
+
+  function mount({ cfg, meta, invoke, apply, done, reopen }) {
+    if (!reopen && !shouldOpen(cfg, meta)) return;
     const clone = x => JSON.parse(JSON.stringify(x));
     const host = document.createElement('div');
     host.className = 'setup-guide setup-wizard';
     host.innerHTML = `<div class="wizard-inner">
-      <div class="wizard-head"><h2>先连上一个额度来源</h2></div>
-      <section id="wizard-provider"></section>
+      <div class="wizard-head"><p class="wizard-step" id="wizard-step"></p><h2 id="wizard-title"></h2></div>
+      <section id="wizard-basics">
+        <ul class="guide-points">
+          <li><b>看额度</b>：桌宠旁边显示当前工具的余额、窗口用量和消耗速度；点角色弹气泡。</li>
+          <li><b>用面板</b>：悬停角色右上角的「⋯」打开快捷面板；「项目进度」里是六泳道驾驶舱和验收。</li>
+          <li><b>换工具</b>：双击角色打开当前工具，右键角色或托盘图标打开菜单。</li>
+          <li><b>收提醒</b>：额度重置、送额度、模型上新和更新消息分开开关；安静模式只在用工具时提醒。</li>
+        </ul>
+        <p class="hint">这个引导随时可以跳过；之后在「设置 → 关于 → 首次使用引导」里重开。</p>
+      </section>
+      <section id="wizard-components" hidden>
+        <p class="hint">不装扩展也能用额度和提醒。装好扩展包后勾选启用，重启 ToolPerch 生效；之后在「扩展组件」里随时改。</p>
+        <div id="wizard-component-list"></div>
+      </section>
+      <section id="wizard-provider" hidden></section>
       <p id="wizard-msg" class="hint" role="status"></p>
       <div class="guide-actions wizard-actions">
-        <button id="wizard-skip">稍后设置</button>
-        <button id="wizard-next" class="primary">完成设置</button>
+        <button id="wizard-back" hidden>上一步</button>
+        <button id="wizard-skip">跳过引导</button>
+        <button id="wizard-next" class="primary">下一步</button>
       </div>
     </div>`;
     document.body.append(host);
     document.body.classList.add('wizard-open');
     const $ = s => host.querySelector(s);
-    let busy = false, providerIndex = 0, draft = null, verified = false;
+    let step = 0, busy = false, providerIndex = 0, draft = null, verified = false;
 
+    // 首次显示就算看过：关掉设置窗口也不会下次再弹；老用户由主进程迁移拦住。
+    if (!reopen) {
+      cfg.setupGuideSeen = true;
+      cfg.setupWizardDone = true;
+      try {
+        const pending = invoke('config:set', { setupGuideSeen: true, setupWizardDone: true });
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+      } catch { /* 去重标记写失败不影响引导本身 */ }
+    }
+
+    // ---------- 可选组件 ----------
+    function componentStatus(info, key) {
+      if (!info || !info.installed) {
+        return {
+          disabled: key !== 'pm',
+          text: key === 'pm' ? '未找到 PM CLI；装好独立 PM 后重启再启用。' : '未安装；下载扩展包并重启后再启用。',
+        };
+      }
+      const selected = cfg.components?.[key] === true;
+      return { disabled: false, text: info.available ? '已启用' : selected ? '已选中，保存后启用' : '已安装，未启用' };
+    }
+    function renderComponents() {
+      const list = $('#wizard-component-list');
+      list.replaceChildren();
+      for (const c of COMPONENTS) {
+        const info = (meta && meta.components && meta.components[c.key]) || null;
+        const status = componentStatus(info, c.key);
+        const label = document.createElement('label');
+        label.className = 'guide-component' + (status.disabled ? ' muted' : '');
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.dataset.guideComponent = c.key;
+        input.dataset.guideLocked = status.disabled ? '1' : '0';
+        input.checked = !status.disabled && cfg.components?.[c.key] === true;
+        input.disabled = status.disabled;
+        const body = document.createElement('span');
+        body.className = 'guide-component-body';
+        const name = document.createElement('b');
+        name.textContent = c.name;
+        const text = document.createElement('span');
+        text.className = 'hint';
+        text.textContent = c.hint + ' ' + status.text;
+        body.append(name, text);
+        label.append(input, body);
+        list.append(label);
+      }
+    }
+
+    // ---------- 额度来源 ----------
     function renderProvider() {
-      const host2 = $('#wizard-provider');
-      host2.innerHTML = `<p class="hint">选择来源，填写信息，测试成功后启用。只查询额度，不发送聊天或生成内容。这一步也可以跳过，之后在「账号与额度」里连。</p>
+      const box = $('#wizard-provider');
+      box.innerHTML = `<p class="hint">选择来源，填写信息，测试成功后启用。只查询额度，不发送聊天或生成内容。这一步也可以跳过，之后在「账号与额度」里连。</p>
         <label>选择来源 <select id="guide-source"></select></label><div id="guide-auth"></div><div id="guide-fields" class="guide-fields"></div>
         <p id="guide-help" class="hint"></p>
         <div class="wizard-test-row"><button id="guide-test">测试连接</button><span id="guide-result" class="hint" role="status" aria-live="polite">填写后先测试一下，确认能读到余额或额度。</span></div>`;
       const options = [];
-      cfg.providers.forEach((p, i) => { const o = document.createElement('option'); o.value = i; o.textContent = TITLES[p.type] || p.name; $('#guide-source').append(o); options.push(i); });
-      $('#guide-source').onchange = () => { providerIndex = Number($('#guide-source').value); draft = clone(cfg.providers[providerIndex]); verified = false; renderFields(); };
+      (cfg.providers || []).forEach((p, i) => { const o = document.createElement('option'); o.value = i; o.textContent = TITLES[p.type] || p.name; $('#guide-source').append(o); options.push(i); });
+      $('#guide-source').onchange = () => { providerIndex = Number($('#guide-source').value); draft = clone((cfg.providers || [])[providerIndex] || {}); verified = false; renderFields(); };
       $('#guide-test').onclick = testProvider;
-      if (!cfg.providers.length) { host2.querySelector('#guide-source').closest('label').textContent = '没有可用的额度来源，稍后在设置里添加。'; }
-      providerIndex = options[0] || 0; draft = clone(cfg.providers[providerIndex] || {}); renderFields();
+      if (!(cfg.providers || []).length) { box.querySelector('#guide-source').closest('label').textContent = '没有可用的额度来源，稍后在设置里添加。'; }
+      providerIndex = options[0] || 0; draft = clone((cfg.providers || [])[providerIndex] || {}); renderFields();
     }
     function invalidate() { verified = false; $('#guide-result').textContent = '信息已修改，请重新测试。'; }
     function renderFields() {
@@ -71,30 +152,65 @@
       finally { lock(false); }
     }
 
-    function lock(v) { busy = v; host.querySelectorAll('input,select,button').forEach(e => { e.disabled = v; }); }
+    // ---------- 步骤与完成 ----------
+    function showStep(next) {
+      step = Math.max(0, Math.min(STEPS.length - 1, next));
+      ['#wizard-basics', '#wizard-components', '#wizard-provider'].forEach((selector, index) => { $(selector).hidden = index !== step; });
+      $('#wizard-back').hidden = step === 0;
+      $('#wizard-next').textContent = step === STEPS.length - 1 ? '完成设置' : '下一步';
+      $('#wizard-step').textContent = '第 ' + (step + 1) + ' 步 / 共 ' + STEPS.length + ' 步 · ' + STEPS[step].label;
+      $('#wizard-title').textContent = STEPS[step].title;
+      $('#wizard-msg').textContent = '';
+    }
+    function lock(v) {
+      busy = v;
+      host.querySelectorAll('input,select,button').forEach(e => {
+        if (v) { e.disabled = true; return; }
+        e.disabled = e.dataset.guideComponent ? e.dataset.guideLocked === '1' : false;
+      });
+    }
+    function selectedComponents() {
+      const components = { ...(cfg.components || {}) };
+      let changed = false;
+      for (const input of host.querySelectorAll('[data-guide-component]')) {
+        const key = input.dataset.guideComponent;
+        // 没装扩展的项保持原值，别因为复选框禁用就把已有选择抹掉。
+        if (input.disabled) continue;
+        if (components[key] !== input.checked) { components[key] = input.checked; changed = true; }
+      }
+      return changed ? components : null;
+    }
     async function finish(skip) {
       if (busy) return;
-      lock(true);
-      $('#wizard-msg').textContent = '正在保存…';
-      try {
-        const patch = { setupWizardDone: true };
-        if (!skip && verified && draft && cfg.providers[providerIndex]) {
+      const patch = { setupWizardDone: true, setupGuideSeen: true };
+      if (!skip) {
+        if (verified && draft && (cfg.providers || [])[providerIndex]) {
           const providers = clone(cfg.providers);
           providers[providerIndex] = { ...draft, enabled: true };
           patch.providers = providers;
         }
+        const components = selectedComponents();
+        if (components) patch.components = components;
+      }
+      lock(true);
+      $('#wizard-msg').textContent = '正在保存…';
+      try {
         await apply(patch);
         close(); done();
       } catch (e) { $('#wizard-msg').textContent = '保存失败：' + e.message; lock(false); }
     }
     function close() { document.body.classList.remove('wizard-open'); host.remove(); }
 
+    $('#wizard-back').onclick = () => { if (step > 0) showStep(step - 1); };
     $('#wizard-skip').onclick = () => finish(true);
-    $('#wizard-next').onclick = () => finish(false);
+    $('#wizard-next').onclick = () => { if (step < STEPS.length - 1) showStep(step + 1); else finish(false); };
+    // 三个步骤都先渲染进 DOM（后两步隐藏）：首步就能拿到额度来源，切步骤不用重渲染丢输入。
     renderProvider();
+    renderComponents();
+    showStep(0);
   }
 
-  const api = { usable, fieldsFor, mount };
+  const api = { usable, fieldsFor, shouldOpen, mount };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PetOnboarding = api;
 })(typeof globalThis === 'object' ? globalThis : this);

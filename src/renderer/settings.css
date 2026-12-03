@@ -171,6 +171,15 @@ body.wizard-open #nav{opacity:.45;pointer-events:none}
 .setup-wizard .wizard-test-row{display:flex;align-items:center;gap:12px;margin-top:14px}
 .setup-wizard .wizard-actions{position:sticky;bottom:0;background:linear-gradient(transparent,var(--page) 32%);padding:24px 0 8px}
 .setup-wizard #guide-result{margin:0}
+/* 三小步引导：基础功能清单、可选组件行。沿用现有 .setup-guide/.wizard-* 配色，不加新视觉体系。 */
+.setup-wizard .guide-points{margin:8px 0 0;padding-left:20px;line-height:1.8}
+.setup-wizard .guide-points li{margin:2px 0}
+.setup-wizard .guide-points b{font-weight:700}
+.setup-wizard .guide-component{display:flex;flex-direction:row;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;margin:6px 0;background:var(--surface);font-weight:400}
+.setup-wizard .guide-component input[type=checkbox]{flex:none;margin:3px 0 0;min-height:0}
+.setup-wizard .guide-component-body{display:flex;flex-direction:column;gap:2px;min-width:0}
+.setup-wizard .guide-component .hint{margin:0;font-size:11px;line-height:1.55}
+.setup-wizard .guide-component.muted{opacity:.55}
 @media(max-width:720px){.setup-wizard{padding:24px 18px 48px}.setup-wizard h2{font-size:22px}}
 
 @media(max-width: 800px) {
