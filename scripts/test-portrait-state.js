@@ -214,6 +214,8 @@ test('the renderer expires a portrait in place, falls back to the same base and 
       config: { appearance: {} },
     },
     img, character: 'zcode', imgSrc: 'zcode.png', portraitTimer: null, gifTimer: 1,
+    // T-056 的临时预览变量声明在 pet.js 顶部的 IIFE 里，不在被抽取的块内，夹具要显式给出。
+    previewCharacter: '', previewHost: '',
     bubbleMode: 'random', alphaCtx: { existing: true }, alphaBox: {}, reportBox() {},
     root: { classList: { add: () => hops++ } }, window: { PetPortrait: portraitState },
   });
@@ -235,6 +237,45 @@ test('the renderer expires a portrait in place, falls back to the same base and 
   img.onerror();
   assert.deepEqual(updates.map((file) => file.split('/').at(-1)), ['rest.png', 'zcode.png', 'retry.png', 'zcode.png']);
   assert.equal(ctx.gifTimer, 1);
+});
+
+test('hover preview shows the host base portrait and never borrows the foreground rest state', () => {
+  const clock = simulateTimers();
+  const updates = [];
+  let timestamp = now;
+  const img = { set src(url) { updates.push(url); }, getAttribute: () => '' };
+  const ctx = vm.createContext({
+    ...clock,
+    Date: { now: () => timestamp },
+    data: {
+      character: 'zcode',
+      characterImages: {
+        zcode: 'zcode.png', 'zcode-rest': 'rest.png',
+        'deepseek-classic': 'whale.png', 'deepseek-classic-rest': 'whale-rest.png',
+      },
+      config: { appearance: {} },
+    },
+    img, character: 'zcode', imgSrc: 'zcode.png', portraitTimer: null, gifTimer: 0,
+    previewCharacter: '', previewHost: '',
+    bubbleMode: 'random', alphaCtx: {}, alphaBox: {}, reportBox() {},
+    root: { classList: { add: () => {}, remove: () => {} } }, window: { PetPortrait: portraitState },
+  });
+  evaluateBlock(renderer, '  function activePortrait(', '  function applyColors(', ctx);
+  const draw = () => vm.runInContext('updatePortrait()', ctx);
+  const files = () => updates.map((file) => file.split('/').at(-1));
+
+  ctx.data.portrait = { variant: 'rest', expiresAt: timestamp + 10 };
+  draw();
+  assert.deepEqual(files(), ['rest.png']);
+  // 悬停别的宿主只换基础立绘：不借前台 zcode 的休息变体。
+  ctx.previewCharacter = 'deepseek';
+  draw();
+  assert.deepEqual(files(), ['rest.png', 'whale.png']);
+  // 预览结束回前台角色；此时 zcode 的休息状态已过期，回退基础立绘。
+  timestamp += 10;
+  ctx.previewCharacter = '';
+  draw();
+  assert.deepEqual(files(), ['rest.png', 'whale.png', 'zcode.png']);
 });
 
 test('Gemini activity requires a terminal title and preserves an exact foreground identity for live summaries', () => {

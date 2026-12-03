@@ -25,15 +25,20 @@
   };
   const assetsDir = (window.pet && window.pet.assetsDir ? window.pet.assetsDir : '').replace(/\\/g, '/');
   const warmedFaces = new Set();
-  const faceUrl = (character) => {
+  // 自定义立绘可能损坏或指向不可解码的文件；解码失败时退回包内同名立绘，
+  // 两者都不可用才显示首字母，不能让一张坏图把可用立绘永久挡掉。
+  function faceUrls(character) {
     const id = String(character || '').toLowerCase();
     // 主进程下发的 characterImages 是唯一权威：包含 asar 包内路径和用户自定义图。
     const mapped = model && model.characterImages
       ? (model.characterImages[id] || model.characterImages[character]) : '';
-    const file = mapped || (FACE_FILE[id] ? assetsDir + '/characters/' + FACE_FILE[id] + '.png'
-      : (/^[a-z0-9_-]+$/i.test(id) ? assetsDir + '/characters/' + id + '.png' : ''));
-    return file ? encodeURI('file:///' + String(file).replace(/^\/+/, '')) : '';
-  };
+    const builtin = FACE_FILE[id] ? assetsDir + '/characters/' + FACE_FILE[id] + '.png'
+      : (/^[a-z0-9_-]+$/i.test(id) ? assetsDir + '/characters/' + id + '.png' : '');
+    return [mapped, builtin]
+      .filter((file, index, list) => file && list.indexOf(file) === index)
+      .map((file) => encodeURI('file:///' + String(file).replace(/^\/+/, '')));
+  }
+  const faceUrl = (character) => faceUrls(character)[0] || '';
   function warmFaces(entries) {
     for (const entry of entries || []) {
       const url = faceUrl(entry.character);
@@ -373,7 +378,8 @@
 
     const ring = document.createElement('span');
     ring.className = 'ring';
-    const url = faceUrl(entry.character);
+    // 第一张是自定义/包内首选立绘，后面是解码失败时的回退候选。
+    const faces = faceUrls(entry.character);
     // 图片解码前先显示首字母，避免慢加载/坏图时头像框空白或露出破图图标；load 后自动换图。
     node.dataset.mono = '1';
     const img = document.createElement('img');
@@ -382,10 +388,16 @@
     img.draggable = false;
     img.decoding = 'async';
     img.loading = 'eager';
-    img.hidden = !url;
+    img.hidden = !faces.length;
+    let faceIndex = 0;
     img.addEventListener('load', () => { img.hidden = false; delete node.dataset.mono; });
-    img.addEventListener('error', () => { img.hidden = true; node.dataset.mono = '1'; });
-    if (url) img.src = url;
+    img.addEventListener('error', () => {
+      const next = faces[faceIndex + 1];
+      if (next) { faceIndex += 1; img.src = next; return; }
+      img.hidden = true;
+      node.dataset.mono = '1';
+    });
+    if (faces.length) img.src = faces[0];
     const mono = document.createElement('span');
     mono.className = 'mono';
     mono.textContent = initial(entry.label, entry.character);
