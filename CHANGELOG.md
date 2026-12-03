@@ -1,5 +1,16 @@
 # 更新记录
 
+## 2.0.2 · 2026-12-04
+
+接入 Kimi API 额度、按实际模型切换立绘，并把官方 harness / 模型 API / 中转的归源与显示规则梳理清楚。
+
+- 空闲占用：2.0.1 的呼吸改回**可见**的自适应节奏 —— 插电且系统负载低时连续 4fps 缓慢起伏（整机空闲约 4–8%、GPU 1–2%）；电池或系统负载 ≥60% 自动退回省电脉冲（约 4%）；页面隐藏/系统减动效时完全停止。
+- Kimi API：新增 `moonshot` 数据源（Moonshot/Kimi 开放平台），查询 `/v1/users/me/balance` 显示余额与赠送余额；启动时从 ZCode 的 provider 配置自动补种（幂等，可在设置里停用/删除）。
+- 归源规则：ZCode 按**实际 providerId** 选额度源 —— `moonshot-kimi` → Kimi API、`account:zai-*`/`builtin:zai*` → Z.ai 计划、`deepseek` → DeepSeek；中转站（superahhilai/new-provider/自定义）不再因为模型名含 Kimi/GLM/DeepSeek 就被归到官方或直连账户。Kimi 桌面版继续作为独立的官方源，不会被 ZCode 借用。
+- 立绘：桌宠立绘跟随**实际模型**——ZCode 里用 Kimi K3 显示 Kimi 娘、用 GLM 显示 ZCode 娘、用 DeepSeek 显示 DeepSeek 娘；点击桌宠仍启动当前 harness（ZCode），不会因为立绘是 Kimi 娘就去启动 Kimi Work。
+- 显示：新增 `[官方]` / `[API]` / `[中转]` 类型徽标，统一用于桌宠气泡、额度面板、值守条悬停卡与设置页；排他 harness（Kimi Work、Codex、Cursor）只配官方源并标「仅官方」，Kimi Work 永远不挂 Kimi API；官方额度读不到时显示「官方额度不可读」，不再误写成「没额度」；当前宿主的悬停卡改用实时匹配的额度源与余额。
+- 发布校验：404 项回归测试通过。
+
 ## 2.0.1 · 2026-12-04
 
 空闲占用专项：桌宠常驻时 CPU/内存过高的问题修复（实测空闲 CPU 26.7%→4.6%，工作集 804→307 MB）。
