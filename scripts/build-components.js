@@ -140,10 +140,29 @@ function writeExtension(root, workspace, output, catalog, id) {
     'To remove it, open Uninstall.cmd and restart ToolPerch. Your settings are kept.\r\n');
   const label = id === 'model-api' ? 'Model-API' : 'Handoff';
   const name = 'ToolPerch-' + label + '-' + catalog.appVersion + '.zip';
-  const archive = path.join(workspace, name);
-  archiveDirectory(stage, archive);
-  fs.copyFileSync(archive, path.join(output, name));
+  archiveDirectory(stage, path.join(output, name));
   return name;
+}
+
+function promoteEditions(staged, editions, previous) {
+  if (fs.existsSync(editions)) {
+    if (!fs.lstatSync(editions).isDirectory()) throw new Error('Invalid editions directory: ' + editions);
+    fs.renameSync(editions, previous);
+  }
+  try {
+    fs.renameSync(staged, editions);
+  } catch (error) {
+    if (fs.existsSync(previous)) {
+      try {
+        fs.renameSync(previous, editions);
+      } catch (restoreError) {
+        throw new Error('Could not restore the previous release; it is preserved at ' + previous, {
+          cause: new AggregateError([error, restoreError])
+        });
+      }
+    }
+    throw error;
+  }
 }
 
 function stageRelease(root, pkg, componentFiles, { directoryOnly = false } = {}) {
@@ -155,6 +174,9 @@ function stageRelease(root, pkg, componentFiles, { directoryOnly = false } = {})
   const canonicalDist = fs.realpathSync(dist);
   if (path.dirname(canonicalDist) !== fs.realpathSync(root)) throw new Error('Invalid release output directory.');
   const workspace = fs.mkdtempSync(path.join(dist, '.components-'));
+  const staged = path.join(workspace, 'editions');
+  const previous = path.join(workspace, 'previous-editions');
+  let promoted = false;
   try {
     const koffiSource = path.join(root, KOFFI_NATIVE.from, 'koffi.node');
     let koffiSize = 0;
@@ -179,29 +201,37 @@ function stageRelease(root, pkg, componentFiles, { directoryOnly = false } = {})
     } finally {
       fs.closeSync(fd);
     }
-    fs.mkdirSync(editions, { recursive: true });
-    fs.copyFileSync(basePath, path.join(editions, baseName));
-    const files = [baseName, ...COMPONENT_IDS.map(id => writeExtension(root, workspace, editions, catalog, id))];
-    execFileSync(process.execPath, [path.join(root, 'scripts', 'installer-latest.js')], { cwd: root, stdio: 'inherit', windowsHide: true });
-    fs.copyFileSync(path.join(output, 'setup.exe'), path.join(editions, 'setup.exe'));
-    files.push('setup.exe');
-    const manifest = { version: pkg.version, files: files.map(name => {
-      const file = path.join(editions, name);
+    fs.mkdirSync(staged);
+    const base = { bytes: fs.statSync(basePath).size, sha256: sha256(basePath) };
+    fs.copyFileSync(basePath, path.join(staged, baseName));
+    fs.copyFileSync(basePath, path.join(staged, 'setup.exe'));
+    const extensions = COMPONENT_IDS.map(id => writeExtension(root, workspace, staged, catalog, id));
+    const extensionEntries = extensions.map(name => {
+      const file = path.join(staged, name);
       return { name, bytes: fs.statSync(file).size, sha256: sha256(file) };
-    }) };
+    });
+    const manifest = {
+      version: pkg.version,
+      files: [{ name: baseName, ...base }, ...extensionEntries, { name: 'setup.exe', ...base }]
+    };
     for (const { name, sha256: checksum } of manifest.files) {
-      fs.writeFileSync(path.join(editions, name + '.sha256'), checksum + '  ' + name + '\n');
+      fs.writeFileSync(path.join(staged, name + '.sha256'), checksum + '  ' + name + '\n');
     }
-    fs.writeFileSync(path.join(editions, 'SHA256SUMS.txt'),
+    fs.writeFileSync(path.join(staged, 'SHA256SUMS.txt'),
       manifest.files.map(file => file.sha256 + '  ' + file.name).join('\n') + '\n');
-    writeJson(path.join(editions, 'RELEASE_MANIFEST.json'), manifest);
+    writeJson(path.join(staged, 'RELEASE_MANIFEST.json'), manifest);
+    fs.copyFileSync(basePath, path.join(output, 'setup.exe'));
+    fs.copyFileSync(path.join(staged, 'setup.exe.sha256'), path.join(output, 'setup.exe.sha256'));
+    promoteEditions(staged, editions, previous);
+    promoted = true;
     return manifest;
   } finally {
     if (path.dirname(fs.realpathSync(workspace)) !== canonicalDist || !path.basename(workspace).startsWith('.components-')) {
       throw new Error('Invalid temporary release directory');
     }
-    fs.rmSync(workspace, { recursive: true, force: true });
+    // Preserve the old batch if both promotion and rollback failed.
+    if (promoted || !fs.existsSync(previous)) fs.rmSync(workspace, { recursive: true, force: true });
   }
 }
 
-module.exports = { componentCatalog, extensionOnlyFiles, installationName, installerConfig, stageRelease, sha256, KOFFI_NATIVE, verifyKoffiNative };
+module.exports = { componentCatalog, extensionOnlyFiles, installationName, installerConfig, promoteEditions, stageRelease, sha256, KOFFI_NATIVE, verifyKoffiNative };
