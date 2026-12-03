@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const activity = require('../src/main/activity');
 const { diffSnapshots } = require('../src/main/notify');
 const gifts = require('../src/main/gifts');
@@ -369,4 +370,23 @@ test('DSH NEXT resolves registered workspaces by full path and refuses ambiguous
   assert.equal(draft.registeredWorkspace(project, home), null);
   fs.writeFileSync(path.join(home, 'storages', 'workspace.json'), '{broken');
   assert.equal(draft.registeredWorkspace(project, home), null);
+});
+
+test('provider add-source dropdown groups official harness, model APIs and relays', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/settings.js'), 'utf8');
+  const ctx = vm.createContext({
+    meta: { types: require('../src/main/providers').TYPE_META },
+    esc: (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
+  });
+  vm.runInContext(source.slice(source.indexOf('  const FAMILY_GROUPS'), source.indexOf('  function providerCard(')), ctx);
+  const html = vm.runInContext('providerTypeOptions()', ctx);
+  const groups = ['官方 harness', '模型 API', '中转与自定义'];
+  for (const label of groups) assert.match(html, new RegExp('<optgroup label="' + label + '">'));
+  assert.ok(html.indexOf(groups[0]) < html.indexOf(groups[1]) && html.indexOf(groups[1]) < html.indexOf(groups[2]),
+    '分组按官方 → API → 中转排列');
+  assert.match(html, /<option value="kimi">Kimi 桌面版/);
+  assert.match(html, /<option value="moonshot">Kimi API/);
+  assert.match(html, /<option value="deepseek">DeepSeek/);
+  assert.match(html, /<option value="newapi">中转站/);
+  assert.equal((html.match(/<option /g) || []).length, Object.keys(ctx.meta.types).length, '每个类型只出现一次');
 });

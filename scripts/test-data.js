@@ -2736,6 +2736,257 @@ test('zcode quota route follows model switches recorded in the local ZCode DB', 
   assert.deepEqual(detectQuotaRoutes({ providers }, { home, env }).zcode, { mode: 'matched', id: 'zhipu-app' });
 });
 
+test('zcode quota attribution follows the actual providerId instead of the model name', (t) => {
+  const { detectQuotaRoutes, zcodeVendor } = require('../src/main/quota-route');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-kimi-route-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+
+  // providerId → 厂商：只有能确认的第一方 providerId 才算厂商。
+  assert.equal(zcodeVendor('moonshot-kimi'), 'kimi');
+  assert.equal(zcodeVendor('kimi-code-cn'), 'kimi');
+  assert.equal(zcodeVendor('moonshot-kimi'), 'kimi');
+  assert.equal(zcodeVendor('account:zai-individual-coding-plan'), 'zhipu');
+  assert.equal(zcodeVendor('builtin:bigmodel-standard-api'), 'zhipu');
+  assert.equal(zcodeVendor('deepseek'), 'deepseek');
+  assert.equal(zcodeVendor('deepseek:chat'), 'deepseek');
+  for (const id of ['superahhilai', 'new-provider', '3f1a6c1e-2f6e-4f0e-9d2b-8d4a6f0c1b77', 'openai', 'anthropic', '']) {
+    assert.equal(zcodeVendor(id), null, id || '(empty)');
+  }
+
+  const providers = [
+    // 桌面版排前面：ZCode 用 Kimi 时不能因为角色相同就落到桌面版。
+    { id: 'kimi-local', type: 'kimi', enabled: true, character: 'kimi' },
+    { id: 'kimi-api', type: 'moonshot', enabled: true, character: 'kimi', baseUrl: 'https://api.moonshot.cn', apiKey: 'sk-test' },
+    { id: 'relay-kimi', type: 'newapi', enabled: true, character: 'zcode', baseUrl: 'https://superahhilai.top', apiKey: 'relay-key' },
+  ];
+  const env = { ZCODE_BASE_URL: 'https://zcode.z.ai' };
+  const detect = (model, extra = {}) => detectQuotaRoutes({ providers }, { home, env, zcodeModel: model, ...extra });
+
+  // Kimi API 记录（providerId=moonshot-kimi）→ moonshot 源；绝不能 matched Kimi 桌面版。
+  assert.deepEqual(detect({ provider: 'moonshot-kimi', modelId: 'kimi-k3' }).zcode, { mode: 'matched', id: 'kimi-api' });
+  // 只有桌面版、没有 Kimi API 源时，如实未匹配，不拿桌面版本地数据冒充 ZCode 额度。
+  assert.deepEqual(detectQuotaRoutes({ providers: [providers[0]] }, {
+    home, env, zcodeModel: { provider: 'moonshot-kimi', modelId: 'kimi-k3' },
+  }).zcode, { mode: 'unmatched' });
+  // 中转站 providerId + Kimi 模型、没有匹配 Key：manual，不猜 Kimi API。
+  assert.deepEqual(detect({ provider: 'superahhilai', modelId: 'kimi-k3' }).zcode, { mode: 'manual' });
+  assert.deepEqual(detect({ provider: '3f1a6c1e-2f6e-4f0e-9d2b-8d4a6f0c1b77', modelId: 'GLM-5.3-Flash' }).zcode, { mode: 'manual' });
+  // 中转站 Key+baseUrl 匹配时仍 matched 中转站（归源以实际凭据为准）。
+  assert.deepEqual(detect({ provider: 'superahhilai', modelId: 'kimi-k3' }, {
+    env: { ZCODE_BASE_URL: 'https://superahhilai.top', ZCODE_API_KEY: 'relay-key' },
+  }).zcode, { mode: 'matched', id: 'relay-kimi' });
+  // 无模型时才允许按 ZCode 的 base 地址兜底到 Moonshot。
+  assert.deepEqual(detect(null, { env: { ZCODE_BASE_URL: 'https://api.moonshot.cn/v1' } }).zcode, { mode: 'matched', id: 'kimi-api' });
+  assert.deepEqual(detectQuotaRoutes({ providers: [providers[0]] }, {
+    home, env: { ZCODE_BASE_URL: 'https://api.moonshot.cn/v1' }, zcodeModel: null,
+  }).zcode, { mode: 'unmatched' });
+});
+
+test('zcode model mapping keeps the character by model but the vendor only by providerId', (t) => {
+  const hostModel = require('../src/main/host-model');
+  const kimi = hostModel.mapModel('kimi-k3', 'moonshot-kimi');
+  assert.equal(kimi.character, 'kimi');
+  assert.equal(kimi.vendor, 'kimi');
+  assert.equal(kimi.provider, 'kimi');
+  assert.equal(kimi.label, 'ZCode · Kimi K3');
+  assert.equal(hostModel.mapModel('k3', 'moonshot-kimi').character, 'kimi');
+  assert.equal(hostModel.mapModel('kimi-k3', 'kimi-code-cn').vendor, 'kimi');
+
+  // 中转站下模型名仍决定立绘，但 vendor 为空：额度不能记到第一方厂商。
+  for (const [model, character] of [['GLM-5.3-Flash', 'zcode'], ['kimi-k3', 'kimi'], ['deepseek-flash', 'deepseek']]) {
+    const relay = hostModel.mapModel(model, 'superahhilai');
+    assert.equal(relay.character, character, model);
+    assert.equal(relay.vendor, null, model);
+    assert.equal(relay.provider, 'superahhilai', model);
+  }
+
+  let DatabaseSync;
+  try { ({ DatabaseSync } = require('node:sqlite')); } catch (_) { t.skip('node:sqlite unavailable'); return; }
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-kimi-db-'));
+  const file = path.join(home, '.zcode', 'cli', 'db', 'db.sqlite');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  let db = null;
+  t.after(() => {
+    if (db) { try { db.close(); } catch (_) { /* 已关闭 */ } }
+    hostModel.clearCache();
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  db = new DatabaseSync(file);
+  db.exec('create table session (id text primary key, time_updated integer)');
+  db.exec('create table message (session_id text, time_created integer, data text)');
+  db.prepare('insert into session (id, time_updated) values (?, ?)').run('s1', 10);
+  const append = (at, modelId, providerId) => db.prepare('insert into message (session_id, time_created, data) values (?, ?, ?)')
+    .run('s1', at, JSON.stringify({ role: 'assistant', modelId, providerId }));
+
+  append(1000, 'kimi-k3', 'moonshot-kimi');
+  hostModel.clearCache();
+  const latest = hostModel.latest({ home });
+  assert.equal(latest.character, 'kimi');
+  assert.equal(latest.vendor, 'kimi');
+  assert.equal(latest.provider, 'kimi');
+
+  append(2000, 'GLM-5.3-Flash', 'superahhilai');
+  hostModel.clearCache();
+  const relay = hostModel.latest({ home });
+  assert.equal(relay.character, 'zcode');
+  assert.equal(relay.vendor, null);
+  assert.equal(relay.provider, 'superahhilai');
+});
+
+test('Kimi API balance parsing accepts the real response and never fabricates amounts', async () => {
+  const moonshot = require('../src/main/providers/moonshot');
+  assert.equal(moonshot.normBase('https://api.moonshot.cn/v1/'), 'https://api.moonshot.cn');
+  assert.equal(moonshot.normBase('https://api.moonshot.cn/anthropic'), 'https://api.moonshot.cn');
+  assert.equal(moonshot.normBase('https://api.kimi.com/coding/v1'), 'https://api.kimi.com');
+  assert.equal(moonshot.normBase('api.kimi.ai/v1'), 'https://api.kimi.ai');
+  assert.equal(moonshot.normBase(''), 'https://api.moonshot.cn');
+  assert.equal(moonshot.normBase(undefined), 'https://api.moonshot.cn');
+
+  assert.deepEqual(moonshot.parseBalance({
+    code: 0,
+    data: { available_balance: 61.238308, voucher_balance: 13.11916, cash_balance: 48.11915 },
+    status: true,
+  }), { balance: 61.238308, granted: 13.11916, toppedUp: 48.11915, currency: 'CNY' });
+  assert.equal(moonshot.parseBalance({ code: 0, data: { voucher_balance: 1 }, status: true }), null);
+  assert.equal(moonshot.parseBalance({ code: 0, data: null, status: false }), null);
+  assert.equal(moonshot.parseBalance(null), null);
+
+  const impl = mockedModule('src/main/providers/moonshot.js', { '../http': httpMock(async (url) => url.includes('/v1/models')
+    ? response({ data: [{ id: 'kimi-k3' }, { id: 'kimi-k2' }] })
+    : response({ code: 0, data: { available_balance: 61.238308, voucher_balance: 13.11916, cash_balance: 48.11915 }, status: true })) });
+  const ok = await impl.fetchSnapshot({ apiKey: 'sk-test', baseUrl: 'https://api.moonshot.cn/anthropic/' }, { wantModels: true });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.kind, 'balance');
+  assert.equal(ok.currency, 'CNY');
+  assert.equal(ok.balance, 61.238308);
+  assert.equal(ok.granted, 13.11916);
+  assert.equal(ok.toppedUp, 48.11915);
+  assert.equal(ok.lines[0], 'Kimi API 余额 ¥61.24');
+  assert.match(ok.lines[1], /其中赠送 ¥13\.12/);
+  assert.deepEqual(ok.models, ['kimi-k2', 'kimi-k3']);
+  assert.equal((await impl.fetchSnapshot({})).error, '未配置 API Key');
+
+  const denied = mockedModule('src/main/providers/moonshot.js', {
+    '../http': httpMock(async () => response({ error: { message: 'Invalid Authentication' } }, false, 401)),
+  });
+  const bad = await denied.fetchSnapshot({ apiKey: 'sk-test' });
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /余额接口 HTTP 401/);
+  assert.match(bad.error, /Invalid Authentication/);
+
+  const kimiCode = mockedModule('src/main/providers/moonshot.js', {
+    '../http': httpMock(async () => response({ error: { message: 'not found' } }, false, 404)),
+  });
+  const missing = await kimiCode.fetchSnapshot({ apiKey: 'sk-test', baseUrl: 'https://api.kimi.com/coding/v1' });
+  assert.match(missing.error, /余额接口 HTTP 404/);
+  assert.match(missing.error, /Kimi Code 订阅未提供余额接口/);
+});
+
+test('ZCode Kimi API key detection and provider seeding are idempotent', (t) => {
+  const moonshot = require('../src/main/providers/moonshot');
+  assert.equal(moonshot.detectFromZcode({ home: path.join(os.tmpdir(), 'aipet-missing-home-' + Date.now()) }), null);
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-kimi-seed-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const writeRules = (rules) => {
+    const file = path.join(home, '.zcode', 'v2', 'provider_config.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ config: { providerConfigRules: { providerRules: rules } } }));
+  };
+  const rule = (templateId, apiKey = 'test-key', baseUrl) => ({
+    providerId: templateId, templateId, config: { access: { type: 'api', apiKey }, ...(baseUrl ? { api: { type: 'api', baseUrl } } : {}) },
+  });
+
+  // 三种模板 → 各自的余额端点；中间的其它 provider 不能被误认成 Kimi。
+  writeRules([{ providerId: 'superahhilai', config: { access: { apiKey: 'relay-test-key' } } }, rule('moonshot-kimi')]);
+  const cn = moonshot.detectFromZcode({ home });
+  assert.equal(cn.baseUrl, 'https://api.moonshot.cn');
+  assert.equal(cn.apiKey, 'test-key');
+  assert.equal(cn.templateId, 'moonshot-kimi');
+  assert.equal(cn.from, 'ZCode Kimi API');
+  writeRules([rule('kimi-code-cn')]);
+  assert.equal(moonshot.detectFromZcode({ home }).baseUrl, 'https://api.kimi.com');
+  writeRules([rule('kimi-code-intl')]);
+  assert.equal(moonshot.detectFromZcode({ home }).baseUrl, 'https://api.kimi.ai');
+  // rule 自带 baseUrl 时归一化后优先。
+  writeRules([rule('moonshot-kimi', 'test-key', 'https://api.moonshot.cn/anthropic/')]);
+  assert.equal(moonshot.detectFromZcode({ home }).baseUrl, 'https://api.moonshot.cn');
+  // 没 Key 或文件缺失 → null（不补种）。
+  writeRules([rule('moonshot-kimi', '')]);
+  assert.equal(moonshot.detectFromZcode({ home }), null);
+  fs.rmSync(path.join(home, '.zcode'), { recursive: true, force: true });
+  assert.equal(moonshot.detectFromZcode({ home }), null);
+
+  const detected = { baseUrl: 'https://api.moonshot.cn', apiKey: 'test-key' };
+  const list = [];
+  assert.equal(moonshot.seedProvider(list, detected), true);
+  assert.deepEqual(list, [{
+    id: 'kimi-api', type: 'moonshot', name: 'Kimi API', enabled: true, character: 'kimi',
+    baseUrl: 'https://api.moonshot.cn', apiKey: 'test-key', lowBalance: 5, warnPercent: 90,
+  }]);
+  assert.equal(moonshot.seedProvider(list, detected), false, '幂等：已有带 Key 的源不再改动');
+  assert.equal(list.length, 1);
+
+  // 已带 Key 的源完全不动（含手动停用、自定义名称和地址）。
+  const configured = [{ id: 'my-kimi', type: 'moonshot', name: '我的 Kimi', enabled: false, baseUrl: 'https://api.kimi.ai', apiKey: 'keep-test-key' }];
+  assert.equal(moonshot.seedProvider(configured, detected), false);
+  assert.deepEqual(configured, [{ id: 'my-kimi', type: 'moonshot', name: '我的 Kimi', enabled: false, baseUrl: 'https://api.kimi.ai', apiKey: 'keep-test-key' }]);
+
+  // 缺 Key 的默认模板补 Key 并启用；不覆盖已有 baseUrl。
+  const template = [{ id: 'kimi-api', type: 'moonshot', name: 'Kimi API', enabled: false, baseUrl: 'https://api.moonshot.cn', apiKey: '' }];
+  assert.equal(moonshot.seedProvider(template, detected), true);
+  assert.equal(template[0].apiKey, 'test-key');
+  assert.equal(template[0].enabled, true);
+  assert.equal(template[0].baseUrl, 'https://api.moonshot.cn');
+  assert.equal(moonshot.seedProvider([], null), false);
+  assert.equal(moonshot.seedProvider([], { baseUrl: 'https://api.moonshot.cn', apiKey: '' }), false);
+});
+
+test('provider families separate harness subscriptions from model API balances', () => {
+  const { TYPE_META } = require('../src/main/providers');
+  const families = Object.fromEntries(Object.entries(TYPE_META).map(([key, meta]) => [key, meta.family]));
+  assert.deepEqual(
+    Object.fromEntries(['codex', 'claude-oauth', 'cursor', 'gemini', 'kimi', 'zhipu'].map((key) => [key, families[key]])),
+    { codex: 'harness', 'claude-oauth': 'harness', cursor: 'harness', gemini: 'harness', kimi: 'harness', zhipu: 'harness' });
+  assert.equal(families.deepseek, 'api');
+  assert.equal(families.moonshot, 'api');
+  assert.equal(families.newapi, 'relay');
+  assert.equal(families.custom, 'relay');
+  assert.deepEqual(TYPE_META.moonshot, {
+    label: 'Kimi API（Moonshot 开放平台）', fields: ['baseUrl', 'apiKey', 'lowBalance'],
+    kind: 'balance', defaultCharacter: 'kimi', family: 'api',
+  });
+  const seeded = require('../src/main/config').defaultConfig().providers.find((p) => p.type === 'moonshot');
+  assert.ok(seeded, '全新安装也能在设置里选到 Kimi API');
+  assert.equal(seeded.id, 'kimi-api');
+  assert.equal(seeded.enabled, false);
+  assert.equal(seeded.baseUrl, 'https://api.moonshot.cn');
+  assert.equal(seeded.character, 'kimi');
+  assert.equal(seeded.lowBalance, 5);
+});
+
+test('kimi role picks the desktop source while a matched ZCode route brings the Kimi API source', () => {
+  const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const providers = [
+    // 桌面版和 API 源都挂 kimi 角色；类型兜底只能选桌面版。
+    { id: 'kimi-api', type: 'moonshot', name: 'Kimi API', character: 'kimi', enabled: true, baseUrl: 'https://api.moonshot.cn' },
+    { id: 'kimi-local', type: 'kimi', name: 'Kimi', character: 'kimi', enabled: true },
+  ];
+  const ctx = vm.createContext({
+    enabledProviders: () => providers, mascotOf: (id) => id,
+    quotaRoutes: {}, focusedQuotaRoute: () => null,
+    foreground: {}, currentCharacter: 'kimi',
+    lastActivity: { details: {} },
+  });
+  vm.runInContext(main.slice(main.indexOf('function activeProviderIds('), main.indexOf('// ---------- 台词生成')), ctx);
+  assert.deepEqual(Array.from(vm.runInContext('activeProviderIds()', ctx)), ['kimi-local'],
+    'Kimi 角色默认只配 Kimi 桌面版，不把 Kimi API 余额算成桌面版');
+  ctx.foreground = { tool: 'zcode' };
+  ctx.quotaRoutes = { zcode: { mode: 'matched', id: 'kimi-api' } };
+  ctx.focusedQuotaRoute = () => ({ tool: 'zcode', mode: 'matched', id: 'kimi-api' });
+  assert.deepEqual(Array.from(vm.runInContext('activeProviderIds()', ctx)), ['kimi-api'],
+    'ZCode 用 Kimi 时靠 matched route 带入 Kimi API 源');
+});
+
 test('zcode role keeps its own Zhipu plan for rest and card while a deepseek role uses the model balance', () => {
   const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const portraitState = require('../src/shared/portrait-state');
