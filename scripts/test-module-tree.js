@@ -8,6 +8,7 @@ const { execFileSync } = require('node:child_process');
 const { trayPulse, writeAck, readAckLedger, buildCockpit } = require('../src/main/cockpit');
 const { buildModuleTree } = require('../src/main/module-tree');
 const { readModuleProgress, buildTeamboard } = require('../src/main/module-status');
+const { projectTickets } = require('../src/main/project-status');
 const { buildRadar, diffRadar, readAcks, cherryVerdict } = require('../src/main/team-radar');
 
 test('module tree is the project goal, then modules, with one gap line', () => {
@@ -85,6 +86,56 @@ test('module progress keeps modules and drops worker reports', async () => {
   assert.ok(!text.includes('Confirm'));
   fs.rmSync(folder, { recursive: true, force: true });
   await assert.rejects(readModuleProgress('relative', { run() { return {}; } }), /完整目录路径/);
+});
+
+test('project tickets join the worker lease and the module worktree', async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-owners-'));
+  const soon = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const past = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  fs.mkdirSync(path.join(folder, '.team'), { recursive: true });
+  fs.writeFileSync(path.join(folder, '.team', 'tickets.json'), JSON.stringify({
+    tickets: [
+      { id: 'T-001', assignment: { workerId: 'w-a', sessionLabel: '甲会话' } },
+      { id: 'T-002', assignment: { workerId: 'w-b' } },
+      { id: 'T-003', assignment: { workerId: 'w-c' } },
+    ],
+  }));
+  const worktrees = [
+    { path: path.join(folder, 'wt-a'), branch: 'team/a' },
+    { path: path.join(folder, 'wt-b'), branch: 'team/b' },
+  ];
+  const status = {
+    modules: [{ ticketId: 'T-001', branch: 'team/a' }, { ticketId: 'T-002', branch: 'team/b' }],
+    leases: [
+      // 控制面按 `<workerId>:<ticketId>` 记租约；只写 workerId 的旧格式也要认。
+      { ownerId: 'w-a:T-001', expiresAt: soon, paths: ['src/a.js'] },
+      { ownerId: 'w-b', expiresAt: past, paths: ['src/b.js'] },
+      // 同一 worker 另一张工单的租约不能挂到 T-003 上。
+      { ownerId: 'w-c:T-999', expiresAt: soon, paths: ['src/c.js'] },
+    ],
+  };
+  const view = await projectTickets(folder, [
+    { id: 'T-001', title: '甲工单', status: 'working' },
+    { id: 'T-002', title: '乙工单', status: 'working' },
+    { id: 'T-003', title: '丙工单', status: 'working' },
+  ], status, worktrees);
+
+  const first = view.find((ticket) => ticket.id === 'T-001');
+  assert.equal(first.nodeId, 'w-a');
+  assert.equal(first.assignment.workerId, 'w-a');
+  assert.equal(first.assignment.sessionLabel, '甲会话');
+  assert.equal(first.assignment.worktree, worktrees[0].path, '模块分支对应的工作树要挂到工单上');
+  assert.equal(first.assignment.worktreeRegistered, true);
+  assert.equal(first.lease.active, true, 'T-090 复核：<workerId>:<ticketId> 租约必须能显示');
+  assert.equal(first.lease.expiresAt, soon);
+
+  const second = view.find((ticket) => ticket.id === 'T-002');
+  assert.equal(second.lease.active, false, '旧式 workerId 租约也要读，过期就是过期');
+  assert.equal(second.assignment.worktree, worktrees[1].path);
+
+  const third = view.find((ticket) => ticket.id === 'T-003');
+  assert.equal(third.lease, null, '别把同一 worker 其它工单的租约算过来');
+  fs.rmSync(folder, { recursive: true, force: true });
 });
 
 test('teamboard turns workers and hosts into human progress', () => {

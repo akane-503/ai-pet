@@ -390,9 +390,14 @@
       projectMessage.textContent = decision === 'ok'
         ? '已通过 ' + card.id
         : '已记下 ' + card.id + ' 的问题';
-      if (focus) {
-        const next = projectResults.querySelector('.cp-confirm > summary');
-        (next || projectMessage).focus();
+      // 重渲染会把「通过 / 有问题」按钮一起换掉。卡片可能已经换泳道（通过→已落地、
+      // 有问题→卡住）：优先把焦点放回同一张卡；找不到时把状态行变成可聚焦元素，
+      // 不让焦点掉到 body，也不要跳到另一张待确认卡上。
+      if (focus && document.activeElement === document.body) {
+        const acked = findCockpitCard({ id: card.id, source: card.source });
+        const summary = acked && acked.querySelector('summary');
+        if (summary) summary.focus({ preventScroll: true });
+        else { projectMessage.tabIndex = -1; projectMessage.focus(); }
       }
     } catch (caught) {
       buttons.forEach((button, index) => { button.disabled = wasDisabled[index]; });
@@ -1323,7 +1328,10 @@
     const signature = hasTarget
       ? (externalTarget ? [target.root, 'external', '', '', ''].join('|')
         : [target.root, target.id, target.source, target.lane || ''].join('|')) : 'menu';
-    const same = projectView.open && signature === projectOpenSignature && !projectLoadFailed;
+    // 同名工单可能同时挂在两个项目上：只有当前驾驶舱读的就是这个根目录，
+    // 才允许复用卡片；换过目录后必须重新读取，不能选中另一个项目的同名卡片。
+    const sameRoot = !hasTarget || cockpitRoot === target.root;
+    const same = projectView.open && signature === projectOpenSignature && !projectLoadFailed && sameRoot;
     // 同一个入口连点：面板已经在驾驶舱且上次读取成功时只重新选中，不重新清空结果/重播尺寸补间。
     // 但停在其他视图时仍要回到驾驶舱，否则点了确认卡却看不到「通过 / 有问题」。
     if (same) {
