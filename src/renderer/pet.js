@@ -930,9 +930,10 @@
   // T-073：主进程转发的让位状态；同一状态重复到达只做幂等确认。
   window.pet.on('charrail-overlay', applyOverlay);
 
-  // ---------- 呼吸：按本机供电/负载自适应（T-056 返工 v2） ----------
-  // smooth（交流电且负载 <60）：3.4 秒正弦、250ms 一帧的连续呼吸，幅度与原 .idle 动画一致。
-  // eco（电池或负载 ≥60）：每 5～8 秒一次的短促脉冲（1.3～1.5 秒、10fps，scaleY 峰值 1.03）。
+  // ---------- 呼吸：按本机供电/负载自适应（T-060 可见度加强） ----------
+  // smooth（交流电且负载 <75）：3.4 秒正弦、125ms 一帧（8fps）的连续呼吸，
+  // 幅度 scaleX 峰值 1.012 / scaleY 峰值 1.04，正常观看距离一眼能看出在起伏。
+  // eco（电池或负载 ≥75）：每 3.5～5.5 秒一次的脉冲（1.6 秒、83ms 一帧即 12fps，scaleY 峰值 1.04）。
   // 只写 #char-img 的内联 transform，结束清空回落到 .img 的 scaleX(var(--chub)) 基线；
   // 命中测试与吸附用布局值，不受影响。pet.html 不在本任务写集，共享纯函数用
   // same-origin <script> 动态挂载（window.BreathMode），加载完成前不跑任何循环。
@@ -957,7 +958,7 @@
     img.style.transform = '';
   }
   function breathTransform(k, yPeak) {
-    const x = (1 + k * 0.01).toFixed(4);
+    const x = (1 + k * 0.012).toFixed(4);
     const y = (1 + k * yPeak).toFixed(4);
     img.style.transform = `scale(calc(var(--chub) * ${x}), ${y})`;
   }
@@ -966,26 +967,26 @@
     if (breathMode !== 'smooth' || breathBlocked()) { applyBreathMode(); return; }
     const elapsed = (Date.now() - smoothStarted) % 3400;
     const k = (1 - Math.cos((elapsed / 3400) * Math.PI * 2)) / 2;
-    breathTransform(k, 0.022);
-    smoothTimer = setTimeout(smoothStep, 250);
+    breathTransform(k, 0.04);
+    smoothTimer = setTimeout(smoothStep, 125);
   }
   function scheduleEcoPulse() {
     ecoTimer = null;
     if (breathMode !== 'eco' || breathBlocked()) { applyBreathMode(); return; }
-    ecoTimer = setTimeout(ecoPulse, 5000 + Math.random() * 3000);
+    ecoTimer = setTimeout(ecoPulse, 3500 + Math.random() * 2000);
   }
   function ecoPulse() {
     ecoTimer = null;
     if (breathMode !== 'eco' || breathBlocked()) { applyBreathMode(); return; }
     const started = Date.now();
-    const duration = 1300 + Math.random() * 200;
+    const duration = 1600;
     const frame = () => {
       ecoFrame = null;
       if (breathMode !== 'eco' || breathBlocked()) { applyBreathMode(); return; }
       const t = Math.min(1, (Date.now() - started) / duration);
-      breathTransform(Math.sin(Math.PI * t), 0.03);
+      breathTransform(Math.sin(Math.PI * t), 0.04);
       if (t >= 1) { img.style.transform = ''; scheduleEcoPulse(); return; }
-      ecoFrame = setTimeout(frame, 100);
+      ecoFrame = setTimeout(frame, 83);
     };
     frame();
   }
