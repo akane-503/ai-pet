@@ -55,6 +55,17 @@ test('deploy is idempotent and reports outdated copies until redeployed', (t) =>
   assert.equal(fs.readFileSync(path.join(home, '.codex', 'skills', 'takeover', 'SKILL.md'), 'utf8'), '# takeover v2');
 });
 
+test('list reports an outdated handoff skill too, not only takeover', (t) => {
+  const { home, source, dir } = fixture(t);
+  const backupRoot = path.join(dir, 'skill-backups');
+  fs.mkdirSync(path.join(home, '.codex'));
+  skills.deploy({ home, tools: ['codex'], source, backupRoot });
+  fs.writeFileSync(path.join(home, '.codex', 'skills', 'handoff', 'SKILL.md'), '# handoff outdated');
+  assert.equal(skills.list({ home, source }).find(x => x.id === 'codex').upToDate, false);
+  skills.deploy({ home, tools: ['codex'], source, backupRoot });
+  assert.equal(skills.list({ home, source }).find(x => x.id === 'codex').upToDate, true);
+});
+
 test('remove deletes only handoff and takeover and keeps other skills', (t) => {
   const { home, source } = fixture(t);
   fs.mkdirSync(path.join(home, '.claude'));
@@ -151,6 +162,24 @@ test('remove backs up customized skills before deleting', (t) => {
   assert.equal(backups[0].skill, 'takeover');
   assert.deepEqual(treeFiles(backups[0].path), before);
   assert.equal(fs.existsSync(path.join(home, '.claude', 'skills', 'takeover')), false);
+});
+
+test('deploy replaces the managed skill tree exactly and backs up files dropped from the bundle', (t) => {
+  const { home, source, dir } = fixture(t);
+  const backupRoot = path.join(dir, 'skill-backups');
+  fs.mkdirSync(path.join(home, '.cursor'));
+  skills.deploy({ home, tools: ['cursor'], source, backupRoot });
+  const extra = path.join(home, '.cursor', 'skills', 'handoff', 'notes.txt');
+  fs.writeFileSync(extra, 'user note');
+
+  const first = skills.deploy({ home, tools: ['cursor'], source, backupRoot });
+  const backup = first.results[0].backups.find(b => b.skill === 'handoff');
+  assert.ok(backup);
+  assert.equal(fs.readFileSync(path.join(backup.path, 'notes.txt'), 'utf8'), 'user note');
+  assert.equal(fs.existsSync(extra), false, '旧版本遗留文件不能留在已部署的技能里');
+  assert.equal(skills.list({ home, source }).find(x => x.id === 'cursor').upToDate, true);
+  const again = skills.deploy({ home, tools: ['cursor'], source, backupRoot });
+  assert.equal(again.results[0].backups, undefined, '精确覆盖后重复部署不再产生备份');
 });
 
 test('deploy does not backup when bundled and target content already match', (t) => {

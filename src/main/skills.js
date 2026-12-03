@@ -79,14 +79,10 @@ function resolveRemoveSource(source) {
   if (SKILLS.every((name) => exists(path.join(fallback, name, 'SKILL.md')))) return fallback;
   return null;
 }
-// 目标里的 SKILL.md 与随包内容一致才算最新；旧版本部署的技能会被标成可更新
+// handoff 和 takeover 两个技能都要与随包内容逐文件一致才算最新。
+// 只查 takeover 会把改过/缺文件的 handoff 当成「已部署」，设置页的「全部更新」也就永远不带它。
 function upToDate(source, root) {
-  try {
-    const bundled = path.join(source, 'takeover');
-    const target = path.join(root, 'takeover');
-    const files = filesIn(bundled);
-    return files.every((f) => fs.readFileSync(path.join(bundled, f)).equals(fs.readFileSync(path.join(target, f))));
-  } catch (_) { return false; }
+  return SKILLS.every((name) => dirContentEquals(path.join(source, name), path.join(root, name)));
 }
 
 function checkSource(source) {
@@ -126,7 +122,10 @@ function deploy({ home, tools, source, backupRoot } = {}) {
         const target = path.join(root, name);
         const backup = maybeBackupSkill({ source, backupRoot, toolId: tool.id, skillName: name, targetDir: target });
         if (backup) backups.push({ skill: name, path: backup });
-        fs.cpSync(path.join(source, name), target, { recursive: true, force: true });
+        // 覆盖成随包的一份完整目录：只合并会让旧版本删掉的文件继续留在技能里，
+        // 每次部署都判成「自定义」再备份一遍，upToDate 也永远清不掉。
+        fs.rmSync(target, { recursive: true, force: true });
+        fs.cpSync(path.join(source, name), target, { recursive: true });
         if (!exists(path.join(target, 'SKILL.md'))) throw new Error('写入后找不到 SKILL.md');
       }
       const row = { id: tool.id, name: tool.name, ok: true, path: root };

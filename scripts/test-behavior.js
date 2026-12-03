@@ -297,6 +297,58 @@ test('a relabeled known window is not mistaken for a brand-new gift window', () 
 });
 
 
+test('return routes keep one entry per source and target so a later transfer cannot drop an earlier route', (t) => {
+  const h = require('../src/main/handoff-return');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-return-routes-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const id = '01234567-89ab-cdef-0123-456789abcdef';
+  const file = path.join(dir, 'session.jsonl');
+  fs.writeFileSync(file, JSON.stringify({ type: 'session_meta', payload: { id, cwd: dir } }) + '\n');
+  const spec = { kind: 'store', target: 'OpenAI.Codex_fixture!App', label: 'Codex' };
+  const source = h.sessionOf('codex', file, spec);
+  assert.ok(source);
+
+  let rows = h.remember([], dir, source, 'deepseek');
+  rows = h.remember(rows, dir, source, 'cursor');
+  assert.equal(rows.length, 2, '同一来源转给不同目标要各留一条返回路由');
+  assert.equal(h.find(rows, dir, 'codex', 'deepseek', spec).id, id, '第二次转接不能顶掉第一次的回原会话路由');
+  assert.equal(h.find(rows, dir, 'codex', 'cursor', spec).id, id);
+
+  rows = h.remember(rows, dir, source, 'cursor');
+  assert.equal(rows.length, 2, '同一来源 + 同一目标只更新自己那条，不重复堆积');
+  assert.equal(rows[0].to, 'cursor');
+});
+
+test('model chat drops the thinking flag when the endpoint rejects it and does not retry hard failures', async () => {
+  const model = require('../src/main/handoff-model');
+  const api = { apiKey: 'sk-test', baseUrl: 'https://example.test/' };
+  const calls = [];
+  const request = async (url, options) => {
+    const body = JSON.parse(options.body);
+    calls.push({ url, body });
+    if (calls.length === 1) return { status: 400, ok: false, text: 'invalid parameter: thinking', data: null };
+    return { status: 200, ok: true, data: { choices: [{ message: { content: ' 摘要 ' } }] } };
+  };
+  assert.equal(await model.chat({ api, request, system: 's', user: 'u' }), '摘要');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].body.thinking.type, 'disabled');
+  assert.equal('thinking' in calls[1].body, false, '400 提到 thinking 时去掉该参数重试一次');
+  assert.equal(calls[1].url, 'https://example.test/chat/completions');
+
+  let failures = 0;
+  await assert.rejects(
+    () => model.chat({ api, request: async () => { failures += 1; return { status: 500, ok: false, text: 'boom', data: null }; }, system: 's', user: 'u' }),
+    /DeepSeek 500 boom/,
+  );
+  assert.equal(failures, 1, '5xx 不静默重试，交给上层退回原流程');
+  let requests = 0;
+  await assert.rejects(
+    () => model.chat({ api: { apiKey: 'sk-乱码', baseUrl: '' }, request: async () => { requests += 1; }, system: 's', user: 'u' }),
+    /非 ASCII/,
+  );
+  assert.equal(requests, 0, 'Key 含乱码时不发请求');
+});
+
 test('DSH NEXT resolves registered workspaces by full path and refuses ambiguous UI titles', (t) => {
   const draft = require('../src/main/desktop-draft');
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-dsh-workspace-'));
