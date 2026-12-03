@@ -298,17 +298,29 @@ test('hover feedback is shadow/brightness only and keeps geometry still', () => 
   assert.match(pet, /\.menu-btn:hover \{[^}]*background: color-mix\(in srgb, var\(--line\) 84%, var\(--color-surface\)\)/);
 });
 
-test('pet breathing is a short low-frequency JS pulse instead of a perpetual CSS animation', () => {
-  // 常驻 infinite 动画会让透明置顶窗按刷新率出帧；呼吸改由 JS 每 5～8 秒短促驱动。
+test('pet breathing follows local power state instead of a perpetual CSS animation', () => {
+  // 常驻 infinite 动画会让透明置顶窗按刷新率出帧；呼吸改由 JS 按供电/负载自适应。
   assert.doesNotMatch(pet, /@keyframes breathe/);
   assert.doesNotMatch(pet, /\.idle \.img \{[^}]*animation/);
   const renderer = read('pet.js');
-  assert.match(renderer, /function breathOnce\(\)/);
-  assert.match(renderer, /setTimeout\(breathOnce, 5000 \+ Math\.random\(\) \* 3000\)/);
-  assert.match(renderer, /scale\(calc\(var\(--chub\) \* /);
-  assert.match(renderer, /img\.style\.transform = ''/);
-  assert.match(renderer, /document\.hidden \|\| !root\.classList\.contains\('idle'\) \|\| root\.classList\.contains\('char-swap'\) \|\| reducedMotion\(\)/);
+  // 共享纯函数用 same-origin <script> 动态挂载（pet.html 不在写集）。
+  assert.match(renderer, /window\.BreathMode/);
+  assert.match(renderer, /script\.src = '\.\.\/shared\/breath-mode\.js'/);
+  // 主进程供电/负载，30 秒轮询；隐藏/减动效由 breathMode 判 off。
+  assert.match(renderer, /window\.pet\.invoke\('power:state'\)/);
+  assert.match(renderer, /setInterval\(refreshPowerState, 30000\)/);
+  // smooth：250ms 一帧、3.4 秒正弦、scaleY 峰值 1.022（与原 .idle 动画一致）。
+  assert.match(renderer, /setTimeout\(smoothStep, 250\)/);
+  assert.match(renderer, /\(Date\.now\(\) - smoothStarted\) % 3400/);
+  assert.match(renderer, /breathTransform\(k, 0\.022\)/);
+  // eco：保留低频脉冲，scaleY 峰值提高到 1.03。
+  assert.match(renderer, /breathTransform\(Math\.sin\(Math\.PI \* t\), 0\.03\)/);
+  assert.match(renderer, /setTimeout\(ecoPulse, 5000 \+ Math\.random\(\) \* 3000\)/);
+  // 模式切换清内联 transform / 清旧定时器，任何时刻只留一个循环。
+  assert.match(renderer, /function resetBreath\(\) \{[\s\S]*?clearBreathTimers\(\);[\s\S]*?img\.style\.transform = '';/);
+  assert.match(renderer, /function applyBreathMode\(\) \{[\s\S]*?resetBreath\(\);/);
   assert.match(renderer, /prefers-reduced-motion: reduce/);
+  assert.doesNotMatch(renderer, /function breathOnce\(\)/);
 });
 
 test('window sizes stay on whole DIPs with even padding at 100/125/150%', () => {
