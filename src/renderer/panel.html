@@ -33,7 +33,7 @@ html, body { margin: 0; background: transparent; font-family: var(--font-sans); 
 /* T-058：额度源徽标（官方/API/中转）。静态小圆角 chip，不跑动画；颜色全部来自令牌。 */
 .src-badge {
   display: inline-block; margin-right: 4px; padding: 0 4px; border-radius: var(--radius-pill);
-  font-size: 9px; line-height: 12px; font-weight: 700; white-space: nowrap;
+  font-size: var(--font-size-2xs); line-height: 14px; font-weight: 700; white-space: nowrap;
   background: var(--panel-idle-soft); color: var(--panel-idle-ink);
 }
 .src-badge[data-kind="official"] { background: var(--panel-ok-soft); color: var(--panel-ok-ink); }
@@ -57,7 +57,8 @@ html, body { margin: 0; background: transparent; font-family: var(--font-sans); 
 /* —— 设置控件 —— */
 .row { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-2) 0; white-space: nowrap; }
 .row label { width: 30px; flex: none; color: var(--panel-accent-ink); font-size: var(--font-size-xs); }
-.row input[type=range] { flex: 1; min-width: 0; height: 18px; accent-color: var(--line); }
+/* 滑块可点击高度 ≥ 24px：命中区撑到 24px，上下各 -3px 外边距把行高还原成原来的 18px，布局不位移。 */
+.row input[type=range] { flex: 1; min-width: 0; height: 18px; min-height: 24px; margin: -3px 0; accent-color: var(--line); }
 .row select { flex: 1; min-width: 0; height: 28px; border: 1px solid var(--panel-line-strong); border-radius: var(--radius-sm); padding: 0 6px; font: inherit; font-size: var(--font-size-xs); color: var(--panel-ink); background: var(--panel-field); transition: border-color var(--dur-panel), box-shadow var(--dur-panel); }
 .row select:hover { border-color: var(--color-text); }
 .row .val { width: 36px; flex: none; text-align: right; color: var(--panel-ink-soft); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
@@ -150,8 +151,8 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
 .gt-task.st-ready .gt-dot { background: var(--color-warn); box-shadow: 0 0 0 3px var(--panel-warn-soft); }
 .gt-task.st-blocked .gt-dot { background: var(--color-danger); box-shadow: 0 0 0 3px var(--panel-danger-soft); }
 .gt-task.st-working .gt-dot { background: var(--color-text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-text) 16%, transparent); }
-.gt-dot.pulse { animation: gt-pulse 2.2s ease-in-out infinite; }
-@keyframes gt-pulse { 0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-text) 16%, transparent), 0 0 0 3px transparent; } 50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-text) 16%, transparent), 0 0 0 6px transparent; } }
+/* 「进行中」用静态双层 ring 表达（与值守条同口径）：透明置顶窗里不再跑循环的 box-shadow 动画。 */
+.gt-dot.pulse { background: var(--color-text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-text) 16%, transparent), 0 0 0 6px color-mix(in srgb, var(--color-text) 8%, transparent); }
 .gt-id { flex: none; font-family: var(--font-mono); font-size: var(--font-size-2xs); color: var(--panel-ink-soft); }
 .gt-title { flex: 1 1 auto; min-width: 30px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); color: var(--panel-ink); }
 .gt-task .task-meta { font-size: var(--font-size-2xs); color: var(--panel-ink-soft); user-select: text; margin: 4px 0 0; }
@@ -219,9 +220,8 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
 .pm-ag summary:hover { background: var(--panel-tint); }
 .pm-node-row { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; overflow-wrap: anywhere; flex: 1; }
 .pm-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--panel-idle-ink); flex: none; margin-right: 2px; box-shadow: 0 0 0 3px var(--panel-idle-soft); }
-.pm-dot.pulse { background: var(--color-text); animation: pm-pulse 1.6s ease-in-out infinite; }
+.pm-dot.pulse { background: var(--color-text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-text) 16%, transparent), 0 0 0 6px color-mix(in srgb, var(--color-text) 8%, transparent); }
 .pm-dot.alert { background: var(--color-danger); box-shadow: 0 0 0 3px var(--panel-danger-soft); }
-@keyframes pm-pulse { 0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-text) 16%, transparent), 0 0 0 3px transparent; } 50%, 99% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-text) 16%, transparent), 0 0 0 6px transparent; } }
 .pm-brief { margin: 5px 0 2px; padding-left: 13px; font-size: var(--font-size-xs); color: var(--panel-ink-soft); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; user-select: text; }
 .pm-brief.alert { color: var(--panel-danger-ink); }
 .pm-ag .task-meta { margin-top: 6px; border-top: 1px dashed var(--panel-line); padding-top: 5px; color: var(--panel-ink-soft); }
@@ -352,6 +352,23 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
 .cp-wt-none, .cp-wt-more { color: var(--panel-ink-faint) !important; }
 .cp-hint { margin: 4px 0 0 !important; color: var(--panel-ink-faint) !important; font-size: var(--font-size-2xs) !important; }
 .cp-sources { margin: var(--space-2) 0 0 !important; color: var(--panel-ink-faint) !important; font-size: var(--font-size-2xs) !important; }
+
+/* —— 点击目标 ≥ 24px：透明命中区向外扩，不改布局、不改视觉 —— */
+.gt-task summary, .pm-ag summary, .cp-card summary, .project-view > summary,
+.gt-task > button, .cp-actions button, .cp-more, .cp-external-open,
+.cp-reason-send, .cp-reason-cancel, .cp-ack > button,
+.project-view li button, .project-view .project-lock,
+.toggles label, .cp-wt-summary { position: relative; }
+/* summary / 标签：自身约 16–22px，上下各扩 4px（都落在父级内边距或 4px 间距里，不压到邻居）。 */
+.gt-task summary::after, .pm-ag summary::after, .cp-card summary::after, .project-view > summary::after,
+.cp-external-open::after, .cp-reason-send::after, .cp-reason-cancel::after, .cp-ack > button::after,
+.project-view .project-lock::after, .toggles label::after, .cp-wt-summary::after { content: ''; position: absolute; inset: -4px -2px; }
+/* 小胶囊按钮自身约 16px：上下各扩 5px 才有 26px 命中区；相邻 4px 间距只被压 1px。 */
+.gt-task > button::after, .cp-actions button::after, .cp-more::after, .project-view li button::after { content: ''; position: absolute; inset: -5px -2px; }
+/* 候选项目 chip 自带 overflow:hidden，伪元素会被自身裁掉，只能直接给最小高度。 */
+.project-view .project-pick { min-height: 24px; }
+/* 项目路径允许复制；面板其余部分保持不可选，避免误选。 */
+.project-path, #project-source, #project-root { user-select: text; }
 
 /* —— 减动效：面板内所有过渡/动画一键关闭，布局与命中保持不变 —— */
 @media (prefers-reduced-motion: reduce) {

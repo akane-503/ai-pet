@@ -1131,6 +1131,7 @@
       else projectMessage.textContent += ' · 未检测到 Git 工作树';
       if (project.root && project.currentRoot && project.root !== project.currentRoot) {
         const control = document.createElement('p');
+        control.className = 'project-path';
         control.textContent = '控制仓 · ' + project.root;
         projectResults.append(control);
       }
@@ -1285,12 +1286,29 @@
     if (selection === projectSelection && projectView.open) void readProject();
   }
   // 浏览器环境才有 window.setInterval；离屏/测试桩没有时直接跳过。
-  if (typeof window.setInterval === 'function') {
-    window.setInterval(() => {
+  // 面板不可见时整条定时器停掉（该窗不会被系统节流，hidden 也照跑就是白烧 CPU）；
+  // 任何时刻只保留一个定时器：重新起之前先把旧的清掉。
+  let projectPoll = null;
+  const stopProjectPoll = () => {
+    if (projectPoll === null) return;
+    if (typeof window.clearInterval === 'function') window.clearInterval(projectPoll);
+    projectPoll = null;
+  };
+  const startProjectPoll = () => {
+    stopProjectPoll();
+    if (typeof window.setInterval !== 'function') return;
+    projectPoll = window.setInterval(() => {
       if (!projectView.open || document.hidden || !autoProjectOrigin()) return;
       void readCurrentProject({ quiet: true });
     }, 30000);
-  }
+  };
+  startProjectPoll();
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { stopProjectPoll(); return; }
+    // 恢复可见：立刻补一次刷新，再把 30 秒定时器接上（startProjectPoll 内部先清旧的）。
+    if (projectView.open && autoProjectOrigin()) void readCurrentProject({ quiet: true });
+    startProjectPoll();
+  });
   projectRoot.addEventListener('input', () => {
     projectSelection++;
     projectOrigin = '手选目录';
@@ -1353,6 +1371,80 @@
     }
     resize(!panelRevealed);
   });
+  // —— 额度列表增量更新 ——
+  // 30 秒轮询 + 每次刷新都会推数据；整表 innerHTML 重写会合上展开中的下拉、抹掉 hover/tooltip、
+  // 丢文本选区、把 #info 滚动位置归零。改成按稳定 key 复用行节点，只补丁真正变化的字段：
+  // 数据一字未改就完全不碰 DOM，行集合增删时才增删节点。
+  const INFO_ATTRS = ['data-claim', 'title'];
+  const infoRow = (key, cls, k, v, attrs) => ({ key, cls, attrs: attrs || {}, k, v: v || null });
+  const attrText = (attrs) => INFO_ATTRS
+    .filter((name) => attrs && attrs[name] !== undefined)
+    .map((name) => ' ' + name + '="' + esc(attrs[name]) + '"').join('');
+  const infoRowHtml = (row) => '<div class="' + row.cls + '"' + attrText(row.attrs) + '><span class="k">' + row.k + '</span>'
+    + (row.v ? '<span class="' + row.v.cls + '"' + attrText(row.v.attrs) + '>' + row.v.html + '</span>' : '') + '</div>';
+  const infoSync = { html: null };
+  // 离屏/测试桩只有 innerHTML，没有节点级 API：退回整表写入，真实 DOM 才走增量补丁。
+  const canPatchRows = (el) => !!el && typeof el.insertBefore === 'function' && typeof el.removeChild === 'function'
+    && typeof el.appendChild === 'function' && 'firstElementChild' in el;
+  const writeAttrs = (el, attrs) => {
+    for (const name of INFO_ATTRS) {
+      const want = attrs && attrs[name] !== undefined ? String(attrs[name]) : null;
+      const cur = typeof el.getAttribute === 'function' ? el.getAttribute(name) : null;
+      if (want === cur) continue;
+      if (want === null) { if (typeof el.removeAttribute === 'function') el.removeAttribute(name); }
+      else el.setAttribute(name, want);
+    }
+  };
+  const createInfoRow = (row) => {
+    const node = document.createElement('div');
+    node.className = row.cls; node.__cls = row.cls; node.__rowKey = row.key;
+    writeAttrs(node, row.attrs);
+    const k = document.createElement('span');
+    k.className = 'k'; k.innerHTML = row.k; k.__html = row.k;
+    node.appendChild(k); node.__k = k;
+    if (row.v) {
+      const v = document.createElement('span');
+      v.className = row.v.cls; v.__cls = row.v.cls; v.innerHTML = row.v.html; v.__html = row.v.html;
+      writeAttrs(v, row.v.attrs);
+      node.appendChild(v); node.__v = v;
+    }
+    return node;
+  };
+  const patchInfoRow = (node, row) => {
+    if (node.__cls !== row.cls) { node.className = row.cls; node.__cls = row.cls; }
+    writeAttrs(node, row.attrs);
+    if (node.__k.__html !== row.k) { node.__k.innerHTML = row.k; node.__k.__html = row.k; }
+    if (!row.v) return;
+    if (node.__v.__cls !== row.v.cls) { node.__v.className = row.v.cls; node.__v.__cls = row.v.cls; }
+    writeAttrs(node.__v, row.v.attrs);
+    if (node.__v.__html !== row.v.html) { node.__v.innerHTML = row.v.html; node.__v.__html = row.v.html; }
+  };
+  function syncInfo(container, rows) {
+    const html = rows.map(infoRowHtml).join('');
+    // 数据一字未改：零 DOM 写入。
+    if (html === infoSync.html) return;
+    infoSync.html = html;
+    if (!canPatchRows(container)) { container.innerHTML = html; return; }
+    const next = new Map(rows.map((row) => [row.key, row]));
+    const live = new Map();
+    for (const node of Array.from(container.children)) {
+      const key = node.__rowKey;
+      // 认不出的节点（外部塞进来的 / 重复 key / 已下线的行）直接摘掉。
+      if (!key || !next.has(key) || live.has(key)) { container.removeChild(node); continue; }
+      live.set(key, node);
+    }
+    let ref = container.firstElementChild;
+    for (const row of rows) {
+      let node = live.get(row.key);
+      // 同一 key 的行结构变了（有/无 .v）：换新节点。
+      if (node && !!node.__v !== !!row.v) { container.removeChild(node); node = null; }
+      if (node) patchInfoRow(node, row); else node = createInfoRow(row);
+      if (node === ref) ref = ref.nextElementSibling;
+      else container.insertBefore(node, ref);
+    }
+  }
+  // 「角色」下拉：只有可选项集合真的变了才重建，展开中的下拉框不会被合上；选中值单独同步。
+  const charSync = { html: null };
   function render(d) {
     const ap = d.config.appearance; const rows = [];
     const pal = d.colors || ['--color-primary', '--color-text', '--color-hint'].map(tokenColor);
@@ -1371,43 +1463,56 @@
       const val = stuck
         ? (c.resetsAt ? fmtLeft(c.resetsAt - nowSec) + '后重置' : '点击知道了')
         : (Number.isFinite(c.remaining) ? '剩 ' + c.remaining.toLocaleString() + ' · ' : '') + (c.resetsAt ? fmtLeft(c.resetsAt - nowSec) + '后过期' : '点击领取');
-      rows.push(`<div class="row claim ${stuck ? 'claim-stuck' : 'claim-gift'}" data-claim="${esc(c.key)}" title="点一下标记已读，停止提醒"><span class="k">${stuck ? '💡' : '🎁'} ${esc(c.providerName)} ${stuck ? esc(c.label) + '用完了' : '待领取'}</span><span class="v">${val}</span></div>`);
+      rows.push(infoRow('claim:' + c.key, 'row claim ' + (stuck ? 'claim-stuck' : 'claim-gift'),
+        (stuck ? '💡' : '🎁') + ' ' + esc(c.providerName) + ' ' + (stuck ? esc(c.label) + '用完了' : '待领取'),
+        { cls: 'v', html: val },
+        { 'data-claim': c.key, title: '点一下标记已读，停止提醒' }));
     }
     if (d.quotaRoute?.mode === 'direct') {
-      rows.push('<div class="row q-missing"><span class="k">Gemini CLI · API Key 直连</span><span class="v stale">额度不可查询</span></div>');
+      rows.push(infoRow('route:direct', 'row q-missing', 'Gemini CLI · API Key 直连', { cls: 'v stale', html: '额度不可查询' }));
     }
     for (const p of (d.config.providers || []).filter((x) => d.quotaProviderIds ? d.quotaProviderIds.includes(x.id) : x.enabled)) {
       const s = d.snapshots[p.id]; const led = d.ledgers[p.id];
       const badge = badgeFor(p);
-      if (!s) { rows.push(`<div class="row q-loading"><span class="k">${badge}${esc(p.name)}</span><span class="v stale">…</span></div>`); continue; }
+      const rowKey = 'p:' + p.id;
+      if (!s) { rows.push(infoRow(rowKey, 'row q-loading', badge + esc(p.name), { cls: 'v stale', html: '…' })); continue; }
       if (p.type === 'gemini' && s.source === 'api-key') {
-        rows.push(`<div class="row q-missing"><span class="k">${badge}${esc(p.name)} · API Key 直连</span><span class="v stale">额度不可查询</span></div>`);
+        rows.push(infoRow(rowKey, 'row q-missing', badge + esc(p.name) + ' · API Key 直连', { cls: 'v stale', html: '额度不可查询' }));
         continue;
       }
-      if (!s.ok && !s.stale) { const ek = window.PetUsage.errorKind(s.error); const stateClass = s.unconfigured ? 'q-missing' : 'q-' + ek.kind; rows.push(`<div class="row ${stateClass}"><span class="k">${badge}${esc(p.name)}</span><span class="v${s.unconfigured ? ' stale' : ' err'}" title="${esc(s.error)}">${s.unconfigured ? '未配置' : esc(ek.label + ' · ' + String(s.error || '').slice(0, 16))}</span></div>`); continue; }
+      if (!s.ok && !s.stale) { const ek = window.PetUsage.errorKind(s.error); const stateClass = s.unconfigured ? 'q-missing' : 'q-' + ek.kind; rows.push(infoRow(rowKey, 'row ' + stateClass, badge + esc(p.name), { cls: s.unconfigured ? 'v stale' : 'v err', attrs: { title: String(s.error ?? '') }, html: s.unconfigured ? '未配置' : esc(ek.label + ' · ' + String(s.error || '').slice(0, 16)) })); continue; }
       const geminiOfficial = p.type === 'gemini' && !s.relay && s.windows?.length;
       if (!geminiOfficial && window.PetUsage.isRelay(p, s)) {
         const metric = window.PetUsage.relayMetric(s, led);
         const known = Number.isFinite(metric.value);
         const used = metric.kind === 'used';
         const detail = used ? [window.PetUsage.providerHostname(p), metric.hint].filter(Boolean).join(' · ') : '';
-        rows.push(`<div class="row ${s.stale ? 'q-stale' : 'q-ok'}"><span class="k">${badge}${esc(p.name)}</span><span class="v${s.stale ? ' stale' : ''}" title="${esc(metric.hint)}">${known ? `${metric.label} ${fmtMoney(metric.value, metric.currency)}` : '余额不可查询'}${detail ? ` <span class="k">${esc(detail)}</span>` : ''}</span></div>`);
+        rows.push(infoRow(rowKey, 'row ' + (s.stale ? 'q-stale' : 'q-ok'), badge + esc(p.name), { cls: s.stale ? 'v stale' : 'v', attrs: { title: String(metric.hint ?? '') }, html: (known ? `${metric.label} ${fmtMoney(metric.value, metric.currency)}` : '余额不可查询') + (detail ? ` <span class="k">${esc(detail)}</span>` : '') }));
       }
-      else if (s.balance !== null && s.balance !== undefined) rows.push(`<div class="row ${s.stale ? 'q-stale' : 'q-ok'}"><span class="k">${badge}${esc(p.name)}</span><span class="v${s.stale ? ' stale' : ''}">${fmtMoney(s.balance, s.currency)}${led && led.todayUsage ? ` <span class="k">今 -${fmtMoney(led.todayUsage, s.currency)}</span>` : ''}</span></div>`);
-      else for (const w of (geminiOfficial && s.geminiModelWindows?.length ? s.geminiModelWindows : s.windows) || []) {
-        const rem = Number.isFinite(w.remaining) ? `剩 ${w.remaining.toLocaleString()} · ` : '';
-        const reset = w.resetsAt ? `${fmtLeft(w.resetsAt - nowSec)}后重置` : '';
-        const tip = [Number.isFinite(w.remaining) ? `剩余 ${w.remaining.toLocaleString()}` : '', w.resetsAt ? `重置/过期 ${new Date(w.resetsAt * 1000).toLocaleString()}` : ''].filter(Boolean).join(' · ');
-        const hot = w.usedPercent >= (Number(p.warnPercent) || 90);
-        const percent = geminiOfficial ? `剩 ${Math.round(100 - w.usedPercent)}%` : `${Math.round(w.usedPercent)}%`;
-        rows.push(`<div class="row ${s.stale ? 'q-stale' : hot ? 'q-hot' : 'q-ok'}"><span class="k">${badge}${esc(p.name)} ${esc(w.label)}</span><span class="v${s.stale ? ' stale' : ''}${hot ? ' hot' : ''}"${tip ? ` title="${esc(tip)}"` : ''}>${percent} <span class="k">${rem}${reset}</span></span></div>`);
+      else if (s.balance !== null && s.balance !== undefined) rows.push(infoRow(rowKey, 'row ' + (s.stale ? 'q-stale' : 'q-ok'), badge + esc(p.name), { cls: s.stale ? 'v stale' : 'v', html: fmtMoney(s.balance, s.currency) + (led && led.todayUsage ? ` <span class="k">今 -${fmtMoney(led.todayUsage, s.currency)}</span>` : '') }));
+      else {
+        const windows = (geminiOfficial && s.geminiModelWindows?.length ? s.geminiModelWindows : s.windows) || [];
+        for (let i = 0; i < windows.length; i++) {
+          const w = windows[i];
+          const rem = Number.isFinite(w.remaining) ? `剩 ${w.remaining.toLocaleString()} · ` : '';
+          const reset = w.resetsAt ? `${fmtLeft(w.resetsAt - nowSec)}后重置` : '';
+          const tip = [Number.isFinite(w.remaining) ? `剩余 ${w.remaining.toLocaleString()}` : '', w.resetsAt ? `重置/过期 ${new Date(w.resetsAt * 1000).toLocaleString()}` : ''].filter(Boolean).join(' · ');
+          const hot = w.usedPercent >= (Number(p.warnPercent) || 90);
+          const percent = geminiOfficial ? `剩 ${Math.round(100 - w.usedPercent)}%` : `${Math.round(w.usedPercent)}%`;
+          rows.push(infoRow(rowKey + ':w' + i, 'row ' + (s.stale ? 'q-stale' : hot ? 'q-hot' : 'q-ok'), badge + esc(p.name) + ' ' + esc(w.label), { cls: 'v' + (s.stale ? ' stale' : '') + (hot ? ' hot' : ''), attrs: tip ? { title: tip } : {}, html: percent + ` <span class="k">${rem}${reset}</span>` }));
+        }
       }
     }
-    $('#info').innerHTML = rows.join('') || '<div class="row"><span class="k">还没有启用的数据源</span></div>';
+    syncInfo($('#info'), rows.length ? rows : [infoRow('empty', 'row', '还没有启用的数据源', null)]);
     // 「角色」下拉与托盘「🎭 角色」子菜单同口径：按主进程推送的 availableCharacters（menuCharacters 过滤）渲染，
     // auto 永远在列；选中的角色被隐藏时下拉安全回落到「自动」（配置回退由主进程统一完成）。
     const availChars = d.availableCharacters || d.characters || [];
-    const sel = $('[data-cfg=character]'); sel.innerHTML = '<option value="auto">自动（跟随 agent）</option>' + availChars.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join(''); sel.value = (!ap.character || ap.character === 'auto' || availChars.some((c) => c.id === ap.character)) ? (ap.character || 'auto') : 'auto';
+    const sel = $('[data-cfg=character]');
+    const charOptions = '<option value="auto">自动（跟随 agent）</option>' + availChars.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+    // 可选项集合没变就不重建（展开中的下拉框不被合上）；选中值单独同步，值也没变就完全不碰。
+    if (charOptions !== charSync.html) { sel.innerHTML = charOptions; charSync.html = charOptions; }
+    const wantChar = (!ap.character || ap.character === 'auto' || availChars.some((c) => c.id === ap.character)) ? (ap.character || 'auto') : 'auto';
+    if (sel.value !== wantChar) sel.value = wantChar;
     $('[data-cfg=scale]').value = ap.scale; $('#scale-val').textContent = Math.round(ap.scale * 100) + '%';
     $('[data-cfg=sound]').value = ap.sound; $('[data-cfg=volume]').value = ap.volume; $('[data-cfg=peakMode]').value = ap.peakMode;
     for (const k of ['bubbleOn', 'quipsOn', 'snapWindows', 'alwaysOnTop']) $(`[data-cfg=${k}]`).checked = !!ap[k];

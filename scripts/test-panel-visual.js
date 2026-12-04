@@ -1771,3 +1771,85 @@ test('project lock control and rail source badge stay static and visible', () =>
   assert.match(charRailJs, /已锁定/);
   assert.match(charRailJs, /跟随最近输入/);
 });
+
+// —— T-068 快捷面板增量更新与动效卫生（追加块；上面的既有断言不得重排或改写） ——
+
+test('T-068 panel runs no infinite animation and no animated box-shadow', () => {
+  // 面板是透明 + 置顶窗：box-shadow 不走合成器，infinite 动画会让它开着就一直重绘。
+  assert.doesNotMatch(panelHtml, /\binfinite\b/, 'panel.html 全文不允许出现 infinite 动画');
+  assert.doesNotMatch(panelCss, /@keyframes\s+(?:gt-pulse|pm-pulse)/, '进行中/工作中的脉冲关键帧必须删掉');
+  for (const match of panelCss.matchAll(/@keyframes\s+([\w-]+)\s*\{/g)) {
+    const open = panelCss.indexOf('{', match.index);
+    let depth = 0;
+    let end = -1;
+    for (let i = open; i < panelCss.length; i++) {
+      if (panelCss[i] === '{') depth++;
+      else if (panelCss[i] === '}' && --depth === 0) { end = i; break; }
+    }
+    assert.ok(end > open, 'unbalanced @keyframes ' + match[1]);
+    assert.doesNotMatch(panelCss.slice(open, end), /box-shadow/, '关键帧 ' + match[1] + ' 不允许动画 box-shadow');
+  }
+  // 进行中 / 工作中改成静态双层 ring：颜色语义不变，但不再跑动画。
+  for (const dot of ['.gt-dot.pulse', '.pm-dot.pulse']) {
+    const rule = (panelCss.match(new RegExp('\\' + dot.replace('.', '.') + ' \\{[^}]*\\}')) || [''])[0];
+    assert.ok(rule, dot + ' 静态规则缺失');
+    assert.doesNotMatch(rule, /animation/, dot + ' 必须保持静态');
+    assert.match(rule, /box-shadow: 0 0 0 3px/, dot + ' 仍需一层柔和静态 ring');
+  }
+});
+
+test('T-068 panel key click targets are at least 24px tall', () => {
+  // 源码契约：最小的小胶囊按钮自身约 16px 高，透明命中区上下各扩 5px → 26px；
+  // summary / 标签自身约 16–22px，上下各扩 4px → ≥24px。都不改布局、不改视觉。
+  assert.match(panelCss, /\.row input\[type=range\] \{[^}]*min-height: 24px;[^}]*margin: -3px 0;/,
+    '滑块命中区应撑到 24px 并用负外边距还原行高');
+  assert.match(panelCss, /\.project-view \.project-pick \{ min-height: 24px; \}/,
+    '自带 overflow:hidden 的候选 chip 只能直接给最小高度');
+  const hitRules = panelCss.match(/[^{}]*::after[^{}]*\{[^}]*inset:\s*-\d+px[^}]*\}/g) || [];
+  assert.ok(hitRules.length >= 2, '透明命中区规则缺失');
+  const hitText = hitRules.join('\n');
+  for (const selector of [
+    '.gt-task summary', '.pm-ag summary', '.cp-card summary', '.project-view > summary',
+    '.gt-task > button', '.cp-actions button', '.cp-more', '.cp-external-open',
+    '.cp-reason-send', '.cp-reason-cancel', '.cp-ack > button',
+    '.project-view li button', '.project-view .project-lock',
+    '.toggles label', '.cp-wt-summary',
+  ]) {
+    assert.ok(hitText.includes(selector + '::after'), selector + ' 缺少 ≥24px 的透明命中区');
+  }
+  for (const rule of hitRules) {
+    const inset = /inset:\s*-(\d+)px/.exec(rule);
+    assert.ok(Number(inset[1]) >= 4, '命中区每侧至少外扩 4px：' + rule);
+  }
+  // 面板其余可点击控件本身就已 ≥24px，不该被这个块改动。
+  assert.match(panelCss, /\.row select \{[^}]*height: 28px;/);
+  assert.match(panelCss, /\.btns button \{[^}]*height: 30px;/);
+});
+
+test('T-068 panel has no hard-coded font size below the 2xs token', () => {
+  const floor = Number((tokens.match(/--font-size-2xs:\s*(\d+)px/) || [])[1]);
+  assert.equal(floor, 10, '--font-size-2xs 应为 10px');
+  for (const match of panelCss.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)) {
+    assert.ok(Number(match[1]) >= floor, 'panel.html 写死了低于 --font-size-2xs 的字号：' + match[0]);
+  }
+  assert.match(panelCss, /\.src-badge \{[^}]*font-size: var\(--font-size-2xs\);/, '额度源徽标应改用令牌字号');
+});
+
+test('T-068 project path stays selectable while the rest of the panel does not', () => {
+  assert.match(panelCss, /\.project-path, #project-source, #project-root \{ user-select: text; \}/);
+  assert.match(panelJs, /control\.className = 'project-path';/);
+  assert.match(panelJs, /control\.textContent = '控制仓 · ' \+ project\.root;/);
+  // 面板其余部分保持不可选，避免误选。
+  assert.match(panelCss, /^\* \{ box-sizing: border-box; user-select: none; \}$/m);
+});
+
+test('T-068 panel keeps one poll timer and pauses it while hidden', () => {
+  assert.match(panelJs, /const stopProjectPoll = \(\) => \{/);
+  assert.match(panelJs, /const startProjectPoll = \(\) => \{\s*\n\s*stopProjectPoll\(\);/);
+  assert.match(panelJs, /document\.addEventListener\('visibilitychange', \(\) => \{/);
+  assert.match(panelJs, /if \(document\.hidden\) \{ stopProjectPoll\(\); return; \}/);
+  // 增量更新：数据没变不碰 DOM；角色下拉只在选项集合变化时重建。
+  assert.match(panelJs, /if \(html === infoSync\.html\) return;/);
+  assert.match(panelJs, /if \(charOptions !== charSync\.html\) \{ sel\.innerHTML = charOptions; charSync\.html = charOptions; \}/);
+  assert.match(panelJs, /if \(sel\.value !== wantChar\) sel\.value = wantChar;/);
+});
