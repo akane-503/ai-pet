@@ -685,6 +685,287 @@ async function prepareControl(root, location) {
   }
 }
 
+// ───────────────────────── T-077：额度、转接与任务接收情况 ─────────────────────────
+// 只读：控制面 json 只用 readFile，任何缺失 / 损坏 / 空文件都降级成空结构，
+// 绝不让 project:read 抛错。60 秒模块级缓存（与 gitGraph 同风格，但 Map 独立）。
+const EXTRAS_CACHE_MS = 60 * 1000;
+const EXTRAS_FILE_CAP = 2 * 1024 * 1024;
+// 与 PM 派工口径一致：窗口用量 ≥95% 视为额度用尽（hosts.json 的 windowCutoffPercent）。
+const QUOTA_EXHAUSTED_PERCENT = 95;
+// 需要人处理的状态：待验收 / 阻塞 / 待仲裁（+ 等人），排序时排在最前。
+const HUMAN_STATUSES = new Set([
+  '待验收', '阻塞', '待仲裁', '等人', 'ready', 'blocked', 'waiting', 'arbitrating',
+]);
+// 已收尾且不再等人：关闭类的任务即使 needsHuman 也不再算「需要人处理」。
+const CLOSED_STATUSES = new Set(['关闭', '已关闭', 'ended', 'cancelled', '已取消']);
+
+const controlExtrasCache = new Map();
+let extrasReadFile = (file) => fs.readFile(file, 'utf8');
+let extrasClock = () => Date.now();
+
+// 测试注入点：换成计数 spy 就能断言「同一 key 不重复读文件」。
+function setControlExtrasDeps(deps) {
+  if (!deps) {
+    extrasReadFile = (file) => fs.readFile(file, 'utf8');
+    extrasClock = () => Date.now();
+    controlExtrasCache.clear();
+    return;
+  }
+  if (typeof deps.readFile === 'function') extrasReadFile = deps.readFile;
+  if (typeof deps.now === 'function') extrasClock = deps.now;
+  if (deps.reset) controlExtrasCache.clear();
+}
+function resetControlExtrasCache() { controlExtrasCache.clear(); }
+
+function numOrNull(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+function textOrEmpty(value) {
+  return value === null || value === undefined ? '' : String(value);
+}
+
+// 额度用尽判定：usedPercent 必须是数字且 ≥95；null / 0 / 94 都不算用尽。
+function isQuotaExhausted(usedPercent) {
+  const value = numOrNull(usedPercent);
+  return value !== null && value >= QUOTA_EXHAUSTED_PERCENT;
+}
+
+// quota-history.json → { sources: [{ source, usedPercent, resetAt, balance, currency, exhausted }], at }
+// 同一个源可能有多条样本，取 at 最新的一条；at 取所有入选样本里最大的时间戳。
+function buildQuota(raw) {
+  const samples = Array.isArray(raw?.samples) ? raw.samples : [];
+  const latest = new Map();
+  for (const sample of samples) {
+    if (!sample || typeof sample !== 'object') continue;
+    const source = textOrEmpty(sample.source);
+    if (!source) continue;
+    const at = epochOf(sample.at);
+    const previous = latest.get(source);
+    if (!previous || at >= previous.at) latest.set(source, { at, sample });
+  }
+  if (!latest.size) return { sources: [], at: null };
+  const sources = [...latest.entries()].map(([source, entry]) => {
+    const usedPercent = numOrNull(entry.sample.usedPercent);
+    return {
+      source,
+      usedPercent,
+      resetAt: numOrNull(entry.sample.resetAt),
+      balance: numOrNull(entry.sample.balance),
+      currency: entry.sample.currency === null || entry.sample.currency === undefined ? null : String(entry.sample.currency),
+      exhausted: isQuotaExhausted(usedPercent),
+    };
+  }).sort((a, b) => (b.exhausted ? 1 : 0) - (a.exhausted ? 1 : 0) || a.source.localeCompare(b.source));
+  const newest = Math.max(0, ...[...latest.values()].map((entry) => entry.at));
+  return { sources, at: newest || null };
+}
+
+function hostTable(raw) {
+  const hosts = raw?.hosts;
+  if (!hosts || typeof hosts !== 'object' || Array.isArray(hosts)) return {};
+  const table = {};
+  for (const [id, host] of Object.entries(hosts)) {
+    if (host && typeof host === 'object') table[id] = host;
+  }
+  return table;
+}
+
+// hosts.json → 每个宿主的展示摘要；exhausted 用 A 段的额度源结果关联（provider 或 id 命中即可）。
+function buildHosts(raw, quota) {
+  const exhaustedSources = new Set(toArray(quota?.sources).filter((item) => item && item.exhausted).map((item) => item.source));
+  return Object.entries(hostTable(raw)).map(([id, host]) => {
+    const provider = textOrEmpty(host.provider) || id;
+    const model = host.model && typeof host.model === 'object' ? host.model : null;
+    const parallel = numOrNull(host.parallel);
+    return {
+      id,
+      label: textOrEmpty(host.label) || id,
+      provider,
+      parallel,
+      price: model ? {
+        model: textOrEmpty(model.id),
+        inPrice: numOrNull(model.inPrice),
+        outPrice: numOrNull(model.outPrice),
+        currency: textOrEmpty(model.currency),
+        unit: textOrEmpty(model.unit),
+      } : null,
+      quotaSource: exhaustedSources.has(provider) ? provider : (exhaustedSources.has(id) ? id : provider),
+      exhausted: exhaustedSources.has(provider) || exhaustedSources.has(id),
+    };
+  }).sort((a, b) => (b.exhausted ? 1 : 0) - (a.exhausted ? 1 : 0) || a.id.localeCompare(b.id));
+}
+
+function historyAt(history, statuses) {
+  for (const entry of toArray(history)) {
+    if (entry && typeof entry === 'object' && statuses.includes(textOrEmpty(entry.status))) {
+      const at = textOrEmpty(entry.at);
+      if (at) return at;
+    }
+  }
+  return '';
+}
+
+// engagements.json（新版真相）+ board.json 的 engagements（旧板）→ 展示友好的转接列表。
+function buildReroutes(engagementsRaw, boardRaw, hostsRaw) {
+  const hosts = hostTable(hostsRaw);
+  const labelOf = (id) => {
+    const key = textOrEmpty(id);
+    if (!key) return '';
+    const host = hosts[key];
+    return host && host.label ? String(host.label) : key;
+  };
+  const records = new Map();
+  const add = (source) => {
+    for (const item of toArray(source)) {
+      if (!item || typeof item !== 'object') continue;
+      const id = textOrEmpty(item.id);
+      if (!id || records.has(id)) continue;
+      records.set(id, item);
+    }
+  };
+  add(engagementsRaw?.items);
+  add(engagementsRaw?.engagements);
+  add(boardRaw?.engagements);
+  return [...records.values()].map((item) => {
+    const outbound = item.outbound && typeof item.outbound === 'object' ? item.outbound : null;
+    const fromHost = textOrEmpty(item.fromHost);
+    const toHost = textOrEmpty(item.toHost || item.host);
+    const scope = item.scope && typeof item.scope === 'object' ? item.scope : null;
+    return {
+      id: textOrEmpty(item.id),
+      title: textOrEmpty(item.title),
+      taskId: textOrEmpty(item.taskId || scope?.taskId),
+      status: textOrEmpty(item.status || item.state),
+      fromHost,
+      fromLabel: labelOf(fromHost),
+      toHost,
+      toLabel: labelOf(toHost),
+      startedAt: textOrEmpty(outbound?.at) || historyAt(item.history, ['out', 'in-progress', 'in_progress']) || textOrEmpty(item.createdAt),
+      returnedAt: textOrEmpty(item.returnedAt) || historyAt(item.history, ['returned', 'delivered']),
+    };
+  }).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+}
+
+function receptionEvidence(task) {
+  const list = toArray(task.evidence);
+  if (!list.length) return null;
+  const picked = [...list].reverse().find((item) => item && typeof item === 'object' && item.head) || list[list.length - 1];
+  if (!picked || typeof picked !== 'object') return null;
+  const files = Array.isArray(picked.files) ? picked.files.length : 0;
+  const head = textOrEmpty(picked.head);
+  return {
+    head,
+    short: head ? head.slice(0, 7) : '',
+    files,
+    exit: numOrNull(picked.exit),
+    at: textOrEmpty(picked.at),
+    command: textOrEmpty(picked.command),
+  };
+}
+
+function receptionIntegration(task) {
+  const integration = task.integration;
+  if (!integration || typeof integration !== 'object') return null;
+  const mergeSha = textOrEmpty(integration.mergeSha);
+  const gateExit = numOrNull(integration.gateExit);
+  if (!mergeSha && gateExit === null) return null;
+  return { mergeSha, short: mergeSha ? mergeSha.slice(0, 7) : '', gateExit, at: textOrEmpty(integration.at) };
+}
+
+// 任务接收情况：任务号 / 标题 / 状态 / 是否要人验收 / 是否已人工确认 / 证据 / 集成 / 阻塞 / 仲裁。
+// 排序：需要人处理的（待验收 / 阻塞 / 待仲裁 / 仍在等人确认）排前面，其余按任务号。
+function buildReception(boardRaw) {
+  const source = boardRaw?.tasks;
+  const entries = Array.isArray(source)
+    ? source.filter((task) => task && typeof task === 'object').map((task) => [textOrEmpty(task.id), task])
+    : (source && typeof source === 'object' ? Object.entries(source) : []);
+  const rows = [];
+  for (const [key, task] of entries) {
+    if (!task || typeof task !== 'object') continue;
+    const id = textOrEmpty(task.id) || key;
+    if (!id) continue;
+    const status = textOrEmpty(task.status);
+    const needsHuman = task.needsHuman === true;
+    const acceptedAt = textOrEmpty(task.acceptedAt);
+    const accepted = !!acceptedAt;
+    rows.push({
+      id,
+      title: textOrEmpty(task.title),
+      status,
+      needsHuman,
+      accepted,
+      acceptedAt,
+      acceptedBy: textOrEmpty(task.acceptedBy),
+      waiting: needsHuman && !accepted,
+      attention: HUMAN_STATUSES.has(status) || (needsHuman && !accepted && !CLOSED_STATUSES.has(status)),
+      evidence: receptionEvidence(task),
+      integration: receptionIntegration(task),
+      blockedReason: textOrEmpty(task.blockedReason),
+      arb: textOrEmpty(task.arb),
+    });
+  }
+  return sortReception(rows);
+}
+
+function sortReception(rows) {
+  return toArray(rows).slice().sort((a, b) => {
+    const left = a.attention ? 0 : 1;
+    const right = b.attention ? 0 : 1;
+    if (left !== right) return left - right;
+    return textOrEmpty(a.id).localeCompare(textOrEmpty(b.id), undefined, { numeric: true });
+  });
+}
+
+async function readExtrasJson(file) {
+  try {
+    const info = fsSync.statSync(file);
+    if (!info.isFile() || info.size > EXTRAS_FILE_CAP) return null;
+    return JSON.parse(await extrasReadFile(file));
+  } catch {
+    return null;
+  }
+}
+
+// 一次读齐四个控制面文件；全部只读，缺失 / 损坏 / 空文件都返回 null，由各 build* 降级。
+async function readControlExtras(root) {
+  const empty = { quota: { sources: [], at: null }, hosts: [], reroutes: [], reception: [] };
+  if (!root) return empty;
+  const key = canonical(root);
+  const now = extrasClock();
+  const hit = controlExtrasCache.get(key);
+  if (hit && now - hit.at < EXTRAS_CACHE_MS) return hit.value;
+  const teamDir = path.join(root, '.team');
+  let value = empty;
+  try {
+    const [quotaRaw, hostsRaw, engagementsRaw, boardRaw] = await Promise.all([
+      readExtrasJson(path.join(teamDir, 'quota-history.json')),
+      readExtrasJson(path.join(teamDir, 'hosts.json')),
+      readExtrasJson(path.join(teamDir, 'engagements.json')),
+      readExtrasJson(path.join(teamDir, 'local', 'board.json')),
+    ]);
+    const quota = buildQuota(quotaRaw);
+    value = {
+      quota,
+      hosts: buildHosts(hostsRaw, quota),
+      reroutes: buildReroutes(engagementsRaw, boardRaw, hostsRaw),
+      reception: buildReception(boardRaw),
+    };
+  } catch { value = empty; }
+  controlExtrasCache.set(key, { at: now, value });
+  for (const [cachedKey, entry] of controlExtrasCache) {
+    if (now - entry.at >= EXTRAS_CACHE_MS) controlExtrasCache.delete(cachedKey);
+  }
+  return value;
+}
+
+// 只增不改：给已有 view 追加 quota / hosts / reroutes / reception，任何失败都退化成空结构。
+async function attachControlExtras(root, view) {
+  const extras = await readControlExtras(root);
+  view.quota = extras.quota;
+  view.hosts = extras.hosts;
+  view.reroutes = extras.reroutes;
+  view.reception = extras.reception;
+}
+
 async function readProjectStatus(directory) {
   const location = await locateProject(directory);
   const { root } = location;
@@ -696,6 +977,7 @@ async function readProjectStatus(directory) {
     const prepared = await prepareControl(root, location);
     await describeWorktrees(view, view.tickets, { wanted: wantedWorktreeKeys(location, view.tickets, prepared?.rows) });
     await attachGitGraph(root, location, view, prepared);
+    await attachControlExtras(root, view);
     return view;
   }
   const cli = cliPath();
@@ -737,6 +1019,7 @@ async function readProjectStatus(directory) {
   const prepared = await prepareControl(root, location);
   await describeWorktrees(view, view.tickets, { wanted: wantedWorktreeKeys(location, view.tickets, prepared?.rows) });
   await attachGitGraph(root, location, view, prepared);
+  await attachControlExtras(root, view);
   return view;
 }
 
@@ -750,4 +1033,9 @@ module.exports = {
   describeWorktrees, wantedWorktreeKeys, wantedKey,
   clearProjectStatusCache, setProjectStatusDeps,
   TREE_FACT_TTL_MS, TREE_FACT_MAX, TREE_GIT_CONCURRENCY,
+  // T-077：额度、转接与任务接收情况（只读控制面，只增不改）
+  readControlExtras, attachControlExtras,
+  buildQuota, buildHosts, buildReroutes, buildReception, sortReception,
+  isQuotaExhausted, setControlExtrasDeps, resetControlExtrasCache,
+  EXTRAS_CACHE_MS, QUOTA_EXHAUSTED_PERCENT, HUMAN_STATUSES, CLOSED_STATUSES,
 };
