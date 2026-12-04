@@ -91,6 +91,15 @@ function kimiCandidates() {
   } catch (_) { return []; }
 }
 
+// ZCode 的 providerRules 里也可能配了 MiniMax（minimax-m-plan-* 订阅 / 按量 API）。
+// 只取 base/Key/auth 供「填入」，不打印 Key；识别逻辑与启动补种共用 providers/minimax。
+function minimaxCandidates() {
+  try {
+    const found = require('./providers/minimax').detectFromZcode({ home: HOME });
+    return found ? [{ baseUrl: found.baseUrl, apiKey: found.apiKey, auth: found.auth, from: found.from || 'ZCode MiniMax' }] : [];
+  } catch (_) { return []; }
+}
+
 function classify(baseUrl) {
   const u = String(baseUrl || '').toLowerCase();
   if (u.includes('bigmodel.cn') || u.includes('z.ai')) return 'zhipu';
@@ -108,6 +117,7 @@ function scan() {
       ...zcodeCandidates().map((r) => ({ ...r, type: 'zhipu' })),
       ...geminiCandidates().map((r) => ({ ...r, type: 'gemini' })),
       ...kimiCandidates().map((r) => ({ ...r, type: 'moonshot' })),
+      ...minimaxCandidates().map((r) => ({ ...r, type: 'minimax' })),
     ],
     codexAuth: exists(path.join(HOME, '.codex', 'auth.json')),
     claudeCreds: require('./activity').detectClaudeDirs({}).map((d) => path.join(d, '.credentials.json')).filter(exists),

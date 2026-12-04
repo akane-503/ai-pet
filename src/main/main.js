@@ -170,6 +170,14 @@ try {
   const detected = moonshot.detectFromZcode({ home: app.getPath('home') });
   if (moonshot.seedProvider(ps, detected)) config.save();
 } catch (_) { /* 配置/用户目录还没成形就不迁移 */ }
+// MiniMax：ZCode 的 providerRules 里有 minimax-m-plan-*（sk-cp- 订阅 Key）或按量 Key 时补种。
+// 只补 Key，不改用户已有的 auth/base/name/enabled；读不到 ZCode 配置时不报错、不补种。
+try {
+  const ps = config.data.providers || [];
+  const minimax = require('./providers/minimax');
+  const detected = minimax.detectFromZcode({ home: app.getPath('home') });
+  if (minimax.seedProvider(ps, detected)) config.save();
+} catch (_) { /* 配置/用户目录还没成形就不迁移 */ }
 
 // colors: [描边/主色, 正文, 提示]
 const CHARACTERS = [

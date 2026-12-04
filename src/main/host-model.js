@@ -43,6 +43,7 @@ function vendorFromProvider(provider) {
   if (!text) return null;
   if (text === 'deepseek' || text.startsWith('deepseek:')) return 'deepseek';
   if (text.includes('moonshot') || text.includes('kimi')) return 'kimi';
+  if (text.includes('minimax')) return 'minimax';
   if (text === 'zhipu' || text === 'glm' || text === 'zai'
     || text.includes('zhipu') || text.includes('glm') || text.includes('zai')
     || text.includes('bigmodel')) return 'zhipu';
@@ -57,6 +58,7 @@ function isKimiModel(bare) {
 // 只有 ZCode 没记录 providerId 时才允许按模型名推断厂商；有 providerId 就只信 providerId。
 function vendorFromModel(bare) {
   if (isKimiModel(bare)) return 'kimi';
+  if (/(^|[-_.:/])minimax/.test(bare)) return 'minimax';
   if (/(^|[-_.:/])deepseek/.test(bare)) return 'deepseek';
   if (/(^|[-_.:/])glm/.test(bare) || bare.includes('zhipu') || bare.includes('zai')) return 'zhipu';
   return null;
@@ -88,6 +90,16 @@ function mapModel(modelId, providerId) {
       provider: 'kimi',
       vendor: 'kimi',
       character: 'kimi',
+      label: `ZCode · ${prettyModel(model)}`,
+    };
+  }
+  if (vendor === 'minimax') {
+    return {
+      modelId: model,
+      providerId: providerRaw,
+      provider: 'minimax',
+      vendor: 'minimax',
+      character: 'minimax',
       label: `ZCode · ${prettyModel(model)}`,
     };
   }
