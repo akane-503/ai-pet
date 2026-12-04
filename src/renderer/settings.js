@@ -63,6 +63,25 @@
     currency: { label: '币种', type: 'text', placeholder: 'CNY / USD' },
   };
 
+  // 少数类型和通用字段同名但语义不同（MiniMax 的 auth 是 plan/api，manualCredits 只属于 M Plan）。
+  const TYPE_FIELD_DEFS = {
+    minimax: {
+      auth: { label: '取数方式', type: 'text', placeholder: 'plan / api', hint: 'plan=订阅（M Plan，sk-cp- Key）；api=按量（钱包余额）' },
+      baseUrl: {
+        label: '地址',
+        type: 'url',
+        wide: true,
+        placeholder: 'https://www.minimax.cn',
+        hint: '订阅默认 https://www.minimax.cn，国际 https://www.minimax.io；按量默认 https://api.minimax.cn',
+      },
+      apiKey: { label: 'API Key', type: 'password', wide: true, hint: 'M Plan 订阅 Key（sk-cp-）或按量 API Key；只读查询，不写入日志' },
+      manualCredits: { label: '手填积分余额（控制台查）', type: 'number', hint: 'M Plan 积分没有 API-Key 查询接口；无活跃订阅/积分包时按这里的手填值显示' },
+    },
+  };
+  function fieldDef(type, name) {
+    return (TYPE_FIELD_DEFS[type] && TYPE_FIELD_DEFS[type][name]) || FIELD_DEFS[name] || { label: name, type: 'text' };
+  }
+
   // ---------- Tabs ----------
   let pendingDestination = '';
   let providersReady = false;
@@ -249,7 +268,7 @@
     </div>`;
     }
     const fields = m.fields.map((f) => {
-      const d = FIELD_DEFS[f] || { label: f, type: 'text' };
+      const d = fieldDef(p.type, f);
       if (d.type === 'checkbox') return `<label><span>${d.label}</span><input type="checkbox" data-f="${f}" ${p[f] !== false ? 'checked' : ''}></label>`;
       const val = p[f] ?? '';
       const pw = d.type === 'password';
@@ -286,7 +305,7 @@
       if (!s) { out.textContent = '等待查询'; return; }
       const time = s.at ? new Date(s.at).toLocaleString() : '时间未知';
       if (!s.ok && !s.stale) { out.textContent = '获取失败：' + (s.error || '无数据'); return; }
-      const fmt = (n) => Number.isFinite(n) ? (s.currency === 'CNY' ? '¥' : s.currency === 'USD' ? '$' : '') + n.toFixed(2) : '未知';
+      const fmt = (n) => Number.isFinite(n) ? (s.currency === 'CNY' ? '¥' : s.currency === 'USD' ? '$' : s.currency ? String(s.currency) + ' ' : '') + n.toFixed(2) : '未知';
       const relay = window.PetUsage.isRelay(p, s) ? window.PetUsage.relayMetric(s, data.ledgers && data.ledgers[p.id]) : null;
       const relayHost = relay && relay.kind === 'used' ? window.PetUsage.providerHostname(p) : '';
       const value = relay ? relay.label + ' ' + fmt(relay.value) + (relayHost ? ' · ' + relayHost : '') + ' · ' + relay.hint
@@ -333,11 +352,16 @@
         try { host = new URL(x.baseUrl).host; } catch (_) { /* 不是合法 URL 就原样显示 */ }
         return 'Kimi API ' + host;
       }
+      if (x.type === 'minimax') {
+        let host = x.baseUrl || '';
+        try { host = new URL(x.baseUrl).host; } catch (_) { /* 不是合法 URL 就原样显示 */ }
+        return 'MiniMax ' + host;
+      }
       const name = x.type === 'zhipu' ? 'GLM' : x.type === 'newapi' ? '中转站' : x.type === 'gemini' ? 'Gemini 中转站' : x.type;
       return name + ' ' + x.baseUrl;
     };
     for (const d of r.deepseek) rows.push({ label: 'DeepSeek Key', from: d.from, apply: { type: 'deepseek', apiKey: d.key } });
-    for (const x of r.relays) rows.push({ label: scanLabel(x), from: x.from, apply: { type: x.type === 'official' ? 'newapi' : x.type, baseUrl: x.baseUrl, apiKey: x.apiKey } });
+    for (const x of r.relays) rows.push({ label: scanLabel(x), from: x.from, apply: { type: x.type === 'official' ? 'newapi' : x.type, baseUrl: x.baseUrl, apiKey: x.apiKey, ...(x.auth ? { auth: x.auth } : {}) } });
     rows.push({ label: 'Codex auth.json', from: r.codexAuth ? '已找到' : '未找到', apply: r.codexAuth ? { type: 'codex' } : null });
     for (const c of r.claudeCreds) rows.push({ label: 'Claude 登录凭据', from: c, apply: { type: 'claude-oauth', credentialsPath: c } });
     if (r.geminiCreds) rows.push({ label: 'Gemini CLI 登录凭据', from: '~/.gemini/oauth_creds.json', apply: { type: 'gemini', auth: 'oauth' } });
@@ -345,9 +369,19 @@
     box.onclick = (e) => {
       const i = e.target.dataset.scan; if (i === undefined) return;
       const a = rows[+i].apply;
-      let p = cfg.providers.find((x) => x.type === a.type && (!a.baseUrl || !x.baseUrl || x.baseUrl === a.baseUrl));
-      if (!p) { const m = meta.types[a.type]; p = { id: a.type + '-' + Date.now().toString(36), type: a.type, name: m.label, enabled: true, character: m.defaultCharacter, lowBalance: 1, warnPercent: 90 }; cfg.providers.push(p); }
+      let p = cfg.providers.find((x) => x.type === a.type && (!a.baseUrl || !x.baseUrl || x.baseUrl === a.baseUrl)
+        && (!a.auth || !x.auth || x.auth === a.auth));
+      if (!p) {
+        const m = meta.types[a.type];
+        const name = a.type === 'minimax' ? (a.auth === 'api' ? 'MiniMax API' : 'MiniMax M Plan') : m.label;
+        p = { id: a.type + '-' + Date.now().toString(36), type: a.type, name, enabled: true, character: m.defaultCharacter, lowBalance: 1, warnPercent: 90 };
+        cfg.providers.push(p);
+      }
       Object.assign(p, a, { enabled: true }); if (a.baseUrl && a.type === 'newapi') p.name = '中转站 ' + a.baseUrl.replace(/^https?:\/\//, '');
+      if (a.type === 'minimax') {
+        p.auth = a.auth || p.auth || 'plan';
+        if (p.auth === 'api' && p.lowBalance === 1) p.lowBalance = 5;
+      }
       if (a.type === 'zhipu') p.baseUrl = a.baseUrl.replace(/\/api\/(anthropic|paas\/v4).*$/, '');
       renderProviders(); e.target.textContent = '已填入';
     };

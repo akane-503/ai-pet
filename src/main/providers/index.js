@@ -10,6 +10,7 @@ const impls = {
   cursor: require('./cursor'),
   kimi: require('./kimi'),
   moonshot: require('./moonshot'),
+  minimax: require('./minimax'),
   custom: require('./custom'),
 };
 
@@ -24,6 +25,7 @@ const TYPE_META = {
   cursor: { label: 'Cursor / Grok Bot 订阅（读 Cursor 本机登录）', fields: ['dbPath', 'cookie', 'warnPercent'], kind: 'window', defaultCharacter: 'grok', family: 'harness' },
   kimi: { label: 'Kimi 桌面版（Kimi Work）', fields: ['agentDir', 'warnPercent'], kind: 'window', defaultCharacter: 'kimi', family: 'harness' },
   moonshot: { label: 'Kimi API（Moonshot 开放平台）', fields: ['baseUrl', 'apiKey', 'lowBalance'], kind: 'balance', defaultCharacter: 'kimi', family: 'api' },
+  minimax: { label: 'MiniMax（M Plan / API）', fields: ['auth', 'baseUrl', 'apiKey', 'manualCredits', 'warnPercent', 'lowBalance'], kind: 'window', defaultCharacter: 'minimax', family: 'api' },
   custom: { label: '自定义 JSON 接口', fields: ['baseUrl', 'apiKey', 'balancePath', 'usedPath', 'limitPath', 'currency', 'warnPercent'], kind: 'window', defaultCharacter: 'deepseek', family: 'relay' },
 };
 

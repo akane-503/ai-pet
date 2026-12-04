@@ -12,7 +12,8 @@ const RELAY_TYPES = ['newapi', 'openai', 'custom', 'gemini'];
 // 这些域名只用于解释「不是中转站」，额度源要按实际模型/计划挑。
 const ZCODE_CLIENT_ORIGINS = new Set(['https://zcode.z.ai', 'https://api.z.ai', 'https://open.bigmodel.cn']);
 // Kimi 桌面版（type:'kimi'）永不参与 ZCode 候选：ZCode 的 Kimi 是 Moonshot API 余额。
-const ZCODE_TYPES = { deepseek: 'deepseek', zhipu: 'zhipu', kimi: 'moonshot' };
+// MiniMax 的 M Plan（订阅窗口）与 API（钱包余额）都归 type:'minimax'，按 Key/地址选具体源。
+const ZCODE_TYPES = { deepseek: 'deepseek', zhipu: 'zhipu', kimi: 'moonshot', minimax: 'minimax' };
 const MANUAL = { mode: 'manual' };
 const OFFICIAL = { mode: 'official' };
 const UNMATCHED = { mode: 'unmatched' };
@@ -198,6 +199,7 @@ function zcodeVendor(value) {
   if (!text) return null;
   if (text === 'deepseek' || text.startsWith('deepseek:')) return 'deepseek';
   if (text.includes('moonshot') || text.includes('kimi')) return 'kimi';
+  if (text.includes('minimax')) return 'minimax';
   if (text === 'zhipu' || text === 'glm' || text === 'zai'
     || text.includes('zhipu') || text.includes('glm') || text.includes('zai')
     || text.includes('bigmodel')) return 'zhipu';
@@ -209,9 +211,27 @@ function zcodeVendorForUrl(value) {
   if (!url) return null;
   if (url.origin === 'https://zcode.z.ai') return null; // 客户端地址，不指向某一家
   if (/moonshot/i.test(url.hostname) || /(^|\.)kimi\.(com|ai)$/i.test(url.hostname)) return 'kimi';
+  if (/(^|\.)(minimax\.(cn|io|com)|minimaxi\.com)$/i.test(url.hostname)) return 'minimax';
   if (/deepseek/i.test(url.hostname)) return 'deepseek';
   if (/(^|\.)z\.ai$/i.test(url.hostname) || /(^|\.)bigmodel\.cn$/i.test(url.hostname)) return 'zhipu';
   return null;
+}
+
+// MiniMax 的订阅（m-plan）与按量 API 共用 type:'minimax'。ZCode 记录里的 m-plan 模板优先
+// 订阅源，普通 minimax 模板优先按量源；其它情况（无 providerId）仍按 Key/origin 匹配。
+function zcodeMinimaxAuth(mapping) {
+  const text = `${(mapping && mapping.providerId) || ''} ${(mapping && mapping.provider) || ''}`.toLowerCase();
+  if (!text.trim()) return null;
+  if (text.includes('m-plan')) return 'plan';
+  if (text.includes('minimax')) return 'api';
+  return null;
+}
+
+function minimaxProviderAuth(provider) {
+  const explicit = String((provider && provider.auth) || '').toLowerCase();
+  if (explicit === 'plan' || explicit === 'api') return explicit;
+  if (String((provider && provider.apiKey) || '').startsWith('sk-cp-')) return 'plan';
+  return String((provider && provider.baseUrl) || '').includes('api.') ? 'api' : 'plan';
 }
 
 function zcodeKeys(home) {
@@ -268,8 +288,16 @@ function zcodeSelection(route, providers, home) {
     : null;
   if (mapping && !modelVendor) return { vendor: null, provider: null };
   const vendor = modelVendor || (mapping ? null : (zcodeVendorForUrl(route.baseUrl) || zcodeConfiguredVendor(home)));
-  const candidates = providers.filter((p) => p && p.enabled
+  let candidates = providers.filter((p) => p && p.enabled
     && (vendor ? p.type === ZCODE_TYPES[vendor] : p.type === 'deepseek' || p.type === 'zhipu'));
+  // 两个 MiniMax Key 同时在 ZCode 配置里时，仅凭 key/origin 会二义；按实际模型规则先选 plan/api。
+  if (vendor === 'minimax') {
+    const preferred = zcodeMinimaxAuth(mapping);
+    if (preferred) {
+      const preferredProviders = candidates.filter((p) => minimaxProviderAuth(p) === preferred);
+      if (preferredProviders.length) candidates = preferredProviders;
+    }
+  }
   const hasKey = (p) => typeof p.apiKey === 'string' && !!p.apiKey.trim();
   const routeKey = typeof route.key === 'string' ? route.key.trim() : '';
   if (routeKey) {
