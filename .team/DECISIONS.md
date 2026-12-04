@@ -131,3 +131,15 @@
 - 影响：执行者 rebase 之后可以正常 `submit`，不再需要 manager 手工合入 + 裁决绕过。Wave 1 六个任务若需要 rebase 也不会再被这个缺陷挡住。
 - 风险与缓解：这是 `.team/tools/team.mjs` 上的**第二处本地补丁**（第一处是 D-024 的 `--host` 写入端）。`CONTROL_PLANE.md` 记载该文件由控制面仓 `skill/scripts/team.mjs` 复制刷新，refresh 会覆盖两处；已在 `CONTROL_PLANE.md` 的刷新步骤前加了警告与验证命令。长期应把两处补丁同步回 `project-team-pm`，尚未做。
 - 决策者：manager；时间：2026-12-04。
+
+### D-026 执行者收在 manager 会话名下：用原生子智能体派工，不再开顶层会话
+
+- 背景：12-04 为了给执行者显式选模型与思考档，manager 改用 `CreateSession`（带 `model` 字段）开根会话。结果 T-087 / T-088 / T-089 / T-091 / T-093 五个执行者成了会话列表里五个独立的顶层会话，完成也不会自动通知，只能靠看门狗轮询看板。用户原话：「现在全都散在会话里了，收编好」。
+- 根因：ZCode 的子智能体档位（`~/.zcode/agents/*.md`）只在会话上下文启动时加载。档位刚建好的那一轮里调用报 `Agent type not found`，于是绕道开了顶层会话。上下文压缩续接后，`exec-glm` / `exec-flash` / `exec-visual` / `explore-glm` / `watch-tasks` 已能在 manager 会话内直接调用（探针实测 `explore-glm` 落在 `GLM-5.4`）。
+- 决定：
+  1. 派工一律用会话内子智能体（工程 `exec-glm`、轻量 `exec-flash`、视觉 `exec-visual`、只读 `explore-glm`）。它们挂在 manager 会话名下，完成自动回报。
+  2. 不再用 `CreateSession` 开顶层会话。实在要开，开完立刻 `SetSessionArchived` 归档，并在看板 `link` 登记。
+  3. 已开出的五个顶层执行会话**不打断**：进度都在各自分支上，重派要重读上下文、白烧额度。就地归档——归档不影响执行（T-087 归档后实测仍为 `running`），只是移出会话列表；状态与证据仍只认看板。它们各自跑完提交后，队列里的 T-083 / T-085 / T-090 改用会话内子智能体接续。
+  4. 看门狗改用原生 `watch-tasks` 子智能体。临时脚本 `/tmp/pm-watch-tasks.cjs` 已删除，不再在仓库或临时目录留脚本。
+- 口径（用户定）：子智能体相关的东西一律收在 ZCode **原生子智能体目录** `~/.zcode/agents/`，由「设置 → Subagents」统一管理；不在 PM 控制面仓另建部署机制。
+- 决策者：manager；时间：2026-12-04。
