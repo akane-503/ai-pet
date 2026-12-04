@@ -116,3 +116,18 @@
 - 影响：补上后值守条卡片才能显示「在干什么活/进度」（T-078 的 B 节才有真实数据可显示）；在那之前 T-078 会落到「暂无关联工单」分支——那是真实数据缺口，不是实现缺陷。
 - 风险与缓解：`.team/tools/team.mjs` 是本仓运行时 CLI，`CONTROL_PLANE.md` 记载它由技能 `scripts/team.mjs` 复制刷新——若将来从控制面 refresh，会**覆盖掉本次 host 改动**。因此本决定必须同步回控制面仓，或在 refresh 前核对。已在回报中提示用户。
 - 决策者：用户（选择「控制面记 host」并要求「pm 也顺带着改」）+ manager；时间：2026-12-04。
+
+### D-025 submit 基线改用分叉点，修掉 rebase 后的 WRITE_VIOLATION
+
+- 背景：T-077（额度与转接、任务接收情况）按裁决 rebase 到前进后的 main（`9af18c4`）后，`submit` 报 `WRITE_VIOLATION`，列出 19 个 main 带入的文件（`.team/CHANGES/CR-049.md`、`assets/characters/mistral.png`、`package.json`、`src/main/main.js`、`scripts/test-project-status-trees.js` 等）。T-077 相对 main 实际只有 5 个写集文件。公告栏记载 T-056 / T-074 踩过同一类问题。
+- 根因（读 CLI 源码 `allChangedFiles()` 确认）：基线用 `task.dispatch.baseSha`（T-077 是 `79abe7a`）。任务 rebase 到前进后的 main 之后，`baseSha` 已经落在**分叉点之前**，于是 `git diff baseSha..HEAD` 把 main 在此期间新增的文件全算成执行者的改动。原有的兜底只在「集成分支 tip 是 HEAD 祖先且不是 baseSha 祖先」时改用集成分支，而 `team/integration` = `61649f6`（D-021 已弃用）不是 HEAD 祖先，兜底不生效。
+- 排除的方案：
+  1. **把 `dispatch.baseSha` 改成 main 当前 tip** —— 只能救一个任务，且执行者没有合规途径改控制面字段；下一个 rebase 的任务会再踩。
+  2. **`git branch -f team/integration main`** —— 该分支被 `archive/worktrees/integration` 检出，force 移动会被 git 拒绝；而且它并不稳：条件要求集成分支**不是** baseSha 的祖先，main 一旦前进就会把新文件算进别人的 diff。
+- 决定：`allChangedFiles()` 的基线改用 **`git merge-base <cfg.baseBranch> HEAD`**（分支与 main 的分叉点），原有集成分支兜底保留。
+  - 未 rebase 的任务：`merge-base` 恰好等于 `baseSha`，**行为完全不变**（已对 T-083/T-085/T-088/T-089/T-090/T-091 六个工作树逐一验证一致）。
+  - 已 rebase 的任务：基线落在 rebase 点，diff 只含自己的改动（T-077 实测得到恰好 5 个写集文件）。
+  - 两者无共同祖先时 `merge-base` 失败（`allowFail`），回退到 `baseSha`，不抛错。
+- 影响：执行者 rebase 之后可以正常 `submit`，不再需要 manager 手工合入 + 裁决绕过。Wave 1 六个任务若需要 rebase 也不会再被这个缺陷挡住。
+- 风险与缓解：这是 `.team/tools/team.mjs` 上的**第二处本地补丁**（第一处是 D-024 的 `--host` 写入端）。`CONTROL_PLANE.md` 记载该文件由控制面仓 `skill/scripts/team.mjs` 复制刷新，refresh 会覆盖两处；已在 `CONTROL_PLANE.md` 的刷新步骤前加了警告与验证命令。长期应把两处补丁同步回 `project-team-pm`，尚未做。
+- 决策者：manager；时间：2026-12-04。

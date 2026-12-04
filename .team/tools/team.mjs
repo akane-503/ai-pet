@@ -1241,13 +1241,22 @@ function cmdReport(opts) {
 
 function allChangedFiles(ctx, task, cfg) {
   const wt = resolveWorktree(ctx, task.dispatch.worktree);
-  // 普通情况以 dispatch 基线为准；若已 rebase/merge 到集成分支（集成是 HEAD 祖先），
-  // 则以集成分支为基线，避免把集成里别人的文件算成自己的改动。
+  // D-025：基线取「分支与基线分支的分叉点」，而不是 dispatch 时记下的 baseSha。
+  // 任务 rebase 到前进后的 main 之后，baseSha 已经落在分叉点之前，用它做 diff 会把
+  // main 在此期间新增的文件全算成执行者的改动（WRITE_VIOLATION；T-056 / T-074 / T-077
+  // 三次踩到）。merge-base 在未 rebase 时恰好等于 baseSha，行为不变。
   let base = task.dispatch.baseSha;
+  const baseTip = git(['rev-parse', cfg.baseBranch], wt, { allowFail: true });
+  if (baseTip) {
+    const fork = git(['merge-base', baseTip, 'HEAD'], wt, { allowFail: true });
+    if (fork) base = fork;
+  }
+  // 既有兜底保留：分支已并入集成分支（集成是 HEAD 祖先）时以集成分支为基线，
+  // 避免把集成里别人的文件算成自己的改动。
   const intTip = git(['rev-parse', cfg.integrationBranch], wt, { allowFail: true });
   if (intTip) {
     const branchHasInt = runCapture('git', ['merge-base', '--is-ancestor', intTip, 'HEAD'], wt).status === 0;
-    const baseHasInt = runCapture('git', ['merge-base', '--is-ancestor', intTip, task.dispatch.baseSha], wt).status === 0;
+    const baseHasInt = runCapture('git', ['merge-base', '--is-ancestor', intTip, base], wt).status === 0;
     if (branchHasInt && !baseHasInt) base = intTip;
   }
   const head = git(['rev-parse', 'HEAD'], wt);
