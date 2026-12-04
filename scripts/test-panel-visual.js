@@ -2787,3 +2787,62 @@ test('T-076 git graph container scrolls inside the window instead of overflowing
   assert.match(agentCss, /\.mm-graph \{[^}]*overflow: auto;/);
   assert.match(agentCss, /\.mm-node \{[^}]*width: 280px;/);
 });
+
+/* ================================================================== *
+ * T-078 值守条悬停卡：去重复 + 「在干什么」与进度 + 可点行
+ *
+ * 本节只追加（D-022）：不改、不重排上面任何既有断言。
+ * 行为断言（去重 / 三态 / 进度 / 点击载荷 / 额度不动）在 scripts/test-charrail-tip.js
+ * （vm 载入真实 charrail.js + mock DOM）；这里只锁排版引擎拿不到的源码契约：
+ * 无 infinite 动画、无裸色值、无新增常驻定时器、可点行命中区 ≥24px、字号不低于 --font-size-2xs。
+ * ================================================================== */
+test('T-078 rail tip card adds no infinite animation, no raw colors and no new timers', () => {
+  assert.doesNotMatch(charRailCss, /\binfinite\b/, 'charrail 样式不得出现 infinite 动画');
+  assert.doesNotMatch(charRailJs, /\binfinite\b/, 'charrail 脚本不得出现 infinite 动画');
+  assert.doesNotMatch(charRailJs, /setInterval/, '悬停卡不得新增常驻定时器');
+  assert.doesNotMatch(charRailCss, /\bbackdrop-filter\b|\bwill-change\b/, '不得新增 backdrop-filter / will-change');
+  assert.doesNotMatch(charRailJs, /\bbackdrop-filter\b|\bwill-change\b/);
+  for (const rule of charRailCss.match(/\.tip-(?:work|where|progress)[^{]*\{[^}]*\}/g) || []) {
+    assert.doesNotMatch(rule, /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(/, '新增规则不得带裸色值：' + rule);
+  }
+});
+
+test('T-078 rail tip clickable rows keep a >= 24px hit area without growing the card', () => {
+  // 透明命中区（与 T-068 面板同一做法）：不改布局、不把卡片撑高。
+  assert.match(charRailCss, /\.tip-work, \.tip-where \{ position: relative; \}/);
+  const whereLine = Number((charRailCss.match(/\.tip-meta, \.tip-model \{[^}]*line-height: (\d+)px/) || [])[1]);
+  const taskLine = Number((charRailCss.match(/\.tip-task \{[^}]*line-height: (\d+)px/) || [])[1]);
+  const whereUp = Number((charRailCss.match(/\.tip-where\.clickable::after \{[^}]*inset: -(\d+)px/) || [])[1]);
+  const workDown = Number((charRailCss.match(/\.tip-work\.clickable::after \{[^}]*inset: 0 -2px -(\d+)px/) || [])[1]);
+  assert.ok(whereLine > 0 && whereUp > 0, '位置与时间行的行高 / 命中区外扩没解析到');
+  assert.ok(taskLine > 0 && workDown > 0, '在干什么行的行高 / 命中区外扩没解析到');
+  // 两行上下相邻：各自只往「不可点的邻居」那一侧外扩，互不抢命中区。
+  assert.ok(whereLine + whereUp >= 24, '位置与时间行命中区不足 24px：' + (whereLine + whereUp));
+  assert.ok(taskLine + workDown >= 24, '在干什么行命中区不足 24px：' + (taskLine + workDown));
+  // 新增文案不得写死低于 --font-size-2xs 的字号。
+  const floor = Number((tokens.match(/--font-size-2xs:\s*(\d+)px/) || [])[1]);
+  assert.equal(floor, 10);
+  for (const rule of charRailCss.match(/\.tip-(?:work|where|progress)[^{]*\{[^}]*\}/g) || []) {
+    for (const match of rule.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)) {
+      assert.ok(Number(match[1]) >= floor, '新增规则写死了低于 --font-size-2xs 的字号：' + rule);
+    }
+  }
+  assert.match(charRailCss, /\.tip-progress \{[^}]*font-size: var\(--font-size-2xs\);/);
+});
+
+test('T-078 rail tip rows only get pointer cursor and hover feedback when they are clickable', () => {
+  const rules = charRailCss.match(/[^{}]+\{[^{}]*\}/g) || [];
+  const rowRules = rules.filter((rule) => /\.tip-(?:work|where)/.test(rule.slice(0, rule.indexOf('{'))));
+  assert.ok(rowRules.length >= 4, '新增的可点行规则缺失：' + rowRules.length);
+  for (const rule of rowRules) {
+    const selector = rule.slice(0, rule.indexOf('{'));
+    if (/cursor:\s*pointer|:hover/.test(rule)) {
+      assert.match(selector, /\.clickable/, '只有可点行才能有 pointer / hover：' + rule);
+    }
+  }
+  assert.match(charRailCss, /\.tip-work\.clickable, \.tip-where\.clickable \{ cursor: pointer; \}/);
+  // 可点行必须键盘可达：role=button + tabindex + Enter/Space。
+  assert.match(charRailJs, /row\.setAttribute\('role', 'button'\)/);
+  assert.match(charRailJs, /row\.setAttribute\('tabindex', '0'\)/);
+  assert.match(charRailJs, /if \(event\.key !== 'Enter' && event\.key !== ' '\) return;/);
+});

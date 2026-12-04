@@ -155,8 +155,8 @@
   }
 
   // Harness / 模型 / 额度源一件事一行，但徽标各自标明来源，不能只写一个「额度源」。
-  // T-078：harnessLabel 传空串表示标题里已经写了宿主名 —— 这时「Harness · <宿主>」前缀
-  // 与宿主徽标都是重复信息，整段不渲染（标题不含宿主名时照旧保留）。
+  // T-078：harnessLabel / modelLabel 传空串表示标题里已经写了宿主名 / 模型名 ——
+  // 这时对应的段就是重复信息，整段不渲染（标题不含时照旧保留）。
   function modelLine(harnessLabel, harnessKindValue, modelLabel, sourceLabel, sourceKind) {
     const line = tipPart('div', 'tip-model', '');
     if (harnessLabel) {
@@ -165,7 +165,8 @@
       if (hostBadge) line.append(hostBadge);
       line.append(document.createTextNode(' · '));
     }
-    line.append(document.createTextNode('模型 ' + modelLabel + ' · 额度源 '));
+    if (modelLabel) line.append(document.createTextNode('模型 ' + modelLabel + ' · '));
+    line.append(document.createTextNode('额度源 '));
     const sourceBadge = badgeNode(sourceKind);
     if (sourceBadge) line.append(sourceBadge);
     line.append(document.createTextNode((sourceBadge ? ' ' : '') + sourceLabel));
@@ -279,9 +280,12 @@
     const progress = progressText(entry);
     if (progress) row.append(tipPart('div', 'tip-progress', progress));
     if (!ticket || !ticket.id) return row;
+    // chip 只有 id/source/title：泳道从 tickets 里同一张工单取，保证与工单卡的载荷一致。
+    const lane = ticket.lane
+      || ((Array.isArray(entry.tickets) ? entry.tickets : []).find((item) => item.id === ticket.id) || {}).lane;
     return makeClickable(row, ['打开工单 ' + ticket.id, ticket.title, progress].filter(Boolean).join(' · '), {
       kind: 'item', id: ticket.id, source: ticket.source, host: entry.host,
-      character: entry.character, lane: ticket.lane, project: entry.project || '',
+      character: entry.character, lane, project: entry.project || '',
     });
   }
 
@@ -353,11 +357,13 @@
       } else if (!entry.placeholder) {
         // T-078：四行左右 —— 身份（head）/ 位置与时间 / 在干什么 / 额度（details）。
         // 项目、工单号、标题、模型、额度源、额度这些关键字段都保留，只是不再各占一整行。
+        const workTicket = entry.chip || (Array.isArray(entry.tickets) ? entry.tickets[0] : null);
         const activity = entry.recentActivityLabel || entry.lastActivityLabel || '';
-        const where = [entry.project, session, activity ? '最近活动 ' + activity : ''].filter(Boolean).join(' · ');
+        // 会话名常常就是工单号本身：工单号已经在「在干什么」行里，这里不再重复一遍。
+        const sessionText = workTicket && session === workTicket.id ? '' : session;
+        const where = [entry.project, sessionText, activity ? '最近活动 ' + activity : ''].filter(Boolean).join(' · ');
         if (where) tipBox.append(whereRow(entry, where));
         tipBox.append(workRow(entry));
-        const workTicket = entry.chip || (Array.isArray(entry.tickets) ? entry.tickets[0] : null);
         if (entry.reason && entry.reason !== (workTicket && workTicket.title)) {
           tipBox.append(tipPart('div', 'tip-reason', entry.reason));
         }
@@ -376,8 +382,14 @@
               item.quotaSourceKind));
           }
         } else {
-          details.append(modelLine(harness, entry.harnessKind, modelText + rawModel + (age ? ' · ' + age : ''),
-            source, entry.quotaSourceKind));
+          // T-078：标题里已经写了模型名时，「模型 X」这一段也是重复，只留额度源。
+          const modelShown = String(entry.label || '').toLowerCase().includes(String(modelText).toLowerCase());
+          if (modelShown) {
+            details.append(modelLine(harness, entry.harnessKind, '', source, entry.quotaSourceKind));
+          } else {
+            details.append(modelLine(harness, entry.harnessKind, modelText + rawModel + (age ? ' · ' + age : ''),
+              source, entry.quotaSourceKind));
+          }
         }
         const value = tipPart('span', 'tip-quota', tipQuota(entry));
         value.dataset.tone = quotaTone(entry.quota);
