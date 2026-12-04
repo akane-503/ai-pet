@@ -8,10 +8,12 @@
   if (location.hash === '#left') root.classList.add('left');
 
   let data = { snapshots: {}, ledgers: {}, config: null, activity: {}, character: 'deepseek', characterImages: {} };
-  let character = null, imgSrc = null, portraitTimer = null, charSwapTimer = null;
+  let character = null, imgSrc = null, portraitTimer = null;
   // 值守条悬停/点击宿主时的临时立绘：只覆盖显示角色，不改 data.character / 前台识别。
   let previewCharacter = '', previewHost = '';
-  let alphaCanvas = null, alphaCtx = null, alphaBox = null;
+  // T-069：alphaCanvas 只做命中测试的 alpha 蒙版，尺寸跟着当前档位图走（≤512²），
+  // 不再长期驻留一张 1254² 的全尺寸 canvas；maskScaleX/Y 是蒙版坐标 → 原图坐标的放大倍数。
+  let alphaCanvas = null, alphaCtx = null, alphaBox = null, maskScaleX = 1, maskScaleY = 1;
   let pages = [], pageIdx = 0, bubbleTimer = null, bubbleMode = null, noticeQueue = [], noticeLink = null, noticeId = null;
   const seenNotices = new Set();
   let activeNotice = null;
@@ -92,6 +94,59 @@
       }, Math.min(Math.max(1, expiresAt - Date.now()), 2147483647));
     }
   }
+  // ---------- 立绘分档（T-069） ----------
+  // 当前立绘的原始文件路径 / 实际挂到 <img> 上的 URL（档位产物）。
+  let portraitFile = null, portraitShown = null, charSwapTimer = null;
+  // 立绘实际显示的 CSS 像素长边：.img-wrap 占窗口 59.45%，object-fit: contain 不会超出它。
+  // 只读 offsetWidth（布局值）；拿不到就返回 0，解析器会原样返回原图路径（安全兜底）。
+  function portraitDisplayPx() {
+    const w = Number(root && root.offsetWidth);
+    if (!Number.isFinite(w) || w <= 0) return 0;
+    return Math.ceil(w * 0.5945);
+  }
+  function customImageList() {
+    const cfg = data.config && data.config.appearance && data.config.appearance.customImages;
+    if (!cfg || typeof cfg !== 'object') return [];
+    const out = [];
+    for (const value of Object.values(cfg)) if (typeof value === 'string' && value) out.push(value.replace(/\\/g, '/'));
+    return out;
+  }
+  // 内置立绘按显示尺寸挑 128/256/512 档；自定义图片、拿不到尺寸、非 .png 一律原样返回。
+  function portraitUrlFor(file) {
+    const api = window.PortraitTier;
+    if (!api || typeof api.portraitTierUrl !== 'function' || !file) return file;
+    return api.portraitTierUrl({
+      file, displayPx: portraitDisplayPx(), dpr: window.devicePixelRatio, customImages: customImageList(),
+    });
+  }
+  const toFileUrl = (file) => 'file:///' + String(file).replace(/^\/+/, '');
+  // 命中测试用的 alpha 蒙版：按需构建，长边不超过 512（档位图本身就是 1:1，不需要缩放）。
+  // 换角色 / 换图时重建；不再长期驻留 1254² 的全尺寸 canvas（6.3 MB → ≤1 MB）。
+  const MASK_MAX = 512;
+  function buildAlphaMask() {
+    alphaCanvas = null; alphaCtx = null; alphaBox = null; maskScaleX = 1; maskScaleY = 1;
+    const nw = Number(img.naturalWidth), nh = Number(img.naturalHeight);
+    if (!Number.isFinite(nw) || !Number.isFinite(nh) || nw <= 0 || nh <= 0) return;
+    const k = Math.min(1, MASK_MAX / Math.max(nw, nh));
+    const mw = Math.max(1, Math.round(nw * k)), mh = Math.max(1, Math.round(nh * k));
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = mw; canvas.height = mh;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (k === 1) ctx.drawImage(img, 0, 0); else ctx.drawImage(img, 0, 0, mw, mh);
+      const d = ctx.getImageData(0, 0, mw, mh).data;
+      let x0 = mw, y0 = mh, x1 = 0, y1 = 0;
+      for (let y = 0; y < mh; y += 2) for (let x = 0; x < mw; x += 2) {
+        if (d[(y * mw + x) * 4 + 3] > 24) { x0 = Math.min(x0, x); x1 = Math.max(x1, Math.min(mw, x + 2)); y0 = Math.min(y0, y); y1 = Math.max(y1, Math.min(mh, y + 2)); }
+      }
+      // alphaBox 对外仍是「原图坐标」：吸附、菜单锚点都按 naturalWidth/naturalHeight 换算。
+      maskScaleX = nw / mw; maskScaleY = nh / mh;
+      alphaCanvas = canvas; alphaCtx = ctx;
+      alphaBox = x1 > x0
+        ? { x0: x0 * maskScaleX, y0: y0 * maskScaleY, x1: x1 * maskScaleX, y1: y1 * maskScaleY }
+        : null;
+    } catch (_) { alphaCanvas = null; alphaCtx = null; alphaBox = null; maskScaleX = 1; maskScaleY = 1; }
+  }
   function applyCharacter(ch) {
     const images = data.characterImages || {};
     const { src, base } = window.PetPortrait.selectImage({
@@ -102,44 +157,62 @@
     if (ch === character && src === imgSrc) return;
     const characterChanged = ch !== character;
     const hop = characterChanged && character !== null;
-    const crossFrom = characterChanged && img.getAttribute('src') ? img.src : '';
-    character = ch; imgSrc = src;
-    if (crossFrom && prevImg) {
+    const prevFile = portraitFile, crossFrom = characterChanged && portraitShown ? portraitShown : '';
+    character = ch; imgSrc = src; portraitFile = src;
+    if (crossFrom) {
       // 旧立绘留在下层 200ms 淡出，新立绘淡入，桌宠换工具角色不硬切。
-      prevImg.src = crossFrom;
-      prevImg.hidden = false;
-      root.classList.add('char-swap');
-      clearTimeout(charSwapTimer);
-      charSwapTimer = setTimeout(() => {
-        root.classList.remove('char-swap');
-        prevImg.hidden = true;
-        prevImg.removeAttribute('src');
-      }, 220);
+      // 只有旧图是档位产物时才真正叠一张旧图：走原图兜底时不再解码第二张全尺寸位图，
+      // 改成新立绘自己淡入（仍然不闪白）。
+      const tiered = prevFile && crossFrom !== prevFile;
+      if (tiered && prevImg) {
+        prevImg.src = crossFrom;
+        prevImg.hidden = false;
+        root.classList.add('char-swap');
+        clearTimeout(charSwapTimer);
+        charSwapTimer = setTimeout(() => {
+          root.classList.remove('char-swap');
+          prevImg.hidden = true;
+          prevImg.removeAttribute('src');
+        }, 220);
+      } else {
+        root.classList.add('char-swap');
+        clearTimeout(charSwapTimer);
+        charSwapTimer = setTimeout(() => { root.classList.remove('char-swap'); }, 220);
+      }
     }
     if (characterChanged && gifTimer) {
       pages = buildPages(); pageIdx = 0; bubbleMode = 'info'; renderPage(false); armBubbleTimer();
     }
-    if (characterChanged) { alphaCtx = null; alphaBox = null; }
-    img.onload = () => {
-      try {
-        alphaCanvas = document.createElement('canvas'); alphaCanvas.width = img.naturalWidth; alphaCanvas.height = img.naturalHeight;
-        alphaCtx = alphaCanvas.getContext('2d', { willReadFrequently: true }); alphaCtx.drawImage(img, 0, 0);
-        const d = alphaCtx.getImageData(0, 0, alphaCanvas.width, alphaCanvas.height).data;
-        let x0 = alphaCanvas.width, y0 = alphaCanvas.height, x1 = 0, y1 = 0;
-        for (let y = 0; y < alphaCanvas.height; y += 2) for (let x = 0; x < alphaCanvas.width; x += 2) { if (d[(y * alphaCanvas.width + x) * 4 + 3] > 24) { x0 = Math.min(x0, x); x1 = Math.max(x1, Math.min(alphaCanvas.width, x + 2)); y0 = Math.min(y0, y); y1 = Math.max(y1, Math.min(alphaCanvas.height, y + 2)); } }
-        alphaBox = x1 > x0 ? { x0, y0, x1, y1 } : null;
-      } catch (_) { alphaCtx = null; alphaBox = null; }
-      reportBox();
-    };
+    if (characterChanged) { alphaCanvas = null; alphaCtx = null; alphaBox = null; maskScaleX = 1; maskScaleY = 1; }
+    img.onload = () => { buildAlphaMask(); reportBox(); };
     const fallbacks = [...new Set([base, images['deepseek-classic']])].filter((file) => file && file !== src);
-    const load = (file) => { img.src = 'file:///' + file.replace(/^\/+/, ''); };
+    const triedOriginal = new Set();
+    const load = (file) => { const url = portraitUrlFor(file); portraitShown = url; img.src = toFileUrl(url); };
+    const loadOriginal = (file) => { portraitShown = file; img.src = toFileUrl(file); };
     img.onerror = () => {
+      // 档位产物解码失败 → 先回落到同一张立绘的原图，再走既有角色兜底（绝不白屏）。
+      if (portraitShown && portraitFile && portraitShown !== portraitFile && !triedOriginal.has(portraitFile)) {
+        triedOriginal.add(portraitFile); loadOriginal(portraitFile); return;
+      }
       const fallback = fallbacks.shift();
       if (fallback) load(fallback);
-      else { alphaCtx = null; alphaBox = null; reportBox(); }
+      else { alphaCanvas = null; alphaCtx = null; alphaBox = null; reportBox(); }
     };
     if (src) load(src);
     if (hop) { root.classList.add('hop'); setTimeout(() => root.classList.remove('hop'), 520); }
+  }
+  // 尺寸（--base / 窗口 resize / dpr）变化后重新解析档位：不能一直用首次算出的档。
+  function reapplyPortraitTier() {
+    if (!portraitFile || !img) return;
+    const url = portraitUrlFor(portraitFile);
+    if (url === portraitShown) return;
+    const prev = portraitShown;
+    portraitShown = url;
+    img.src = toFileUrl(url);
+    // 档位变了说明显示尺寸变了，旧图不再适用；交叉淡入层直接撤掉。
+    if (prevImg && prevImg.hidden === false && prevImg.getAttribute('src') === prev) {
+      prevImg.hidden = true; prevImg.removeAttribute('src');
+    }
   }
   function applyColors() {
     const previewPalette = previewCharacter
@@ -817,6 +890,8 @@
     document.documentElement.style.setProperty('--pad', size.padding + 'px');
     root.classList.add('idle');
     updatePortrait(); applyColors(); applyMood();
+    // --base 变了（缩放）→ 档位要重新解析，不能一直用首次算出的档。
+    reapplyPortraitTier();
     if (prevCharacter !== character) dismissedRate = null;
     if (!ap.bubbleOn && bubble.classList.contains('open')) hideBubble();
     else if (bubbleMode === 'info') refreshInfoPages(prevCharacter !== character);
@@ -1074,7 +1149,11 @@
     setTimeout(() => { const a = data.config && data.config.appearance; if (a && a.quipsOn && Number(a.idleQuipMin) > 0 && !bubble.classList.contains('open') && !pressing) showBubble({ random: true }); idleLoop(); }, wait);
   })();
   window.pet.on('cmd', (c) => { if (c.name === 'say') say(c.lines, c.seconds, c.restoreInfo, c.compact); else if (c.name === 'bubble') showBubble(); else if (c.name === 'headpat') showBubble({ headpat: true }); else if (c.name === 'random') showBubble({ random: true }); else if (c.name === 'page') bubbleClick(); else if (c.name === 'hide') hideBubble(); else if (c.name === 'menu-open') root.classList.toggle('menu-open', !!c.on); });
-  window.addEventListener('resize', () => setTimeout(reportBox, 50));
+  window.addEventListener('resize', () => {
+    // 窗口尺寸变化（换屏 / dpr 变化）后重新解析档位，再重算吸附框。
+    reapplyPortraitTier();
+    setTimeout(reportBox, 50);
+  });
   // 任何路径改了 open/notice/compact 类，都把主气泡开合回报给主进程；只做状态同步，不改样式。
   new MutationObserver(reportBubbleState).observe(bubble, { attributes: true, attributeFilter: ['class'] });
   window.__dbgPages = () => ({ active: data.activeProviders, pages: buildPages().map((p) => p.lines.filter(Boolean).map((l) => l.t)) });
