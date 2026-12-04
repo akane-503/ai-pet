@@ -33,8 +33,10 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 .bubble.open .b2 { transition-delay: 0s; } .bubble.open .b1 { transition-delay: .13s; } .bubble.open .bshape { transition-delay: .26s; }
 .bubble .bshape { transition-delay: .1s; } .bubble .b1 { transition-delay: .2s; } .bubble .b2 { transition-delay: .3s; }
 .bubble.open { pointer-events: auto; }
-/* T-073 让位兜底：状态晚到/极端同显时，ziagent 卡片期间主气泡一律不可见、不可点。 */
-.bubble.yielding { visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }
+/* T-073 让位兜底：状态晚到/极端同显时，ziagent 卡片期间主气泡一律不可见、不可点。
+   T-091：同特异性的竞争者（.bubble.open 的 pointer-events）都在本行之前，源顺序已定胜负，
+   无需 !important；pet.js 只切 class，不存在内联样式竞争。 */
+.bubble.yielding { visibility: hidden; opacity: 0; pointer-events: none; }
 /* 整体出现/收起：整朵云向内抬升 4~7px，子元素仍按原阶梯淡出 */
 @media (prefers-reduced-motion: no-preference) {
   .bubble { translate: 0 calc(var(--u) * 18); transition: translate var(--dur-bubble-in) var(--ease-out-soft); }
