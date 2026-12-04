@@ -2108,7 +2108,8 @@ test('T-071 值守条头像走 128 档分档图，自定义用户图原样保留
   assert.equal(hosts[0].parts.img.src, 'file:///D:/app/assets/characters/tiers/codex@128.webp');
   assert.equal(hosts[1].parts.img.src, 'file:///D:/app/assets/characters/tiers/zcode@128.webp');
   // 44px @2x = 88 → 128 档；分档图排前、原图留在队尾做解码失败回退。
-  assert.deepEqual(hosts[0].face.faces, [
+  // 先展开成本 realm 的数组：vm 里建出来的数组原型不同，strict deepEqual 会挑这个。
+  assert.deepEqual([...hosts[0].face.faces], [
     'file:///D:/app/assets/characters/tiers/codex@128.webp',
     'file:///D:/app/assets/characters/codex.png',
   ]);
@@ -2119,10 +2120,10 @@ test('T-071 值守条头像走 128 档分档图，自定义用户图原样保留
 
   // 自定义用户头像：解析器对非内置路径原样返回。
   const custom = railPayload();
-  custom.characterImages.codex = 'C:/Users/me/Pictures/mine.png';
+  custom.characterImages.codex = 'C:/custom/mine.png';
   const h2 = railHarness({ dpr: 2 });
   h2.push(custom);
-  assert.equal(h2.hosts()[0].parts.img.src, 'file:///C:/Users/me/Pictures/mine.png');
+  assert.equal(h2.hosts()[0].parts.img.src, 'file:///C:/custom/mine.png');
   // 解析器本身只对包内 .png 换档，档位目录里已存在的产物不再二次替换。
   assert.equal(portraitTier.pickTier(44 * 2), 128);
   assert.equal(
