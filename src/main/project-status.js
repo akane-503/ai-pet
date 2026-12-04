@@ -28,9 +28,10 @@ let gitGraphClock = () => Date.now();
 
 // 测试注入点：换成计数 spy 就能断言「同一 key 不重复 spawn」。
 function setGitGraphDeps(deps) {
-  if (deps && typeof deps.exec === 'function') gitGraphExec = deps.exec;
-  if (deps && typeof deps.now === 'function') gitGraphClock = deps.now;
-  if (deps && deps.reset) gitGraphCache.clear();
+  if (!deps) { gitGraphExec = exec; gitGraphClock = () => Date.now(); gitGraphCache.clear(); return; }
+  if (typeof deps.exec === 'function') gitGraphExec = deps.exec;
+  if (typeof deps.now === 'function') gitGraphClock = deps.now;
+  if (deps.reset) gitGraphCache.clear();
 }
 function resetGitGraphCache() { gitGraphCache.clear(); }
 
@@ -265,14 +266,19 @@ async function readControlBoard(root) {
   if (!board && !tickets) return null;
   const records = new Map();
   // 旧板是活真相，优先；工单库只补它没有的 id。
-  for (const task of toArray(board?.tasks)) {
-    const id = String(task?.id || '');
-    if (id) records.set(id, task);
-  }
-  for (const task of toArray(tickets?.tickets ?? tickets)) {
-    const id = String(task?.id || '');
-    if (id && !records.has(id)) records.set(id, task);
-  }
+  // 任务表可能是对象（id 在键上）也可能是数组，两种都要能读。
+  const addRecords = (source, overwrite) => {
+    if (!source || typeof source !== 'object') return;
+    const entries = Array.isArray(source) ? source.map((task) => [task?.id, task]) : Object.entries(source);
+    for (const [key, task] of entries) {
+      if (!task || typeof task !== 'object') continue;
+      const id = String(task.id || key || '');
+      if (!id || (!overwrite && records.has(id))) continue;
+      records.set(id, { ...task, id });
+    }
+  };
+  addRecords(board?.tasks, true);
+  addRecords(tickets?.tickets ?? tickets, false);
   return { records: [...records.values()], leases: toArray(board?.leases) };
 }
 
@@ -334,7 +340,10 @@ function collectInFlight(records, leases, worktrees) {
 
 // 图谱 ref 集合：main（主工作树所在分支）+ 在途任务分支，总数封顶 GRAPH_BRANCH_LIMIT。
 function selectGraphBranches(rows, base, limit = GRAPH_BRANCH_LIMIT) {
-  const candidates = toArray(rows).filter((row) => row.graphable && row.branch && row.branch !== base);
+  const candidates = toArray(rows)
+    .filter((row) => row.graphable && row.branch && row.branch !== base)
+    // 超出上限时按最近活动时间取前 N；这里再排一次，调用方不必保证顺序。
+    .sort((a, b) => (b.activity || 0) - (a.activity || 0) || String(a.id).localeCompare(String(b.id)));
   const room = Math.max(0, limit - 1);
   const picked = candidates.slice(0, room);
   return {
