@@ -167,3 +167,62 @@ test('main keeps the window hidden, transparent, and snaps when motion is reduce
   assert.match(mainSource, /if \(panelReduceMotion\) \{[\s\S]*?panelWin\.setBounds\(to\);[\s\S]*?if \(reveal\) panelReveal\(\);/);
   assert.match(mainSource, /ipcMain\.on\('panel:size', \(e, \{ h, w, reveal, reduce \} = \{\}\) => \{/);
 });
+
+/* ================================================================== *
+ * T-085 按钮重排 / 拉开模式 / 嵌套滚动 / 零回退（只追加，D-022）
+ * ================================================================== */
+const panelCss = (panelHtml.match(/<style>([\s\S]*?)<\/style>/) || ['', ''])[1];
+test('T-085 pull-open (pm-focus) keeps a reachable quit entry outside the hidden button group', () => {
+  // 拉开模式隐藏 #info/#why/.row/.toggles/.btns，但退出所在的 .panel-foot 不在隐藏名单里。
+  assert.match(panelCss, /\.panel\.pm-focus [^{}]*\.btns \{[^}]*display: none;/);
+  assert.doesNotMatch(panelCss, /\.panel\.pm-focus [^{}]*\.panel-foot[^{}]*display:\s*none/, '退出区不得被拉开模式吞掉');
+  // 退出是真正的 <button>，文本「退出」就是它的可访问名称。
+  assert.match(panelHtml, /<button data-act="quit"[^>]*>退出<\/button>/);
+  assert.ok(panelHtml.indexOf('class="panel-foot"') < panelHtml.indexOf('data-act="quit"'), '退出在常驻底部区');
+});
+
+test('T-085 only the launch button is emphasized and transfer no longer owns a full row', () => {
+  assert.match(panelCss, /\.btns #launch-btn \{[^}]*flex: 1 0 100%;/, '只有打开工具是整行主操作');
+  assert.match(panelCss, /\.btns #transfer-btn \{[^}]*flex: 2 1 auto;/, '转接降为次级');
+  assert.doesNotMatch(panelCss, /\.btns #transfer-btn \{[^}]*flex:\s*1\s+0\s+100%;/, '转接不得再独占整行');
+  // 退出已挪出主行：.btns 这个 div 内部没有 data-act=quit。
+  const btnsBlock = (panelHtml.match(/<div class="btns">[\s\S]*?<\/div>/) || [''])[0];
+  assert.doesNotMatch(btnsBlock, /data-act="quit"/, '退出不得与刷新/设置同在主行');
+});
+
+test('T-085 the four settings controls have label[for] associations', () => {
+  for (const id of ['cfg-character', 'cfg-scale', 'cfg-sound', 'cfg-peakMode']) {
+    assert.ok(new RegExp('<label for="' + id + '">').test(panelHtml), '缺 label[for=' + id + ']');
+  }
+  assert.match(panelHtml, /<select id="cfg-character" data-cfg="character">/);
+  assert.match(panelHtml, /<input id="cfg-scale" type="range"[^>]*data-cfg="scale">/);
+  assert.match(panelHtml, /<select id="cfg-sound" data-cfg="sound">/);
+  assert.match(panelHtml, /<select id="cfg-peakMode" data-cfg="peakMode">/);
+  assert.match(panelHtml, /<div id="project-picks"[^>]*role="group"[^>]*aria-label="/);
+});
+
+test('T-085 panel keeps nested scrolling to two levels', () => {
+  const scrollers = (panelCss.match(/[^{}]*overflow-y:\s*auto[^{}]*\}/g) || []).map((rule) => rule.trim());
+  assert.equal(scrollers.length, 4, '面板内滚动容器数量');
+  assert.match(panelCss, /\.panel \{[^}]*overflow-y:\s*auto/, '缺少滚动容器 .panel');
+  assert.match(panelCss, /\.project-picks \{[^}]*overflow-y:\s*auto/, '缺少滚动容器 .project-picks');
+  assert.match(panelCss, /\.cp-scroll \{[^}]*overflow-y:\s*auto/, '缺少滚动容器 .cp-scroll');
+  assert.match(panelCss, /\.cp-wt-body \{[^}]*overflow-y:\s*auto/, '缺少滚动容器 .cp-wt-body');
+  // 去掉的冗余层：#project-results 不再自己滚（不再 max-height:190px / overflow-y:auto）。
+  assert.doesNotMatch(panelCss, /#project-results \{[^}]*overflow-y:\s*auto/, '#project-results 不再是滚动容器');
+  // .cp-wt-body 是 .cp-scroll 的兄弟（都在 #project-results 下），不是第三层嵌套。
+  assert.doesNotMatch(panelCss, /\.cp-scroll[^{}]*\.cp-wt-body/, '工作树明细不得嵌套进泳道滚动区');
+});
+
+test('T-085 adds no infinite animation, backdrop-filter, will-change, raw colors or timers', () => {
+  assert.equal((panelHtml.match(/\binfinite\b/g) || []).length, 0);
+  assert.equal((panelCss.match(/\bbackdrop-filter\b/g) || []).length, 0);
+  assert.equal((panelCss.match(/\bwill-change\b/g) || []).length, 0);
+  // 不新增常驻定时器：仍是既有 30 秒轮询 + 既有的 2.5s 一次性 scroll watch。
+  assert.equal((panelJs.match(/\bsetInterval\s*\(/g) || []).length, 1, '只有一个 30 秒轮询');
+  assert.equal((panelJs.match(/\bsetTimeout\s*\(/g) || []).length, 1, '只有一个一次性 scroll watch');
+  // 新增的 .panel-foot / .cp-deliverable-open / .cp-evidence / .cp-outcome 规则不带裸色值。
+  for (const rule of (panelCss.match(/\.(?:panel-foot|cp-deliverable-open|cp-evidence|cp-outcome)[^{]*\{[^}]*\}/g) || [])) {
+    assert.doesNotMatch(rule, /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(/, '新增规则不得带裸色值：' + rule);
+  }
+});
