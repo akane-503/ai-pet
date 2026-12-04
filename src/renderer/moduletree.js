@@ -39,7 +39,18 @@
     }
   }
 
-  async function read() {
+  // 轮询刷新：结构没变就原地补丁（保住 <details> 展开态、键盘焦点、hover、滚动位置、
+  // 文本选区和已解码的头像），只有空态 ↔ 看板这类结构变化才整块替换。
+  function paint(view) {
+    const host = $('#view');
+    if (typeof window.syncTeamBoard === 'function') {
+      return window.syncTeamBoard(host, view, document, { onOpen: openTarget });
+    }
+    host.replaceChildren(window.renderTeamBoard(view, document, { onOpen: openTarget }));
+    return 'rebuilt';
+  }
+
+  async function read(quiet) {
     if (reading) return;
     const request = ++selection;
     const root = $('#root').value.trim();
@@ -49,12 +60,12 @@
       return;
     }
     reading = true;
-    setStatus('正在读取协作进度…');
+    if (!quiet) setStatus('正在读取协作进度…');
     try {
       const view = await window.pet.invoke('module-tree:read', root);
       if (request !== selection) return;
       try { localStorage.setItem(key, root); } catch { /* the board still renders */ }
-      host.replaceChildren(window.renderTeamBoard(view, document, { onOpen: openTarget }));
+      paint(view);
       setStatus('刚刚更新 · 每 15 秒自动刷新');
     } catch (error) {
       if (request !== selection) return;
@@ -66,7 +77,7 @@
   }
 
   $('#root').addEventListener('input', () => { manual = true; selection++; setStatus('手选目录'); });
-  $('#read').addEventListener('click', read);
+  $('#read').addEventListener('click', () => { read(); });
   $('#root').addEventListener('keydown', (event) => { if (event.key === 'Enter') read(); });
   $('#pick').addEventListener('click', async () => {
     const request = ++selection;
@@ -88,7 +99,8 @@
     await read();
   }
   window.addEventListener('focus', followWorkspace);
-  timer = setInterval(() => { if (!document.hidden) void read(); }, REFRESH_MS);
+  // 只有这一个定时器；后台轮询不闪「正在读取」，指针/焦点状态由补丁保留。
+  timer = setInterval(() => { if (!document.hidden) void read(true); }, REFRESH_MS);
   window.addEventListener('beforeunload', () => { if (timer) clearInterval(timer); });
   void followWorkspace();
 })();
