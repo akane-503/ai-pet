@@ -53,7 +53,6 @@
   transform: none;
   pointer-events: none;
 }
-.bubble.handoff .handoff-content.changed { animation: none; }
 .handoff-message {
   position: absolute;
   left: 44.25%;
@@ -68,8 +67,11 @@
 }
 .root.left .handoff-message { transform: translate(-50%, -50%) scaleX(-1); }
 @media (prefers-reduced-motion: no-preference) {
-  .handoff-content.changed .handoff-message { animation: handoff-in .2s ease-out; }
+  .handoff-content.changed .handoff-message { animation: handoff-in var(--dur-base) ease-out; }
 }
+/* 缺陷 7：原关键帧动画 margin-top 是布局驱动，每次 .changed 翻转都重排整块交接内容；
+   改为 opacity + translate（合成器友好），位移量与观感保持 3px 不变。 */
+@keyframes handoff-in { from { opacity: .45; translate: 0 3px; } to { opacity: 1; translate: 0 0; } }
 .bubble .handoff-target {
   max-width: 82%;
   margin-inline: auto;

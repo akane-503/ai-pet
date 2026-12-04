@@ -15,10 +15,10 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
    常驻循环动画会让透明置顶窗按刷新率持续出帧，GPU 常驻 20%+。 */
 .hop .body { animation: hop .5s var(--ease-spring); }
 @keyframes hop { 0% { transform: translateY(0) } 35% { transform: translateY(calc(var(--u) * -40)) scale(1.03) } 70% { transform: translateY(0) scale(.99) } 100% { transform: none } }
-/* 前后台/切换工具：旧立绘淡出 + 轻微上滑，新立绘 200ms 淡入下滑，避免硬切 */
+/* 前后台/切换工具：旧立绘淡出 + 轻微上滑，新立绘 --dur-base 淡入下滑，避免硬切 */
 .img.prev { opacity: 0; }
-.char-swap .img.prev { animation: char-prev 200ms ease both; }
-.char-swap #char-img { animation: char-in 200ms var(--ease-out-soft) both; }
+.char-swap .img.prev { animation: char-prev var(--dur-base) ease both; }
+.char-swap #char-img { animation: char-in var(--dur-base) var(--ease-out-soft) both; }
 @keyframes char-in { from { opacity: 0; transform: translateY(calc(var(--u) * 8)) scaleX(var(--chub)); } to { opacity: 1; transform: translateY(0) scaleX(var(--chub)); } }
 @keyframes char-prev { from { opacity: 1; transform: translateY(0) scaleX(var(--chub)); } to { opacity: 0; transform: translateY(calc(var(--u) * -6)) scaleX(var(--chub)); } }
 
@@ -40,9 +40,10 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
   .bubble { translate: 0 calc(var(--u) * 18); transition: translate var(--dur-bubble-in) var(--ease-out-soft); }
   .bubble.open { translate: 0 0; }
 }
-/* 悬停反馈：只在气泡上浮起一层柔和光晕，不改轮廓、不放大 */
+/* 悬停反馈：只在气泡上浮起一层柔和光晕，不改轮廓、不放大。
+   T-091：filter 不是合成器属性，过渡它会在光晕渐变期间每帧重栅格化整张 SVG；
+   改为无过渡的静态投影 —— 进/出 hover 各重算一次，光晕本体保留。 */
 @media (prefers-reduced-motion: no-preference) and (hover: hover) {
-  .bubble > svg { transition: filter var(--dur-quick) ease; }
   .bubble.open:hover > svg { filter: drop-shadow(0 3px 8px var(--pet-halo)); }
 }
 .bubble.open svg path, .bubble.open svg ellipse { pointer-events: visiblePainted; cursor: pointer; }
@@ -110,9 +111,7 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 .handoff-actions button:hover { transform: translateY(-1px); filter: brightness(1.12); }
 .handoff-actions button:focus-visible { outline: 2px solid var(--hint); outline-offset: 2px; }
 .handoff-actions button:disabled { opacity: .45; cursor: default; }
-.bubble.handoff .handoff-content.changed { animation: handoff-in .2s ease-out; }
-@keyframes handoff-in { from { opacity: .45; margin-top: 3px; } to { opacity: 1; margin-top: 0; } }
-@media (prefers-reduced-motion: reduce) { .handoff-steps i.current, .bubble.handoff .handoff-content.changed, .bubble.handoff .handoff-shape { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .handoff-steps i.current, .handoff-content.changed .handoff-message, .bubble.handoff .handoff-shape { animation: none; } }
 .gif { position: absolute; left: 44.25%; top: 38%; transform: translate(-50%, -50%); width: 46%; display: none; pointer-events: none; }
 .root.left .gif { transform: translate(-50%, -50%) scaleX(-1); }
 
@@ -128,7 +127,6 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 /* 系统减动效：新增的出现/收起位移与悬停过渡一律关闭，只留静态层次与轮廓 */
 @media (prefers-reduced-motion: reduce) {
   .bubble, .bubble.open { translate: none !important; transition: none !important; }
-  .bubble > svg { transition: none !important; }
   .img { transition: none !important; }
   .char-swap .img, .char-swap #char-img { animation: none !important; }
   .root.hover .img { filter: drop-shadow(0 2px 3px var(--pet-figure-shadow)) !important; }
