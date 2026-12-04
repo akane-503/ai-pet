@@ -527,3 +527,44 @@ test('the two 30s polls are merged into one and pause while the window is hidden
   assert.match(refresh, /if \(bubbleMode === 'info'\) refreshInfoPages\(\);/, 'and covers the info-page refresh');
   assert.match(source, /addEventListener\('visibilitychange'/, 'returning to the foreground re-runs it immediately');
 });
+
+test('geometry-affecting class changes fall back to live reads during the transition', () => {
+  const portrait = syntheticPortrait(64);
+  const rect = { left: 40, top: 30, right: 195, bottom: 185, width: 155, height: 155 };
+  const harness = hitContext({ portrait, rect, chub: 1 });
+  const move = harness.events.get('mousemove');
+  const target = { closest: () => null };
+  vm.runInContext('refreshHitGeometry()', harness.ctx);
+  const warm = { ...harness.calls };
+  for (let i = 0; i < 20; i++) move({ target, clientX: 80 + i, clientY: 80 + i });
+  assert.deepEqual({ ...harness.calls }, warm, 'steady state must not touch layout on mousemove');
+  // 压扁 / hop / 转身的 transform 过渡期间退回实时读取，与改动前逐帧读带 transform 的矩形一致
+  vm.runInContext('hitGeom = null; hitGeomLiveUntil = Date.now() + 600;', harness.ctx);
+  const before = harness.calls.rect;
+  for (let i = 0; i < 5; i++) move({ target, clientX: 90 + i, clientY: 90 + i });
+  assert.equal(harness.calls.rect, before + 5, 'live reads while the transform transition runs');
+});
+
+test('root/body class changes that move the portrait invalidate the hit-test cache', () => {
+  const observers = [];
+  let rootClass = 'root idle';
+  const ctx = vm.createContext({
+    MutationObserver: class { constructor(fn) { observers.push(fn); } observe() {} },
+    Date: { now: () => 1000 },
+    hitGeom: { cached: true }, hitGeomLiveUntil: 0,
+    root: { getAttribute: () => rootClass },
+    body: { getAttribute: () => 'body' },
+  });
+  vm.runInContext(block('  const GEOMETRY_CLASSES', '  // 用位移和轻微的整体弹性转身'), ctx);
+  assert.equal(observers.length, 2, 'root and body are both watched');
+  // hover / idle / menu-open 不动几何：缓存继续有效
+  rootClass = 'root idle hover';
+  observers[0]([{ oldValue: 'root idle' }]);
+  assert.deepEqual(vm.runInContext('hitGeom', ctx), { cached: true }, 'a non-geometric class keeps the cache');
+  assert.equal(vm.runInContext('hitGeomLiveUntil', ctx), 0);
+  // hop / pressed / left / char-swap 会动几何：作废缓存并开一段实时窗口
+  rootClass = 'root idle hop';
+  observers[0]([{ oldValue: 'root idle hover' }]);
+  assert.equal(vm.runInContext('hitGeom', ctx), null);
+  assert.equal(vm.runInContext('hitGeomLiveUntil', ctx), 1600);
+});

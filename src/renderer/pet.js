@@ -259,6 +259,25 @@
     window.pet.send('pet:box', { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), flipped: flip });
   }
   let turnAnimation = null;
+  // T-069：命中测试的布局缓存只在「几何真的在动」时退回实时读取。
+  // .body.pressed（0.22s 过渡）、.hop .body（0.5s 动画）、转身（0.42s）都会改 transform，
+  // 改动前 hitTest 每帧读的是带 transform 的实时矩形；缓存后必须在这几段过渡里同样实时读，
+  // 否则过渡期间轮廓边缘的命中结果会变。稳态（没有这些类变化）下 mousemove 不触发同步布局。
+  const GEOMETRY_CLASSES = ['pressed', 'hop', 'left', 'char-swap'];
+  function watchGeometryClasses(node) {
+    if (typeof MutationObserver !== 'function' || !node) return;
+    new MutationObserver((records) => {
+      for (const record of records) {
+        const before = String(record.oldValue || '').split(/\s+/);
+        const now = String(node.getAttribute ? node.getAttribute('class') || '' : '').split(/\s+/);
+        if (GEOMETRY_CLASSES.some((name) => before.includes(name) !== now.includes(name))) {
+          hitGeom = null; hitGeomLiveUntil = Date.now() + 600; return;
+        }
+      }
+    }).observe(node, { attributes: true, attributeFilter: ['class'], attributeOldValue: true });
+  }
+  watchGeometryClasses(root);
+  watchGeometryClasses(body);
   // 用位移和轻微的整体弹性转身，不把横向比例插值到零。吸附始终使用最终布局。
   function setFlip(flip) {
     if (root.classList.contains('left') === flip) { reportBox(); return; }
@@ -733,7 +752,7 @@
   // T-069：命中测试的布局量缓存。getBoundingClientRect / getComputedStyle 只在
   // 窗口 resize、数据变化、--chub 变化、换图、转身时重算（reportBox / applyMood 里刷新），
   // mousemove 路径上不再触发同步布局；像素映射与阈值与改动前完全一致。
-  let hitGeom = null;
+  let hitGeom = null, hitGeomLiveUntil = 0;
   function computeHitGeometry() {
     const r = img.getBoundingClientRect();
     const chub = Number(getComputedStyle(document.documentElement).getPropertyValue('--chub')) || 1;
@@ -745,7 +764,12 @@
     };
   }
   function refreshHitGeometry() { hitGeom = computeHitGeometry(); return hitGeom; }
-  function hitGeometry() { return hitGeom || refreshHitGeometry(); }
+  // 过渡期间（pressed / hop / 转身 / char-swap 刚变化后的 600ms）退回实时读取，
+  // 与改动前逐帧读带 transform 的矩形一致；稳态下用缓存，mousemove 不触发同步布局。
+  function hitGeometry() {
+    if (!hitGeom || Date.now() < hitGeomLiveUntil) return refreshHitGeometry();
+    return hitGeom;
+  }
   function hitTest(e) {
     const t = e.target; if (!t || !t.closest) return false;
     if (t.closest('#menu-btn')) return true;
