@@ -3,6 +3,29 @@
   const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   let flow=window.TransferFlow.initial(),data=null,busy=false,polls=0,workspaceInfo=null,probing=false,probeSequence=0,pickModel='';
   const act=action=>{flow=window.TransferFlow.change(flow,action);$('#status').textContent='';$('#more').open=false;if(action.type==='session'){workspaceInfo=null;probing=false;probeSequence++;}render();if(action.type==='session')locateWorkspace();};
+  // 列表只在「数据集合本身」变化时重建（首次渲染、条目增删）；搜索过滤只切 hidden。
+  // 按钮节点身份不变 ⇒ hover 不闪断、键盘焦点不丢、滚动位置不跳、已选条目仍在。
+  const targetList={sig:null,rows:[],empty:null},sessionList={sig:null,rows:[],empty:null};
+  const listHtml={
+    targets:data=>data.tools.map(t=>`<button class="choice" data-target="${t.index}"><strong>${esc(t.label)}</strong><small>${esc(t.kindLabel)} · ${t.workspace?'带目录':'仅指令'}${t.models&&t.models.length?` · ${t.models.length} 个模型`:''}</small></button>`).join(''),
+    sessions:data=>data.sessions.map(s=>`<button class="choice" data-session="${esc(s.file)}"><strong>${esc(s.name)}</strong><small>${esc([s.project,s.fresh].filter(Boolean).join(' / '))}</small>`).join(''),
+  };
+  // 用渲染出来的标记当签名：任一影响外观的字段变了就重建，没变就复用既有节点
+  function syncList(cache,box,html,items,textOf){
+    if(cache.sig!==html){
+      box.innerHTML=html+'<p hidden></p>';
+      cache.sig=html;
+      const buttons=box.querySelectorAll('button');
+      cache.rows=items.map((item,i)=>({button:buttons[i],text:textOf(item)}));
+      cache.empty=box.querySelector('p');
+    }
+    return cache;
+  }
+  function showRows(cache,match,emptyText){
+    let shown=0;
+    for(const row of cache.rows){const hit=match(row.text);row.button.hidden=!hit;if(hit)shown++;}
+    if(cache.empty){if(cache.empty.textContent!==emptyText)cache.empty.textContent=emptyText;cache.empty.hidden=shown>0;}
+  }
   function render() {
     if(!data)return;
     for(const view of ['targets','sessions','modes'])$('#'+view).hidden=flow.view!==view;
@@ -22,7 +45,8 @@
     $('#workspace').title=project||'无需手动选目录；接手 AI 会先从来源记录定位项目，再开始工作';
     const targetScroll=$('#target-list').scrollTop,sessionScroll=$('#session-list').scrollTop;
     const query=$('#search').value.toLowerCase();
-    $('#target-list').innerHTML=data.tools.filter(t=>t.label.toLowerCase().includes(query)).map(t=>`<button class="choice" data-target="${t.index}"><strong>${esc(t.label)}</strong><small>${esc(t.kindLabel)} · ${t.workspace?'带目录':'仅指令'}${t.models&&t.models.length?` · ${t.models.length} 个模型`:''}</small></button>`).join('')||`<p>${data.tools.length?'没有匹配的工具。':'没有可转接的其他工具。'}</p>`;
+    syncList(targetList,$('#target-list'),listHtml.targets(data),data.tools,t=>t.label.toLowerCase());
+    showRows(targetList,text=>text.includes(query),data.tools.length?'没有匹配的工具。':'没有可转接的其他工具。');
     // 多模型 harness（pi 等）：接手方式页给一个启动模型下拉，默认它当前在用的模型
     const withModels=flow.view==='modes'?data.tools.find(t=>t.index===flow.target&&t.models&&t.models.length):null;
     $('#model-row').hidden=!withModels;
@@ -30,8 +54,10 @@
       $('#model-select').innerHTML=withModels.models.map(m=>`<option value="${esc(m.id)}" ${m.id===pickModel?'selected':''}>${esc(m.name)}${m.provider?' · '+esc(m.provider):''}</option>`).join('');}
     else pickModel='';
     const sessionQuery=$('#session-search').value.toLowerCase();
-    const sessions=data.sessions.filter(s=>!sessionQuery||`${s.name} ${s.project}`.toLowerCase().includes(sessionQuery));
-    $('#session-list').innerHTML=sessions.map(s=>`<button class="choice ${session?.file===s.file?'selected':''}" data-session="${esc(s.file)}"><strong>${esc(s.name)}</strong><small>${esc([s.project,s.fresh].filter(Boolean).join(' / '))}</small></button>`).join('')||(data.loading?'<p>正在读取来源会话…</p>':data.sessions.length?'<p>没有匹配的会话。</p>':'<p>没有读到会话。可返回使用自动识别，或重新打开此窗口检查。</p>');
+    syncList(sessionList,$('#session-list'),listHtml.sessions(data),data.sessions,s=>`${s.name} ${s.project}`.toLowerCase());
+    showRows(sessionList,text=>!sessionQuery||text.includes(sessionQuery),data.loading?'正在读取来源会话…':data.sessions.length?'没有匹配的会话。':'没有读到会话。可返回使用自动识别，或重新打开此窗口检查。');
+    // 选中态是流程状态而不是数据：只在既有按钮上切 class，不因此重建
+    for(const row of sessionList.rows)row.button.classList.toggle('selected',!!session&&session.file===row.button.dataset.session);
     $('#target-list').scrollTop=targetScroll;$('#session-list').scrollTop=sessionScroll;
     $('#start-direct').disabled=busy||probing||!data.readable;
     $('#start-summary').disabled=busy||probing||!data.canSummarize;
@@ -43,7 +69,7 @@
     if(data.colors) ['--line','--text','--hint'].forEach((key,i)=>document.documentElement.style.setProperty(key,data.colors[i]));
     requestSize();
   }
-  let resizeFrame=0;
+  let resizeFrame=0,requestedSize=null;
   function requestSize(){
     if(!data)return;
     cancelAnimationFrame(resizeFrame);resizeFrame=requestAnimationFrame(()=>{
@@ -58,7 +84,12 @@
         height=overhead+mode.scrollHeight;
         mode.style.maxHeight=Math.max(60,innerHeight-14-overhead)+'px';
       }
-      window.pet.send('transfer:size',{height:Math.ceil(height)+14});
+      const size={height:Math.ceil(height)+14};
+      // 只在真的变了才上报：主进程改窗口 → resize 事件 → 又测一次，量到同一个高度就不再发，
+      // measure → resize → measure 的回环到此为止（±1px 只吸收取整抖动）。
+      if(requestedSize&&Math.abs(requestedSize.height-size.height)<=1)return;
+      requestedSize=size;
+      window.pet.send('transfer:size',size);
     });
   }
   $('#more').addEventListener('toggle',requestSize);
