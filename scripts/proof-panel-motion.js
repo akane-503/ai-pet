@@ -68,7 +68,7 @@ module.exports = async function prove(ctx) {
   const menuClick = () => {
     const menu = Menu.buildFromTemplate(ctx.buildMenuTemplate());
     const labels = menu.items.map((item) => item.label);
-    const group = menu.items.find((item) => item.label === '📊 项目');
+    const group = menu.items.find((item) => item.id === 'project-menu');
     if (!group || !group.submenu) throw new Error('项目菜单缺失: ' + JSON.stringify(labels));
     const item = group.submenu.items.find((entry) => entry.label === '项目进度…');
     if (!item) throw new Error('「项目进度…」菜单项缺失: ' + JSON.stringify(group.submenu.items.map((entry) => entry.label)));
