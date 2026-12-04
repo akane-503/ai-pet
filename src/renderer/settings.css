@@ -15,7 +15,12 @@ body { margin: 0; display: flex; height: 100vh; font-family: "Microsoft YaHei UI
 #nav a.active::before { content: ""; position: absolute; left: -12px; top: 9px; bottom: 9px; width: 3px; border-radius: 0 3px 3px 0; background: var(--color-surface); }
 .nav-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
 .nav-foot a { margin-bottom: 6px; }
-#save-msg { font-size: 11px; color: var(--panel-ok-soft); padding: 6px 2px; min-height: 18px; }
+/* 保存提示三态：成功 / 脏 / 失败各用一个文字色令牌（不再把背景色令牌当文字色）。
+   侧栏是深底，所以各自向 --color-surface 提亮到可读；默认态直接继承侧栏文字色。 */
+#save-msg { font-size: 11px; color: inherit; padding: 6px 2px; min-height: 18px; }
+#save-msg[data-state="ok"] { color: color-mix(in srgb, var(--ok) 55%, var(--color-surface)); }
+#save-msg[data-state="dirty"] { color: color-mix(in srgb, var(--color-warn) 55%, var(--color-surface)); }
+#save-msg[data-state="error"] { color: color-mix(in srgb, var(--err) 55%, var(--color-surface)); }
 
 /* 主区 */
 main { flex: 1; min-width: 0; overflow-y: auto; overflow-x: hidden; padding: 26px 32px 48px; scrollbar-color: var(--hint) transparent; }
@@ -103,6 +108,31 @@ pre:empty { display: none; }
 .setup-guide{margin:20px 0 28px;padding:24px;border:1px solid var(--line);border-radius:var(--radius-xl);background:var(--card)}.setup-guide h2{margin:0 0 10px;font-size:23px}.setup-guide p{max-width:65ch;line-height:1.7}.setup-guide label{display:flex;flex-direction:column;gap:7px;margin:12px 0}.guide-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}.guide-fields input{width:100%;box-sizing:border-box}.guide-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}.setup-guide [role=status]{min-height:28px;font-weight:600}.setup-guide button:disabled{opacity:.5;cursor:not-allowed}@media(max-width:720px){.guide-fields{grid-template-columns:1fr}}
 
 .setup-guide input,.setup-guide select{min-height:36px;border:1px solid var(--border);border-radius:7px;padding:6px 10px;background:var(--color-field);color:var(--color-ink);font:inherit}.guide-actions button,.guide-actions .primary{width:auto;min-height:36px;margin:0;padding:7px 14px}.guide-actions .primary{background:var(--line);color:var(--color-surface)}.guide-actions .primary:disabled{background:var(--border);color:var(--muted)}
+
+/* 「跳过引导」是丢弃类操作：离开主行，单独一行并写清会丢什么 */
+.setup-wizard .wizard-main-row{display:flex;flex-wrap:wrap;gap:10px}
+.setup-wizard .wizard-discard-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px;padding-top:12px;border-top:1px dashed var(--border)}
+.setup-wizard .wizard-discard-row .hint{margin:0}
+.setup-wizard .wizard-discard-row button{width:auto;min-height:32px;margin:0;padding:5px 12px;background:transparent;border-color:transparent;color:var(--muted)}
+.setup-wizard .wizard-discard-row button:hover{background:var(--color-soft);border-color:var(--hint);color:var(--color-ink)}
+
+/* 未保存改动的三选一确认：先保存 / 放弃更改 / 取消 */
+.guard-overlay{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:20px;background:color-mix(in srgb, var(--color-ink) 45%, transparent)}
+.guard{max-width:420px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);padding:20px 22px;box-shadow:var(--shadow-lg)}
+.guard h3{margin:0 0 8px}
+.guard .hint{margin:0}
+.guard-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+
+/* 危险操作离开主行：卡片底部单独一行 */
+.danger-row{display:flex;margin-top:10px}
+
+/* 每个 tab 末尾的「高级」折叠区：低频按钮收在这里，默认收起，展开态切 tab 不重置 */
+details.advanced{margin-top:18px;border-top:1px dashed var(--border)}
+details.advanced > summary{list-style:none;padding:12px 2px 2px}
+details.advanced > summary::-webkit-details-marker{display:none}
+details.advanced > summary::before{content:'▸ '}
+details.advanced[open] > summary::before{content:'▾ '}
+details.advanced > .card:last-child{margin-bottom:0}
 
 /* 环境优先：工具状态为主，覆盖项按需展开。侧栏和页面底色跟当前桌宠的标志色走。 */
 body { background: var(--page); }

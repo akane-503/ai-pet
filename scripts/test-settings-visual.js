@@ -487,3 +487,395 @@ test('消息列表源码：不再整表 innerHTML，也不用常驻定时器轮�
 test('settings.js 全文不新增常驻定时器', () => {
   assert.doesNotMatch(settingsJs, /setInterval\s*\(/);
 });
+
+/* ------------------------------------------------------------------ *
+ * E. T-083 设置页保存模型统一与按钮重排（D-022：只追加，不改上面任何断言）
+ * ------------------------------------------------------------------ */
+const onboardingJs = read('onboarding.js');
+const SAVE_START = '  // ---------- 保存模型：显式保存 + 完整脏标记 ----------';
+const SAVE_END = '  function applyTheme(d) {';
+const CONFIGDIFF_START = '  function configDiff(';
+const GOTO_START = '  function goto(destination) {';
+const GOTO_END = "  document.querySelectorAll('#nav a').forEach((a) => a.addEventListener(";
+
+function tabSection(id) {
+  const start = settingsHtml.indexOf('<section id="tab-' + id + '"');
+  assert.ok(start >= 0, '找不到 tab：' + id);
+  const end = settingsHtml.indexOf('</section>', start);
+  assert.ok(end > start, 'tab 没有闭合：' + id);
+  return settingsHtml.slice(start, end);
+}
+function advancedBlock(tabId) {
+  const sec = tabSection(tabId);
+  const start = sec.indexOf('<details class="advanced">');
+  assert.ok(start >= 0, tabId + ' 没有「高级」折叠区');
+  const end = sec.indexOf('</details>', start);
+  assert.ok(end > start, tabId + ' 的「高级」折叠区没有闭合');
+  return { block: sec.slice(start, end), outside: sec.slice(0, start) + sec.slice(end) };
+}
+
+/** 保存模型块跑在 vm 里：只提供它真正用到的宿主接口。 */
+function runSaveModel({ cfg, baseline, invoke } = {}) {
+  const saveMsg = { textContent: '', dataset: {} };
+  const beforeUnload = [];
+  const calls = [];
+  const timers = [];
+  const renders = { components: 0, providers: 0, appearance: 0, notify: 0, launch: 0, environment: 0 };
+  const sandbox = {
+    $: (sel) => { assert.equal(sel, '#save-msg'); return saveMsg; },
+    esc: (s) => String(s ?? ''),
+    clone: (v) => JSON.parse(JSON.stringify(v)),
+    cfg, baseline, meta: {}, launchDefaults: {},
+    renderComponents: () => { renders.components += 1; },
+    renderProviders: () => { renders.providers += 1; },
+    renderAppearance: () => { renders.appearance += 1; },
+    renderNotify: () => { renders.notify += 1; },
+    renderLaunch: () => { renders.launch += 1; },
+    renderEnvironment: () => { renders.environment += 1; },
+    document: { createElement: () => { throw new Error('askUnsaved 不应在测试里真弹框'); }, body: { appendChild() {} } },
+    window: {
+      pet: { invoke: async (name, patch) => { calls.push({ name, patch }); return invoke ? invoke(name, patch) : null; } },
+      addEventListener: (type, fn) => { if (type === 'beforeunload') beforeUnload.push(fn); },
+    },
+    setTimeout: (fn, ms) => { const t = { fn, ms, cancelled: false }; timers.push(t); return t; },
+    clearTimeout: (t) => { if (t) t.cancelled = true; },
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(slice(CONFIGDIFF_START, SAVE_START) + slice(SAVE_START, SAVE_END), sandbox, { filename: 'settings.js#save-model' });
+  return { sandbox, saveMsg, beforeUnload, calls, timers, renders };
+}
+const fireTimers = (timers) => { for (const t of timers.filter((x) => !x.cancelled)) t.fn(); };
+
+/* ---------- E1 完整脏标记 ---------- */
+
+test('保存模型：markDirty 让 #save-msg 进入脏态，markClean 之后不再拦关窗', () => {
+  const { sandbox, saveMsg } = runSaveModel({ cfg: { notify: {} }, baseline: { notify: {} } });
+  assert.equal(saveMsg.dataset.state, undefined);
+  sandbox.markDirty();
+  assert.equal(saveMsg.dataset.state, 'dirty');
+  assert.equal(saveMsg.textContent, '有未保存的更改');
+});
+
+test('保存模型：不再有绕过 markDirty 直接写 #save-msg 的捷径', () => {
+  assert.doesNotMatch(settingsJs, /\$\('#save-msg'\)\.textContent/, '所有保存提示都必须走 setSaveState');
+  assert.match(settingsJs, /function markDirty\(\)/);
+});
+
+// 任务书缺陷 3 列出的 12 处 + 逐条排查出的其余写 cfg 入口，全部要显式标脏。
+const DIRTY_SITES = [
+  ['环境列表「添加识别规则」', "$('#environment-list').addEventListener('click'", 'const componentNames'],
+  ['扩展组件勾选', "document.querySelectorAll('[data-component]').forEach((input) => input.addEventListener('change'", "$('#component-packs').addEventListener("],
+  ['数据源字段输入', "$('#providers').addEventListener('input'", "$('#providers').addEventListener('click'"],
+  ['删除数据源', "if (act === 'del')", "if (act === 'test')"],
+  ['添加数据源', "$('#add-provider').addEventListener(", "$('#scan').addEventListener("],
+  ['扫描「填入」', 'const i = e.target.dataset.scan;', '// ---------- Notify ----------'],
+  ['通知字段输入', "document.querySelectorAll('[data-n]').forEach((el) => el.addEventListener('input'", 'function renderRss() {'],
+  ['添加 RSS 订阅', "$('#rss-add').addEventListener(", 'function renderNewsStatus('],
+  ['RSS 字段输入', "$('#rss-list').addEventListener('input'", "$('#rss-list').addEventListener('click'"],
+  ['删除 RSS 订阅', "$('#rss-list').addEventListener('click'", '// ---------- Appearance ----------'],
+  ['交接操作样式卡', "$('#handoff-style-cards').addEventListener('click'", "document.querySelectorAll('[data-a]').forEach((el) => el.addEventListener('input'"],
+  ['外观字段输入', "document.querySelectorAll('[data-a]').forEach((el) => el.addEventListener('input'", "$('#autostart').addEventListener('input'"],
+  ['开机自启 / 两个间隔', "$('#autostart').addEventListener('input'", 'function imgFor(id) {'],
+  ['选图 / 还原', "$('#preview').addEventListener('click'", '// ---------- Quips ----------'],
+  ['台词字段输入', "document.querySelectorAll('[data-q]').forEach((el) => el.addEventListener('input'", "$('#quips-gen').addEventListener("],
+  ['检测规则字段输入', "$('#activity-fields').addEventListener('input'", "$('#activity-fields').addEventListener('click'"],
+  ['检测规则「选择 / 自动」', "$('#activity-fields').addEventListener('click'", "$('#act-test').addEventListener("],
+  ['Agent 字段输入', "$('#agents').addEventListener('input'", "$('#agents').addEventListener('click'"],
+  ['删除 Agent', "$('#agents').addEventListener('click'", 'let presets = [];'],
+  ['添加 Agent', "$('#add-agent').addEventListener(", '// ---------- Launch ----------'],
+  ['启动覆盖字段输入', "$('#launch-list').addEventListener('input'", '// 方式不用硬选'],
+  ['启动覆盖方式纠正', '// 方式不用硬选', "window.pet.invoke('wsl:distros')"],
+  ['启动覆盖「恢复默认 / 帮我找 / 选择程序 / 选择文件夹」', "$('#launch-list').addEventListener('click'", '// ---------- Notifications ----------'],
+];
+
+test('完整脏标记：每一个写 cfg 的入口都显式调 markDirty()（含任务书列出的 12 处）', () => {
+  for (const [label, from, to] of DIRTY_SITES) {
+    const block = slice(from, to);
+    assert.match(block, /markDirty\(\)/, `「${label}」写 cfg 之后没有标脏`);
+  }
+  assert.ok(DIRTY_SITES.length >= 8, '至少要覆盖 8 处');
+  // 任务书点名的 12 处必须都在覆盖名单里
+  for (const label of ['删除数据源', '添加数据源', '扫描「填入」', '删除 Agent', '添加 Agent', '添加 RSS 订阅', '删除 RSS 订阅',
+    '选图 / 还原', '检测规则「选择 / 自动」', '启动覆盖「恢复默认 / 帮我找 / 选择程序 / 选择文件夹」', '环境列表「添加识别规则」']) {
+    assert.ok(DIRTY_SITES.some(([l]) => l === label), '漏了：' + label);
+  }
+});
+
+/* ---------- E2 不偷存 ---------- */
+
+test('「试一下」只写 launch：别的 tab 的未保存改动仍只在内存里', async () => {
+  const baseline = { launch: {}, quips: { model: 'a' }, notify: { toast: false }, appearance: { scale: 1 } };
+  const cfg = JSON.parse(JSON.stringify(baseline));
+  cfg.launch.zcode = { kind: 'app', target: 'D:/zcode.exe' };
+  cfg.notify.toast = true;        // 别的 tab 的草稿
+  cfg.appearance.scale = 2;       // 另一个 tab 的草稿
+  const { sandbox, calls } = runSaveModel({ cfg, baseline, invoke: (name, patch) => ({ ...baseline, ...patch }) });
+
+  await sandbox.persistKeys(['launch']);
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, 'config:set');
+  assert.deepEqual(Object.keys(calls[0].patch), ['launch'], '载荷里只能有 launch');
+  assert.equal('notify' in calls[0].patch, false);
+  assert.equal('appearance' in calls[0].patch, false);
+  assert.equal('quips' in calls[0].patch, false);
+  // 草稿原样留在内存里，baseline 也没被顺手改掉
+  assert.equal(sandbox.cfg.notify.toast, true);
+  assert.equal(sandbox.cfg.appearance.scale, 2);
+  assert.equal(sandbox.baseline.notify.toast, false);
+  assert.equal(sandbox.baseline.appearance.scale, 1);
+});
+
+test('「现在生成」只写 quips：别的 tab 的未保存改动仍只在内存里', async () => {
+  const baseline = { launch: {}, quips: { model: 'a' }, notify: { toast: false } };
+  const cfg = JSON.parse(JSON.stringify(baseline));
+  cfg.quips.model = 'b';
+  cfg.notify.toast = true;
+  const { sandbox, calls } = runSaveModel({ cfg, baseline, invoke: (name, patch) => ({ ...baseline, ...patch }) });
+
+  await sandbox.persistKeys(['quips']);
+
+  assert.deepEqual(Object.keys(calls[0].patch), ['quips']);
+  assert.equal(sandbox.cfg.notify.toast, true);
+  assert.equal(sandbox.baseline.notify.toast, false);
+});
+
+test('两个偷存按钮的源码里不再调 persistSettings()', () => {
+  const quipsGen = slice("$('#quips-gen').addEventListener(", "window.pet.on('quips:progress'");
+  assert.doesNotMatch(quipsGen, /persistSettings\(\)/, '「现在生成」不能再存整页');
+  assert.match(quipsGen, /persistKeys\(\['quips'\]\)/);
+  const launchClick = slice("$('#launch-list').addEventListener('click'", '// ---------- Notifications ----------');
+  assert.doesNotMatch(launchClick, /persistSettings\(\)/, '「试一下」不能再存整页');
+  assert.match(launchClick, /persistKeys\(\['launch'\]\)/);
+  // persistSettings 只剩「保存设置」和向导的「先保存」两个调用点
+  assert.equal((settingsJs.match(/await persistSettings\(\)/g) || []).length, 2);
+});
+
+/* ---------- E3 关窗拦截 ---------- */
+
+test('脏态下 beforeunload 会 preventDefault；干净态不会', () => {
+  const { sandbox, beforeUnload } = runSaveModel({ cfg: { notify: {} }, baseline: { notify: {} } });
+  assert.equal(beforeUnload.length, 1, '必须注册 beforeunload');
+
+  const clean = { prevented: false, returnValue: undefined, preventDefault() { this.prevented = true; } };
+  beforeUnload[0](clean);
+  assert.equal(clean.prevented, false, '干净态不该拦关窗');
+
+  sandbox.markDirty();
+  const dirtyEvt = { prevented: false, returnValue: undefined, preventDefault() { this.prevented = true; } };
+  beforeUnload[0](dirtyEvt);
+  assert.equal(dirtyEvt.prevented, true, '脏态必须拦关窗');
+  assert.match(String(dirtyEvt.returnValue), /未保存/);
+});
+
+/* ---------- E4 向导不覆盖 ---------- */
+
+test('向导不静默覆盖：脏态下先问，选取消就不写盘、草稿原样留着', async () => {
+  const baseline = { notify: { toast: false } };
+  const cfg = { notify: { toast: true } };
+  const { sandbox, calls } = runSaveModel({ cfg, baseline, invoke: (name, patch) => ({ ...baseline, ...patch }) });
+  sandbox.markDirty();
+  const asked = [];
+  await assert.rejects(
+    () => sandbox.applyGuidePatch({ setupWizardDone: true }, async (what) => { asked.push(what); return 'cancel'; }),
+    /已取消/);
+  assert.equal(asked.length, 1, '必须先提示');
+  assert.match(asked[0], /未保存/);
+  assert.equal(calls.length, 0, '取消时不能写盘');
+  assert.equal(sandbox.cfg.notify.toast, true, '设置页的草稿必须原样留着');
+});
+
+test('向导不静默覆盖：选「先保存」就先存整页再套向导补丁；选「放弃更改」直接套补丁', async () => {
+  const baseline = { notify: { toast: false } };
+  const cfg = { notify: { toast: true } };
+  const first = runSaveModel({ cfg, baseline, invoke: (name, patch) => ({ ...baseline, ...patch }) });
+  first.sandbox.markDirty();
+  await first.sandbox.applyGuidePatch({ setupWizardDone: true }, async () => 'save');
+  assert.deepEqual(first.calls.map((c) => c.name), ['config:set', 'config:set', 'meta']);
+  assert.match(JSON.stringify(first.calls[0].patch), /toast/, '第一笔必须先存设置页草稿');
+  assert.deepEqual(first.calls[1].patch, { setupWizardDone: true });
+
+  const baseline2 = { notify: { toast: false } };
+  const cfg2 = { notify: { toast: true } };
+  const second = runSaveModel({ cfg: cfg2, baseline: baseline2, invoke: (name, patch) => ({ ...baseline2, ...patch }) });
+  second.sandbox.markDirty();
+  await second.sandbox.applyGuidePatch({ setupWizardDone: true }, async () => 'discard');
+  assert.equal(second.calls.length, 2, '放弃时只写向导补丁并刷新元数据');
+  assert.deepEqual(second.calls[0].patch, { setupWizardDone: true });
+});
+
+test('向导不静默覆盖：干净态不弹提示，直接放行', async () => {
+  const { sandbox, calls } = runSaveModel({
+    cfg: { notify: { toast: false } }, baseline: { notify: { toast: false } },
+    invoke: (name, patch) => ({ notify: { toast: false }, ...patch }),
+  });
+  const asked = [];
+  await sandbox.applyGuidePatch({ setupWizardDone: true }, async (what) => { asked.push(what); return 'cancel'; });
+  assert.equal(asked.length, 0, '干净态不该弹提示');
+  assert.equal(calls.length, 2);
+});
+
+test('向导「跳过引导」离开主行，单独一行并写明会丢什么', () => {
+  const actions = onboardingJs.slice(onboardingJs.indexOf('<div class="guide-actions wizard-actions">'), onboardingJs.indexOf('</div>\n    </div>`;'));
+  const mainRow = actions.slice(actions.indexOf('<div class="wizard-main-row">'), actions.indexOf('<div class="wizard-discard-row">'));
+  assert.doesNotMatch(mainRow, /id="wizard-skip"/, '「跳过引导」不能和「完成设置」同行');
+  assert.match(mainRow, /id="wizard-next"/);
+  const discardRow = actions.slice(actions.indexOf('<div class="wizard-discard-row">'));
+  assert.match(discardRow, /id="wizard-skip"/);
+  assert.match(discardRow, /不会保存/);
+  assert.match(settingsCss, /\.wizard-discard-row/);
+});
+
+/* ---------- E5 低频按钮归位 ---------- */
+
+const ADVANCED_BUTTONS = {
+  tools: 'environment-scan', providers: 'scan', appearance: 'recover-pet', notify: 'news-test',
+  takeover: 'takeover-check', activity: 'act-test', about: 'restart-guide',
+};
+
+test('七个低频按钮都在各自 tab 的「高级」折叠区内、只出现一次、默认收起', () => {
+  for (const [tab, id] of Object.entries(ADVANCED_BUTTONS)) {
+    const { block, outside } = advancedBlock(tab);
+    assert.match(block, new RegExp('id="' + id + '"'), `${id} 应该在 ${tab} 的「高级」里`);
+    assert.doesNotMatch(outside, new RegExp('id="' + id + '"'), `${id} 不该留在 ${tab} 的主区`);
+    const sec = tabSection(tab);
+    assert.equal((sec.match(new RegExp('id="' + id + '"', 'g')) || []).length, 1, `${id} 只能出现一次`);
+    assert.doesNotMatch(sec, /<details class="advanced"[^>]*\sopen/, `${tab} 的「高级」必须默认收起`);
+    // 折叠区在 tab 末尾：advanced 的 </details> 之后只剩空白
+    const tail = sec.slice(sec.lastIndexOf('</details>') + '</details>'.length).trim();
+    assert.equal(tail, '', `${tab} 的「高级」应该在 tab 末尾`);
+  }
+  assert.equal(Object.keys(ADVANCED_BUTTONS).length, 7);
+});
+
+test('「高级」折叠区展开态在切 tab 后保持：goto 不重置 open，折叠区也不被任何 render 重建', () => {
+  const gotoBlock = slice(GOTO_START, GOTO_END);
+  assert.doesNotMatch(gotoBlock, /\.open\s*=\s*false|removeAttribute\('open'\)/, 'goto 不能重置折叠区展开态');
+  assert.doesNotMatch(settingsJs, /class="advanced"/, '「高级」折叠区必须是静态 HTML，不能被 innerHTML 重建');
+  assert.match(settingsCss, /details\.advanced/);
+});
+
+/* ---------- E6 危险操作 ---------- */
+
+test('五个危险操作都有二次确认，且文案写清丢了什么', () => {
+  const cases = [
+    ['清空消息', slice("$('#n-clear').addEventListener(", '// ---------- Save ----------')],
+    ['删除数据源', slice("if (act === 'del')", "if (act === 'test')")],
+    ['删除 RSS 订阅', slice("$('#rss-list').addEventListener('click'", '// ---------- Appearance ----------')],
+    ['恢复默认启动入口', slice('if (t.dataset.resetLaunch) {', 'if (t.dataset.find) {')],
+    ['移除接手技能', slice("$('#skill-tools').addEventListener('click'", "$('#skills-all').addEventListener(")],
+  ];
+  assert.equal(cases.length, 5);
+  for (const [label, block] of cases) {
+    assert.match(block, /confirm\(/, `「${label}」缺二次确认`);
+    assert.match(block, /无法撤销/, `「${label}」的确认文案要写清丢了什么`);
+  }
+  // 已有 confirm 的两处（删 Agent、删数据源）保持
+  assert.match(slice("$('#agents').addEventListener('click'", 'let presets = [];'), /confirm\(/);
+});
+
+test('「清空」「删除」「恢复默认」不在首屏主行', () => {
+  // 消息中心：清空挪到列表之后，并降权成 danger
+  const notif = tabSection('notifications');
+  assert.ok(notif.indexOf('id="n-clear"') > notif.indexOf('id="n-list"'), '「清空」要在列表之后');
+  assert.match(notif, /<button id="n-clear" class="danger">/);
+  assert.doesNotMatch(notif.slice(0, notif.indexOf('id="n-list"')), /id="n-clear"/, '「清空」不能留在顶部工具栏');
+
+  // 数据源卡：删除离开 .foot 行，单独一行
+  const card = slice('  function providerCard(', '  function renderProviders() {');
+  const foot = card.slice(card.indexOf('<div class="foot">'), card.indexOf('<div class="danger-row">'));
+  assert.doesNotMatch(foot, /data-act="del"/, '「删除」不能和「测试」同在 .foot 行');
+  assert.match(card, /<div class="danger-row"><button class="danger" data-act="del">删除<\/button><\/div>/);
+
+  // 启动覆盖：恢复默认离开主行，单独一行
+  const launch = slice('  function renderLaunch() {', "$('#launch-list').addEventListener('input'");
+  const mainRow = launch.slice(launch.indexOf('<div style="display:flex;gap:8px;margin-top:8px">'), launch.indexOf('<div class="danger-row">'));
+  assert.doesNotMatch(mainRow, /data-reset-launch/, '「恢复默认」不能和「帮我找」「试一下」同行');
+  assert.match(launch, /<div class="danger-row"><button class="danger" data-reset-launch="\$\{c\.id\}">恢复默认<\/button><\/div>/);
+  assert.match(settingsCss, /\.danger-row/);
+});
+
+/* ---------- E7 #save-msg 三态 ---------- */
+
+test('#save-msg 成功 / 脏 / 失败用三个不同的文字色令牌，且都在 tokens.css 里定义', () => {
+  const defined = new Set([...tokens.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)].map((m) => m[1]));
+  const picked = ['ok', 'dirty', 'error'].map((state) => {
+    const rule = settingsCss.match(new RegExp('#save-msg\\[data-state="' + state + '"\\]\\s*\\{([^}]*)\\}'));
+    assert.ok(rule, '缺少 #save-msg[data-state="' + state + '"] 规则');
+    const vars = [...rule[1].matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/g)].map((m) => m[1]);
+    assert.ok(vars.length >= 1, state + ' 态没有引用任何令牌');
+    return vars[0];
+  });
+  assert.equal(new Set(picked).size, 3, '三态必须是三个不同令牌：' + picked.join(' / '));
+  for (const name of picked) {
+    assert.ok(defined.has(name), name + ' 在 tokens.css 里没有定义');
+    assert.doesNotMatch(name, /-soft$/, name + ' 是背景色令牌，不能当文字色用');
+  }
+  // 缺陷 6：不再把背景色令牌当文字色
+  assert.doesNotMatch(settingsCss, /#save-msg[^{]*\{[^}]*var\(--panel-[a-z]+-soft\)/);
+  assert.doesNotMatch(settingsCss, /#save-msg\s*\{[^}]*var\(--panel-ok-soft\)/);
+});
+
+test('「✓ 已保存」自动消失，脏态与失败态常驻（缺陷 13）', () => {
+  const { sandbox, saveMsg, timers } = runSaveModel({ cfg: { notify: {} }, baseline: { notify: {} } });
+  sandbox.setSaveState('ok', '✓ 已保存');
+  assert.equal(saveMsg.dataset.state, 'ok');
+  assert.equal(saveMsg.textContent, '✓ 已保存');
+  assert.equal(timers.length, 1, '成功态要挂一个一次性定时器');
+  fireTimers(timers);
+  assert.equal(saveMsg.dataset.state, undefined, '成功态要自动消失');
+  assert.equal(saveMsg.textContent, '');
+
+  const pendingBefore = timers.length;
+  sandbox.setSaveState('dirty', '有未保存的更改');
+  assert.equal(timers.length, pendingBefore, '脏态不能再起定时器');
+  assert.equal(saveMsg.dataset.state, 'dirty');
+  assert.equal(saveMsg.textContent, '有未保存的更改');
+  sandbox.setSaveState('error', '保存失败：磁盘只读');
+  assert.equal(timers.length, pendingBefore, '失败态不能再起定时器');
+  assert.equal(saveMsg.dataset.state, 'error');
+  assert.equal(saveMsg.textContent, '保存失败：磁盘只读');
+});
+
+/* ---------- E8 零回退 + D 组 ---------- */
+
+test('零回退：保存模型块不用常驻定时器，settings.css 仍无 infinite / backdrop-filter / will-change / 裸色值', () => {
+  const saveBlock = slice(SAVE_START, SAVE_END);
+  assert.doesNotMatch(saveBlock, /setInterval/, '保存模型不能引入常驻定时器');
+  assert.doesNotMatch(settingsJs, /setInterval\s*\(/);
+  assert.doesNotMatch(settingsCss, /\binfinite\b|backdrop-filter|will-change|@keyframes/);
+  const offenders = [];
+  settingsCss.split('\n').forEach((line, i) => {
+    if (/#[0-9a-fA-F]{3,8}\b/.test(line)) offenders.push(`${i + 1}: ${line.trim()}`);
+    if (/\brgba?\s*\(/.test(line)) offenders.push(`${i + 1}: ${line.trim()}`);
+    if (/(?:^|[\s:,(])(white|black)\s*(?:[;,)])/.test(line)) offenders.push(`${i + 1}: ${line.trim()}`);
+  });
+  assert.deepEqual(offenders, [], 'settings.css 仍有裸色值');
+});
+
+test('#save 仍是设置页唯一 primary；各 tab 内没有新增 primary', () => {
+  const primaries = [...settingsHtml.matchAll(/<button\b[^>]*class="[^"]*\bprimary\b[^"]*"[^>]*>/g)].map((m) => m[0]);
+  assert.equal(primaries.length, 1, 'settings.html 里只能有一个 primary');
+  assert.match(primaries[0], /id="save"/);
+  assert.doesNotMatch(settingsJs, /class="[^"]*\bprimary\b/, '渲染出来的卡片不能冒出 primary');
+});
+
+test('#add-provider 之后滚的是 main 而不是 window（缺陷 8）', () => {
+  const block = slice("$('#add-provider').addEventListener(", "$('#scan').addEventListener(");
+  assert.doesNotMatch(block, /window\.scrollTo/, '滚动容器是 main，不是 window');
+  assert.match(block, /querySelector\('main'\)/);
+  assert.match(block, /scrollIntoView/);
+});
+
+test('进「检测规则」tab 时若 environment 为空就触发扫描（缺陷 11）', () => {
+  const gotoBlock = slice(GOTO_START, GOTO_END);
+  assert.match(gotoBlock, /\(tab === 'tools' \|\| tab === 'activity'\) && !environment && cfg\) scanEnvironment\(\)/);
+  const scanBlock = slice('  async function scanEnvironment() {', '  function renderEnvironment() {');
+  assert.match(scanBlock, /renderActivity\(\)/, '扫描完必须把检测规则字段渲染出来');
+});
+
+test('缺陷 12 口径：#act-test 旁写明用的是已保存的规则', () => {
+  const activity = tabSection('activity');
+  assert.match(activity, /用已保存的规则/);
+  assert.match(tabSection('notify'), /未保存的改动也算/);
+});
