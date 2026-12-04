@@ -2,7 +2,14 @@
 (() => {
   const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   let flow=window.TransferFlow.initial(),data=null,busy=false,polls=0,workspaceInfo=null,probing=false,probeSequence=0,pickModel='';
-  const act=action=>{flow=window.TransferFlow.change(flow,action);$('#status').textContent='';$('#more').open=false;if(action.type==='session'){workspaceInfo=null;probing=false;probeSequence++;}render();if(action.type==='session')locateWorkspace();};
+  // 状态行按语义分色：进度=中性、错误=危险、成功=完成。文案没变就不重复写 DOM。
+  const STATUS_KINDS=['progress','error','ok'];
+  function setStatus(text,kind){
+    const el=$('#status');
+    if(el.textContent!==text)el.textContent=text;
+    for(const k of STATUS_KINDS)el.classList.toggle('status-'+k,k===kind);
+  }
+  const act=action=>{flow=window.TransferFlow.change(flow,action);setStatus('');$('#more').open=false;if(action.type==='session'){workspaceInfo=null;probing=false;probeSequence++;}render();if(action.type==='session')locateWorkspace();};
   // 列表只在「数据集合本身」变化时重建（首次渲染、条目增删）；搜索过滤只切 hidden。
   // 按钮节点身份不变 ⇒ hover 不闪断、键盘焦点不丢、滚动位置不跳、已选条目仍在。
   const targetList={sig:null,rows:[],empty:null},sessionList={sig:null,rows:[],empty:null};
@@ -103,12 +110,12 @@
   }
   async function load() {
     try {data=await window.pet.invoke('transfer:data');render();if(!workspaceInfo&&!probing)locateWorkspace();if(data.loading&&polls++<60)setTimeout(load,700);}
-    catch(e){$('#status').textContent='读取失败：'+e.message;}
+    catch(e){setStatus('读取失败：'+e.message,'error');}
   }
   async function start(mode) {
-    if(busy||probing)return;busy=true;render();$('#status').textContent='正在启动接手…';
-    try {const r=await window.pet.invoke('transfer:start',{target:flow.target,mode,session:flow.session?.file||null,model:pickModel});if(!r.ok)throw Error(r.error);window.pet.send('transfer:close');}
-    catch(e){busy=false;render();$('#status').textContent=e.message;}
+    if(busy||probing)return;busy=true;render();setStatus('正在启动接手…','progress');
+    try {const r=await window.pet.invoke('transfer:start',{target:flow.target,mode,session:flow.session?.file||null,model:pickModel});if(!r.ok)throw Error(r.error);setStatus('已启动接手，正在关闭菜单…','ok');window.pet.send('transfer:close');}
+    catch(e){busy=false;render();setStatus(e.message,'error');}
   }
   $('#target-list').addEventListener('click',e=>{const b=e.target.closest('[data-target]');if(b){act({type:'target',target:Number(b.dataset.target)});$('#more').open=false;$('#start-direct').focus();}});
   $('#session-list').addEventListener('click',e=>{const b=e.target.closest('[data-session]');if(b)act({type:'session',session:data.sessions.find(s=>s.file===b.dataset.session)});});
