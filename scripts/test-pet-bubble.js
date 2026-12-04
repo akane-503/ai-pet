@@ -506,3 +506,74 @@ test('D1: bubble outline, anchors and box are untouched by the typography work',
   // 命中测试与穿透不在本文件里被改动
   assert.match(bubbleCss, /\.root\.left \.bubble \.handoff-actions button \{[^}]*scaleX\(-1\)/);
 });
+
+// ---------------------------------------------------------------- T-091
+// 样式令牌 / reduced-motion / filter 过渡的源码契约（只追加，上面任何断言未改动）
+
+test('T-091: no bare white/black color keyword survives in the pet stylesheets', () => {
+  // test-pet-visual.js 的守卫只抓 hex/rgb，具名关键字（white/black）是盲区 —— 这里补齐。
+  // (?![\w-]) 放过 white-space 这类属性名；(?:^|[^-\w]) 要求前面不是标识符的一部分。
+  const bare = /(?:^|[^-\w])(?:white|black)(?![\w-])/;
+  assert.doesNotMatch(petCss, bare, 'pet.css still uses a bare white/black color keyword');
+  assert.doesNotMatch(bubbleCss, bare, 'pet-bubble.css still uses a bare white/black color keyword');
+});
+
+test('T-091: no transition targets the filter property anywhere in pet.css', () => {
+  // 过渡 filter 不是合成器属性，每一帧都要重栅格化整张 SVG（T-056 透明置顶窗的硬规矩的延伸）
+  assert.doesNotMatch(petCss, /transition\s*:[^;{}]*[\s:]filter\b/, 'transitioning filter re-rasterizes the whole SVG every frame');
+  // 光晕本体保留：只去掉过渡，hover 仍有一次静态 drop-shadow（观感主体不变）
+  assert.match(petCss, /\.bubble\.open:hover > svg \{ filter: drop-shadow\(0 3px 8px var\(--pet-halo\)\)/,
+    'the hover halo itself must survive the filter-transition removal');
+});
+
+test('T-091: the reduced-motion block covers text, cloud parts, puff and menu button', () => {
+  const start = petCss.lastIndexOf('@media (prefers-reduced-motion: reduce)');
+  assert.ok(start > 0, 'the trailing reduced-motion block must exist');
+  const block = petCss.slice(start);
+  // .bshape/.b1/.b2 在 no-preference 守卫之外无条件生效，必须在 reduce 块显式关掉
+  for (const [name, re] of [
+    ['.text', /\.text(?![\w-])/],
+    ['.text.fade (tfade)', /\.text\.fade/],
+    ['.bshape', /\.bshape(?![\w-])/],
+    ['.b1', /\.b1(?![\w-])/],
+    ['.b2', /\.b2(?![\w-])/],
+    ['.puff', /\.puff(?![\w-])/],
+    ['.puff-text', /\.puff-text(?![\w-])/],
+    ['.menu-btn', /\.menu-btn(?![\w-])/],
+  ]) {
+    assert.ok(re.test(block), `reduced-motion must also cover ${name}`);
+  }
+});
+
+test('T-091: every var(--x) in the pet stylesheets is defined in tokens.css, locally, or injected with a fallback', () => {
+  // 照 test-settings-visual.js 的做法；缺定义的变量会静默失效，颜色/时长回落到初始值
+  const defined = new Set([...read('tokens.css').matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)].map((m) => m[1]));
+  const sheets = petCss + bubbleCss;
+  const local = new Set([...sheets.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)].map((m) => m[1]));
+  const used = new Set([...sheets.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/g)].map((m) => m[1]));
+  assert.ok(used.size > 0, 'the pet stylesheets must reference tokens at all');
+  // pet.js / pet-bubble.js 运行时注入、CSS 引用处均带兜底值的变量，不在令牌体系内
+  local.add('--pad');
+  local.add('--bubble-lines');
+  const missing = [...used].filter((name) => !defined.has(name) && !local.has(name)).sort();
+  assert.deepEqual(missing, [], 'these variables resolve to nothing and silently break styling');
+});
+
+test('T-091: handoff buttons keep searchable text nodes behind the font-size:0 label scheme', () => {
+  // 可见标签是 ::after(attr(data-label))（font-size:0 隐藏真实文本），但真实文本节点
+  // 必须留在 DOM 里供 Ctrl+F / 文本选择检索；完整可访问名由 aria-label 承载（A3/A4 已断言）
+  for (const label of ['复制指令', '已交回', '去验收', '取消', '收起']) {
+    assert.ok(html.includes('>' + label + '</button>'), `the ${label} button must keep its real text node`);
+  }
+  assert.match(bubbleCss, /\.bubble \.handoff-actions button::after \{\s*content: attr\(data-label\);/,
+    'the visible label must keep coming from data-label via ::after');
+  assert.match(bubbleCss, /font-size: 0;/, 'the font-size:0 hiding scheme must stay as-is');
+});
+
+test('T-091: no infinite animation, persistent timer, backdrop-filter or will-change added', () => {
+  for (const [name, text] of [['pet.css', petCss], ['pet-bubble.css', bubbleCss]]) {
+    assert.doesNotMatch(text, /\binfinite\b/, name + ' must not add infinite animations');
+    assert.doesNotMatch(text, /backdrop-filter|will-change/, name + ' must not add backdrop-filter/will-change');
+  }
+  assert.doesNotMatch(bubbleSource, /setInterval\(/, 'pet-bubble.js must not add a persistent timer');
+});
