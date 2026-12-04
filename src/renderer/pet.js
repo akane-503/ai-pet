@@ -1078,6 +1078,7 @@
   }
   function resetBreath() {
     clearBreathTimers();
+    smoothTick = 0; ecoTick = 0;
     img.style.transform = '';
   }
   function breathTransform(k, yPeak) {
@@ -1085,12 +1086,20 @@
     const y = (1 + k * yPeak).toFixed(4);
     img.style.transform = `scale(calc(var(--chub) * ${x}), ${y})`;
   }
+  // D（T-069）：呼吸保持单一驱动、任何时刻只有一个循环；写 transform 的频率降到 ≤4fps。
+  // 定时器节拍不变（125ms / 83ms），但每 2 / 3 拍才真正写一次内联 transform——
+  // 写样式才是触发样式重算 + 重绘的那一步，读时间戳算相位几乎不花钱。
+  // 采样的是同一条曲线，峰值（smooth 的 1.7s 处、eco 脉冲中点）都落在写入拍上，幅度不变。
+  const SMOOTH_WRITE_EVERY = 2;
+  const ECO_WRITE_EVERY = 3;
+  let smoothTick = 0, ecoTick = 0;
   function smoothStep() {
     smoothTimer = null;
     if (breathMode !== 'smooth' || breathBlocked()) { applyBreathMode(); return; }
     const elapsed = (Date.now() - smoothStarted) % 3400;
     const k = (1 - Math.cos((elapsed / 3400) * Math.PI * 2)) / 2;
-    breathTransform(k, 0.04);
+    if (smoothTick % SMOOTH_WRITE_EVERY === 0) breathTransform(k, 0.04);
+    smoothTick++;
     smoothTimer = setTimeout(smoothStep, 125);
   }
   function scheduleEcoPulse() {
@@ -1107,8 +1116,9 @@
       ecoFrame = null;
       if (breathMode !== 'eco' || breathBlocked()) { applyBreathMode(); return; }
       const t = Math.min(1, (Date.now() - started) / duration);
-      breathTransform(Math.sin(Math.PI * t), 0.04);
       if (t >= 1) { img.style.transform = ''; scheduleEcoPulse(); return; }
+      if (ecoTick % ECO_WRITE_EVERY === 0) breathTransform(Math.sin(Math.PI * t), 0.04);
+      ecoTick++;
       ecoFrame = setTimeout(frame, 83);
     };
     frame();
