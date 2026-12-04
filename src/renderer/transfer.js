@@ -1,8 +1,16 @@
 'use strict';
 (() => {
   const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  let flow=window.TransferFlow.initial(),data=null,busy=false,polls=0,workspaceInfo=null,probing=false,probeSequence=0,pickModel='';
-  const act=action=>{flow=window.TransferFlow.change(flow,action);$('#status').textContent='';$('#more').open=false;if(action.type==='session'){workspaceInfo=null;probing=false;probeSequence++;}render();if(action.type==='session')locateWorkspace();};
+  let flow=window.TransferFlow.initial(),data=null,busy=false,polls=0,loadSequence=0,workspaceInfo=null,probing=false,probeSequence=0,pickModel='',modelHtml='',summaryArmed=false;
+  // 状态行按语义分色：进度=中性、错误=危险、成功=完成。文案没变就不重复写 DOM。
+  const STATUS_KINDS=['progress','error','ok'];
+  function setStatus(text,kind){
+    const el=$('#status');
+    if(el.textContent!==text)el.textContent=text;
+    for(const k of STATUS_KINDS)el.classList.toggle('status-'+k,k===kind);
+  }
+  // 「更多方式」只在换了视图时收起：同视图内的动作（例如在会话页再点一次「更换」）保持展开态
+  const act=action=>{const before=flow.view;flow=window.TransferFlow.change(flow,action);setStatus('');summaryArmed=false;if(flow.view!==before)$('#more').open=false;if(action.type==='session'){workspaceInfo=null;probing=false;probeSequence++;}render();if(action.type==='session')locateWorkspace();if(action.type==='sessions')reload();};
   // 列表只在「数据集合本身」变化时重建（首次渲染、条目增删）；搜索过滤只切 hidden。
   // 按钮节点身份不变 ⇒ hover 不闪断、键盘焦点不丢、滚动位置不跳、已选条目仍在。
   const targetList={sig:null,rows:[],empty:null},sessionList={sig:null,rows:[],empty:null};
@@ -23,8 +31,10 @@
   }
   function showRows(cache,match,emptyText){
     let shown=0;
-    for(const row of cache.rows){const hit=match(row.text);row.button.hidden=!hit;if(hit)shown++;}
-    if(cache.empty){if(cache.empty.textContent!==emptyText)cache.empty.textContent=emptyText;cache.empty.hidden=shown>0;}
+    // hidden 只在真的翻转时才写：连续打字时绝大多数行的命中结果没变，不必每键重写一遍
+    for(const row of cache.rows){const hit=match(row.text);if(row.button.hidden!==!hit)row.button.hidden=!hit;if(hit)shown++;}
+    cache.shown=shown;
+    if(cache.empty){if(cache.empty.textContent!==emptyText)cache.empty.textContent=emptyText;if(cache.empty.hidden!==(shown>0))cache.empty.hidden=shown>0;}
   }
   function render() {
     if(!data)return;
@@ -51,7 +61,9 @@
     const withModels=flow.view==='modes'?data.tools.find(t=>t.index===flow.target&&t.models&&t.models.length):null;
     $('#model-row').hidden=!withModels;
     if(withModels){if(!pickModel||!withModels.models.some(m=>m.id===pickModel))pickModel=withModels.currentModel||withModels.models[0].id;
-      $('#model-select').innerHTML=withModels.models.map(m=>`<option value="${esc(m.id)}" ${m.id===pickModel?'selected':''}>${esc(m.name)}${m.provider?' · '+esc(m.provider):''}</option>`).join('');}
+      // 选项与当前值都没变就不重建下拉：modes 视图里每次 render 都重建会打断原生下拉的展开态
+      const html=withModels.models.map(m=>`<option value="${esc(m.id)}" ${m.id===pickModel?'selected':''}>${esc(m.name)}${m.provider?' · '+esc(m.provider):''}</option>`).join('');
+      if(html!==modelHtml){modelHtml=html;$('#model-select').innerHTML=html;}}
     else pickModel='';
     const sessionQuery=$('#session-search').value.toLowerCase();
     syncList(sessionList,$('#session-list'),listHtml.sessions(data),data.sessions,s=>`${s.name} ${s.project}`.toLowerCase());
@@ -62,27 +74,51 @@
     $('#start-direct').disabled=busy||probing||!data.readable;
     $('#start-summary').disabled=busy||probing||!data.canSummarize;
     $('#summary-reason').textContent=data.canSummarize?'':data.readable?'未配置 DeepSeek Key，可在设置中配置。':'当前来源没有可用的本地会话读取器。';
+    // DS 总结会把会话材料发给 DeepSeek API：先把按钮本身变成确认态，说清发什么、去哪里
+    $('#start-summary-label').textContent=summaryArmed?'确认：把会话材料发给 DeepSeek API':'DS 总结后接手';
+    $('#start-summary-hint').textContent=summaryArmed?'再点一次确认；点「直接接手」或返回即可取消':'使用 API，会发送会话材料';
     $('#start-file').hidden=!data.hasFile;
     // 用哪个交接文件要说出来：latest.txt 里最后一条可能来自别的项目
     $('#start-file').textContent=data.hasFile?`接手已有交接文件${data.fileDir?`（${data.fileDir}）`:''}`:'';
     $('#start-file').title=data.file?`用的是最近一次交接：${data.file}`:'';;
-    if(data.colors) ['--line','--text','--hint'].forEach((key,i)=>document.documentElement.style.setProperty(key,data.colors[i]));
+    applyColors(data.colors);
     requestSize();
   }
-  let resizeFrame=0,requestedSize=null;
-  function requestSize(){
+  // 根变量只在值真的变了才写：render() 每敲一个键就跑一次，无条件 setProperty 等于每键三次整文档样式失效
+  const COLOR_KEYS=['--line','--text','--hint'],appliedColors=[null,null,null];
+  function applyColors(colors){
+    if(!colors)return;
+    for(let i=0;i<COLOR_KEYS.length;i++){const v=colors[i];if(appliedColors[i]===v)continue;appliedColors[i]=v;document.documentElement.style.setProperty(COLOR_KEYS[i],v);}
+  }
+  // 决定菜单高度的全部输入：视图、可见行数、各段文案长度与折叠态、窗口高度。
+  // 这组值没变 ⇒ 高度不会变 ⇒ 不排 rAF、不读布局（scrollHeight/clientHeight 会强制同步布局）。
+  const SIZE_TEXT=['#intro','#source-name','#source-project','#workspace','#status','#summary-reason','#start-file','#start-summary-label','#start-summary-hint'];
+  const SIZE_FLAGS=['#intro','#back','#targets','#sessions','#modes','#model-row','#start-file'];
+  function currentSizeKey(){
+    let key=flow.view+'|'+(targetList.shown??-1)+'|'+(sessionList.shown??-1)+'|'+$('#more').open+'|'+innerHeight;
+    for(const sel of SIZE_TEXT)key+='|'+$(sel).textContent.length;
+    for(const sel of SIZE_FLAGS)key+='|'+(($(sel).hidden)?0:1);
+    return key;
+  }
+  let resizeFrame=0,requestedSize=null,sizeKey=null;
+  function requestSize(force){
     if(!data)return;
+    const key=currentSizeKey();
+    if(!force&&key===sizeKey)return;
+    sizeKey=key;
     cancelAnimationFrame(resizeFrame);resizeFrame=requestAnimationFrame(()=>{
       const menu=$('.menu'),list=flow.view==='targets'?$('#target-list'):flow.view==='sessions'?$('#session-list'):null;
       let height=menu.scrollHeight;
       if(list){
         const overhead=height-list.clientHeight;
         height=overhead+Math.min(248,list.scrollHeight);
-        list.style.maxHeight=Math.max(40,Math.min(248,innerHeight-14-overhead))+'px';
+        const maxHeight=Math.max(40,Math.min(248,innerHeight-14-overhead))+'px';
+        if(list.style.maxHeight!==maxHeight)list.style.maxHeight=maxHeight;
       }else if(flow.view==='modes'){
         const mode=$('#modes'),overhead=height-mode.clientHeight;
         height=overhead+mode.scrollHeight;
-        mode.style.maxHeight=Math.max(60,innerHeight-14-overhead)+'px';
+        const modeMax=Math.max(60,innerHeight-14-overhead)+'px';
+        if(mode.style.maxHeight!==modeMax)mode.style.maxHeight=modeMax;
       }
       const size={height:Math.ceil(height)+14};
       // 只在真的变了才上报：主进程改窗口 → resize 事件 → 又测一次，量到同一个高度就不再发，
@@ -92,8 +128,9 @@
       window.pet.send('transfer:size',size);
     });
   }
-  $('#more').addEventListener('toggle',requestSize);
-  window.addEventListener('resize',requestSize);
+  // 折叠态与窗口尺寸变了必须重量：这两条路径不走 render()，不能只靠尺寸键判断
+  $('#more').addEventListener('toggle',()=>requestSize(true));
+  window.addEventListener('resize',()=>requestSize(true));
   async function locateWorkspace(){
     if(!data?.readable||probing)return;
     const sequence=++probeSequence,selection=flow.session?.file||null;probing=true;render();
@@ -101,27 +138,33 @@
     catch(_){if(sequence===probeSequence)workspaceInfo={project:'',delegated:true};}
     finally{if(sequence===probeSequence){probing=false;render();}}
   }
-  async function load() {
-    try {data=await window.pet.invoke('transfer:data');render();if(!workspaceInfo&&!probing)locateWorkspace();if(data.loading&&polls++<60)setTimeout(load,700);}
-    catch(e){$('#status').textContent='读取失败：'+e.message;}
+  // 一轮加载 = 一次 transfer:data + 最多 60 次续轮。轮次号让上一轮遗留的定时器作废，
+  // 计数在一轮结束时归零，所以第二轮（用户点「更换」重新读来源会话）拿回完整的 60 次预算。
+  async function load(sequence){
+    if(sequence!==loadSequence)return;
+    try {data=await window.pet.invoke('transfer:data');if(sequence!==loadSequence)return;render();if(!workspaceInfo&&!probing)locateWorkspace();if(data.loading&&polls++<60)setTimeout(()=>load(sequence),700);else polls=0;}
+    catch(e){if(sequence===loadSequence)setStatus('读取失败：'+e.message,'error');}
   }
+  function reload(){const sequence=++loadSequence;polls=0;return load(sequence);}
   async function start(mode) {
-    if(busy||probing)return;busy=true;render();$('#status').textContent='正在启动接手…';
-    try {const r=await window.pet.invoke('transfer:start',{target:flow.target,mode,session:flow.session?.file||null,model:pickModel});if(!r.ok)throw Error(r.error);window.pet.send('transfer:close');}
-    catch(e){busy=false;render();$('#status').textContent=e.message;}
+    if(busy||probing)return;busy=true;summaryArmed=false;render();setStatus('正在启动接手…','progress');
+    try {const r=await window.pet.invoke('transfer:start',{target:flow.target,mode,session:flow.session?.file||null,model:pickModel});if(!r.ok)throw Error(r.error);setStatus('已启动接手，正在关闭菜单…','ok');window.pet.send('transfer:close');}
+    catch(e){busy=false;render();setStatus(e.message,'error');}
   }
-  $('#target-list').addEventListener('click',e=>{const b=e.target.closest('[data-target]');if(b){act({type:'target',target:Number(b.dataset.target)});$('#more').open=false;$('#start-direct').focus();}});
+  $('#target-list').addEventListener('click',e=>{const b=e.target.closest('[data-target]');if(b){act({type:'target',target:Number(b.dataset.target)});$('#start-direct').focus();}});
   $('#session-list').addEventListener('click',e=>{const b=e.target.closest('[data-session]');if(b)act({type:'session',session:data.sessions.find(s=>s.file===b.dataset.session)});});
   $('#change-source').addEventListener('click',()=>act({type:'sessions'}));
   $('#auto-source').addEventListener('click',()=>act({type:'session',session:null}));
   $('#back').addEventListener('click',()=>act({type:'back'}));
   $('#search').addEventListener('input',render);
   $('#session-search').addEventListener('input',()=>{$('#session-list').scrollTop=0;render();});
-  $('#start-direct').addEventListener('click',()=>start('direct'));
-  $('#start-summary').addEventListener('click',()=>start('summary'));
-  $('#start-file').addEventListener('click',()=>start('file'));
+  $('#start-direct').addEventListener('click',()=>{summaryArmed=false;start('direct');});
+  // 危险动作二次确认：第一次只进入确认态（按钮自己写清「会发什么到哪里」），第二次才真的发 transfer:start
+  $('#start-summary').addEventListener('click',()=>{if(busy||probing||!data?.canSummarize)return;if(!summaryArmed){summaryArmed=true;render();return;}summaryArmed=false;start('summary');});
+  $('#start-file').addEventListener('click',()=>{summaryArmed=false;start('file');});
+  $('#more').addEventListener('toggle',()=>{if(!$('#more').open&&summaryArmed){summaryArmed=false;render();}});
   $('#model-select').addEventListener('change',e=>{pickModel=e.target.value;});
   $('#close').addEventListener('click',()=>window.pet.send('transfer:close'));
   window.addEventListener('keydown',e=>{if(e.key==='Escape'){if(flow.view==='targets')window.pet.send('transfer:close');else act({type:'back'});}});
-  load();
+  reload();
 })();
