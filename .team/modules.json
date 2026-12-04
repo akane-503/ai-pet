@@ -1,0 +1,1092 @@
+{
+  "version": 1,
+  "modules": [
+    {
+      "id": "m-handoff-reliability",
+      "title": "跨工具转接与交回可靠性",
+      "deliverable": "P0。沿用现有改动，核对 Codex/Cursor/DSH/Pi 的会话、工作区和回退共 12 个用例，错项目和失败误发送均为 0，交回通知同一事件仅 1 次。先做对照验证，保留主工作树在途文件。",
+      "deps": [],
+      "ticketId": "T-002",
+      "workerId": "w-m-handoff-reliability",
+      "sessionLabel": "跨工具转接与交回可靠性",
+      "canceled": false,
+      "branch": "team/m-handoff-reliability"
+    },
+    {
+      "id": "m-project-progress",
+      "title": "项目进度面板与模块树",
+      "deliverable": "P0。先验证已有面板分支。旧任务板、新 PM 模块树、空项目、状态读取失败 4 组数据均正确显示；同一工作树的 Windows 长短路径显示为 1 条。",
+      "deps": [],
+      "ticketId": "T-003",
+      "workerId": "w-m-project-progress",
+      "sessionLabel": "项目进度面板与模块树",
+      "canceled": false,
+      "branch": "team/m-project-progress"
+    },
+    {
+      "id": "m-quota-state",
+      "title": "额度状态一致性",
+      "deliverable": "P1。核对常用额度来源，桌宠气泡与快捷面板一致区分有效零、缺字段、凭证失效、限流和网络失败 5 种状态。失败结果误显示为 0% 的次数为 0。",
+      "deps": [],
+      "ticketId": "T-004",
+      "workerId": "w-m-quota-state",
+      "sessionLabel": "额度状态一致性",
+      "canceled": false,
+      "branch": "team/m-quota-state"
+    },
+    {
+      "id": "m-pet-interaction",
+      "title": "桌宠窗口与气泡交互",
+      "deliverable": "P1。保留现有气泡轮廓。按 100%/125%/150% 缩放、2 个朝向、短/长消息检查 12 个组合，控件越界或不可点击次数为 0。补全屏退出与手动隐藏恢复检查。",
+      "deps": [],
+      "ticketId": "T-005",
+      "workerId": "w-m-pet-interaction",
+      "sessionLabel": "桌宠窗口与气泡交互",
+      "canceled": false,
+      "branch": "team/m-pet-interaction"
+    },
+    {
+      "id": "m-windows-release",
+      "title": "Windows 构建与发布验证",
+      "deliverable": "P1。核对现有 Windows 测试和打包入口，验证两个发行版解包启动、安装包与更新元数据文件名一致、发布白名单通过。真实安装留作人工验收。",
+      "deps": [],
+      "ticketId": "T-006",
+      "workerId": "w-m-windows-release",
+      "sessionLabel": "Windows 构建与发布验证",
+      "canceled": false,
+      "branch": "team/m-windows-release"
+    },
+    {
+      "id": "m-ui-foundation",
+      "title": "UI 设计令牌与全局视觉基座",
+      "deliverable": "P1。新增统一设计令牌（配色/字体层级/间距/圆角/阴影/动效时长，CSS 变量）与全局样式基座，桌宠气泡、快捷面板、模块树页、菜单四处引用同一份令牌；只新增或修改样式资源不动逻辑 JS；npm test 全绿，四处引用同一令牌文件可核对。",
+      "deps": [],
+      "ticketId": "T-007",
+      "workerId": "w-m-ui-foundation",
+      "sessionLabel": "UI 设计令牌与全局视觉基座",
+      "canceled": false,
+      "branch": "team/m-ui-foundation"
+    },
+    {
+      "id": "m-pet-visual",
+      "title": "桌宠与气泡视觉打磨",
+      "deliverable": "P2。前置：m-pet-interaction land 后动工。保留现有气泡轮廓与缩放离屏行为，美化桌宠窗口与气泡的配色层次、出现收起动效、悬停反馈；100%/125%/150% 两朝向无裁切回归；npm test 全绿。",
+      "deps": [
+        "m-pet-interaction"
+      ],
+      "ticketId": "T-009",
+      "workerId": "w-m-pet-visual",
+      "sessionLabel": "桌宠与气泡视觉打磨",
+      "canceled": false,
+      "branch": "team/m-pet-visual"
+    },
+    {
+      "id": "m-panel-visual",
+      "title": "快捷面板与模块树页视觉打磨",
+      "deliverable": "P2。前置：m-project-progress 与 m-quota-state land 后动工。美化快捷面板（额度卡、任务列表、分组菜单、Agent 地图）与模块树思维导图页（节点、连线、视图切换、拉开模式）的视觉与微交互；不改数据读取与状态映射逻辑；npm test 全绿。",
+      "deps": [
+        "m-project-progress",
+        "m-quota-state"
+      ],
+      "ticketId": "T-008",
+      "workerId": "w-m-panel-visual",
+      "sessionLabel": "快捷面板与模块树页视觉打磨",
+      "canceled": false,
+      "branch": "team/m-panel-visual"
+    },
+    {
+      "id": "m-菜单精简：移除当前不存在的工具入口",
+      "title": "菜单精简：移除当前不存在的工具入口",
+      "deliverable": "src/main 菜单构建代码（右键/托盘）与对应回归测试；菜单项数改前改后可核对；npm test 全绿",
+      "deps": [],
+      "ticketId": "T-010",
+      "workerId": "w-m-菜单精简：移除当前不存在的工具入口",
+      "sessionLabel": "菜单精简：移除当前不存在的工具入口",
+      "canceled": false,
+      "branch": "team/m-菜单精简：移除当前不存在的工具入口"
+    },
+    {
+      "id": "m-角色菜单跟随工具存在性",
+      "title": "角色菜单跟随工具存在性",
+      "deliverable": "托盘「🎭 角色」子菜单按本机工具真实存在性过滤（如 Kimi 娘、豆包经典不再出现），自动跟随与当前可用角色保留，当前选中被隐藏时安全回退；回归在册；npm test 全绿",
+      "deps": [],
+      "ticketId": "T-011",
+      "workerId": "w-m-角色菜单跟随工具存在性",
+      "sessionLabel": "角色菜单跟随工具存在性",
+      "canceled": false,
+      "branch": "team/m-角色菜单跟随工具存在性"
+    },
+    {
+      "id": "m-额度源补种与面板角色下拉同口径",
+      "title": "额度源补种与面板角色下拉同口径",
+      "deliverable": "启动补种不再为未安装工具自动启用数据源（删源重启不复活）；快捷面板「角色」下拉与托盘角色菜单同口径过滤与安全回退；回归在册；npm test 全绿",
+      "deps": [],
+      "ticketId": "T-012",
+      "workerId": "w-m-额度源补种与面板角色下拉同口径",
+      "sessionLabel": "额度源补种与面板角色下拉同口径",
+      "canceled": false,
+      "branch": "team/m-额度源补种与面板角色下拉同口径"
+    },
+    {
+      "id": "m-验收通知气泡去掉复制指令",
+      "title": "验收通知气泡去掉复制指令",
+      "deliverable": "sponsor 时刻（sponsor-gate/deliverable-ready/returned）不出复制指令小气泡；侧边操作气泡仅在真有可点动作（如可「已交回」或进行中交接）时出现，纯通知不露；普通外部交接仍可复制提示词；回归在册；npm test 全绿",
+      "deps": [],
+      "ticketId": "T-013",
+      "workerId": "w-m-验收通知气泡去掉复制指令",
+      "sessionLabel": "验收通知气泡去掉复制指令",
+      "canceled": false,
+      "branch": "team/m-验收通知气泡去掉复制指令"
+    },
+    {
+      "id": "m-bubble-text-layout",
+      "title": "桌宠消息气泡文字排版优化",
+      "deliverable": "预期写集 src/renderer/pet-bubble.css、src/renderer/pet-bubble.js，派工前核对租约。优化短提示、额度信息及长通知在原气泡轮廓内的文字布局；提供 Electron 渲染截图与 npm test 结果，保留真实观感人工验收。",
+      "deps": [],
+      "ticketId": "T-014",
+      "workerId": "w-m-bubble-text-layout",
+      "sessionLabel": "桌宠消息气泡文字排版优化",
+      "canceled": false,
+      "branch": "team/m-bubble-text-layout"
+    },
+    {
+      "id": "m-项目进度跟随真实在用工具",
+      "title": "项目进度跟随真实在用工具",
+      "deliverable": "项目进度自动识别改为按「最近真实用户输入」选取当前项目（闲置工具的旧会话不再抢占，如 Codex 11-20 的微机）；ZCode 多活跃会话按最后发送账本选取而非僵尸 presence；识别到的目录无 .team 时保留上次有效目录并给明确提示；回归在册；npm test 全绿",
+      "deps": [],
+      "ticketId": "T-015",
+      "workerId": "w-m-项目进度跟随真实在用工具",
+      "sessionLabel": "项目进度跟随真实在用工具",
+      "canceled": false,
+      "branch": "team/m-项目进度跟随真实在用工具"
+    },
+    {
+      "id": "m-T-016",
+      "parentId": "goal",
+      "title": "协作进度看板（给用户看的可视化）",
+      "deliverable": "",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-016",
+      "workerId": "w-teamboard",
+      "branch": "team/m-T-016"
+    },
+    {
+      "id": "m-team-radar",
+      "title": "团队驾驶舱·数据层",
+      "deliverable": "实现六泳道雷达与事件 diff：合并 PM 票/旧板/git 事实/活动心跳，按 .team/specs/team-cockpit.md 第 2-6 节输出统一模型；测试并入 scripts/test-module-tree.js，npm test 全绿；纯只读，不改 .team 与 package.json。",
+      "deps": [],
+      "ticketId": "T-017",
+      "workerId": "w-m-team-radar",
+      "sessionLabel": "团队驾驶舱·数据层",
+      "canceled": false,
+      "branch": "team/m-team-radar"
+    },
+    {
+      "id": "m-team-cockpit",
+      "title": "团队驾驶舱·界面与提醒",
+      "deliverable": "按 .team/specs/team-cockpit.md 第 8 节把面板首屏改为六泳道驾驶舱（等你确认/待验收/正在做/排队/已落地/卡住）；确认队列写 team-acks.json；工作树分三类；状态跃迁气泡与托盘角标；npm test 全绿并出离屏截图。",
+      "deps": [
+        "m-team-radar"
+      ],
+      "ticketId": null,
+      "workerId": null,
+      "sessionLabel": null,
+      "canceled": true
+    },
+    {
+      "id": "m-character-rail",
+      "title": "团队驾驶舱·角色值守条",
+      "deliverable": "按 .team/specs/team-cockpit.md 第 9 节做角色值守条：面板顶部一排宿主角色，显示工单/心跳/额度消耗；可选桌宠旁浮动条默认关；在做/待验收/卡住/空闲四态与 +N；npm test 全绿并出离屏截图。",
+      "deps": [
+        "m-team-cockpit"
+      ],
+      "ticketId": null,
+      "workerId": null,
+      "sessionLabel": null,
+      "canceled": true
+    },
+    {
+      "id": "m-charrail",
+      "title": "团队驾驶舱·角色值守条与气泡",
+      "deliverable": "按 .team/specs/team-cockpit.md 第 9 节做桌宠旁角色值守条：一排宿主立绘，各自弹小气泡提醒工单/额度；默认开、自动选边、跟随桌宠、不抢焦点；npm test 全绿并出离屏截图。",
+      "deps": [
+        "m-team-radar"
+      ],
+      "ticketId": "T-018",
+      "workerId": "w-m-charrail",
+      "sessionLabel": "团队驾驶舱·角色值守条与气泡",
+      "canceled": false,
+      "branch": "team/m-charrail"
+    },
+    {
+      "id": "m-cockpit",
+      "title": "团队驾驶舱·六泳道面板",
+      "deliverable": "按 .team/specs/team-cockpit.md 第 8 节把面板首屏改为六泳道驾驶舱（等你确认/待验收/正在做/排队/已落地/卡住）；确认队列写 team-acks.json；工作树分三类；状态跃迁气泡与托盘角标；npm test 全绿并出离屏截图。",
+      "deps": [
+        "m-charrail"
+      ],
+      "ticketId": null,
+      "workerId": null,
+      "sessionLabel": null,
+      "canceled": true
+    },
+    {
+      "id": "m-cockpit2",
+      "title": "团队驾驶舱·六泳道面板",
+      "deliverable": "按 .team/specs/team-cockpit.md 第 8 节把面板首屏改为六泳道驾驶舱（等你确认/待验收/正在做/排队/已落地/卡住）；确认队列写 team-acks.json；工作树分三类；托盘角标；npm test 全绿并出离屏截图。",
+      "deps": [
+        "m-charrail"
+      ],
+      "ticketId": "T-019",
+      "workerId": "w-m-cockpit2",
+      "sessionLabel": "团队驾驶舱·六泳道面板",
+      "canceled": false,
+      "branch": "team/m-cockpit2"
+    },
+    {
+      "id": "m-cockpit-acceptance-followup",
+      "title": "驾驶舱与值守提醒实机收口",
+      "deliverable": "只读比对 main 与本机安装版本；核验六泳道、历史验收台账重启持久化、气泡/托盘去重与静默、125%及150%缩放。交回版本指纹、场景结果和最小返工建议。",
+      "deps": [
+        "m-team-radar",
+        "m-cockpit2",
+        "m-charrail"
+      ],
+      "ticketId": "T-022",
+      "workerId": "w-m-cockpit-acceptance-followup",
+      "sessionLabel": "驾驶舱与值守提醒实机收口",
+      "canceled": false,
+      "branch": "team/m-cockpit-acceptance-followup"
+    },
+    {
+      "id": "m-live-route-acceptance-followup",
+      "title": "实际工具路由、额度与角色联动复核",
+      "deliverable": "只读复核 Codex、Claude、Gemini、ZCode、Pi 的已知/未知会话来源、停用额度、角色及气泡联动；来源不明不借用其他会话额度。交回可复现场景及最小返工建议。",
+      "deps": [
+        "m-charrail"
+      ],
+      "ticketId": "T-020",
+      "workerId": "w-m-live-route-acceptance-followup",
+      "sessionLabel": "实际工具路由、额度与角色联动复核",
+      "canceled": false,
+      "branch": "team/m-live-route-acceptance-followup"
+    },
+    {
+      "id": "m-charrail-bubbles",
+      "title": "子 Agent 值守小气泡视觉优化",
+      "deliverable": "CR-026。写集 src/renderer/charrail.js、src/renderer/charrail.html、scripts/charrail-shot.js。改善角色归属、两行文字层级、对齐和多气泡避让；保留点击、静默和去重。交回改前后截图，覆盖长文、3 气泡、缩放和两侧停靠，npm test。",
+      "deps": [
+        "m-charrail"
+      ],
+      "ticketId": "T-021",
+      "workerId": "w-m-charrail-bubbles",
+      "sessionLabel": "子 Agent 值守小气泡视觉优化",
+      "canceled": true,
+      "branch": "team/m-charrail-bubbles"
+    },
+    {
+      "id": "m-route-account-isolation",
+      "title": "修复值守条串用其他账户额度",
+      "deliverable": "CR-027。写集 src/main/{host-model,charrail,quota-route}.js 及 scripts/{test-panel-visual,test-data,test-portrait-state}.js。修模型继承、同立绘补值、普通无 Key 单源归属；保留已知账户、官方直连与真实模型切换，复跑专项与 npm test。",
+      "deps": [],
+      "ticketId": "T-023",
+      "workerId": "w-m-route-account-isolation",
+      "sessionLabel": "修复值守条串用其他账户额度",
+      "canceled": false,
+      "branch": "team/m-route-account-isolation"
+    },
+    {
+      "id": "m-cockpit-ack-isolation",
+      "title": "修复驾驶舱验收台账归属和托盘计数",
+      "deliverable": "CR-028。写集 src/main/{main,cockpit,team-radar}.js、scripts/test-module-tree.js。避免跨项目同号串台账或同票新提交继承旧结论；托盘分别正确显示待确认、卡住。兼容可证归属的历史台账，保留历史记录，专项与 npm test。",
+      "deps": [],
+      "ticketId": "T-024",
+      "workerId": "w-m-cockpit-ack-isolation",
+      "sessionLabel": "修复驾驶舱验收台账归属和托盘计数",
+      "canceled": false,
+      "branch": "team/m-cockpit-ack-isolation"
+    },
+    {
+      "id": "m-charrail-conversation",
+      "title": "重做子 Agent 会话气泡与提醒逻辑",
+      "deliverable": "CR-030。按 CR 写集认领。紧凑单泡贴角色，重要变更优先，低优先级合并到头像状态，防重复、过期和弹出抖动。点击到正确详情，静默只记状态。覆盖单条、并发、角色切换、左右屏边与高 DPI，交真实渲染截图和门禁。",
+      "deps": [
+        "m-charrail",
+        "m-route-account-isolation",
+        "m-cockpit-ack-isolation"
+      ],
+      "ticketId": "T-025",
+      "workerId": "w-m-charrail-conversation",
+      "sessionLabel": "重做子 Agent 会话气泡与提醒逻辑",
+      "canceled": false,
+      "branch": "team/m-charrail-conversation"
+    },
+    {
+      "id": "m-charrail-local-release",
+      "title": "更新本机桌宠并验证新版小气泡",
+      "deliverable": "待 main 合入后基于已装 1.3.8 生成候选，仅更新三项已验改动。核对 EXE/ASAR、包内渲染和原生模块，备份后只重启 ai-pet；验证实际进程与产物，失败则恢复。无代码写集，不推远端。",
+      "deps": [
+        "m-charrail-conversation"
+      ],
+      "ticketId": "T-027",
+      "workerId": "w-m-charrail-local-release",
+      "sessionLabel": "更新本机桌宠并验证新版小气泡",
+      "canceled": false,
+      "branch": "team/m-charrail-local-release"
+    },
+    {
+      "id": "m-T-026",
+      "parentId": "goal",
+      "title": "接入五张已确认的常驻立绘资源",
+      "deliverable": "assets/characters/",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-026",
+      "workerId": "w-approved-portraits",
+      "branch": "team/m-T-026"
+    },
+    {
+      "id": "m-T-028",
+      "parentId": "goal",
+      "title": "登记并验证五张定稿立绘",
+      "deliverable": "src/main/main.js",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-028",
+      "workerId": "w-approved-portrait-registration",
+      "branch": "team/m-T-028"
+    },
+    {
+      "id": "m-charrail-hover-state",
+      "title": "修复值守头像悬停界面与未知状态",
+      "deliverable": "CR-034。复现实际安装版截图。原生长提示改紧凑卡片，状态/任务/额度各行可读；适配屏边，保持点击和事件气泡。确认灰头像工具与真实状态并修复，有数据就显示，缺失说明原因。交互回归、同尺度截图、npm test。",
+      "deps": [
+        "m-charrail-conversation"
+      ],
+      "ticketId": "T-030",
+      "workerId": "w-m-charrail-hover-state",
+      "sessionLabel": "修复值守头像悬停界面与未知状态",
+      "canceled": false,
+      "branch": "team/m-charrail-hover-state"
+    },
+    {
+      "id": "m-charrail-hover-release",
+      "title": "本机更新值守悬停卡与角色状态",
+      "deliverable": "仅在悬停卡视觉确认、主线门禁通过后，基于现装包发布悬停和状态修正；保留当前立绘、设置及回退。验证 EXE/ASAR、实际安装包渲染和本机进程。",
+      "deps": [
+        "m-charrail-hover-state"
+      ],
+      "ticketId": "T-031",
+      "workerId": "w-m-charrail-hover-release",
+      "sessionLabel": "本机更新值守悬停卡与角色状态",
+      "canceled": false,
+      "branch": "team/m-charrail-hover-release"
+    },
+    {
+      "id": "m-release-component-contract",
+      "title": "组件清单、依赖契约与发布基线",
+      "deliverable": "逐项盘点入口、后台、设置、存量数据与包归属，标明保留/合并/移除。明确四组件同版本契约和旧版适配，核对本地/远端双方变更并建立安全发布基线。",
+      "deps": [],
+      "ticketId": "T-032",
+      "workerId": "w-m-release-component-contract",
+      "sessionLabel": "组件清单、依赖契约与发布基线",
+      "canceled": false,
+      "branch": "team/m-release-component-contract"
+    },
+    {
+      "id": "m-release-component-runtime",
+      "title": "可选组件运行时与旧版迁移",
+      "deliverable": "按已确认契约拆注册、加载与后台任务。基础额度独立；API 功能凭证就绪才运行；交接本地可用；PM 外部控制面可探测。升级迁移、禁用和移除均保留配置与旧数据。",
+      "deps": [
+        "m-release-component-contract"
+      ],
+      "ticketId": "T-034",
+      "workerId": "w-m-release-component-runtime",
+      "sessionLabel": "可选组件运行时与旧版迁移",
+      "canceled": false,
+      "branch": "team/m-release-component-runtime"
+    },
+    {
+      "id": "m-release-acceptance-ui",
+      "title": "交付验收页与重复入口清理",
+      "deliverable": "核定用户触达的验收入口，首屏只留待验收事项、结论、交付物和必要动作；证据折叠。合并重复入口和冗余提示，保留既有验收结果、行动与键盘操作。交前后截图。",
+      "deps": [
+        "m-release-component-runtime"
+      ],
+      "ticketId": "T-035",
+      "workerId": "w-m-release-acceptance-ui",
+      "sessionLabel": "交付验收页与重复入口清理",
+      "canceled": false,
+      "branch": "team/m-release-acceptance-ui"
+    },
+    {
+      "id": "m-release-windows-packs",
+      "title": "Windows 基础与独立扩展包",
+      "deliverable": "构建基础安装器与 API、交接、PM 本地扩展包，支持后续装卸和版本不配拒装；统一产物清单、SHA256、安装说明及 CI。验证先进基础后任意扩展、全选、移除与升级。",
+      "deps": [
+        "m-release-acceptance-ui"
+      ],
+      "ticketId": null,
+      "workerId": null,
+      "sessionLabel": null,
+      "canceled": true
+    },
+    {
+      "id": "m-release-github-delivery",
+      "title": "全组合验收与 GitHub 交付",
+      "deliverable": "验证干净 Windows 和已有版本迁移、真实包/源码一致、无本机数据或密钥，保留当前远端提交。在 GitHub 提交可审阅分支/PR、上传版本匹配的安装产物与校验清单。",
+      "deps": [
+        "m-release-windows-packs"
+      ],
+      "ticketId": null,
+      "workerId": null,
+      "sessionLabel": null,
+      "canceled": true
+    },
+    {
+      "id": "m-release-windows-installers",
+      "title": "构建 Windows 基础包与两个可选扩展",
+      "deliverable": "生成基础安装器、模型 API 扩展与交接扩展；支持增装、移除、版本边界及旧版迁移。发布 SHA256 和说明。PM 使用独立仓安装包，ai-pet 只提供可选连接。",
+      "deps": [
+        "m-release-acceptance-ui"
+      ],
+      "ticketId": "T-036",
+      "workerId": "w-m-release-windows-installers",
+      "sessionLabel": "构建 Windows 基础包与两个可选扩展",
+      "canceled": false,
+      "branch": "team/m-release-windows-installers"
+    },
+    {
+      "id": "m-release-aipet-github",
+      "title": "ai-pet 组合验收和独立 GitHub 交付",
+      "deliverable": "验证干净基础、各扩展、组合和升级；保留上游提交，发布 ai-pet 源码审阅分支和匹配安装包、校验清单。仓库 akane-503/ai-pet。",
+      "deps": [
+        "m-release-windows-installers"
+      ],
+      "ticketId": "T-037",
+      "workerId": "w-m-release-aipet-github",
+      "sessionLabel": "ai-pet 组合验收和独立 GitHub 交付",
+      "canceled": false,
+      "branch": "team/m-release-aipet-github"
+    },
+    {
+      "id": "m-release-standalone-pm",
+      "title": "独立发布 project-team-pm",
+      "deliverable": "独立仓构建可安装的 CLI/技能包，保留工作区已有改动及远端提交，验证安装、status JSON 与 ai-pet 对接，提交 GitHub 的源码与发布产物。仓库 akane-503/project-team-pm。",
+      "deps": [],
+      "ticketId": "T-033",
+      "workerId": "w-m-release-standalone-pm",
+      "sessionLabel": "独立发布 project-team-pm",
+      "canceled": false,
+      "branch": "team/m-release-standalone-pm"
+    },
+    {
+      "id": "m-release-charrail-stability",
+      "title": "修复子 Agent 气泡抖动与主气泡冲突",
+      "deliverable": "实机复现鼠标小移动导致的抖动/卡顿，悬停停留和移开用稳定边界；子泡/头像卡与主泡不重叠抢占。验证轻移、相邻头像、透明区、同一时机与 100/150% DPI。",
+      "deps": [],
+      "ticketId": "T-038",
+      "workerId": "w-m-release-charrail-stability",
+      "sessionLabel": "修复子 Agent 气泡抖动与主气泡冲突",
+      "canceled": false,
+      "branch": "team/m-release-charrail-stability"
+    },
+    {
+      "id": "m-project-review",
+      "title": "全项目复查与改进清单",
+      "deliverable": "只读复查 main 58398bb 的主进程、渲染层、共享模块、测试、构建与文档；交按收益/风险排序的改进清单（每条带证据路径、建议写集、是否与 T-034/T-036 在途写集重叠），不改任何文件。报告落 %TEMP%/aipet-review-20261202/REVIEW.md",
+      "deps": [],
+      "ticketId": "T-039",
+      "workerId": "w-m-project-review",
+      "sessionLabel": "全项目复查与改进清单",
+      "canceled": false,
+      "branch": "team/m-project-review"
+    },
+    {
+      "id": "m-cursor-session-model",
+      "title": "Cursor 会话按实际模型显示角色",
+      "deliverable": "先只读定位桌宠主气泡、值守条、面板里 Cursor 会话的模型和角色各取自哪里（PM status 把 cursor 固定映射为 grok/cursor-auto）；Cursor 会话用 Claude 时显示 Claude，模型未知时显示未知而不借用其他宿主；回归在册，npm test 全绿；PM 仓侧需改的写进缺口。",
+      "deps": [
+        "m-release-component-runtime"
+      ],
+      "ticketId": "T-044",
+      "workerId": "w-m-cursor-session-model",
+      "sessionLabel": "Cursor 会话按实际模型显示角色",
+      "canceled": false,
+      "branch": "team/m-cursor-session-model"
+    },
+    {
+      "id": "m-T-040",
+      "parentId": "goal",
+      "title": "技能部署前先备份用户同名技能",
+      "deliverable": "team/m-skill-backup@45ee612",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-040",
+      "workerId": "w-m-skill-backup",
+      "branch": "team/m-T-040"
+    },
+    {
+      "id": "m-v140-live-regression",
+      "title": "恢复前台工具自动识别和 ziagent 小气泡",
+      "deliverable": "先复现本机 v1.4.0，核对实际运行路径、安装包与源码、组件能力和配置迁移，定位并修复识别至角色及 ziagent 信号至渲染；用实际窗口切换及真实会话验证，提交差异、回归和本机可回滚候选。",
+      "deps": [],
+      "ticketId": "T-041",
+      "workerId": "w-m-v140-live-regression",
+      "sessionLabel": "恢复前台工具自动识别和 ziagent 小气泡",
+      "canceled": false,
+      "branch": "team/m-v140-live-regression"
+    },
+    {
+      "id": "m-v140-project-panel-motion",
+      "title": "优化项目管理显示栏由菜单打开的入场动画",
+      "deliverable": "从现有菜单复现原动画，打磨首次与重复打开，避免白闪、跳位以及重复点击堆叠，保留焦点和关闭交互、支持减少动态效果；交带实际 Electron 菜单操作的前后录屏或逐帧证据。",
+      "deps": [],
+      "ticketId": "T-042",
+      "workerId": "w-m-v140-project-panel-motion",
+      "sessionLabel": "优化项目管理显示栏由菜单打开的入场动画",
+      "canceled": false,
+      "branch": "team/m-v140-project-panel-motion"
+    },
+    {
+      "id": "m-v140-actionable-pm-prompts",
+      "title": "梳理需要用户处理的项目管理与交接气泡",
+      "deliverable": "复现截图并盘点计划确认、需拍板、验收缺口和交接气泡。每条写清事项和操作位置、按钮或有效回复；去除内部状态名、重复文本和同事件重复提醒。覆盖老消息、未知类型和长中文，并用真实产物截图和真实入口验证。先定位 PM 生产端与桌宠消费端边界，跨仓修改先回报写集。",
+      "deps": [],
+      "ticketId": "T-043",
+      "workerId": "w-m-v140-actionable-pm-prompts",
+      "sessionLabel": "梳理需要用户处理的项目管理与交接气泡",
+      "canceled": false,
+      "branch": "team/m-v140-actionable-pm-prompts"
+    },
+    {
+      "id": "m-T-045",
+      "parentId": "goal",
+      "title": "修复 Cursor 识别与转接在 v1.4.0 失效",
+      "deliverable": "team/w-修复-Cursor-识别与转接在-v1.4.0-失效-r1-r2@402f074",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-045",
+      "workerId": "w-修复-Cursor-识别与转接在-v1.4.0-失效-r1-r2",
+      "branch": "team/m-T-045"
+    },
+    {
+      "id": "m-T-046",
+      "parentId": "goal",
+      "title": "本机更新 ToolPerch：Cursor 识别与转接修复",
+      "deliverable": "C:/Users/31557/AppData/Local/Temp/aipet-t046-cursor-release/installed.json",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-046",
+      "workerId": "w-本机更新-ToolPerch：Cursor-识别与转接修复",
+      "branch": "team/m-T-046"
+    },
+    {
+      "id": "m-T-049",
+      "parentId": "goal",
+      "title": "本机更新 ToolPerch：悬停/面板/PM 气泡/DSH 识别",
+      "deliverable": "E:/06_Software/ai-pet · team/w-本机更新-ToolPerch：悬停-面板-PM-气泡-DSH-识别@4daf382",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-049",
+      "workerId": "w-本机更新-ToolPerch：悬停-面板-PM-气泡-DSH-识别",
+      "branch": "team/m-T-049"
+    },
+    {
+      "id": "m-T-050",
+      "parentId": "goal",
+      "title": "修复 ZCode 当前工具的额度源匹配",
+      "deliverable": "team/w-修复-ZCode-当前工具的额度源匹配@5a24546",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-050",
+      "workerId": "w-修复-ZCode-当前工具的额度源匹配-r1",
+      "branch": "team/m-T-050"
+    },
+    {
+      "id": "m-T-051",
+      "parentId": "goal",
+      "title": "恢复额度页各源余额并修复 ZCode 匹配",
+      "deliverable": "team/w-恢复额度页各源余额并修复-ZCode-匹配@2ae68ec",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-051",
+      "workerId": "w-恢复额度页各源余额并修复-ZCode-匹配",
+      "branch": "team/m-T-051"
+    },
+    {
+      "id": "m-T-054",
+      "parentId": "goal",
+      "title": "本机更新：恢复余额页与 ZCode 归属",
+      "deliverable": "E:/06_Software/ai-pet · team/w-本机更新：恢复余额页与-ZCode-归属@0bb1007",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-054",
+      "workerId": "w-本机更新：恢复余额页与-ZCode-归属",
+      "branch": "team/m-T-054"
+    },
+    {
+      "id": "m-T-053",
+      "parentId": "goal",
+      "title": "修复 ziagent 小气泡相对排版与白框不跟随",
+      "deliverable": "team/w-修复-ziagent-小气泡相对排版与白框不跟随@e931819",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-053",
+      "workerId": "w-修复-ziagent-小气泡相对排版与白框不跟随",
+      "branch": "team/m-T-053"
+    },
+    {
+      "id": "m-subagent-bubble-ux",
+      "title": "优化子智能体气泡与操作反馈",
+      "deliverable": "先对照已装版和 main，统一事件小泡、悬停卡和按钮反馈。按章程验证长短文、并发、优先级与去重、静默、开关、正确对象、DPI 与屏边。以 CR 写集为界，先核对「子 Agent 确认入口与主宠立绘归属」交回及重叠租约，再改重叠路径。交改前改后截图、短录屏、回归和可回滚候选。",
+      "deps": [
+        "m-T-053",
+        "m-release-charrail-stability"
+      ],
+      "ticketId": "T-061",
+      "workerId": "w-m-subagent-bubble-ux",
+      "sessionLabel": "优化子智能体气泡与操作反馈",
+      "canceled": false,
+      "branch": "team/m-subagent-bubble-ux"
+    },
+    {
+      "id": "m-subagent-model-portraits",
+      "title": "区分 Harness 模型并修复 HY 立绘加载",
+      "deliverable": "先对照已装版和主线。保留项目/父会话、Harness、真实观察模型、额度源为不同字段，未知明确。复核 HY 等素材的登记、解析与包内解码，验证慢加载、失败回退、同模型多 Harness 和同工具切模型。按章程和写集认领；若需动主进程或 shared renderer，报告缺口让 PM 串行裁决。交加载过程和切换证据。",
+      "deps": [],
+      "ticketId": "T-058",
+      "workerId": "w-m-subagent-model-portraits",
+      "sessionLabel": "区分 Harness 模型并修复 HY 立绘加载",
+      "canceled": false,
+      "branch": "team/m-subagent-model-portraits"
+    },
+    {
+      "id": "m-subagent-quota-velocity",
+      "title": "核对并优化会话额度速度监控",
+      "deliverable": "复核本机额度速度和实际路由。有效样本才显示值、单位、来源与观察窗口，空闲/过期收起，切换清旧速率；覆盖共享额度、无样本、网络失败。认领写集；若依赖 T-057 的路由或气泡共享文件先报告 PM，保留兼容。交真实样本或可复现的回放证据。",
+      "deps": [],
+      "ticketId": "T-059",
+      "workerId": "w-m-subagent-quota-velocity",
+      "sessionLabel": "核对并优化会话额度速度监控",
+      "canceled": false,
+      "branch": "team/m-subagent-quota-velocity"
+    },
+    {
+      "id": "m-project-panel-style-motion",
+      "title": "延续项目管理界面风格与启动动画",
+      "deliverable": "基于已落地的菜单开场，从本机入口校验并延续桌宠的字号、色彩、状态与按钮反馈，覆盖首开、重开、连续点击、Esc、焦点、减动效、白闪与位置跳动。按写集认领，复用现有令牌；如需主进程调整交 PM 串行。提供前后逐帧或短录屏及回归。",
+      "deps": [],
+      "ticketId": "T-060",
+      "workerId": "w-m-project-panel-style-motion",
+      "sessionLabel": "延续项目管理界面风格与启动动画",
+      "canceled": false,
+      "branch": "team/m-project-panel-style-motion"
+    },
+    {
+      "id": "m-T-055",
+      "parentId": "goal",
+      "title": "本机更新：ziagent 工单卡白框修复",
+      "deliverable": "E:/06_Software/ai-pet @7859aa1",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-055",
+      "workerId": "w-本机更新：ziagent-工单卡白框修复",
+      "branch": "team/m-T-055"
+    },
+    {
+      "id": "m-T-057",
+      "parentId": "goal",
+      "title": "原生工具不得因环境变量误判为中转站",
+      "deliverable": "team/w-原生工具不得因环境变量误判为中转站@61ea360",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-057",
+      "workerId": "w-原生工具不得因环境变量误判为中转站",
+      "branch": "team/m-T-057"
+    },
+    {
+      "id": "m-T-056",
+      "parentId": "goal",
+      "title": "子 Agent 确认入口与主宠立绘归属",
+      "deliverable": "team/w-子-Agent-确认入口与主宠立绘归属@281fff4",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-056",
+      "workerId": "w-子-Agent-确认入口与主宠立绘归属",
+      "branch": "team/m-T-056"
+    },
+    {
+      "id": "m-T-062",
+      "parentId": "goal",
+      "title": "修复 T-053 后桌宠进程崩溃",
+      "deliverable": "team/w-修复-T-053-后桌宠进程崩溃@6dcaad4",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-062",
+      "workerId": "w-修复-T-053-后桌宠进程崩溃",
+      "branch": "team/m-T-062"
+    },
+    {
+      "id": "m-T-063",
+      "parentId": "goal",
+      "title": "本机更新：崩溃修复 + 确认入口 + 立绘归属",
+      "deliverable": "E:/06_Software/ai-pet @0112d03",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-063",
+      "workerId": "w-本机更新：崩溃修复-+-确认入口-+-立绘归属",
+      "branch": "team/m-T-063"
+    },
+    {
+      "id": "m-T-047",
+      "parentId": "goal",
+      "title": "整合 T-041 DSH NEXT 识别到 main",
+      "deliverable": "team/w-m-v140-live-regression-r1-r2@c95dc3e",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-047",
+      "workerId": "w-integrate-t041",
+      "branch": "team/m-T-047"
+    },
+    {
+      "id": "m-T-048",
+      "parentId": "goal",
+      "title": "rebase T-038 悬停修复到新 main",
+      "deliverable": "team/m-release-charrail-stability@6fcb184",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-048",
+      "workerId": "w-integrate-t038",
+      "branch": "team/m-T-048"
+    },
+    {
+      "id": "m-T-029",
+      "parentId": "goal",
+      "title": "更新本机桌宠的五张常驻立绘",
+      "deliverable": "E:/06_Software/ai-pet/resources/app.asar",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-029",
+      "workerId": "w-approved-portraits-local",
+      "branch": "team/m-T-029"
+    },
+    {
+      "id": "m-T-064",
+      "parentId": "goal",
+      "title": "本机更新：Harness/立绘与额度速度",
+      "deliverable": "E:/06_Software/ai-pet @0d5f184",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-064",
+      "workerId": "w-本机更新：Harness-立绘与额度速度",
+      "branch": "team/m-T-064"
+    },
+    {
+      "id": "m-T-065",
+      "parentId": "goal",
+      "title": "中转站无余额时显示累计已用",
+      "deliverable": "team/w-中转站无余额时显示累计已用@509646e",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-065",
+      "workerId": "w-中转站无余额时显示累计已用",
+      "branch": "team/m-T-065"
+    },
+    {
+      "id": "m-T-066",
+      "parentId": "goal",
+      "title": "修复 ZCode 角色休息差分与额度归属",
+      "deliverable": "team/w-修复-ZCode-角色休息差分与额度归属@fafed9b",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-066",
+      "workerId": "w-修复-ZCode-角色休息差分与额度归属",
+      "branch": "team/m-T-066"
+    },
+    {
+      "id": "m-T-067",
+      "parentId": "goal",
+      "title": "本机更新：ZCode 眼罩与中转余额",
+      "deliverable": "E:/06_Software/ai-pet @90e17d6",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-067",
+      "workerId": "w-本机更新：ZCode-眼罩与中转余额",
+      "branch": "team/m-T-067"
+    },
+    {
+      "id": "m-T-068",
+      "parentId": "goal",
+      "title": "修复接手/转接卡住",
+      "deliverable": "team/w-修复接手-转接卡住@3d45895",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-068",
+      "workerId": "w-修复接手-转接卡住",
+      "branch": "team/m-T-068"
+    },
+    {
+      "id": "m-T-069",
+      "parentId": "goal",
+      "title": "本机更新：接手/转接卡住修复",
+      "deliverable": "E:/06_Software/ai-pet @2d22f83",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-069",
+      "workerId": "w-本机更新：接手-转接卡住修复",
+      "branch": "team/m-T-069"
+    },
+    {
+      "id": "m-subagent-overflow-collapse",
+      "title": "修复子智能体展开后缺少收起按钮",
+      "deliverable": "CR-043 残留：实际展开 +11 后补同位置「收起」。按正在运行的安装版及主线定位按钮，保持置顶角色、溢出计数、布局、键盘与焦点。覆盖首点展开、收起、数据刷新和重复点击。只修这一个交互，提供当前实机版本来源、Electron 点击和回归证据，交可回滚本机更新候选。",
+      "deps": [],
+      "ticketId": "T-070",
+      "workerId": "w-m-subagent-overflow-collapse",
+      "sessionLabel": "修复子智能体展开后缺少收起按钮",
+      "canceled": false,
+      "branch": "team/m-subagent-overflow-collapse"
+    },
+    {
+      "id": "m-subagent-overflow-local",
+      "title": "更新本机子智能体收起按钮",
+      "deliverable": "在实际安装版上仅更新已验收的收起修复。确认候选 EXE 和 ASAR 完整性、保留数据及扩展、备份可回滚；基于本机现有构建流程，正常退出并仅重启桌宠；核对包内差异、进程启动和最终渲染。",
+      "deps": [
+        "m-subagent-overflow-collapse"
+      ],
+      "ticketId": "T-071",
+      "workerId": "w-m-subagent-overflow-local",
+      "sessionLabel": "更新本机子智能体收起按钮",
+      "canceled": false,
+      "branch": "team/m-subagent-overflow-local"
+    },
+    {
+      "id": "m-T-074",
+      "parentId": "goal",
+      "title": "Claude Code 会话接入项目管理面板",
+      "deliverable": "team/w-Claude-Code-会话接入项目管理面板@1733c73",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-074",
+      "workerId": "w-Claude-Code-会话接入项目管理面板",
+      "branch": "team/m-T-074"
+    },
+    {
+      "id": "m-T-073",
+      "parentId": "goal",
+      "title": "小气泡显示时主气泡让位",
+      "deliverable": "team/w-小气泡显示时主气泡让位@372a2ee",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-073",
+      "workerId": "w-小气泡显示时主气泡让位",
+      "branch": "team/m-T-073"
+    },
+    {
+      "id": "m-T-075",
+      "parentId": "goal",
+      "title": "rebase T-073 到新 main",
+      "deliverable": "team/w-小气泡显示时主气泡让位@410113d",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-075",
+      "workerId": "w-integrate-t073",
+      "branch": "team/m-T-075"
+    },
+    {
+      "id": "m-T-076",
+      "parentId": "goal",
+      "title": "本机更新：气泡让位 + Claude 接入",
+      "deliverable": "E:/06_Software/ai-pet @64948a1",
+      "deps": [],
+      "status": "for-review",
+      "ticketId": "T-076",
+      "workerId": "w-本机更新：气泡让位-+-Claude-接入",
+      "branch": "team/m-T-076"
+    },
+    {
+      "id": "m-major-git",
+      "title": "Git 基线与远端对账",
+      "deliverable": "核对 5 个远端独有提交及现有本地改动，保留双方有效行为；给出干净的统一候选基线、回归与安全同步路径；复用旧审查短回写。",
+      "deps": [],
+      "ticketId": "T-086",
+      "workerId": "w-m-major-git",
+      "sessionLabel": "Git 基线与远端对账",
+      "canceled": false,
+      "branch": "team/m-major-git"
+    },
+    {
+      "id": "m-major-pack",
+      "title": "Windows 打包与可选组件",
+      "deliverable": "复核 pack/dist、基础安装包、API 和转接扩展；排除多余内容，保留原生依赖与升级兼容，提交包体、时长、文件清单和验证证据。",
+      "deps": [
+        "m-major-git"
+      ],
+      "ticketId": "T-087",
+      "workerId": "w-m-major-pack",
+      "sessionLabel": "Windows 打包与可选组件",
+      "canceled": false,
+      "branch": "team/m-major-pack"
+    },
+    {
+      "id": "m-major-tools",
+      "title": "工具识别、模型与额度",
+      "deliverable": "检查真实工具窗口、模型识别、路由及账号隔离、余额和速率；覆盖切换、空闲和故障回退，提交可复现问题与最小修复。",
+      "deps": [
+        "m-major-git"
+      ],
+      "ticketId": "T-088",
+      "workerId": "w-m-major-tools",
+      "sessionLabel": "工具识别、模型与额度",
+      "canceled": false,
+      "branch": "team/m-major-tools"
+    },
+    {
+      "id": "m-major-pet",
+      "title": "桌宠立绘、气泡与子 Agent",
+      "deliverable": "检查立绘加载与回退、气泡遮挡、轻移悬停、点击和展开收起，覆盖多缩放与同屏；提交实修、回归、截图及交互证据。",
+      "deps": [
+        "m-major-git"
+      ],
+      "ticketId": "T-089",
+      "workerId": "w-m-major-pet",
+      "sessionLabel": "桌宠立绘、气泡与子 Agent",
+      "canceled": false,
+      "branch": "team/m-major-pet"
+    },
+    {
+      "id": "m-major-project",
+      "title": "项目管理、面板与驾驶舱",
+      "deliverable": "复核真实会话和项目归属、模块树、验收提示、驾驶舱及入场动画；覆盖重复开启、焦点和重复事件，提交实修与交互证据。",
+      "deps": [
+        "m-major-git"
+      ],
+      "ticketId": "T-090",
+      "workerId": "w-m-major-project",
+      "sessionLabel": "项目管理、面板与驾驶舱",
+      "canceled": false,
+      "branch": "team/m-major-project"
+    },
+    {
+      "id": "m-major-handoff",
+      "title": "转接、接手与技能",
+      "deliverable": "检查转接/接手、目标选择、失败重试、重复动作、扩展开关与技能备份恢复；保留外部 PM 接口，提交专项回归。",
+      "deps": [
+        "m-major-git"
+      ],
+      "ticketId": "T-091",
+      "workerId": "w-m-major-handoff",
+      "sessionLabel": "转接、接手与技能",
+      "canceled": false,
+      "branch": "team/m-major-handoff"
+    },
+    {
+      "id": "m-major-core",
+      "title": "共享配置、设置与启动迁移",
+      "deliverable": "复核共享数据与入口、配置加载、兼容迁移、IPC 和窗口生命周期；聚焦可复现问题及过时分支，公共入口改动串行验收。",
+      "deps": [
+        "m-major-git"
+      ],
+      "ticketId": "T-092",
+      "workerId": "w-m-major-core",
+      "sessionLabel": "共享配置、设置与启动迁移",
+      "canceled": false,
+      "branch": "team/m-major-core"
+    },
+    {
+      "id": "m-major-delivery",
+      "title": "版本整合、回归和交付",
+      "deliverable": "从最终候选构建并做全套回归、包内启动和升级组合验证；维护版本号、锁文件与发布说明，交源码提交、标签、产物和 SHA-256。",
+      "deps": [
+        "m-major-pack",
+        "m-major-tools",
+        "m-major-pet",
+        "m-major-project",
+        "m-major-handoff",
+        "m-major-core"
+      ],
+      "ticketId": "T-094",
+      "workerId": "w-m-major-delivery",
+      "sessionLabel": "版本整合、回归和交付",
+      "canceled": false,
+      "branch": "team/m-major-delivery"
+    },
+    {
+      "id": "m-major-onboarding",
+      "title": "验收页与首次使用引导",
+      "deliverable": "验收首屏显示结论、缺口、交付物和下一步，证据按需展开；提供可跳过、可重开的短引导，覆盖基础功能及可选组件，验证升级老用户无重复弹窗。",
+      "deps": [
+        "m-major-git",
+        "m-major-project"
+      ],
+      "ticketId": "T-093",
+      "workerId": "w-m-major-onboarding",
+      "sessionLabel": "验收页与首次使用引导",
+      "canceled": false,
+      "branch": "team/m-major-onboarding"
+    },
+    {
+      "id": "m-zcode-idle-memory",
+      "title": "核对 ZCode 空闲内存",
+      "deliverable": "只读采样，按主进程、渲染、扩展、GPU、终端分类核对 ZCode 私有工作集、私有提交、CPU 及后台活动；禁止结束进程、读聊天和改配置。",
+      "deps": [],
+      "ticketId": "T-095",
+      "workerId": "w-m-zcode-idle-memory",
+      "sessionLabel": "核对 ZCode 空闲内存",
+      "canceled": false,
+      "branch": "team/m-zcode-idle-memory"
+    },
+    {
+      "id": "m-v200-local-upgrade",
+      "title": "本机升级 ToolPerch 2.0.0 并测占用",
+      "deliverable": "核对 2.0.0 基础包与现有目录，先备份可回退，后台保留数据原目录覆盖升级。仅重启桌宠，核实版本、进程和升级前后资源；实机观感待用户确认。",
+      "deps": [
+        "m-major-delivery"
+      ],
+      "ticketId": "T-096",
+      "workerId": "w-m-v200-local-upgrade",
+      "sessionLabel": "本机升级 ToolPerch 2.0.0 并测占用",
+      "canceled": false,
+      "branch": "team/m-v200-local-upgrade"
+    },
+    {
+      "id": "m-wireless-mouse-lag",
+      "title": "只读排查无线鼠标卡顿",
+      "deliverable": "后台识别鼠标接收链路、设备异常、USB/蓝牙事件和 CPU DPC 中断迹象；结合安装前后资源，报告可证实结果和最短区分办法，禁止改驱动、设备和电源配置。",
+      "deps": [],
+      "ticketId": "T-097",
+      "workerId": "w-m-wireless-mouse-lag",
+      "sessionLabel": "只读排查无线鼠标卡顿",
+      "canceled": false,
+      "branch": "team/m-wireless-mouse-lag"
+    },
+    {
+      "id": "m-v200-desktop-hit-test",
+      "title": "修复桌宠透明窗口拦截桌面点击",
+      "deliverable": "复现新版右下角透明窗口实机吞点击；修正默认穿透和真实交互区域，仅保留桌宠可见区域、气泡、有效按钮点击。测桌面/托盘原坐标、100/125/150% 及显示/隐藏/移动后命中，确认正常再做本机候选。",
+      "deps": [
+        "m-major-delivery"
+      ],
+      "ticketId": "T-098",
+      "workerId": "w-m-v200-desktop-hit-test",
+      "sessionLabel": "修复桌宠透明窗口拦截桌面点击",
+      "canceled": false,
+      "branch": "team/m-v200-desktop-hit-test"
+    },
+    {
+      "id": "m-v200-hit-test-cost",
+      "title": "合并桌宠重复命中查询与 IPC",
+      "deliverable": "复现窗口移动和状态回执重复查询，去重或合并无变化事件；保留透明区穿透、立绘/气泡交互、窗口移动和多缩放，用计数回归验证。实际安装保持退出。",
+      "deps": [
+        "m-v200-desktop-hit-test"
+      ],
+      "ticketId": "T-099",
+      "workerId": "w-m-v200-hit-test-cost",
+      "sessionLabel": "合并桌宠重复命中查询与 IPC",
+      "canceled": false,
+      "branch": "team/m-v200-hit-test-cost"
+    }
+  ]
+}

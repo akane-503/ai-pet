@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "repo": "D:\\01_Projects\\Active\\ai-pet",
+  "workspaceKey": "--D-01_Projects-Active-ai-pet--",
+  "sessionsRoot": "C:\\Users\\31557\\.dsh\\sessions\\--D-01_Projects-Active-ai-pet--",
+  "generatedAt": "2026-12-03T14:43:42.629Z",
+  "kind": "work-pack",
+  "sessions": [
+    {
+      "id": "w-m-v200-hit-test-cost",
+      "title": "合并桌宠重复命中查询与 IPC",
+      "role": "L3_executor",
+      "promptFile": "D:\\01_Projects\\Active\\ai-pet\\.team\\dsh-open\\w-m-v200-hit-test-cost.md",
+      "dshSlot": "C:\\Users\\31557\\.dsh\\sessions\\--D-01_Projects-Active-ai-pet--\\project-team\\w-m-v200-hit-test-cost",
+      "cursorWorkspace": "D:\\01_Projects\\Active\\ai-pet\\.team\\cursor-sessions\\w-m-v200-hit-test-cost.code-workspace"
+    }
+  ]
+}

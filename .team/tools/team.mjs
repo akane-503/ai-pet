@@ -254,6 +254,16 @@ function integrationWorktree(ctx, cfg) {
   return path.join(worktreeRoot(ctx, cfg), 'integration');
 }
 
+// 状态里存相对控制面根的 POSIX 路径，工作树整体搬迁不失效；旧绝对路径仍兼容。
+function resolveWorktree(ctx, wt) {
+  if (!wt) return wt;
+  return path.isAbsolute(wt) ? wt : path.resolve(ctx.controlRoot, wt);
+}
+
+function storedWorktree(ctx, abs) {
+  return path.relative(ctx.controlRoot, abs).split(path.sep).join('/');
+}
+
 /** 把控制面的重依赖目录（如 node_modules）以 junction/symlink 链进任务工作树。 */
 function linkWorktreeDirs(ctx, cfg, wt) {
   const linked = [];
@@ -876,7 +886,7 @@ function cmdTaskList(opts) {
 // ---------------------------------------------------------------- dispatch / claim
 
 function sessionBrief(ctx, cfg, task, token) {
-  const wt = task.dispatch.worktree;
+  const wt = resolveWorktree(ctx, task.dispatch.worktree);
   const control = ctx.controlRoot;
   return `# 执行会话简报 ${task.id}
 
@@ -914,7 +924,7 @@ function sessionBrief(ctx, cfg, task, token) {
 
 function execPrompt(ctx, task, briefPath) {
   return `你是项目执行会话，负责任务 ${task.id}（${task.title}）。
-工作目录必须是 ${task.dispatch.worktree}（不要在主检出里改代码）。
+工作目录必须是 ${resolveWorktree(ctx, task.dispatch.worktree)}（不要在主检出里改代码）。
 第一步：读 ${ctx.controlRoot}/.team/PROTOCOL.md、${ctx.controlRoot}/.team/BULLETIN.md、${ctx.controlRoot}/.team/TASKS/${task.id}.md，以及完整简报 ${briefPath}。
 然后按简报执行：claim → 只在写集内改 → submit。
 所有 team 命令用简报里的控制面绝对路径，不要用工作树里的 \`.team/tools/team.mjs\`（可能是旧副本）。
@@ -980,7 +990,7 @@ function cmdDispatch(opts) {
     t.status = '待认领';
     t.dispatched = true;
     t.tokenHash = tokenHash;
-    t.dispatch = { branch, worktree: wt, baseSha, dispatchedAt: nowIso(), links: linked };
+    t.dispatch = { branch, worktree: storedWorktree(ctx, wt), baseSha, dispatchedAt: nowIso(), links: linked };
     t.updatedAt = nowIso();
     if (overlaps.length) {
       t.allowOverlap = true;
@@ -997,9 +1007,9 @@ function cmdDispatch(opts) {
     const brief = sessionBrief(ctx, cfg, { ...t }, token);
     atomicWrite(path.join(ctx.localDir, 'sessions', `${id}.md`), brief);
     writeJson(path.join(ctx.localDir, 'sessions', `${id}.json`), {
-      taskId: id, worktree: wt, branch, token, briefPath: path.join(ctx.localDir, 'sessions', `${id}.md`), createdAt: nowIso(),
+      taskId: id, worktree: storedWorktree(ctx, wt), branch, token, briefPath: path.join(ctx.localDir, 'sessions', `${id}.md`), createdAt: nowIso(),
     });
-    appendEvent(ctx, { event: 'task.dispatch', id, by: opts.by || 'manager', branch, worktree: wt });
+    appendEvent(ctx, { event: 'task.dispatch', id, by: opts.by || 'manager', branch, worktree: storedWorktree(ctx, wt) });
     return { briefPath: path.join(ctx.localDir, 'sessions', `${id}.md`), prompt: execPrompt(ctx, { ...t, dispatch: { worktree: wt } }, path.join(ctx.localDir, 'sessions', `${id}.md`)) };
   });
 
@@ -1043,13 +1053,14 @@ function taskLease(st, id) {
   return Object.values(st.leases).find((l) => l.taskId === id) || null;
 }
 
-function claimCheckCwd(task, opts) {
+function claimCheckCwd(ctx, task, opts) {
   if (opts.manager || opts['any-cwd']) return false;
+  const wt = resolveWorktree(ctx, task.dispatch.worktree);
   let top;
   try { top = git(['rev-parse', '--show-toplevel'], process.cwd()); } catch { top = ''; }
   if (!top) throw new TeamError('NOT_IN_WORKTREE', '当前目录不是 git 工作树；claim 必须在任务工作树内运行', 3, 'cd 到任务工作树，或 manager 用 --manager');
-  if (!samePath(top, task.dispatch.worktree)) {
-    throw new TeamError('WRONG_CWD', `当前目录 ${top} 不是任务工作树 ${task.dispatch.worktree}`, 3,
+  if (!samePath(top, wt)) {
+    throw new TeamError('WRONG_CWD', `当前目录 ${top} 不是任务工作树 ${wt}`, 3,
       'cd 到任务工作树再 claim；防止在主检出里并行改代码');
   }
   return true;
@@ -1067,7 +1078,7 @@ function cmdClaim(opts) {
   if (!['待认领', '驳回', '阻塞', '进行中'].includes(task0.status)) {
     throw new TeamError('BAD_STATUS', `任务 ${id} 当前 ${task0.status}，不能 claim`);
   }
-  claimCheckCwd(task0, opts);
+  claimCheckCwd(ctx, task0, opts);
 
   let owner;
   if (opts.manager) {
@@ -1207,7 +1218,7 @@ function cmdReport(opts) {
 }
 
 function allChangedFiles(ctx, task, cfg) {
-  const wt = task.dispatch.worktree;
+  const wt = resolveWorktree(ctx, task.dispatch.worktree);
   // 普通情况以 dispatch 基线为准；若已 rebase/merge 到集成分支（集成是 HEAD 祖先），
   // 则以集成分支为基线，避免把集成里别人的文件算成自己的改动。
   let base = task.dispatch.baseSha;
@@ -1239,8 +1250,9 @@ function cmdSubmit(opts) {
     const hash = crypto.createHash('sha256').update(String(token)).digest('hex').slice(0, 16);
     if (hash !== task.tokenHash) throw new TeamError('BAD_TOKEN', 'submit token 不匹配', 3);
     const top = git(['rev-parse', '--show-toplevel'], process.cwd(), { allowFail: true });
-    if (top && !samePath(top, task.dispatch.worktree)) {
-      throw new TeamError('WRONG_CWD', `submit 应在任务工作树运行：${task.dispatch.worktree}`, 3);
+    const wt = resolveWorktree(ctx, task.dispatch.worktree);
+    if (top && !samePath(top, wt)) {
+      throw new TeamError('WRONG_CWD', `submit 应在任务工作树运行：${wt}`, 3);
     }
   }
   const info = allChangedFiles(ctx, task, cfg);
@@ -1270,7 +1282,7 @@ function cmdSubmit(opts) {
   if (gateCmd && !opts['skip-gate']) {
     const logFile = path.join(ctx.localDir, 'evidence', `${id}-submit-${Date.now()}.log`);
     console.log(`运行门禁：${gateCmd}`);
-    gate = { ...runShellToLog(gateCmd, task.dispatch.worktree, logFile), skipped: false };
+    gate = { ...runShellToLog(gateCmd, resolveWorktree(ctx, task.dispatch.worktree), logFile), skipped: false };
   }
   if (!gateCmd && !opts['skip-gate']) {
     throw new TeamError('NO_VERIFY', `任务 ${id} 没设置验收命令，submit 需 --test 或 --skip-gate --reason`);
@@ -1514,7 +1526,7 @@ function cmdReopen(opts) {
   mutate(ctx, (st) => {
     const t = st.tasks[id];
     if (!t) throw new TeamError('NO_TASK', `任务不存在：${id}`);
-    const wt = t.dispatch?.worktree;
+    const wt = resolveWorktree(ctx, t.dispatch?.worktree);
     const hasWt = Boolean(wt && fs.existsSync(wt));
     t.status = hasWt ? '进行中' : '待认领';
     if (!hasWt) t.dispatched = false;
@@ -1528,7 +1540,7 @@ function cmdReopen(opts) {
   const st = readState(ctx);
   const t = st.tasks[id];
   console.log(`已重开 ${id}：${reason}`);
-  if (!t.dispatch?.worktree || !fs.existsSync(t.dispatch.worktree)) {
+  if (!t.dispatch?.worktree || !fs.existsSync(resolveWorktree(ctx, t.dispatch.worktree))) {
     console.log(`工作树不在，重新派单：team.mjs dispatch ${id}`);
   } else {
     console.log(`用同一 token claim ${id}，或 send_message 让原子会话返工。`);
@@ -1545,7 +1557,7 @@ function cmdClean(opts) {
   if (!opts.force && !['已完成', '关闭'].includes(t.status)) {
     throw new TeamError('NOT_CLOSED', `任务 ${id} 状态 ${t.status}，未完成/关闭；确要清理加 --force`, 3);
   }
-  const wt = t.dispatch?.worktree;
+  const wt = resolveWorktree(ctx, t.dispatch?.worktree);
   const cfg = loadConfig(ctx);
   if (wt && fs.existsSync(wt)) {
     unlinkWorktreeDirs(ctx, cfg, wt);
@@ -1691,15 +1703,16 @@ function cmdDoctor(opts) {
     if (t.dispatch) {
       // clean 会删掉已完成/关闭任务的工作树，缺树是预期结果，不算故障
       const retired = t.status === '已完成' || t.status === '关闭';
-      if (!fs.existsSync(t.dispatch.worktree)) {
-        if (!retired) add('error', 'NO_WORKTREE', `${t.id} 工作树不存在：${t.dispatch.worktree}`);
+      const wtPath = resolveWorktree(ctx, t.dispatch.worktree);
+      if (!fs.existsSync(wtPath)) {
+        if (!retired) add('error', 'NO_WORKTREE', `${t.id} 工作树不存在：${wtPath}`);
       } else {
-        const branch = git(['rev-parse', '--abbrev-ref', 'HEAD'], t.dispatch.worktree, { allowFail: true });
+        const branch = git(['rev-parse', '--abbrev-ref', 'HEAD'], wtPath, { allowFail: true });
         if (branch && branch !== t.dispatch.branch) add('warn', 'BRANCH_DRIFT', `${t.id} 工作树分支 ${branch} ≠ ${t.dispatch.branch}`);
-        if (!isClean(t.dispatch.worktree)) add('warn', 'DIRTY_WORKTREE', `${t.id} 工作树有未提交改动`);
+        if (!isClean(wtPath)) add('warn', 'DIRTY_WORKTREE', `${t.id} 工作树有未提交改动`);
         for (const rel of cfg.linkDirs || []) {
           const target = path.join(ctx.controlRoot, rel);
-          const dest = path.join(t.dispatch.worktree, rel);
+          const dest = path.join(wtPath, rel);
           if (!fs.existsSync(target)) continue;
           if (!fs.existsSync(dest)) add('warn', 'LINK_MISSING', `${t.id} 缺少依赖链接 ${rel}`, `重跑一次 dispatch 或手工建 junction`);
           else {
@@ -1725,12 +1738,14 @@ function cmdDoctor(opts) {
     if (l.expiresAt <= Date.now()) add('warn', 'EXPIRED_LEASE', `租约过期：${lid}（${l.taskId}）`);
   }
 
-  // 孤儿工作树（任务树 / 集成树 / product-* 及 config.allowedWorktrees 不算孤儿）
+  // 孤儿工作树（任务树 / 集成树 / product-* / _archive 归档区及 config.allowedWorktrees 不算孤儿）
   const wtRoot = worktreeRoot(ctx, cfg);
-  const known = new Set(Object.values(st.tasks).filter((t) => t.dispatch?.worktree).map((t) => normPath(t.dispatch.worktree).toLowerCase()));
+  const archiveRoot = path.join(wtRoot, '_archive');
+  const known = new Set(Object.values(st.tasks).filter((t) => t.dispatch?.worktree).map((t) => normPath(resolveWorktree(ctx, t.dispatch.worktree)).toLowerCase()));
   const allWt = worktreeList(ctx);
   for (const w of allWt) {
     if (!normPath(w.path).toLowerCase().startsWith(normPath(wtRoot).toLowerCase())) continue;
+    if (normPath(w.path).toLowerCase().startsWith(normPath(archiveRoot).toLowerCase())) continue;
     if (known.has(normPath(w.path).toLowerCase())) continue;
     if (isRegisteredExtraWorktree(w, ctx, cfg, wtRoot)) continue;
     add('warn', 'ORPHAN_WORKTREE', `未登记的工作树：${w.path}`, '确认后可 git worktree remove；product-* 应被自动识别');
@@ -1955,10 +1970,11 @@ function cmdHandoff(opts) {
   if (!t) throw new TeamError('NO_TASK', `任务不存在：${id}`);
   const sess = readJson(path.join(ctx.localDir, 'sessions', `${id}.json`));
   if (!sess) throw new TeamError('NO_BRIEF', `任务 ${id} 没有会话简报（可能未 dispatch）`);
+  const sessWt = resolveWorktree(ctx, sess.worktree);
   console.log(`# 顶层会话交接 ${id}\n`);
-  console.log(`在 DSH 里新开一个会话，工作目录选：\n  ${sess.worktree}\n`);
+  console.log(`在 DSH 里新开一个会话，工作目录选：\n  ${sessWt}\n`);
   console.log(`然后粘贴：\n`);
-  console.log(`你是项目执行会话，负责任务 ${id}。工作目录必须是 ${sess.worktree}。`);
+  console.log(`你是项目执行会话，负责任务 ${id}。工作目录必须是 ${sessWt}。`);
   console.log(`先读 ${ctx.controlRoot}/.team/PROTOCOL.md、${ctx.controlRoot}/.team/BULLETIN.md、${ctx.controlRoot}/.team/TASKS/${id}.md、${sess.briefPath}。`);
   console.log(`claim token：${sess.token}（用 team.mjs claim ${id} --token ${sess.token}；如已有租约加 --takeover）`);
   console.log(`只在写集内改；不碰 .team/；完成 submit；卡住 report。`);
@@ -2072,6 +2088,7 @@ function main() {
         TeamError, mutate, appendEvent, jsonOut, table, must, splitList,
         loadConfig, readState, ensureDir, atomicWrite, runShellToLog,
         resolveContext, requireInitialized, matchAny, git,
+        resolveWorktree,
         integrate: cmdIntegrate,
         acceptTask: cmdAccept,
       });

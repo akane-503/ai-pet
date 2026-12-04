@@ -98,7 +98,7 @@ function renderBrief(ctx, e, api) {
   const task = e.taskId && st.tasks[e.taskId];
   const write = (e.scope?.write || task?.write || []).join('; ') || '（未声明 — 交付时必须列出文件）';
   const verify = e.verify || task?.verify || cfg.gateCommand || '（未设置）';
-  const wt = task?.dispatch?.worktree || '（尚未 dispatch；接包方可在约定切片目录工作）';
+  const wt = api.resolveWorktree(ctx, task?.dispatch?.worktree) || '（尚未 dispatch；接包方可在约定切片目录工作）';
   return [
     `# 外包接包 Brief · ${e.id}`,
     '',
@@ -211,7 +211,7 @@ function generateLaunchArtifacts(ctx, e, api) {
   api.ensureDir(dir);
   const st = api.readState(ctx);
   const task = e.taskId && st.tasks[e.taskId];
-  const wt = task?.dispatch?.worktree || ctx.controlRoot;
+  const wt = api.resolveWorktree(ctx, task?.dispatch?.worktree) || ctx.controlRoot;
   const briefAbs = path.join(dir, 'BRIEF.md');
   const host = e.toHost;
   const hostHints = {

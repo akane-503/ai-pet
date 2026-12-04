@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "profile": "admin-default",
+  "passLine": 4,
+  "mustAsk": [
+    "irreversible",
+    "goal-conflict"
+  ],
+  "acceptanceThreshold": "deliverable-only",
+  "severity": {
+    "lease": 1,
+    "out-of-scope": 2,
+    "add-requirement": 3,
+    "irreversible": 5,
+    "goal-conflict": 5
+  }
+}

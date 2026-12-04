@@ -1,0 +1,502 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "nodeId": "m-ui-foundation",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-11-22T23:56:25.428Z",
+      "finishedAt": "2026-11-22T23:56:31.269Z"
+    },
+    {
+      "nodeId": "m-pet-visual",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-11-23T08:26:02.710Z",
+      "finishedAt": "2026-11-23T08:26:07.980Z"
+    },
+    {
+      "nodeId": "m-panel-visual",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-11-23T08:50:57.856Z",
+      "finishedAt": "2026-11-23T08:51:03.479Z"
+    },
+    {
+      "nodeId": "m-菜单精简：移除当前不存在的工具入口",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-11-23T15:37:44.526Z",
+      "finishedAt": "2026-11-23T15:37:51.248Z"
+    },
+    {
+      "nodeId": "m-角色菜单跟随工具存在性",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-11-23T16:11:59.017Z",
+      "finishedAt": "2026-11-23T16:12:05.846Z"
+    },
+    {
+      "nodeId": "m-额度源补种与面板角色下拉同口径",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-11-23T16:30:38.116Z",
+      "finishedAt": "2026-11-23T16:30:43.621Z"
+    },
+    {
+      "nodeId": "m-验收通知气泡去掉复制指令",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-11-24T12:01:39.929Z",
+      "finishedAt": "2026-11-24T12:01:46.077Z"
+    },
+    {
+      "nodeId": "m-项目进度跟随真实在用工具",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-11-26T16:53:17.152Z",
+      "finishedAt": "2026-11-26T16:53:22.792Z"
+    },
+    {
+      "nodeId": "m-team-radar",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-01T15:40:37.986Z",
+      "finishedAt": "2026-12-01T15:40:45.099Z"
+    },
+    {
+      "nodeId": "m-charrail",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-01T15:56:12.728Z",
+      "finishedAt": "2026-12-01T15:56:24.803Z"
+    },
+    {
+      "nodeId": "m-cockpit2",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-01T16:08:03.549Z",
+      "finishedAt": "2026-12-01T16:08:12.940Z"
+    },
+    {
+      "nodeId": "m-charrail",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-01T16:22:36.161Z",
+      "finishedAt": "2026-12-01T16:22:41.853Z"
+    },
+    {
+      "nodeId": "m-charrail",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-01T16:40:04.697Z",
+      "finishedAt": "2026-12-01T16:40:18.373Z"
+    },
+    {
+      "nodeId": "m-cockpit2",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-01T16:41:23.132Z",
+      "finishedAt": "2026-12-01T16:41:43.798Z"
+    },
+    {
+      "nodeId": "m-charrail",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-01T16:55:08.530Z",
+      "finishedAt": "2026-12-01T16:55:15.119Z"
+    },
+    {
+      "nodeId": "m-charrail",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-01T17:13:31.530Z",
+      "finishedAt": "2026-12-01T17:13:38.442Z"
+    },
+    {
+      "nodeId": "m-charrail",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-01T17:20:47.665Z",
+      "finishedAt": "2026-12-01T17:20:54.616Z"
+    },
+    {
+      "nodeId": "m-charrail",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-01T17:31:02.500Z",
+      "finishedAt": "2026-12-01T17:31:09.428Z"
+    },
+    {
+      "nodeId": "m-route-account-isolation",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-01T17:46:41.492Z",
+      "finishedAt": "2026-12-01T17:46:49.961Z"
+    },
+    {
+      "nodeId": "m-cockpit-ack-isolation",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-01T17:48:28.783Z",
+      "finishedAt": "2026-12-01T17:48:34.895Z"
+    },
+    {
+      "nodeId": "m-T-026",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T04:06:56.072Z",
+      "finishedAt": "2026-12-02T04:07:02.774Z"
+    },
+    {
+      "nodeId": "m-charrail-conversation",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T04:07:38.004Z",
+      "finishedAt": "2026-12-02T04:07:44.311Z"
+    },
+    {
+      "nodeId": "m-T-028",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T04:09:29.866Z",
+      "finishedAt": "2026-12-02T04:09:35.893Z"
+    },
+    {
+      "nodeId": "m-charrail-hover-state",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T04:34:12.533Z",
+      "finishedAt": "2026-12-02T04:34:19.697Z"
+    },
+    {
+      "nodeId": "m-release-component-contract",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T04:52:13.524Z",
+      "finishedAt": "2026-12-02T04:52:20.591Z"
+    },
+    {
+      "nodeId": "m-release-acceptance-ui",
+      "state": "failed",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T08:23:23.447Z",
+      "error": "npm warn Unknown env config \"devdir\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\n"
+    },
+    {
+      "nodeId": "m-release-component-runtime",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T08:49:31.800Z",
+      "finishedAt": "2026-12-02T08:49:40.231Z"
+    },
+    {
+      "nodeId": "m-T-040",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T08:50:09.070Z",
+      "finishedAt": "2026-12-02T08:50:17.628Z"
+    },
+    {
+      "nodeId": "m-release-windows-installers",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T08:53:22.933Z",
+      "finishedAt": "2026-12-02T08:53:33.300Z"
+    },
+    {
+      "nodeId": "m-cursor-session-model",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T12:09:20.308Z",
+      "finishedAt": "2026-12-02T12:09:28.081Z"
+    },
+    {
+      "nodeId": "m-cursor-session-model",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T12:09:48.142Z",
+      "finishedAt": "2026-12-02T12:09:56.200Z"
+    },
+    {
+      "nodeId": "m-T-045",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T12:13:49.766Z",
+      "finishedAt": "2026-12-02T12:13:57.315Z"
+    },
+    {
+      "nodeId": "m-v140-live-regression",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T12:16:28.285Z",
+      "finishedAt": "2026-12-02T12:16:35.585Z"
+    },
+    {
+      "nodeId": "m-v140-actionable-pm-prompts",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T12:18:05.799Z",
+      "finishedAt": "2026-12-02T12:18:13.072Z"
+    },
+    {
+      "nodeId": "m-v140-live-regression",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T12:20:46.564Z",
+      "finishedAt": "2026-12-02T12:20:54.359Z"
+    },
+    {
+      "nodeId": "m-v140-project-panel-motion",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T12:25:15.840Z",
+      "finishedAt": "2026-12-02T12:25:25.009Z"
+    },
+    {
+      "nodeId": "m-release-charrail-stability",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T13:59:27.575Z",
+      "finishedAt": "2026-12-02T13:59:35.592Z"
+    },
+    {
+      "nodeId": "m-T-049",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T15:13:27.907Z",
+      "finishedAt": "2026-12-02T15:13:38.191Z"
+    },
+    {
+      "nodeId": "m-T-050",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T15:30:21.727Z",
+      "finishedAt": "2026-12-02T15:30:32.832Z"
+    },
+    {
+      "nodeId": "m-T-051",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T16:52:36.628Z",
+      "finishedAt": "2026-12-02T16:52:48.462Z"
+    },
+    {
+      "nodeId": "m-T-054",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T17:00:27.830Z",
+      "finishedAt": "2026-12-02T17:00:35.844Z"
+    },
+    {
+      "nodeId": "m-T-053",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T17:11:58.312Z",
+      "finishedAt": "2026-12-02T17:12:06.552Z"
+    },
+    {
+      "nodeId": "m-T-055",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T19:02:49.356Z",
+      "finishedAt": "2026-12-02T19:02:58.210Z"
+    },
+    {
+      "nodeId": "m-T-057",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T19:03:07.149Z",
+      "finishedAt": "2026-12-02T19:03:15.442Z"
+    },
+    {
+      "nodeId": "m-T-056",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T19:53:32.235Z",
+      "finishedAt": "2026-12-02T19:53:42.221Z"
+    },
+    {
+      "nodeId": "m-T-062",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T19:53:56.343Z",
+      "finishedAt": "2026-12-02T19:54:07.939Z"
+    },
+    {
+      "nodeId": "m-T-063",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T20:50:33.331Z",
+      "finishedAt": "2026-12-02T20:50:41.164Z"
+    },
+    {
+      "nodeId": "m-subagent-model-portraits",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T22:35:07.451Z",
+      "finishedAt": "2026-12-02T22:35:15.187Z"
+    },
+    {
+      "nodeId": "m-subagent-quota-velocity",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T22:35:21.411Z",
+      "finishedAt": "2026-12-02T22:35:29.109Z"
+    },
+    {
+      "nodeId": "m-T-064",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T23:02:23.533Z",
+      "finishedAt": "2026-12-02T23:02:31.551Z"
+    },
+    {
+      "nodeId": "m-T-065",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T23:37:46.196Z",
+      "finishedAt": "2026-12-02T23:37:54.225Z"
+    },
+    {
+      "nodeId": "m-T-066",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-02T23:45:49.718Z",
+      "finishedAt": "2026-12-02T23:45:59.452Z"
+    },
+    {
+      "nodeId": "m-T-067",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-03T00:27:35.241Z",
+      "finishedAt": "2026-12-03T00:27:45.358Z"
+    },
+    {
+      "nodeId": "m-T-068",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-03T00:42:20.540Z",
+      "finishedAt": "2026-12-03T00:42:42.777Z"
+    },
+    {
+      "nodeId": "m-T-069",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-03T01:22:11.873Z",
+      "finishedAt": "2026-12-03T01:22:34.131Z"
+    },
+    {
+      "nodeId": "m-subagent-overflow-collapse",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-03T05:27:02.072Z",
+      "finishedAt": "2026-12-03T05:27:26.534Z"
+    },
+    {
+      "nodeId": "m-T-074",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-03T08:09:38.302Z",
+      "finishedAt": "2026-12-03T08:10:02.302Z"
+    },
+    {
+      "nodeId": "m-T-073",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-03T08:13:30.980Z",
+      "finishedAt": "2026-12-03T08:13:54.339Z"
+    },
+    {
+      "nodeId": "m-T-075",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-03T08:17:21.506Z",
+      "finishedAt": "2026-12-03T08:17:43.962Z"
+    },
+    {
+      "nodeId": "m-T-076",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-03T08:57:55.621Z",
+      "finishedAt": "2026-12-03T08:58:17.903Z"
+    },
+    {
+      "nodeId": "m-major-git",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-03T09:19:50.879Z",
+      "finishedAt": "2026-12-03T09:20:17.877Z"
+    },
+    {
+      "nodeId": "m-major-pack",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-03T09:23:10.354Z",
+      "finishedAt": "2026-12-03T09:23:34.038Z"
+    },
+    {
+      "nodeId": "m-major-tools",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-03T09:24:02.342Z",
+      "finishedAt": "2026-12-03T09:24:26.892Z"
+    },
+    {
+      "nodeId": "m-major-handoff",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-03T09:42:31.225Z",
+      "finishedAt": "2026-12-03T09:42:53.485Z"
+    },
+    {
+      "nodeId": "m-major-core",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-03T09:43:00.229Z",
+      "finishedAt": "2026-12-03T09:43:22.501Z"
+    },
+    {
+      "nodeId": "m-major-pet",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-03T09:57:32.627Z",
+      "finishedAt": "2026-12-03T09:57:54.902Z"
+    },
+    {
+      "nodeId": "m-major-project",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-03T09:57:57.908Z",
+      "finishedAt": "2026-12-03T09:58:19.910Z"
+    },
+    {
+      "nodeId": "m-major-onboarding",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-03T10:10:22.306Z",
+      "finishedAt": "2026-12-03T10:10:44.353Z"
+    },
+    {
+      "nodeId": "m-major-delivery",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-03T10:22:18.508Z",
+      "finishedAt": "2026-12-03T10:22:55.974Z"
+    },
+    {
+      "nodeId": "m-v200-desktop-hit-test",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-03T14:19:04.619Z",
+      "finishedAt": "2026-12-03T14:19:29.990Z"
+    },
+    {
+      "nodeId": "m-v200-hit-test-cost",
+      "state": "accepted",
+      "gate": "npm test",
+      "enqueuedAt": "2026-12-03T14:49:07.157Z",
+      "finishedAt": "2026-12-03T14:49:29.838Z"
+    }
+  ]
+}

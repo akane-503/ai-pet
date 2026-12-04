@@ -1,0 +1,86 @@
+{
+  "ok": true,
+  "action": "ticket.dispatch",
+  "role": "router",
+  "routerMustNotImplement": true,
+  "ticket": {
+    "id": "T-099",
+    "title": "合并桌宠重复命中查询与 IPC",
+    "goal": "复现窗口移动和状态回执重复查询，去重或合并无变化事件；保留透明区穿透、立绘/气泡交互、窗口移动和多缩放，用计数回归验证。实际安装保持退出。",
+    "mandate": "router-dispatch",
+    "nodeId": null,
+    "status": "assigned",
+    "assignment": {
+      "workerId": "w-m-v200-hit-test-cost",
+      "sessionLabel": "合并桌宠重复命中查询与 IPC",
+      "status": "running",
+      "assignedAt": "2026-12-03T14:43:42.606Z"
+    },
+    "reports": [],
+    "createdAt": "2026-12-03T14:43:42.588Z",
+    "updatedAt": "2026-12-03T14:43:42.606Z"
+  },
+  "worker": {
+    "id": "w-m-v200-hit-test-cost",
+    "sessionLabel": "合并桌宠重复命中查询与 IPC",
+    "nodeId": "w-m-v200-hit-test-cost",
+    "promptFile": "D:\\01_Projects\\Active\\ai-pet\\.team\\dsh-open\\w-m-v200-hit-test-cost.md",
+    "dshSlot": "C:\\Users\\31557\\.dsh\\sessions\\--D-01_Projects-Active-ai-pet--\\project-team\\w-m-v200-hit-test-cost",
+    "cursorWorkspace": "D:\\01_Projects\\Active\\ai-pet\\.team\\cursor-sessions\\w-m-v200-hit-test-cost.code-workspace"
+  },
+  "host": "codex",
+  "routing": null,
+  "tier": {
+    "tier": "standard",
+    "reason": "常规任务（写集 0 个文件）",
+    "signals": []
+  },
+  "model": {
+    "id": "gpt-6.2-sol",
+    "tier": "standard",
+    "effort": "medium",
+    "priceFactor": 1,
+    "context": 400000,
+    "tags": [
+      "后端",
+      "重构",
+      "打包",
+      "构建",
+      "性能",
+      "bug",
+      "修复",
+      "backend",
+      "refactor"
+    ],
+    "source": "model"
+  },
+  "headless": null,
+  "dryRun": false,
+  "spawn": false,
+  "launch": {
+    "skipped": true,
+    "reason": "host_cannot_open_window",
+    "host": "codex"
+  },
+  "handoff": {
+    "handoffFile": "C:\\Users\\31557\\.handoff\\cache\\HANDOFF-TICKET-T-099.md",
+    "localHandoff": "D:\\01_Projects\\Active\\ai-pet\\.team\\handoff\\TICKET-T-099.md",
+    "latestPath": "C:\\Users\\31557\\.handoff\\latest.txt",
+    "meta": {
+      "host": "codex",
+      "kind": "ticket-dispatch",
+      "ticketId": "T-099",
+      "workerId": "w-m-v200-hit-test-cost",
+      "sessionLabel": "合并桌宠重复命中查询与 IPC",
+      "promptPath": "D:/01_Projects/Active/ai-pet/.team/dsh-open/w-m-v200-hit-test-cost.md",
+      "takeover": "$takeover 合并桌宠重复命中查询与 IPC"
+    },
+    "takeover": "$takeover 合并桌宠重复命中查询与 IPC"
+  },
+  "humanNext": "请新开名为「合并桌宠重复命中查询与 IPC」的 Worker 会话，粘贴 PROMPT：D:\\01_Projects\\Active\\ai-pet\\.team\\dsh-open\\w-m-v200-hit-test-cost.md（takeover: $takeover 合并桌宠重复命中查询与 IPC）。Router/$pm 本会话禁止继续实现，只盯 team status / ticket ask-sponsor。",
+  "routerDuty": [
+    "team status --json",
+    "team ticket ask-sponsor",
+    "禁止亲自写业务文件 / 开仿真 / 逛淘宝采购落地"
+  ]
+}

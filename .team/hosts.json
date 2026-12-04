@@ -1,0 +1,203 @@
+{
+  "version": 1,
+  "quotaFile": "",
+  "worktreeLinks": [
+    "node_modules"
+  ],
+  "hosts": {
+    "codex": {
+      "label": "Codex",
+      "provider": "codex",
+      "tags": [
+        "后端",
+        "线程",
+        "并发",
+        "重构",
+        "测试",
+        "打包",
+        "构建",
+        "性能",
+        "bug",
+        "修复",
+        "backend",
+        "refactor",
+        "test",
+        "build",
+        "node",
+        "python"
+      ],
+      "context": 400000,
+      "canOpenWindow": false,
+      "parallel": 2,
+      "model": {
+        "id": "gpt-5-codex",
+        "inPrice": 1.25,
+        "outPrice": 10,
+        "currency": "USD",
+        "unit": "1M tokens"
+      },
+      "headless": [
+        "codex",
+        "exec",
+        "--ignore-user-config",
+        "--ephemeral",
+        "-C",
+        "{cwd}",
+        "--add-dir",
+        "{team}",
+        "--add-dir",
+        "{gitdir}",
+        "-m",
+        "{model}",
+        "-c",
+        "model_reasoning_effort=\"{effort}\"",
+        "-s",
+        "danger-full-access",
+        "-c",
+        "approval_policy=\"never\"",
+        "-"
+      ]
+    },
+    "cursor": {
+      "label": "Cursor",
+      "provider": "cursor",
+      "tags": [
+        "ui",
+        "界面",
+        "前端",
+        "交互",
+        "可视化",
+        "布局",
+        "样式",
+        "设计",
+        "向导",
+        "面板",
+        "frontend",
+        "react",
+        "qt"
+      ],
+      "context": 200000,
+      "canOpenWindow": true,
+      "parallel": 2,
+      "model": {
+        "id": "cursor-auto",
+        "inPrice": 0,
+        "outPrice": 0,
+        "currency": "USD",
+        "unit": "订阅"
+      }
+    },
+    "zcode": {
+      "label": "Zcode（智谱 GLM）",
+      "provider": "zhipu",
+      "tags": [
+        "渲染",
+        "3d",
+        "图形",
+        "文档",
+        "文案",
+        "翻译",
+        "批量",
+        "render",
+        "docs"
+      ],
+      "context": 200000,
+      "canOpenWindow": false,
+      "parallel": 2,
+      "model": {
+        "id": "glm-5",
+        "inPrice": 0,
+        "outPrice": 0,
+        "currency": "CNY",
+        "unit": "Coding Plan"
+      },
+      "manualQuota": [
+        {
+          "name": "免费体验套餐（已用完）",
+          "tokens": 0,
+          "free": true
+        }
+      ]
+    },
+    "dsh": {
+      "label": "DSH（DeepSeek）",
+      "provider": "deepseek",
+      "tags": [
+        "小改动",
+        "多处",
+        "脚本",
+        "配置",
+        "启动",
+        "路径",
+        "兜底",
+        "cli",
+        "script",
+        "config"
+      ],
+      "context": 128000,
+      "canOpenWindow": true,
+      "parallel": 2,
+      "headless": [
+        "dsh",
+        "--profile",
+        "headless",
+        "--approval-policy",
+        "never",
+        "--permission-mode",
+        "danger-full-access",
+        "--add-dir",
+        "{team}",
+        "--add-dir",
+        "{gitdir}",
+        "{prompt}"
+      ],
+      "model": {
+        "id": "deepseek-chat",
+        "inPrice": 2,
+        "outPrice": 8,
+        "currency": "CNY",
+        "unit": "1M tokens"
+      }
+    },
+    "claude": {
+      "label": "Claude Code（中转站）",
+      "provider": "relay",
+      "tags": [
+        "架构",
+        "设计",
+        "审查",
+        "疑难",
+        "多文件",
+        "规划",
+        "review",
+        "architecture"
+      ],
+      "context": 1000000,
+      "canOpenWindow": false,
+      "parallel": 1,
+      "model": {
+        "id": "claude-opus",
+        "inPrice": 5,
+        "outPrice": 25,
+        "currency": "USD",
+        "unit": "1M tokens"
+      },
+      "headless": [
+        "claude",
+        "-p",
+        "--dangerously-skip-permissions",
+        "--add-dir",
+        "{team}",
+        "<",
+        "{promptFile}"
+      ]
+    }
+  },
+  "fx": {
+    "USD": 7.2,
+    "CNY": 1
+  },
+  "lowBalanceCny": 5,
+  "windowCutoffPercent": 95,
+  "staleMinutes": 180
+}

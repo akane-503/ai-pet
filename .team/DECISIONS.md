@@ -61,3 +61,16 @@
   2. doctor 将 `product-*`（及 `config.allowedWorktrees`）视为合法非任务树，不再报 ORPHAN_WORKTREE。
 - 决策者：用户授权收口 + worker；时间：2026-11-05。
 - 执行结果：status/doctor 可用；ORPHAN 六条消失；仅可能剩 INTEGRATION_DIRTY（既有）。
+
+### D-021 旧任务板冻结，视觉验收改由驾驶舱台账记录
+
+- 背景：旧板 `T-033..T-055` 共 21 项全部 `needsHuman`；其中 13 项代码已在 main（git 祖先核实），8 项未合或内容已在 main。旧板 `integrate` 依赖已废弃的 `team/integration`，继续走旧状态机只会持续产生「待验收」假象。
+- 决定：
+  1. 自 2026-12-01 起，旧板 `T-033..T-055` 冻结为历史视觉验收清单；不再对旧板执行 `integrate/accept`。
+  2. 用户视觉验收结论改由驾驶舱写入本地台账 `%APPDATA%/AI 桌宠/team-acks.json`（通过/有问题 + 提交号 + 时间）；台账是验收结论记录，不冒充旧板状态。
+  3. PM 板（`.team/tickets.json`、`.team/modules.json`）作为在途工作的唯一派工真源；旧板只作为「等你确认」历史队列显示。
+  4. BULLETIN 的 21 行保留不删，另加公告说明冻结。
+- 影响：桌宠首屏不再把 21 项算作「进行中」；用户可逐项确认；若工单需要返工，由经理另开模块。
+- 复议：若用户要求恢复旧板状态机或迁移为 PM 票，需 CR 并保留回滚点。
+- 决策者：manager；用户已在本会话确认「按方案开工」；时间：2026-12-01。
+

@@ -1,13 +1,14 @@
 # 公告栏（BULLETIN）
 
 > 项目：ai-pet · 唯一交接渠道 · 由 `team` CLI 维护，勿手改
-> 协议见 [PROTOCOL.md](PROTOCOL.md)；状态真相在 `.team/local/board.json`；生成于 2026-12-03T16:13:46.762Z
+> 协议见 [PROTOCOL.md](PROTOCOL.md)；状态真相在 `.team/local/board.json`；生成于 2026-12-04T05:18:01.672Z
 
 ## 待认领
 
 | 任务 | 认领者（会话） | 状态 | 证据 | 阻塞 / 下一步 | 更新 |
 |---|---|---|---|---|---|
-| T-057 区分模型 API 与官方 harness 并接入 Kimi API 额度 | — | 待认领 | — | 等 manager dispatch | 12-04 00:13 |
+| T-066 转接菜单重建与尺寸回环修复 | — | 待认领 | — | 等 manager dispatch | 12-04 13:09 |
+| T-067 立绘按显示尺寸分档与解析器 | — | 待认领 | — | 等 manager dispatch | 12-04 13:18 |
 
 ## 待验收
 
@@ -39,7 +40,8 @@
 
 | 任务 | 认领者（会话） | 状态 | 证据 | 阻塞 / 下一步 | 更新 |
 |---|---|---|---|---|---|
-| T-056 降低桌宠空闲 CPU 与常驻内存占用 | `Exec·T-056·空闲占用优化` | 已集成 | `7f9b4ee` · 通过 · 9 文件 | 集成冲突：.gitignore, .team/BULLETIN.md, .team/CURSOR_SESSIONS.md, .team/cursor-sessions/SESSION_MAP.md, .team/cursor-sessions/roles.json, .team/tools/team.mjs, CHANGELOG.md, README.md, SESSION_MAP.md, START_HERE.md, ai-pet-team.code-workspace, package.json, scripts/build-editions.js, scripts/installer-latest.js, scripts/open-cursor-sessions.ps1, scripts/release-files.js, scripts/team-auto.ps1, scripts/test-data.js, scripts/test-release.js, scripts/test-skills.js, src/main/config.js, src/main/launcher.js, src/main/main.js, src/main/providers/cursor.js, src/main/skills.js, src/main/smoke-test.js, src/renderer/onboarding.js, src/renderer/panel.js, src/renderer/pet.html, src/renderer/pet.js, src/renderer/settings.html, src/renderer/settings.js, src/renderer/transfer.css, src/renderer/transfer.html, src/renderer/transfer.js | 12-03 23:52 |
+| T-063 验收提醒直达对应管理员（通知与跳转） | `Exec·T-063·验收跳转` | 已集成 | `497f478` · 通过 · 11 文件 | 等 accept | 12-04 12:50 |
+| T-065 精简值守条 +11 展开与收起控件 | `Exec·T-065·展开块视觉` | 已集成 | `dc4b58e` · 通过 · 4 文件 | 等 accept | 12-04 13:05 |
 
 ## 已完成
 
@@ -51,6 +53,12 @@
 | T-011 dogfood lineage finalize | — | 已完成 | `8f77544` · 通过 · 1 文件 | — | 11-05 09:56 |
 | T-020 docs: Cursor session map for ai-pet | `【Exec·T-020】Cursor 会话地图` | 已完成 | `2f7502a` · 通过 · 1 文件 | — | 11-05 17:09 |
 | T-021 docs: control-plane pointer | `【Exec·T-021】控制面指针` | 已完成 | `9a8dd8a` · 通过 · 1 文件 | — | 11-05 17:09 |
+| T-057 区分模型 API 与官方 harness 并接入 Kimi API 额度 | `Exec·T-057·Kimi API 归源` | 已完成 | `13318e7` · 通过 · 12 文件 | — | 12-04 00:26 |
+| T-058 harness 排他规则与额度源徽标显示 | `Exec·T-058·harness 徽标` | 已完成 | `bd2dff7` · 通过 · 12 文件 | — | 12-04 01:04 |
+| T-059 值守条悬停卡实时模型与额度源一致性 | `Exec·T-059·悬停卡一致性` | 已完成 | `5e21fef` · 通过 · 3 文件 | — | 12-04 01:15 |
+| T-060 呼吸可见性与当前项目识别刷新 | `Exec·T-060·呼吸与项目识别` | 已完成 | `640f5b2` · 通过 · 7 文件 | — | 12-04 01:45 |
+| T-061 项目锁定与跟随来源标注 | `Exec·T-061·项目锁定` | 已完成 | `1054c27` · 通过 · 10 文件 | — | 12-04 03:15 |
+| T-064 MiniMax 常驻立绘返工与对比预览 | `Exec·T-064·MiniMax 立绘返工` | 已完成 | `7666a3a` · 通过 · 1 文件 | — | 12-04 13:01 |
 
 ## 关闭
 
@@ -69,36 +77,11 @@
 | T-032 转接目标接入 Pi 并跟随其当前模型 | — | 关闭 | `d34862e` · 通过 · 1 文件 | 四轮：以 d34862e merge 落地 main——启动迁移改为字段级合并（缺失 agent 整条补入，已有条目补 modelFile/modelPath/modelCatalog 新字段），修复 pi 条目冻结在旧版导致的模型下拉无数据，npm test 186/0。 | 11-08 07:20 |
 | T-035 同角色模型切换及时更新气泡数据 | `lication` | 关闭 | — | 实现检查点 7143d6f 与原工作树保留；因现有验证夹具需要同改，CR-006 由 T-036 接续提交与验收 | 11-26 22:16 |
 | T-043 跟随 Claude 当前路由自动选额度来源 | `执行·自动跟随 Claude 额度来源` | 关闭 | — | 用户要求所有 AI 工具共用路由匹配和环境命名；Claude 专用改动没有提交或部署，由新任务接续。 | 11-29 11:24 |
+| T-056 降低桌宠空闲 CPU 与常驻内存占用 | `Exec·T-056·空闲占用优化` | 关闭 | `18e2e42` · 通过 · 5 文件 | CPU/内存与自适应框架已交付（不卡达标）；呼吸在实机仍不可见，可见性返工并入 T-060（加强幅度/帧率与阈值） | 12-04 00:39 |
+| T-062 验收提醒跳转到发起验收的管理员界面 | `Exec·T-062·验收跳转` | 关闭 | — | CR-045 补齐通知入口写集，由 T-063 接续；原工作树保留。 | 12-04 12:42 |
 
 ## 公告 / 通知
 
-- 11-30 17:01 [manager] 模型娘与状态差分从当前 main 派单并串行验收。预合并检查确认旧 team/integration 与当前发布基线在主进程、桌宠渲染等多处有历史冲突；沿用上一版本做法，在当前 main 基线候选验证两项后纳入本地 main，旧集成分支另行对账。两项视觉验收保留 needsHuman。
-- 11-30 17:11 [manager] 模型娘立绘与额度状态差分已纳入本地 main c5bc681（素材 9263b6a，接入 370f9fe）。合并候选通过 npm test 247/247、专项 7/7、Electron 离屏实际渲染 12 场景及重试气泡。ZCode 常态与差分点击边框最大偏移 1 DIP。旧 team/integration 的历史冲突未纳入本次；当前安装版未覆盖，桌面观感待人工验收。
-- 11-30 17:19 [manager] 已将 MiMo、HY 及 ZCode/DeepSeek 状态立绘更新至 E:/06_Software/ai-pet。候选基于已装 Gemini 版只增加 CR-020 内容，ASAR 逐文件比对仅 11 项预期差异，EXE 与 ASAR 完整性匹配。244 项回归、7 项专项和包内 12 项离屏渲染及 Windows 原生模块通过。仅重启桌宠，PID 54172 响应正常，备份 before-portrait-20261130-171912。前台实机观感保留 needsHuman。
-- 12-01 01:31 [manager] 应用变更 CR-021（additive）：无任务改动
-- 12-01 01:32 [manager] 应用变更 CR-022（additive）：无任务改动
-- 12-01 01:33 [manager] 第二批状态差分沿用已经验证的 main 作为集成基线，跟踪当前工具可靠信号。先复核素材和两项门禁，再结合现有安装版做范围校验。人工桌面观感仍由用户验收。
-- 12-01 01:37 [manager] 应用变更 CR-023（modify）：T-049:modify
-- 12-01 01:37 [manager] T-049 驳回：用户反馈启动后卡死；不以窗口到了前台或 Windows Responding 作为交互验收。复用千问官方应用唤回，补回归后重新提交。
-- 12-01 01:39 [manager] T-049 返工后只在发布线 main 合入并跑门禁。旧 team/integration 预检查有多处历史冲突，本次沿用发布基线并保持独立任务状态。候选仅更新千问相关文件；已存在的客户端黑屏需以实际控件响应复核。
-- 12-01 01:42 [manager] 第二批 Codex/Claude/Gemini 状态差分已纳入本地 main 941bcf3，同时保留已落地千问源码。主线 npm test 249/249、专项 11/11；本机候选以当前安装 ASAR 为基线仅增加 CR-022 预期 9 项内容，245/245 回归、专项 11/11、包内离屏 23 场景及 Windows 原生模块通过；安装前再次核验在用版本。
-- 12-01 01:43 [manager] T-049 千问 PC 客户端前台识别与启动：用户确认修复后的启动正常。发布线 main 已包含应用原生唤回修复，窗口交互验收记录仅覆盖启动确认。
-- 12-01 01:43 [manager] 第二批差分已更新本机 E:/06_Software/ai-pet，只重启桌宠。进程 1808 与渲染进程响应正常；EXE/ASAR 校验通过，before-expressions-20261201-014303 可回退。实际使用观感保留 needsHuman。
-- 12-01 01:44 [manager] 应用变更 CR-024（additive）：无任务改动
-- 12-01 01:45 [manager] 再补一批立绘：MiniMax 常态加五张已有角色额度休息差分。沿用当前工具来源核验并单独比较设备已装版本，人工桌面观感继续保留。
-- 12-01 01:46 [manager] 补齐 T-049 千问 PC 客户端到本机 E:/06_Software/ai-pet。main 941bcf3 的 npm test 249/249，安装 ASAR 逐文件比对只改 activity.js、launcher.js、tool-registry.js，7 个解包文件内容一致，EXE/ASAR 配对校验通过。仅重启桌宠，PID 48888 与渲染进程响应正常。备份 before-qianwen-20261201-014553。本次安装后的双击及前台切换未重新做实机交互验收。
-- 12-01 01:46 [manager] 应用变更 CR-025（additive）：无任务改动
-- 12-01 20:15 [manager] 旧板 T-033..T-055 自 2026-12-01 冻结为历史视觉验收清单，不再走 integrate/accept；视觉验收结论改记驾驶舱本地台账 team-acks.json（见 DECISIONS D-021）。
-- 12-02 01:38 [manager] 应用变更 CR-026（additive）：无任务改动
-- 12-02 01:42 [manager] 应用变更 CR-027（modify）：无任务改动
-- 12-02 01:43 [manager] 应用变更 CR-028（modify）：无任务改动
-- 12-02 01:45 [manager] 应用变更 CR-029（modify）：无任务改动
-- 12-02 11:52 [manager] 应用变更 CR-030（modify）：无任务改动
-- 12-02 11:54 [manager] 应用变更 CR-031（modify）：无任务改动
-- 12-02 12:01 [manager] 应用变更 CR-032（additive）：无任务改动
-- 12-02 12:05 [manager] 应用变更 CR-033（modify）：无任务改动
-- 12-02 12:11 [manager] CR-032：T-026 五张定稿资源已落 main 79ac375，定稿 SHA-256 5/5；T-028 菜单登记落 main 43ea913，专项 16/16、npm test 315/315；T-029 本机更新待现有安装轮次 T-027 完成后串行执行。
-- 12-02 12:15 [manager] CR-032 本机立绘已更新（T-029）：ASAR d9d3858d、EXE cbab29d8，五张定稿哈希、菜单选择及 Electron 解码 5/5；PID 4648，已留 before-portraits-20261202-121417-527。实际桌面观感留人工确认。
 - 12-02 12:21 [manager] 应用变更 CR-034（modify）：无任务改动
 - 12-02 12:47 [manager] 应用变更 CR-035（structural）：无任务改动
 - 12-02 12:49 [manager] 应用变更 CR-036（modify）：无任务改动
@@ -112,6 +95,33 @@
 - 12-03 01:45 [manager] CR-042/043：T-061 先修通知挡主立绘与 +11 收起，匹配归属及入口；T-058 复核 Harness/HY，T-059 复核额度速度，T-060 复核项目管理开场与风格。旧 T-056、T-057 的 DSH 进程已退出且未回写；新 Worker 可核对状态与租约后在无重叠租约时按已分配写集推进，旧票此时不重拉。先用实际安装版验证差异，再提交前后图、短录屏和回归给 PM；需人工验收如实标记。
 - 12-03 13:24 [manager] T-070 写集追加 scripts/test-panel-visual.js，按 CR-042 已批准路径及独立租约更新过期的单向展开断言，保留回归门禁。
 - 12-04 00:09 [manager] T-056 已按 ARB-025 直接合入 main（78ad2eb），发布 2.0.1（27f5a3f, tag v2.0.1）并覆盖安装到 E:\06_Software\ai-pet。实机复测：5 进程、空闲 4.84% CPU（main 3.49/GPU 1.15/桌宠 0.21）、工作集约 597MB（原 804MB）；呼吸与值守条视觉已确认。待用户人工验收后 accept --human-ok。
+- 12-04 00:22 [manager] T-056 驳回：实机人工验收：不卡已达标，但呼吸在正常观看距离下不可见（1.4s 动 / 静 5-8s 太稀疏）；返工为按本机状态自适应：AC+低负载连续 4fps 呼吸，电池/高负载退回省电脉冲
+- 12-04 00:38 [executor] T-056 阻塞：返工代码已完成并全绿，但 submit 被 CLI 基线挡住：task.dispatch.baseSha=23970e7 早于 main f8ac2a0（T-057 合入 + 2.0.1 发布）。按任务书已 git merge main，导致 git diff 23970e7..HEAD 含 23 个非本任务文件（.team/*、T-057 的 quota-route/host-model/providers/settings、package/CHANGELOG），submit 报 WRITE_VIOLATION。CLI 只在 cfg.integrationBranch(team/integration=61649f6，非 HEAD 祖先) 或 dispatch.baseSha 上取基线，执行者无合规修法。请 manager 二选一：1) git branch -f team/integration main 后我重新 submit（届时 diff=本任务 5 文件）；2) 把 T-056 dispatch.baseSha 更新到当前 main（dispatch --reuse）。代码：HEAD 18e2e42，npm test 397/397；smooth 实测整机 4.22-7.77%、eco 4.11%（GPU+桌宠渲染合计 smooth 1.7-3.5%、eco 1.9%）
+- 12-04 00:38 [executor] T-056 进行中：dispatch 基线更新到当前 main（任务分支已 merge main）；重新 submit
+- 12-04 01:00 [manager] T-058 驳回：端到端验证：值守条悬停卡模型显示 Kimi K3，但额度源仍是 PM radar 的『官方 Z.ai Coding Plan』且附带『未绑定额度源』，与桌宠/面板的实际 matched 路由（Kimi API）不一致；需当前宿主的悬停卡改用实时 route+snapshot
+- 12-04 01:19 [manager] 2.0.3 已构建（dist/editions/ToolPerch-Base-2.0.3.exe，tag v2.0.3）。打包版临时 profile 复验：Kimi API 自动补种、余额读取、实际模型立绘（deepseek-classic）、连续 4fps 呼吸、悬停卡 [API] + DeepSeek（deepseek-flash）一致；405 测试全过。待用户确认后覆盖安装。
+- 12-04 01:21 [manager] 2.0.3 已覆盖安装到 E:\06_Software\ai-pet 并启动。实机验证：kimi-api 自动补种且余额 ¥3.67、Kimi 桌面版保持停用、扩展组件哈希匹配 2.0.3；空闲合计 6.67% CPU（main 4.17/GPU 1.72/桌宠 0.73）、工作集 277MB、5 进程；桌宠为 DeepSeek 娘（实际模型 deepseek-flash）。待用户确认呼吸/徽标/Kimi API 显示后 accept --human-ok。
+- 12-04 01:50 [manager] 2.0.4 已覆盖安装并启动。实机：kimi-api 余额 0、7 张休息立绘进包、project -> D:\01_Projects\Active\ai-pet、5 进程；空闲合计 13.38%（main 2.81/GPU 7.19/桌宠 2.81）、工作集 603MB（呼吸 8fps/4% 的可见性代价）。呼吸幅度已确认 maxY=1.04、连续 30/30 帧；值守条当前项目=ZCode·DeepSeek。待用户确认可见性/休息图/项目跟手后 accept --human-ok。
+- 12-04 03:19 [manager] 2.0.5 已覆盖安装并启动；锁定 E2E 验证：project:lock ai-pet → config.projectLock 写入、workspace source=locked；解锁 → 清空并恢复自动（source=zcode）。面板按钮与悬停卡徽标随包发布，待用户实机确认后收尾 T-057/058/059/060/061。
+- 12-04 12:40 [manager] 用户确认 2.0.5 实机验收通过；收尾本轮 Kimi API、Harness 额度徽标、悬停卡一致性、呼吸与项目识别，以及项目锁定。新增验收提醒直达对应管理员操作界面的需求另走 CR。
+- 12-04 12:41 [manager] 应用变更 CR-044（modify）：T-062:modify
+- 12-04 12:44 [manager] 应用变更 CR-045（modify）：T-063:modify
+- 12-04 12:44 [manager] CR-045：T-063 与独立 PM 通知来源并行。PM 独立工作树 project-team-pm.acceptance-origin，Worker pm_acceptance_origin，写集编排器、CLI 实现、必要入口和对应测试。验收事件只携带明确登记的工单管理员 managerTarget；历史事件保留原项目验收入口。
+- 12-04 12:48 [manager] 应用变更 CR-046（modify）：无任务改动
+- 12-04 12:49 [manager] T-064 MiniMax 常驻立绘验收补充：用户指明贴边时朝向反了。以原图朝画面左、右贴边朝屏幕内，左贴边镜像后朝屏幕内为标准；旧图和候选在左右贴边分别做 155px 对比。
+- 12-04 12:50 [manager] CR-045 独立 PM 来源已合入现有分支 14313b3；上游新增 4 个回归通过，全量在仅测试进程 core.autocrlf=false 下 78/78，默认 CRLF 的既有断言失败已在原基线复现。与桌宠 T-063 对接验证进行中。
+- 12-04 12:51 [manager] T-063 验收跳转已合入 main fd4a1c4，保留 needsHuman。新版基础与 Handoff 扩展必须同批更新。
+- 12-04 12:52 [executor] T-064 等人：重绘预览已完成，右贴边原图朝左，左贴边镜像朝右，155px 浅深底对比 C:/Users/31557/.codex/visualizations/minimax-t064/minimax-docking-comparison.png，透明候选 minimax-candidate.png。等用户确认；正式素材尚未更换。
+- 12-04 12:53 [manager] T-064 人工反馈：侧转角度过大。第二稿改为接近正面，头肩旋转适度收小，保留明确向屏幕内侧的视线；交现用、首稿、微调稿的 155px 左右贴边浅深底对比。
+- 12-04 12:55 [executor] T-064 等人：微调稿已把头肩收回近正面，双眼尺寸接近并以内视保留贴边方向。现用、首稿、微调稿的两侧贴边 155px 浅深底预览：C:/Users/31557/.codex/visualizations/minimax-t064/minimax-docking-comparison-soft-turn.png。候选 minimax-candidate-soft-turn.png，等待人工确认。
+- 12-04 12:56 [manager] T-064 人工反馈：微调稿形状偏离，侧目显得诡异。以下一稿保留现用图外轮廓、脸型与眼型，按贴边镜像规则校正整体朝向，眼睛沿面部正前自然直视，不偏向眼角。展示对比后人工确认。
+- 12-04 12:58 [executor] T-064 等人：以现用图制作 155px 左右贴边浅深底对照，A 仅镜像，眼型与轮廓逐像素保留；B 镜像加小幅微笑及降低海螺高光，肉眼核对原眼型、原眼神和外轮廓一致。预览 C:/Users/31557/.codex/visualizations/minimax-t064/minimax-docking-comparison-original-shape.png。等待人工确认。
+- 12-04 12:58 [manager] T-063 本机更新：fd4a1c4 已覆盖 E:/06_Software/ai-pet 的 EXE、ASAR、catalog 和 Handoff 两文件；ASAR 头 03eda4fa、双扩展校验通过，桌宠已重启且进程响应。真实 PM 联测及离屏点击通过，实际桌面点击落点留 needsHuman。备份 before-t063-fd4a1c4-20261204-125752-116。
+- 12-04 12:59 [manager] 用户已明确选择 A，授权接入。T-064 仅水平翻转现用 MiniMax PNG，逐像素严格验证 RGBA 镜像；原图轮廓、表情、眼型和眼神随整张图翻转，其他像素不编辑。
+- 12-04 13:00 [executor] T-064 进行中：用户已明确选择 A，按 CR-046 恢复执行并续领素材写集。
+- 12-04 13:01 [manager] 应用变更 CR-047（modify）：T-065:modify
+- 12-04 13:05 [manager] T-064 用户确认接入 A，main 4152bc4，主分支 npm test 416/416。已装到 E:/06_Software/ai-pet并重启，PNG 与源码逐字节相同；真实安装包渲染器离屏测到右贴 xScale=1、左贴 xScale=-1，两侧均正确解码，未移动用户实际桌宠。备份 before-minimax-a-T064-20261204-130311-785。
+- 12-04 13:09 [manager] T-065 本机更新完成：5018c2e 的值守条两文件已装，EXE/ASAR 头 32614634 配对，保留已装 MiniMax、双扩展和用户数据。独立合并门禁 416/416，真实候选解包左右停靠及展开收起坐标验证通过，待桌面观感人工验收。备份 before-t065-20261204-130912-228。
 
 ## 外包 / 血缘（engagements）
 
@@ -168,6 +178,10 @@
 | CR-041 | 稳定子 Agent 气泡悬停并与主气泡协调 | modify | 已应用 | T-036, T-039, T-040, T-042, T-044, T-045, T-046, T-048, T-051, T-053, T-055 |
 | CR-042 | 优化子智能体气泡与操作反馈 | modify | 已应用 | T-036, T-039, T-040, T-042, T-044, T-045, T-046, T-048, T-051, T-053, T-055 |
 | CR-043 | 补充子智能体气泡、额度、模型与项目管理体验 | modify | 已应用 | T-034, T-036, T-038, T-039, T-040, T-041, T-042, T-044, T-045, T-046, T-047, T-048, T-049, T-051, T-053, T-055 |
+| CR-044 | 验收提醒直达对应管理员会话 | modify | 已应用 | T-033, T-034, T-036, T-038, T-039, T-040, T-041, T-042, T-044, T-045, T-046, T-048, T-049, T-051, T-053, T-055, T-057, T-058, T-059, T-060, T-061 |
+| CR-045 | 补齐验收通知源与消费写集 | modify | 已应用 |  |
+| CR-046 | 重做 MiniMax 常驻立绘 | modify | 已应用 | T-052 |
+| CR-047 | 重做值守条展开计数和收起按钮样式 | modify | 已应用 | T-058, T-059, T-061, T-063 |
 
 ---
 

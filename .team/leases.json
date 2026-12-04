@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "leases": [
+    {
+      "id": "lease-1796309033981-etxb9",
+      "ownerId": "w-m-v200-hit-test-cost:T-099",
+      "paths": [
+        "src/main/window-policy.js",
+        "src/main/main.js",
+        "src/renderer/pet.js",
+        "scripts/test-geometry.js",
+        "scripts/test-pet-visual.js"
+      ],
+      "reason": "隔离消除新增高频命中采样和 IPC，保持穿透及可交互目标。",
+      "expiresAt": "2026-12-03T15:13:53.981Z"
+    }
+  ]
+}

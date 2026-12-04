@@ -1,0 +1,805 @@
+{
+  "version": 1,
+  "sessions": [
+    {
+      "id": "pm",
+      "label": "AI 桌宠项目协调",
+      "role": "L1_pm",
+      "parentId": null,
+      "state": "ready",
+      "promptHint": "你是项目经理/决策者：汇总下级问题再问赞助人；批租约与合入。"
+    },
+    {
+      "id": "w-m-handoff-reliability",
+      "label": "跨工具转接与交回可靠性",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "in_progress",
+      "promptHint": "你是执行会话「跨工具转接与交回可靠性」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-project-progress",
+      "label": "项目进度面板与模块树",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "in_progress",
+      "promptHint": "你是执行会话「项目进度面板与模块树」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-quota-state",
+      "label": "额度状态一致性",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「额度状态一致性」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-pet-interaction",
+      "label": "桌宠窗口与气泡交互",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「桌宠窗口与气泡交互」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-windows-release",
+      "label": "Windows 构建与发布验证",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "in_progress",
+      "promptHint": "你是执行会话「Windows 构建与发布验证」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-ui-foundation",
+      "label": "UI 设计令牌与全局视觉基座",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「UI 设计令牌与全局视觉基座」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-panel-visual",
+      "label": "快捷面板与模块树页视觉打磨",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「快捷面板与模块树页视觉打磨」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-pet-visual",
+      "label": "桌宠与气泡视觉打磨",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「桌宠与气泡视觉打磨」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-菜单精简：移除当前不存在的工具入口",
+      "label": "菜单精简：移除当前不存在的工具入口",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「菜单精简：移除当前不存在的工具入口」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-角色菜单跟随工具存在性",
+      "label": "角色菜单跟随工具存在性",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「角色菜单跟随工具存在性」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-额度源补种与面板角色下拉同口径",
+      "label": "额度源补种与面板角色下拉同口径",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「额度源补种与面板角色下拉同口径」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-验收通知气泡去掉复制指令",
+      "label": "验收通知气泡去掉复制指令",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「验收通知气泡去掉复制指令」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-bubble-text-layout",
+      "label": "桌宠消息气泡文字排版优化",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「桌宠消息气泡文字排版优化」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-项目进度跟随真实在用工具",
+      "label": "项目进度跟随真实在用工具",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「项目进度跟随真实在用工具」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-teamboard",
+      "label": "协作进度看板",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「协作进度看板」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-team-radar",
+      "label": "团队驾驶舱·数据层",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「团队驾驶舱·数据层」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-charrail",
+      "label": "团队驾驶舱·角色值守条与气泡",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「团队驾驶舱·角色值守条与气泡」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-cockpit2",
+      "label": "团队驾驶舱·六泳道面板",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「团队驾驶舱·六泳道面板」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-live-route-acceptance-followup",
+      "label": "实际工具路由、额度与角色联动复核",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「实际工具路由、额度与角色联动复核」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-charrail-bubbles",
+      "label": "子 Agent 值守小气泡视觉优化",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「子 Agent 值守小气泡视觉优化」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-cockpit-acceptance-followup",
+      "label": "驾驶舱与值守提醒实机收口",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「驾驶舱与值守提醒实机收口」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-live-route-acceptance-followup-r1",
+      "label": "实际工具路由、额度与角色联动复核（改派）",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「实际工具路由、额度与角色联动复核（改派）」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-route-account-isolation",
+      "label": "修复值守条串用其他账户额度",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「修复值守条串用其他账户额度」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-cockpit-ack-isolation",
+      "label": "修复驾驶舱验收台账归属和托盘计数",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「修复驾驶舱验收台账归属和托盘计数」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-charrail-conversation",
+      "label": "重做子 Agent 会话气泡与提醒逻辑",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「重做子 Agent 会话气泡与提醒逻辑」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-approved-portraits",
+      "label": "五张定稿立绘资源",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「五张定稿立绘资源」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-charrail-local-release",
+      "label": "更新本机桌宠并验证新版小气泡",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「更新本机桌宠并验证新版小气泡」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-approved-portrait-registration",
+      "label": "五张定稿立绘角色接入",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「五张定稿立绘角色接入」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-approved-portraits-local",
+      "label": "本机五张定稿常驻立绘",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「本机五张定稿常驻立绘」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-charrail-hover-state",
+      "label": "修复值守头像悬停界面与未知状态",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「修复值守头像悬停界面与未知状态」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-charrail-hover-release",
+      "label": "本机更新值守悬停卡与角色状态",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「本机更新值守悬停卡与角色状态」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-release-component-contract",
+      "label": "组件清单、依赖契约与发布基线",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「组件清单、依赖契约与发布基线」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-release-standalone-pm",
+      "label": "独立发布 project-team-pm",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「独立发布 project-team-pm」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-release-component-runtime",
+      "label": "可选组件运行时与旧版迁移",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "in_progress",
+      "promptHint": "你是执行会话「可选组件运行时与旧版迁移」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-release-acceptance-ui",
+      "label": "交付验收页与重复入口清理",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「交付验收页与重复入口清理」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-release-windows-installers",
+      "label": "构建 Windows 基础包与两个可选扩展",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「构建 Windows 基础包与两个可选扩展」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-release-aipet-github",
+      "label": "ai-pet 组合验收和独立 GitHub 交付",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「ai-pet 组合验收和独立 GitHub 交付」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-release-charrail-stability",
+      "label": "修复子 Agent 气泡抖动与主气泡冲突",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "in_progress",
+      "promptHint": "你是执行会话「修复子 Agent 气泡抖动与主气泡冲突」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-release-component-runtime-r1",
+      "label": "可选组件运行时与旧版迁移（改派）",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「可选组件运行时与旧版迁移（改派）」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-project-review",
+      "label": "全项目复查与改进清单",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「全项目复查与改进清单」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-release-component-runtime-r4",
+      "label": "可选组件运行时与旧版迁移（改派）",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「可选组件运行时与旧版迁移（改派）」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-release-charrail-stability-r4",
+      "label": "修复子 Agent 气泡抖动与主气泡冲突（改派）",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「修复子 Agent 气泡抖动与主气泡冲突（改派）」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-skill-backup",
+      "label": "技能部署前先备份",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「技能部署前先备份」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-v140-live-regression",
+      "label": "恢复前台工具自动识别和 ziagent 小气泡",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「恢复前台工具自动识别和 ziagent 小气泡」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-v140-project-panel-motion",
+      "label": "优化项目管理显示栏由菜单打开的入场动画",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「优化项目管理显示栏由菜单打开的入场动画」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-v140-actionable-pm-prompts",
+      "label": "梳理需要用户处理的项目管理与交接气泡",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「梳理需要用户处理的项目管理与交接气泡」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-cursor-session-model",
+      "label": "Cursor 会话按实际模型显示角色",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「Cursor 会话按实际模型显示角色」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-v140-live-regression-r1",
+      "label": "恢复前台工具自动识别和 ziagent 小气泡（改派）",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「恢复前台工具自动识别和 ziagent 小气泡（改派）」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-v140-actionable-pm-prompts-r1",
+      "label": "梳理需要用户处理的项目管理与交接气泡（改派）",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「梳理需要用户处理的项目管理与交接气泡（改派）」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-修复-Cursor-识别与转接在-v1.4.0-失效",
+      "label": "修复 Cursor 识别与转接在 v1.4.0 失效",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「修复 Cursor 识别与转接在 v1.4.0 失效」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-修复-Cursor-识别与转接在-v1.4.0-失效-r1",
+      "label": "修复 Cursor 识别与转接在 v1.4.0 失效（改派）",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「修复 Cursor 识别与转接在 v1.4.0 失效（改派）」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-修复-Cursor-识别与转接在-v1.4.0-失效-r1-r2",
+      "label": "修复 Cursor 识别与转接在 v1.4.0 失效（改派）",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「修复 Cursor 识别与转接在 v1.4.0 失效（改派）」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-v140-live-regression-r1-r2",
+      "label": "恢复前台工具自动识别和 ziagent 小气泡（改派）",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「恢复前台工具自动识别和 ziagent 小气泡（改派）」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-本机更新-ToolPerch：Cursor-识别与转接修复",
+      "label": "本机更新 ToolPerch：Cursor 识别与转接修复",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「本机更新 ToolPerch：Cursor 识别与转接修复」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-本机更新-ToolPerch：悬停-面板-PM-气泡-DSH-识别",
+      "label": "本机更新 ToolPerch：悬停/面板/PM 气泡/DSH 识别",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「本机更新 ToolPerch：悬停/面板/PM 气泡/DSH 识别」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-修复-ZCode-当前工具的额度源匹配",
+      "label": "修复 ZCode 当前工具的额度源匹配",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「修复 ZCode 当前工具的额度源匹配」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-修复-ZCode-当前工具的额度源匹配-r1",
+      "label": "修复 ZCode 当前工具的额度源匹配（改派）",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「修复 ZCode 当前工具的额度源匹配（改派）」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-恢复额度页各源余额并修复-ZCode-匹配",
+      "label": "恢复额度页各源余额并修复 ZCode 匹配",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「恢复额度页各源余额并修复 ZCode 匹配」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-修复主气泡消耗速度排版与值守卡白框错位",
+      "label": "修复主气泡消耗速度排版与值守卡白框错位",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「修复主气泡消耗速度排版与值守卡白框错位」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-修复-ziagent-小气泡相对排版与白框不跟随",
+      "label": "修复 ziagent 小气泡相对排版与白框不跟随",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「修复 ziagent 小气泡相对排版与白框不跟随」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-本机更新：恢复余额页与-ZCode-归属",
+      "label": "本机更新：恢复余额页与 ZCode 归属",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「本机更新：恢复余额页与 ZCode 归属」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-本机更新：ziagent-工单卡白框修复",
+      "label": "本机更新：ziagent 工单卡白框修复",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「本机更新：ziagent 工单卡白框修复」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-子-Agent-确认入口与主宠立绘归属",
+      "label": "子 Agent 确认入口与主宠立绘归属",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「子 Agent 确认入口与主宠立绘归属」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-原生工具不得因环境变量误判为中转站",
+      "label": "原生工具不得因环境变量误判为中转站",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「原生工具不得因环境变量误判为中转站」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-subagent-bubble-ux",
+      "label": "优化子智能体气泡与操作反馈",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「优化子智能体气泡与操作反馈」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-subagent-model-portraits",
+      "label": "区分 Harness 模型并修复 HY 立绘加载",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「区分 Harness 模型并修复 HY 立绘加载」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-subagent-quota-velocity",
+      "label": "核对并优化会话额度速度监控",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「核对并优化会话额度速度监控」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-project-panel-style-motion",
+      "label": "延续项目管理界面风格与启动动画",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「延续项目管理界面风格与启动动画」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-修复-T-053-后桌宠进程崩溃",
+      "label": "修复 T-053 后桌宠进程崩溃",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「修复 T-053 后桌宠进程崩溃」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-本机更新：崩溃修复-+-确认入口-+-立绘归属",
+      "label": "本机更新：崩溃修复 + 确认入口 + 立绘归属",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「本机更新：崩溃修复 + 确认入口 + 立绘归属」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-subagent-model-portraits-r4",
+      "label": "区分 Harness 模型并修复 HY 立绘加载（改派）",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「区分 Harness 模型并修复 HY 立绘加载（改派）」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-subagent-quota-velocity-r4",
+      "label": "核对并优化会话额度速度监控（改派）",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「核对并优化会话额度速度监控（改派）」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-本机更新：Harness-立绘与额度速度",
+      "label": "本机更新：Harness/立绘与额度速度",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「本机更新：Harness/立绘与额度速度」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-中转站无余额时显示累计已用",
+      "label": "中转站无余额时显示累计已用",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「中转站无余额时显示累计已用」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-修复-ZCode-角色休息差分与额度归属",
+      "label": "修复 ZCode 角色休息差分与额度归属",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「修复 ZCode 角色休息差分与额度归属」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-本机更新：ZCode-眼罩与中转余额",
+      "label": "本机更新：ZCode 眼罩与中转余额",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「本机更新：ZCode 眼罩与中转余额」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-修复接手-转接卡住",
+      "label": "修复接手/转接卡住",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「修复接手/转接卡住」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-本机更新：接手-转接卡住修复",
+      "label": "本机更新：接手/转接卡住修复",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「本机更新：接手/转接卡住修复」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-subagent-overflow-collapse",
+      "label": "修复子智能体展开后缺少收起按钮",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "in_progress",
+      "promptHint": "你是执行会话「修复子智能体展开后缺少收起按钮」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-subagent-overflow-local",
+      "label": "更新本机子智能体收起按钮",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "in_progress",
+      "promptHint": "你是执行会话「更新本机子智能体收起按钮」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-修复主气泡与-ziagent-悬停卡重叠",
+      "label": "修复主气泡与 ziagent 悬停卡重叠",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「修复主气泡与 ziagent 悬停卡重叠」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-小气泡显示时主气泡让位",
+      "label": "小气泡显示时主气泡让位",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「小气泡显示时主气泡让位」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-Claude-Code-会话接入项目管理面板",
+      "label": "Claude Code 会话接入项目管理面板",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「Claude Code 会话接入项目管理面板」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-本机更新：气泡让位-+-Claude-接入",
+      "label": "本机更新：气泡让位 + Claude 接入",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「本机更新：气泡让位 + Claude 接入」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-major-git",
+      "label": "Git 基线与远端对账",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「Git 基线与远端对账」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-major-pack",
+      "label": "Windows 打包与可选组件",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「Windows 打包与可选组件」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-major-tools",
+      "label": "工具识别、模型与额度",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「工具识别、模型与额度」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-major-pet",
+      "label": "桌宠立绘、气泡与子 Agent",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「桌宠立绘、气泡与子 Agent」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-major-project",
+      "label": "项目管理、面板与驾驶舱",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「项目管理、面板与驾驶舱」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-major-handoff",
+      "label": "转接、接手与技能",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「转接、接手与技能」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-major-core",
+      "label": "共享配置、设置与启动迁移",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「共享配置、设置与启动迁移」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-major-onboarding",
+      "label": "验收页与首次使用引导",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「验收页与首次使用引导」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-major-delivery",
+      "label": "版本整合、回归和交付",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「版本整合、回归和交付」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-major-tools-r1",
+      "label": "工具识别、模型与额度（改派）",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「工具识别、模型与额度（改派）」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-zcode-idle-memory",
+      "label": "核对 ZCode 空闲内存",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「核对 ZCode 空闲内存」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-v200-local-upgrade",
+      "label": "本机升级 ToolPerch 2.0.0 并测占用",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「本机升级 ToolPerch 2.0.0 并测占用」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-wireless-mouse-lag",
+      "label": "只读排查无线鼠标卡顿",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「只读排查无线鼠标卡顿」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-v200-desktop-hit-test",
+      "label": "修复桌宠透明窗口拦截桌面点击",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「修复桌宠透明窗口拦截桌面点击」：只在写集内改代码，有事先问上级。"
+    },
+    {
+      "id": "w-m-v200-hit-test-cost",
+      "label": "合并桌宠重复命中查询与 IPC",
+      "role": "L3_executor",
+      "parentId": "pm",
+      "state": "ready",
+      "promptHint": "你是执行会话「合并桌宠重复命中查询与 IPC」：只在写集内改代码，有事先问上级。"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "scannedAt": "2026-12-03T09:10:46.967Z",
+  "summary": "ai-pet：顶层 archive、assets、build、docs、out、scripts；文件约 400",
+  "top": [
+    "archive",
+    "assets",
+    "build",
+    "docs",
+    "out",
+    "scripts"
+  ],
+  "fileCount": 400,
+  "testFiles": 0,
+  "gaps": [
+    {
+      "id": "scan-tests",
+      "note": "未发现测试文件"
+    }
+  ]
+}
