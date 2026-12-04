@@ -1201,7 +1201,7 @@ test('disabled relay hosts disappear before rail and cockpit render', () => {
 });
 
 test('rail tooltips are hoverable, dwell before switching and never share the main bubble slot', () => {
-  assert.match(charRailHtml, /id="tip" class="tip" role="tooltip" hidden/);
+  assert.match(charRailHtml, /id="tip" class="tip" role="group" aria-label="宿主详情" hidden/);
   // 卡片可悬停，指针从头像移到卡片上不会把卡片弄丢。
   assert.match(charRailCss, /\.tip \{[\s\S]*?pointer-events: auto;/);
   // 主泡 / 工单卡 / 悬停卡各占一层；层叠时只留最贴近头像那层的尾巴。
@@ -1212,11 +1212,11 @@ test('rail tooltips are hoverable, dwell before switching and never share the ma
   assert.match(charRailCss, /\.bubbles\[data-list="1"\] \.bubble::after \{ display: none; \}/);
   // 选中头像的工单卡：白底就是内容盒（max-content），贴着头像定位，不再铺满整条。
   assert.match(charRailCss, /\.list \{[\s\S]*?position: absolute; bottom: 7px;[\s\S]*?width: max-content; max-width: min\(300px, 100%\)/);
-  assert.match(charRailJs, /function positionList\(\)/);
+  assert.match(charRailJs, /function positionList\(geo\)/);
   assert.match(charRailJs, /function reserveListWidth\(\)/);
   assert.match(charRailJs, /rail\.style\.minWidth = \(width \+ 12\) \+ 'px'/);
   assert.match(charRailJs, /wrap\.dataset\.list = '1'/);
-  assert.match(charRailJs, /function renderList\(\)[\s\S]*?const changed = signature !== listSignature;[\s\S]*?if \(changed\) listNatural = measureListNatural\(\);/);
+  assert.match(charRailJs, /function renderList\(\)[\s\S]*?const changed = signature !== listSignature;[\s\S]*?listNaturalPending = true;/);
   // 驻留/离开缓冲，鼠标轻移和跨 4px 间隙不会来回闪。
   assert.match(charRailJs, /const TIP_SHOW_MS = 160;/);
   assert.match(charRailJs, /const TIP_HIDE_MS = 260;/);
