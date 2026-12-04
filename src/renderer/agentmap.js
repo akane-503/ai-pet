@@ -309,13 +309,53 @@
 
     const NODE_W = 280, COL_GAP = 76, SIB_GAP = 18;
     // 量宽高会强制 reflow，所以只在必要时量一次：首次布局、节点展开/收起后、字体就绪后。
+    // T-087：展开/收起只量被标记的那一张卡片（markDirtyNode），不再整图读 offsetWidth/offsetHeight。
+    dirtyNodes = null;
     let measured = false;
     function measure() {
-      for (const n of all) {
+      const targets = dirtyNodes ? [...dirtyNodes] : all;
+      for (const n of targets) {
         n.w = n.el.offsetWidth || NODE_W;
         n.h = n.el.offsetHeight || 0;
       }
+      dirtyNodes = null;
       measured = true;
+    }
+    // 连线元素只建一次；之后每次 layout 只改真正变了的 d / class，不再整块 replaceChildren。
+    const linkEls = new Map();
+    let arrowReady = false;
+    function syncLinks(colX, colW) {
+      if (!arrowReady) {
+        // 箭头指向执行方向；有任务在跑的连线虚线、完成的连线实线变绿
+        const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+        const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
+        marker.setAttribute('id', 'mm-arrow'); marker.setAttribute('viewBox', '0 0 8 8');
+        marker.setAttribute('refX', 6.5); marker.setAttribute('refY', 4); marker.setAttribute('markerWidth', 7); marker.setAttribute('markerHeight', 7);
+        marker.setAttribute('orient', 'auto-start-reverse');
+        const arrowPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        arrowPath.setAttribute('d', 'M0,0.8 L7,4 L0,7.2 z'); arrowPath.setAttribute('class', 'mm-arrow-head');
+        marker.append(arrowPath); defs.append(marker); svg.append(defs);
+        arrowReady = true;
+      }
+      for (const n of all) {
+        if (!n.parent || !n.parent.el) continue;
+        // 起点用父节点实测宽度，终点用本列实测列宽，连线不会穿进节点里。
+        const px = colX.get(n.parent.depth) + (n.parent.w || colW.get(n.parent.depth)), py = n.parent.cy;
+        const cx = colX.get(n.depth) - 3, cy = n.cy, mid = (px + cx) / 2;
+        const d = `M ${px} ${py} C ${mid} ${py}, ${mid} ${cy}, ${cx} ${cy}`;
+        const st = n.state || 'idle';
+        const cls = st === 'working' || st === 'ready' ? 'lk-active'
+          : st === 'blocked' ? 'lk-blocked' : st === 'done' ? 'lk-done' : 'lk-idle';
+        let path = linkEls.get(n);
+        if (!path) {
+          path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          path.setAttribute('marker-end', 'url(#mm-arrow)');
+          linkEls.set(n, path);
+          svg.append(path);
+        }
+        if (path.getAttribute('d') !== d) path.setAttribute('d', d);
+        if (path.getAttribute('class') !== cls) path.setAttribute('class', cls);
+      }
     }
     function layout(remeasure) {
       if (!measured || remeasure) measure();
@@ -338,35 +378,17 @@
       for (const r of roots) place(r);
       for (const n of all) if (n.cy === undefined) { n.cy = cursor + n.h / 2; cursor += n.h + SIB_GAP; }
       for (const n of all) {
-        n.el.style.left = colX.get(n.depth) + 'px';
-        n.el.style.top = Math.max(8, n.cy - n.h / 2) + 'px';
+        const left = colX.get(n.depth) + 'px';
+        const top = Math.max(8, n.cy - n.h / 2) + 'px';
+        if (n.el.style.left !== left) n.el.style.left = left;
+        if (n.el.style.top !== top) n.el.style.top = top;
       }
-      graph.style.width = x + 'px';
-      graph.style.height = cursor + 'px';
-      svg.setAttribute('width', x); svg.setAttribute('height', cursor);
-      svg.replaceChildren();
-      // 箭头指向执行方向；有任务在跑的连线虚线、完成的连线实线变绿
-      const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
-      const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
-      marker.setAttribute('id', 'mm-arrow'); marker.setAttribute('viewBox', '0 0 8 8');
-      marker.setAttribute('refX', 6.5); marker.setAttribute('refY', 4); marker.setAttribute('markerWidth', 7); marker.setAttribute('markerHeight', 7);
-      marker.setAttribute('orient', 'auto-start-reverse');
-      const arrowPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      arrowPath.setAttribute('d', 'M0,0.8 L7,4 L0,7.2 z'); arrowPath.setAttribute('class', 'mm-arrow-head');
-      marker.append(arrowPath); defs.append(marker); svg.append(defs);
-      for (const n of all) {
-        if (!n.parent || !n.parent.el) continue;
-        // 起点用父节点实测宽度，终点用本列实测列宽，连线不会穿进节点里。
-        const px = colX.get(n.parent.depth) + (n.parent.w || colW.get(n.parent.depth)), py = n.parent.cy;
-        const cx = colX.get(n.depth) - 3, cy = n.cy, mid = (px + cx) / 2;
-        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        path.setAttribute('d', `M ${px} ${py} C ${mid} ${py}, ${mid} ${cy}, ${cx} ${cy}`);
-        path.setAttribute('marker-end', 'url(#mm-arrow)');
-        const st = n.state || 'idle';
-        path.setAttribute('class', st === 'working' || st === 'ready' ? 'lk-active'
-          : st === 'blocked' ? 'lk-blocked' : st === 'done' ? 'lk-done' : 'lk-idle');
-        svg.append(path);
-      }
+      const gw = x + 'px', gh = cursor + 'px';
+      if (graph.style.width !== gw) graph.style.width = gw;
+      if (graph.style.height !== gh) graph.style.height = gh;
+      if (svg.getAttribute('width') !== String(x)) svg.setAttribute('width', x);
+      if (svg.getAttribute('height') !== String(cursor)) svg.setAttribute('height', cursor);
+      syncLinks(colX, colW);
     }
     layout();
     lastLayout = layout;
@@ -668,12 +690,18 @@
     return sect;
   }
 
+  // ───────────── T-087：读取防串 + 不闪白 ─────────────
+  // 连点「读取」时只有最后一次请求的结果会被采纳；过期响应直接丢弃（与 moduletree.js 一致）。
+  let readSeq = 0;
+
   async function renderMap() {
+    const request = ++readSeq;
     const host = $('#map-view');
     const liveHost = $('#live-view');
     const graphHost = $('#graph-view');
     const quotaHost = $('#quota-view');
     const receptionHost = $('#reception-view');
+    const meta = $('#map-meta');
     const root = $('#map-root').value.trim();
     if (!root) {
       host.replaceChildren();
@@ -682,11 +710,17 @@
       quotaHost.replaceChildren();
       receptionHost.replaceChildren();
       const p = document.createElement('p'); p.className = 'hint';
-      p.textContent = '填项目目录后读取，或点「自动识别当前项目」。'; host.append(p); return;
+      p.textContent = '填项目目录后读取，或点「自动识别当前项目」。'; host.append(p);
+      if (meta) meta.textContent = '';
+      return;
     }
-    host.textContent = '正在读取控制面…';
+    // 读取期间保留上一帧内容：不先清空容器（不再「空白然后填充」），只标 aria-busy，
+    // 进度写进 role="status" 的 #map-meta，读屏能播报。
+    host.setAttribute('aria-busy', 'true');
+    if (meta) meta.textContent = '正在读取控制面…';
     try {
       const view = await window.projectPanel.read(root);
+      if (request !== readSeq) return;
       try { localStorage.setItem(agentsKey, root); } catch {}
       // 思维导图区保持原样；图谱区、在途区与 T-077 的两个新区都是新增块，与它并存。
       host.replaceChildren(agentsGraph(view));
@@ -694,10 +728,18 @@
       graphHost.replaceChildren(gitGraphSection(view));
       quotaHost.replaceChildren(quotaSection(view));
       receptionHost.replaceChildren(receptionSection(view));
-      const meta = $('#map-meta');
-      if (meta) meta.textContent = `${view.name || ''} · 读取于 ${new Date().toLocaleTimeString()}`
-        + (view.gitGraph && view.gitGraph.cached ? ' · 图谱为 60 秒内缓存，未重新读取 git' : '');
-    } catch (e) { host.textContent = '读取失败：' + e.message; }
+      if (meta) {
+        const graph = view.gitGraph;
+        meta.textContent = `${view.name || ''} · 读取于 ${new Date().toLocaleTimeString()}`
+          + (graph && graph.cached ? ' · 图谱为 60 秒内缓存，未重新读取 git' : '');
+      }
+    } catch (e) {
+      if (request !== readSeq) return;
+      host.textContent = '读取失败：' + e.message;
+      if (meta) meta.textContent = '读取失败';
+    } finally {
+      if (request === readSeq) host.setAttribute('aria-busy', 'false');
+    }
   }
 
   $('#map-read').addEventListener('click', renderMap);
