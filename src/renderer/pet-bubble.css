@@ -16,13 +16,20 @@
   font-weight: 500;
   line-height: 1.36;
   margin-top: 0;
+  /* T-073：额度用尽提醒的「状态 + 恢复途径」按行排，来源/状态/操作三层不混在一段里 */
+  white-space: pre-line;
   text-wrap: balance;
 }
+.bubble.notice .amount strong { font-weight: 700; }
 .bubble.notice .hint {
   max-width: 79%;
   margin-inline: auto;
   font-size: calc(var(--u) * 46);
   line-height: 1.24;
+}
+/* T-073：弱提示仍是最弱一档，但不再淡到读不出来 */
+.bubble #text > .hint {
+  color: color-mix(in srgb, var(--pet-ink-soft) 46%, var(--pet-ink-strong));
 }
 .bubble #text > * {
   width: 100%;
@@ -244,3 +251,106 @@
   filter: none;
   background: color-mix(in srgb, var(--line) 16%, white);
 }
+
+/* ==================================================================== *
+ * T-073 操作控件统一口径：菜单按钮与交接按钮共用同一套边框 / 圆角 / 字号 /
+ * 间距 / 角色配色；交接按钮改为「图标 + 单词级提示」，完整文案留给 aria-label。
+ * 颜色一律走 --line / --text / --hint 与 pet 令牌，不写裸色值。
+ * ==================================================================== */
+.root {
+  --action-border-width: max(1px, calc(var(--u) * 4));
+  --action-radius: 999px;
+  --action-pad: calc(var(--u) * 8) calc(var(--u) * 16);
+  --action-gap: calc(var(--u) * 10);
+  --action-font: calc(var(--u) * 39);
+  --action-icon-size: calc(var(--u) * 40);
+  --action-shadow: 0 calc(var(--u) * 4) calc(var(--u) * 12) color-mix(in srgb, var(--line) 12%, transparent);
+  --action-border: color-mix(in srgb, var(--line) 45%, var(--pet-surface));
+  --action-ink: var(--line);
+  --action-idle: color-mix(in srgb, var(--hint) 18%, var(--pet-surface));
+  --action-highlight: color-mix(in srgb, var(--line) 12%, var(--pet-surface));
+  --action-hover: color-mix(in srgb, var(--text) 20%, var(--pet-surface));
+}
+
+/* 菜单按钮：沿用角色配色（描边 --line、底色 --hint、悬停 --text），不再是一块纯 --line */
+.root .menu-btn {
+  border: var(--action-border-width) solid var(--action-border);
+  border-radius: var(--action-radius);
+  background: var(--action-idle);
+  box-shadow: var(--action-shadow);
+  color: var(--action-ink);
+  transition: opacity var(--dur-quick) ease, background var(--dur-quick) ease, border-color var(--dur-quick) ease;
+}
+.root .menu-btn span { background: var(--line); }
+.root .menu-btn:hover {
+  background: var(--action-hover);
+  border-color: var(--action-ink);
+  box-shadow: var(--action-shadow);
+}
+.root.menu-open .menu-btn { background: var(--action-highlight); }
+
+/* 交接按钮：与菜单按钮同一套边框 / 圆角 / 字号 / 间距 */
+.bubble .handoff-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--u) * 8);
+  padding: var(--action-pad);
+  border: var(--action-border-width) solid var(--action-border);
+  border-radius: var(--action-radius);
+  background: var(--action-idle);
+  color: var(--action-ink);
+  box-shadow: var(--action-shadow);
+  /* 可见文案走 ::after（data-label 短词）；真实文本留在 DOM 里供 aria-label 使用 */
+  font-size: 0;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+.bubble .handoff-actions button::after {
+  content: attr(data-label);
+  font-size: var(--action-font);
+  font-weight: 600;
+  line-height: 1.15;
+  white-space: pre-line;
+  text-align: center;
+}
+.bubble .handoff-actions button:hover:not(:disabled) {
+  transform: none;
+  filter: none;
+  background: var(--action-hover);
+  border-color: var(--action-ink);
+}
+
+/* 图标：mask 着色跟随 currentColor，不新增图片资源 */
+#handoff-copy {
+  --action-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='8' y='8' width='12' height='12' rx='2'/%3E%3Cpath d='M16 4H6a2 2 0 0 0-2 2v10'/%3E%3C/svg%3E");
+}
+#handoff-copy[data-label="已复制"] {
+  --action-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 4 4L19 6'/%3E%3C/svg%3E");
+}
+#handoff-return {
+  --action-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 7-5 5 5 5m-5-5h10a5 5 0 0 1 5 5v2'/%3E%3C/svg%3E");
+}
+#handoff-open {
+  --action-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 5h5v5M19 5l-8 8M18 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4'/%3E%3C/svg%3E");
+}
+#handoff-cancel {
+  --action-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round'%3E%3Cpath d='m7 7 10 10m0-10L7 17'/%3E%3C/svg%3E");
+}
+#handoff-close {
+  --action-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 10 6 6 6-6'/%3E%3C/svg%3E");
+}
+.bubble .handoff-actions button::before {
+  content: "";
+  display: block;
+  flex: none;
+  width: var(--action-icon-size);
+  height: var(--action-icon-size);
+  background: currentColor;
+  mask: var(--action-icon, none) center / contain no-repeat;
+  pointer-events: none;
+}
+.bubble .handoff-actions button:not([data-label])::before,
+.bubble .handoff-actions button[data-label=""]::before { display: none; }
+/* 没有图标映射的按钮（自定义文案）退化为纯文字，不留空位 */
+.bubble .handoff-actions button:not(:is(#handoff-copy, #handoff-return, #handoff-open, #handoff-cancel, #handoff-close))::before { display: none; }

@@ -16,8 +16,20 @@
   const textLines = [amount, label, hint];
   const handoffLines = [detail, heading, target];
   const fontScales = [0.95, 0.89, 0.83, 0.77, 0.71, 0.65, 0.6];
+  // T-073：可读下限。到下限仍放不下就换行 / 省略，绝不把数字或正文缩到看不清。
+  const MIN_SCALE = 0.6;
+  // T-073：可见标签收敛到单词级；完整文案留在 textContent 与 aria-label 里。
+  const ACTION_LABELS = new Map([
+    ['复制指令', '复制'],
+    ['复制给原 AI', '复制给\n原 AI'],
+    ['已复制', '已复制'],
+    ['已交回', '交回'],
+    ['去验收', '验收'],
+    ['取消', '取消'],
+    ['收起', '收起'],
+  ]);
 
-  function fitSingleLine(element, minimumScale) {
+  function fitSingleLine(element, minimumScale, allowWrap = true) {
     element.style.removeProperty('font-size');
     element.style.removeProperty('white-space');
     const style = getComputedStyle(element);
@@ -28,7 +40,9 @@
     if (!available || natural <= available) return;
     const scale = Math.max(minimumScale, (available - 1) / natural);
     element.style.fontSize = parseFloat(style.fontSize) * scale + 'px';
-    if (element.scrollWidth > available) element.style.whiteSpace = 'normal';
+    // 到下限仍放不下：改为换行（配合 -webkit-line-clamp 的省略号），不再继续缩。
+    // 小云朵（puff）只有一行高度，换行会被裁掉，改为交给 CSS 的 text-overflow 省略。
+    if (element.scrollWidth > available && allowWrap) element.style.whiteSpace = 'normal';
   }
 
   function safeHeight(content, shape, unit) {
@@ -98,19 +112,10 @@
       if (fits()) return scale;
     }
 
-    // Long announcements can need a smaller size than the normal tiers.
-    let low = 0.05;
-    let high = fontScales.at(-1);
-    setScale(low);
-    if (!fits()) return 0;
-    for (let i = 0; i < 7; i++) {
-      const scale = (low + high) / 2;
-      setScale(scale);
-      if (fits()) low = scale;
-      else high = scale;
-    }
-    setScale(low);
-    return low;
+    // T-073：到下限（0.6）仍放不下就不再往 0.05 缩字号——那样会把正文缩成看不清的一行。
+    // 保持下限字号，交给 limitExtremeCopy 按行裁剪（省略号），完整文案留在 title 里。
+    setScale(MIN_SCALE);
+    return 0;
   }
 
   function limitExtremeCopy(content, priority, budget) {
@@ -129,13 +134,14 @@
     }
   }
 
-  // 样式变体靠 data-label 换短文案、靠 data-count 选弧线；与开关状态无关，随时保持最新
+  // 样式变体靠 data-label 换短文案、靠 data-count 选弧线；与开关状态无关，随时保持最新。
+  // 只读 textContent / hidden，不触发布局，滚动期间也能安全刷新。
   function markActions() {
     actions.dataset.count = actionButtons.filter((button) => !button.hidden).length;
     for (const button of actionButtons) {
       const label = button.textContent;
       button.setAttribute('aria-label', label);
-      button.dataset.label = label === '复制指令' ? '复制' : label === '复制给原 AI' ? '复制给\n原 AI' : label;
+      button.dataset.label = ACTION_LABELS.get(label) || label;
     }
   }
 
@@ -152,9 +158,10 @@
     for (const element of priority) {
       element.style.removeProperty('--bubble-lines');
       const minimum = element === label || element === hint ? 0.66 : 0.76;
-      fitSingleLine(element, element === amount && numeric ? 0 : minimum);
+      // T-073：数值文本同样受可读下限约束（原为 0，长数字会被缩到接近 0px）。
+      fitSingleLine(element, element === amount && numeric ? MIN_SCALE : minimum);
     }
-    if (bubble.classList.contains('compact')) fitSingleLine(puff, 0);
+    if (bubble.classList.contains('compact')) fitSingleLine(puff, MIN_SCALE, false);
     const shape = isHandoff ? handoffShape : normalShape;
     const scale = fitCopy(content, priority, shape);
     if (!scale) limitExtremeCopy(content, priority, safeHeight(content, shape, unit));
@@ -165,15 +172,29 @@
   }
 
   let frame = 0;
+  // T-073（C2）：金额滚动的 700ms 里每帧都会改写 #l2 的文本，MutationObserver 的
+  // characterData 观察会把每一帧都变成一次 fitBubble → fitCopy（最多 14 轮强制同步布局）。
+  // 滚动期间直接跳过；开始前已由文本变更排过一次，结束后由 resume() 补一次。
+  let rolling = false;
   function scheduleFit() {
-    if (frame) return;
+    if (frame || rolling) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
       fitBubble();
     });
   }
 
-  new MutationObserver(scheduleFit).observe(bubble, {
+  window.PetBubbleFit = {
+    suspend() { rolling = true; },
+    resume() {
+      if (!rolling) return;
+      rolling = false;
+      if (frame) { cancelAnimationFrame(frame); frame = 0; }
+      fitBubble();
+    },
+  };
+
+  new MutationObserver(() => { markActions(); scheduleFit(); }).observe(bubble, {
     attributes: true, attributeFilter: ['class', 'hidden', 'src'],
     childList: true, characterData: true, subtree: true
   });
