@@ -1,7 +1,7 @@
 {
   "name": "ai-pet",
   "productName": "ToolPerch",
-  "version": "2.0.6",
+  "version": "2.0.7",
   "description": "ToolPerch: Windows desktop quota monitor with optional extensions",
   "main": "src/main/main.js",
   "private": true,
