@@ -358,3 +358,264 @@ test('the 30 second poll pauses while hidden and refreshes once on becoming visi
   run.document.dispatch('visibilitychange');
   assert.equal(run.intervals.size, 1, '任何时刻只保留一个定时器');
 });
+
+/* ================================================================== *
+ * T-085 面板驾驶舱增量渲染 / 按钮重排 / 拉开模式 / 占用 / 可达性（只追加，D-022）
+ *
+ * 复用上方 boot() 的节点级 mock DOM（stats 计 nodeWrites / innerHtmlWrites /
+ * attrWrites）。驾驶舱桥 window.cockpit 在 boot 之后注入即可：readCockpit 运行时才
+ * 读 window.cockpit，同一个对象引用，所以后注入也能被 vm 内代码看到。
+ * ================================================================== */
+const cockpitCard = (id, lane, title) => ({
+  source: 'pm', id, lane, title,
+  summary: '结论', gap: '无', badges: [], hostLabel: 'manager', lastActivityLabel: '刚提交',
+  worktreeName: 'task/' + id, stageLabel: '进行中', branch: 'task/' + id, head: 'abc1234',
+  landedLabel: '未合入', laneLabel: '进行中', lineage: { merged: false },
+  ack: null, canAck: false, needsHuman: false,
+  deliverablePath: null, deliverable: '—', run: null, worktree: 'C:/wt/' + id, lastActivityAt: null, evidenceAt: null,
+});
+const cockpitModel = () => ({
+  project: { name: 'Fixture' },
+  empty: false,
+  summary: { headline: '六条泳道都已读' },
+  sources: { pm: 'ok', legacy: 'ok', git: 'ok' },
+  external: [],
+  lanes: [
+    { key: 'confirm', label: '待确认', count: 1, items: [cockpitCard('T-1', 'confirm', '验收样例')] },
+    { key: 'working', label: '进行中', count: 1, items: [cockpitCard('T-2', 'working', '干活样例')] },
+    { key: 'review', label: '待验收', count: 0, items: [] },
+    { key: 'queued', label: '排队', count: 0, items: [] },
+    { key: 'landed', label: '已落地', count: 0, items: [] },
+    { key: 'blocked', label: '卡住', count: 0, items: [] },
+  ],
+  worktrees: { summary: { total: 0, cleanable: 0 }, groups: [] },
+});
+function bootCockpit(model) {
+  const run = boot();
+  const m = model || cockpitModel();
+  run.window.cockpit = {
+    read: async () => m,
+    open: async () => true,
+    ack: async () => ({ model: m }),
+    openAcceptanceDeliverable: async () => true,
+  };
+  return run;
+}
+async function renderCockpitOnce(run, root) {
+  run.document.querySelector('#project-root').value = root || 'C:/fixture/control';
+  run.document.querySelector('#project-form').fire('submit', { preventDefault() {} });
+  await flush(); await flush();
+}
+function cockpitTree(run) {
+  const results = run.document.querySelector('#project-results');
+  const scroll = results.children.find((n) => n.className === 'cp-scroll');
+  const lanes = scroll.children.find((n) => n.className === 'cp-lanes');
+  return { results, scroll, lanes };
+}
+function cockpitCards(run) {
+  const out = [];
+  for (const section of cockpitTree(run).lanes.children) {
+    if (section.__cp && section.__cp.cards) for (const node of section.__cp.cards.children) out.push(node);
+  }
+  return out;
+}
+const cardTitle = (node) => node.children[0].children[2].textContent;
+
+test('T-085 cockpit re-renders the same payload with zero DOM writes and keeps node identity', async () => {
+  const run = bootCockpit();
+  await renderCockpitOnce(run);
+  const before = cockpitCards(run);
+  assert.equal(before.length, 2, '六泳道里两张卡');
+  const stats = snapshotStats(run.stats);
+  assert.ok(stats.nodeWrites > 0, '首帧本来就要建节点');
+
+  await renderCockpitOnce(run);
+
+  assert.equal(run.stats.nodeWrites, stats.nodeWrites, '相同驾驶舱数据不得增删/移动任何节点');
+  assert.equal(run.stats.attrWrites, stats.attrWrites, '相同驾驶舱数据不得重写任何属性');
+  assert.equal(run.stats.innerHtmlWrites, stats.innerHtmlWrites, '相同驾驶舱数据不得重写 innerHTML');
+  const after = cockpitCards(run);
+  assert.equal(after.length, before.length);
+  after.forEach((node, i) => assert.equal(node, before[i], '第 ' + i + ' 张卡节点身份必须不变（没有整树重建）'));
+});
+
+test('T-085 cockpit patches only the changed card and reuses its node', async () => {
+  const model = cockpitModel();
+  const run = bootCockpit(model);
+  await renderCockpitOnce(run);
+  const before = cockpitCards(run);
+  const t2 = before.find((n) => n.dataset.id === 'T-2');
+  const t1 = before.find((n) => n.dataset.id === 'T-1');
+  assert.ok(t1 && t2);
+
+  model.lanes[1].items[0].title = '改过标题';
+  await renderCockpitOnce(run);
+
+  const after = cockpitCards(run);
+  const t2After = after.find((n) => n.dataset.id === 'T-2');
+  const t1After = after.find((n) => n.dataset.id === 'T-1');
+  assert.equal(t2After, t2, '改过的卡也复用原节点，只换内部');
+  assert.equal(t1After, t1, '没改的卡节点身份不变');
+  assert.equal(cardTitle(t2After), '改过标题');
+  assert.equal(cardTitle(t1After), '验收样例', '没改的卡内容一字不动');
+});
+
+test('T-085 cockpit adds and removes cards one node at a time', async () => {
+  const model = cockpitModel();
+  const run = bootCockpit(model);
+  await renderCockpitOnce(run);
+  const before = cockpitCards(run);
+
+  model.lanes[0].items.push(cockpitCard('T-3', 'confirm', '新增样例'));
+  model.lanes[0].count = 2;
+  await renderCockpitOnce(run);
+  const grown = cockpitCards(run);
+  assert.equal(grown.length, 3);
+  assert.equal(grown[0], before[0], '已有卡不被替换');
+
+  model.lanes[0].items = model.lanes[0].items.filter((c) => c.id !== 'T-1');
+  model.lanes[0].count = 1;
+  await renderCockpitOnce(run);
+  const shrunk = cockpitCards(run);
+  assert.equal(shrunk.length, 2, '摘掉一张卡就少一个节点');
+  assert.equal(shrunk[0].dataset.id, 'T-3');
+  assert.equal(shrunk[0], grown[1], '留下的节点身份不变');
+});
+
+test('T-085 cockpit keeps open state, scrollTop and focus when another lane changes', async () => {
+  const model = cockpitModel();
+  const run = bootCockpit(model);
+  await renderCockpitOnce(run);
+  const { scroll } = cockpitTree(run);
+  const t1 = cockpitCards(run).find((n) => n.dataset.id === 'T-1');
+  t1.open = true;
+  scroll.scrollTop = 123;
+  const summary = t1.children[0];
+  summary.focus();
+  assert.equal(run.stats.focused, summary);
+
+  // 改的是另一条泳道的卡，重渲染应该只 patch 那一处，T-1 的展开态 / 滚动 / 焦点全都不丢。
+  model.lanes[1].items[0].title = '改的是另一张卡';
+  await renderCockpitOnce(run);
+
+  const t1After = cockpitCards(run).find((n) => n.dataset.id === 'T-1');
+  assert.equal(t1After, t1, '没改的卡节点身份不变');
+  assert.equal(t1After.open, true, '展开态跨渲染存活');
+  assert.equal(cockpitTree(run).scroll.scrollTop, 123, '滚动位置跨渲染存活');
+  assert.equal(run.stats.focused, summary, '焦点跨渲染存活');
+});
+
+test('T-085 readCockpit keeps the previous frame while reading and never leaves it blank', async () => {
+  const model = cockpitModel();
+  const run = bootCockpit(model);
+  await renderCockpitOnce(run);
+  const results = run.document.querySelector('#project-results');
+  assert.ok(results.children.length > 0, '首帧已渲染');
+
+  // 第二次读取挂起：await 之前不得清空上一帧。
+  let resolveRead;
+  run.window.cockpit.read = () => new Promise((resolve) => { resolveRead = resolve; });
+  run.document.querySelector('#project-form').fire('submit', { preventDefault() {} });
+  await flush();
+  assert.ok(results.children.length > 0, '读取期间保留上一帧，不闪白');
+
+  // 读取途中 root 被改：提前 return 也不得留下空白容器。
+  run.document.querySelector('#project-root').value = 'C:/other';
+  resolveRead(model);
+  await flush(); await flush();
+  assert.ok(results.children.length > 0, 'root 变化提前返回时容器不为空');
+});
+
+test('T-085 cockpit first screen renders the view switcher with tree / map / big-map entries', async () => {
+  const run = bootCockpit();
+  await renderCockpitOnce(run);
+  const results = run.document.querySelector('#project-results');
+  const tabs = results.children.find((n) => n.className === 'pm-viewtabs');
+  assert.ok(tabs, '驾驶舱首屏应有视图切换条');
+  const ids = tabs.children.map((n) => n.id);
+  assert.ok(ids.includes('project-mode-cockpit'));
+  assert.ok(ids.includes('project-mode-tree'), '任务树入口在驾驶舱可见');
+  assert.ok(ids.includes('project-mode-map'), '架构图入口在驾驶舱可见');
+  assert.ok(ids.includes('project-open-agentmap'), '大图（Agent 架构独立窗）入口在驾驶舱可见');
+});
+
+test('T-085 quit is a two-step confirm and never quits on the first click', () => {
+  const run = boot();
+  const quitBtn = run.document.querySelector('#quit-btn');
+  const quitCancel = run.document.querySelector('#quit-cancel');
+  quitBtn.dataset.act = 'quit';
+  const clickQuit = () => run.document.dispatch('click', { target: { closest: () => quitBtn } });
+
+  clickQuit();
+  assert.ok(!run.sends.some((s) => s.ch === 'quit'), '第一次点击不得直接退出');
+  assert.equal(quitBtn.textContent, '确认退出');
+  assert.equal(quitCancel.hidden, false, '取消按钮随之出现');
+
+  clickQuit();
+  assert.ok(run.sends.some((s) => s.ch === 'quit'), '确认后才真正退出');
+});
+
+test('T-085 render() writes nothing and reads no layout on an identical payload', () => {
+  const run = boot();
+  const reads = { scrollWidth: 0, clientWidth: 0, scrollHeight: 0 };
+  const lb = run.document.querySelector('#launch-btn');
+  const panel = run.document.querySelector('.panel');
+  Object.defineProperty(lb, 'scrollWidth', { get() { reads.scrollWidth++; return 100; }, configurable: true });
+  Object.defineProperty(lb, 'clientWidth', { get() { reads.clientWidth++; return 100; }, configurable: true });
+  Object.defineProperty(panel, 'scrollHeight', { get() { reads.scrollHeight++; return 300; }, configurable: true });
+  let setPropertyCalls = 0;
+  const de = run.document.documentElement;
+  de.style.setProperty = () => { setPropertyCalls++; };
+
+  run.emit('data', data());
+  assert.equal(setPropertyCalls, 3, '首帧写三个根变量');
+  assert.equal(reads.scrollWidth, 1, '首帧只量一次启动按钮');
+  assert.equal(reads.clientWidth, 1);
+  const stats = snapshotStats(run.stats);
+  const layoutAfterFirst = { ...reads };
+  assert.ok(stats.nodeWrites > 0, '首帧本来就要建节点');
+
+  run.emit('data', data());
+
+  assert.equal(run.stats.nodeWrites, stats.nodeWrites, '相同 payload 不增删节点');
+  assert.equal(run.stats.attrWrites, stats.attrWrites, '相同 payload 不重写属性');
+  assert.equal(run.stats.innerHtmlWrites, stats.innerHtmlWrites, '相同 payload 不重写 innerHTML');
+  assert.equal(setPropertyCalls, 3, '相同 payload 不再写根变量');
+  assert.equal(reads.scrollWidth, layoutAfterFirst.scrollWidth, '不再读 scrollWidth（无强制同步布局）');
+  assert.equal(reads.clientWidth, layoutAfterFirst.clientWidth, '不再读 clientWidth');
+  assert.equal(reads.scrollHeight, layoutAfterFirst.scrollHeight, '不再读 scrollHeight');
+});
+
+test('T-085 render() does not fight a scale slider the user is dragging', () => {
+  const run = boot();
+  run.emit('data', data());
+  const scaleEl = run.document.querySelector('[data-cfg=scale]');
+  assert.equal(scaleEl.value, '1');
+
+  scaleEl.value = '1.5'; // 用户拖到 150%
+  run.document.dispatch('input', { target: { dataset: { cfg: 'scale' }, value: '1.5' } });
+  assert.equal(run.document.querySelector('#scale-val').textContent, '150%');
+
+  run.emit('data', data()); // 推送里的 scale 还是 1
+  assert.equal(scaleEl.value, '1.5', '用户拖动的值不被推送抢回');
+  assert.equal(run.document.querySelector('#scale-val').textContent, '150%');
+});
+
+test('T-085 claim rows are keyboard reachable and fire gift:claim on Enter/Space', () => {
+  const run = boot();
+  const d = data();
+  d.giftClaims = [{ key: 'c1', kind: 'gift', providerName: 'Kimi', label: '套餐', remaining: 100, resetsAt: null }];
+  run.emit('data', d);
+  const info = run.document.querySelector('#info');
+  const claim = info.children.find((n) => String(n.className).indexOf('claim') >= 0);
+  assert.ok(claim, '有领取行');
+  assert.equal(claim.getAttribute('role'), 'button');
+  assert.equal(claim.getAttribute('tabindex'), '0');
+
+  const fake = { getAttribute: (name) => name === 'role' ? 'button' : null, dataset: { claim: 'c1' } };
+  run.document.dispatch('keydown', { key: 'Enter', target: { closest: () => fake }, preventDefault() {} });
+  assert.ok(run.sends.some((s) => s.ch === 'gift:claim' && s.p === 'c1'), 'Enter 触发 gift:claim');
+
+  run.document.dispatch('keydown', { key: ' ', target: { closest: () => fake }, preventDefault() {} });
+  assert.equal(run.sends.filter((s) => s.ch === 'gift:claim').length, 2, 'Space 也触发 gift:claim');
+});

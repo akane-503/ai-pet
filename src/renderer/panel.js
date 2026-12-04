@@ -40,21 +40,47 @@
   let lastCockpit = null;
   let cockpitRoot = '';
   let cockpitTarget = null;
+  // —— 只在真的变了时才写 DOM ——
+  // 数据推送最快 1 次/秒、驾驶舱轮询 30 秒一次：写一个一模一样的值同样会触发样式失效与布局，
+  // 所以所有「写文本 / 写根变量 / 写控件值」都先比较再写。
+  const setText = (el, text) => {
+    if (!el) return;
+    const next = String(text ?? '');
+    if (el.textContent === next) return;
+    el.textContent = next;
+  };
+  const rootVarSync = {};
+  const setRootVar = (name, value) => {
+    const next = String(value ?? '');
+    if (rootVarSync[name] === next) return;
+    rootVarSync[name] = next;
+    document.documentElement.style.setProperty(name, next);
+  };
   // 项目锁定：按钮文案 + 来源行。锁定后 root 固定，来源行写「已锁定：…」；
   // 自动模式写「跟随最近输入 · 来源」，避免单窗口内切项目时误以为串项目。
+  // 锁定语义（本轮定稿）：锁定后 #project-root 变只读，手输不再能覆盖锁定根；
+  // 想换目录先点「解除锁定」。30 秒轮询每轮都会走到这里，所以值没变就一个字节都不写。
+  const lockSync = { on: null, text: '', title: '' };
   function applyProjectLock(locked, root) {
     if (!projectLock) return;
     const on = !!locked;
-    if (projectLock.dataset) projectLock.dataset.locked = on ? '1' : '0';
-    // 离屏测试桩只有 setAttribute；真实 DOM 同时保留 dataset 供点击回调读取。
-    if (typeof projectLock.setAttribute === 'function') {
-      projectLock.setAttribute('data-locked', on ? '1' : '0');
-      projectLock.setAttribute('aria-pressed', on ? 'true' : 'false');
-    }
-    projectLock.textContent = on ? '🔓 解除锁定' : '🔒 锁定当前项目';
-    projectLock.title = on
+    const text = on ? '🔓 解除锁定' : '🔒 锁定当前项目';
+    const title = on
       ? '已锁定：' + (root || projectRoot.value.trim())
       : '锁定当前项目，不再跟随最近真实输入';
+    if (lockSync.on !== on) {
+      lockSync.on = on;
+      if (projectLock.dataset) projectLock.dataset.locked = on ? '1' : '0';
+      // 离屏测试桩只有 setAttribute；真实 DOM 同时保留 dataset 供点击回调读取。
+      if (typeof projectLock.setAttribute === 'function') {
+        projectLock.setAttribute('data-locked', on ? '1' : '0');
+        projectLock.setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+      projectRoot.readOnly = on;
+      projectRoot.title = on ? '已锁定当前项目；解除锁定后才能改目录' : '';
+    }
+    if (lockSync.text !== text) { lockSync.text = text; projectLock.textContent = text; }
+    if (lockSync.title !== title) { lockSync.title = title; projectLock.title = title; }
   }
   const projectSourceText = (root) => projectOrigin.startsWith('已锁定')
     ? '已锁定：' + (root || projectRoot.value.trim())
@@ -82,10 +108,16 @@
     } catch {}
   };
   const canReveal = () => panelDataReady && (!projectView.open || projectSettled);
+  // 面板高度只在内容真的变了（或需要 reveal）时才重新量：量 scrollHeight 是一次强制同步布局，
+  // 1Hz 的数据推送里绝大多数帧内容一字未改，不该为此把整棵面板重排一遍。
+  let sizeDirty = true;
+  const markDirty = () => { sizeDirty = true; };
   // reveal=true 只在首次真正显示时发一次；主进程收到后才 show()，避免先露出骨架/窄面板。
   const resize = (reveal) => requestAnimationFrame(() => {
     const show = !!reveal && !panelRevealed && canReveal();
     if (show) { playPanelIn(); panelRevealed = true; }
+    if (!show && !sizeDirty) return;
+    sizeDirty = false;
     window.pet.send('panel:size', {
       h: Math.min(PANEL_MAX_H, Math.ceil(document.querySelector('.panel').scrollHeight) + 16),
       w: projectWide ? 560 : 296,
@@ -321,9 +353,9 @@
     if (!window.cockpit || !target) return;
     try {
       const ok = await window.cockpit.open({ kind, target });
-      if (!ok) projectMessage.textContent = '打不开这个位置，可能已经被移动。';
+      if (!ok) setText(projectMessage, '打不开这个位置，可能已经被移动。');
     } catch {
-      projectMessage.textContent = '打不开这个位置。';
+      setText(projectMessage, '打不开这个位置。');
     }
   }
 
@@ -413,10 +445,11 @@
       if (!result || !result.model) throw new Error('台账已写，但雷达没读回来。');
       lastCockpit = result.model;
       renderCockpit();
+      markDirty();
       resize();
-      projectMessage.textContent = decision === 'ok'
+      setText(projectMessage, decision === 'ok'
         ? '已通过 ' + card.id
-        : '已记下 ' + card.id + ' 的问题';
+        : '已记下 ' + card.id + ' 的问题');
       // 重渲染会把「通过 / 有问题」按钮一起换掉。卡片可能已经换泳道（通过→已落地、
       // 有问题→卡住）：优先把焦点放回同一张卡；找不到时把状态行变成可聚焦元素，
       // 不让焦点掉到 body，也不要跳到另一张待确认卡上。
@@ -524,6 +557,9 @@
       body.append(cpEvidence(card));
     }
     detail.append(body);
+    // 增量渲染的身份证：同一张卡（source + id）跨渲染复用这个 <details>，内容签名变了才换内部。
+    detail.__cpKey = cpKey(card);
+    detail.__cpSig = cpSig(card);
     return detail;
   }
 
@@ -596,6 +632,40 @@
     return body;
   }
 
+  // —— 驾驶舱增量渲染的身份与比对粒度 ——
+  // 三层：整体签名（数据一字未改 → 直接返回，零 DOM 写入）→ 泳道（key 复用 section）→
+  // 卡片（source:id 复用 <details> 本身，内容签名变了才换内部）。容器节点常驻，所以
+  // .cp-scroll 滚动位置、展开态、选中态与键盘焦点都能跨渲染存活。
+  const cpKey = (card) => String(card.source || '') + ':' + String(card.id || '');
+  const cpSig = (card) => JSON.stringify(card);
+  const cpSourcesText = (model) => '数据 · PM ' + (model.sources.pm === 'ok' ? '已读' : '读不到')
+    + ' · 旧板 ' + (model.sources.legacy === 'ok' ? '已读' : '没有')
+    + ' · git ' + model.sources.git;
+  // 「还有 N 条」被点开过的泳道，之后每次渲染都整条铺开（跨渲染存活）。
+  const laneExpanded = new Set();
+  function lanePlan(lane) {
+    const limit = 5;
+    if (laneExpanded.has(lane.key)) return { initial: lane.items.slice(), rest: [] };
+    const initial = lane.items.slice(0, limit);
+    const rest = lane.items.slice(limit);
+    const targetIndex = rest.findIndex((card) => cockpitTarget?.id === card.id && cockpitTarget?.source === card.source);
+    if (targetIndex >= 0) initial.push(rest.splice(targetIndex, 1)[0]);
+    return { initial, rest };
+  }
+  function cpMoreButton(lane, rest, cards, refs) {
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'cp-more';
+    more.textContent = '还有 ' + rest.length + ' 条';
+    more.addEventListener('click', () => {
+      laneExpanded.add(lane.key);
+      for (const card of rest) cards.append(cpCard(card));
+      if (more.parentNode) more.parentNode.removeChild(more);
+      refs.more = null;
+    });
+    return more;
+  }
+
   function cpLane(lane) {
     const section = document.createElement('section');
     section.className = 'cp-lane cp-lane-' + lane.key;
@@ -610,32 +680,26 @@
     count.textContent = String(lane.count);
     head.append(name, count);
     section.append(head);
+    // 增量 patch 用的节点引用：patch 时不 querySelector，直接改这几个节点。
+    const refs = { name, count, cards: null, empty: null, more: null };
+    section.__cp = refs;
     if (!lane.items.length) {
       const empty = document.createElement('p');
       empty.className = 'cp-lane-empty';
       empty.textContent = '没有';
+      refs.empty = empty;
       section.append(empty);
       return section;
     }
     const cards = document.createElement('div');
     cards.className = 'cp-cards';
-    const limit = 5;
-    const initial = lane.items.slice(0, limit);
-    const rest = lane.items.slice(limit);
-    const targetIndex = rest.findIndex((card) => cockpitTarget?.id === card.id && cockpitTarget?.source === card.source);
-    if (targetIndex >= 0) initial.push(rest.splice(targetIndex, 1)[0]);
+    refs.cards = cards;
+    const { initial, rest } = lanePlan(lane);
     for (const card of initial) cards.append(cpCard(card));
     section.append(cards);
     if (rest.length) {
-      const more = document.createElement('button');
-      more.type = 'button';
-      more.className = 'cp-more';
-      more.textContent = '还有 ' + rest.length + ' 条';
-      more.addEventListener('click', () => {
-        for (const card of rest) cards.append(cpCard(card));
-        more.remove();
-      });
-      section.append(more);
+      refs.more = cpMoreButton(lane, rest, cards, refs);
+      section.append(refs.more);
     }
     return section;
   }
@@ -792,10 +856,15 @@
     return section;
   }
 
-  function renderCockpit() {
-    if (!lastCockpit) return;
-    const model = lastCockpit;
+  // —— 驾驶舱渲染：首帧整棵建，之后按签名增量 patch ——
+  let cockpitTree = null;
+  const cockpitSync = { sig: null };
+  const resetCockpitTree = () => { cockpitTree = null; cockpitSync.sig = null; };
+
+  function buildCockpit(model) {
     projectResults.replaceChildren();
+    const tabs = projectModeTabs();
+    projectResults.append(tabs);
     const top = document.createElement('div');
     top.className = 'cp-top';
     const headline = document.createElement('p');
@@ -813,28 +882,188 @@
       counts.append(chip);
     }
     top.append(counts);
-    if (model.empty) top.append(cpEmpty('现在没有任务在跑', '派工或打开一个带 .team 的项目后，六条泳道会自动更新。'));
+    const empty = model.empty ? cpEmpty('现在没有任务在跑', '派工或打开一个带 .team 的项目后，六条泳道会自动更新。') : null;
+    if (empty) top.append(empty);
     projectResults.append(top);
     const scroll = document.createElement('div');
     scroll.className = 'cp-scroll';
-    if (Array.isArray(model.external) && model.external.length) scroll.append(cpExternal(model.external));
+    const external = Array.isArray(model.external) && model.external.length ? cpExternal(model.external) : null;
+    if (external) { external.__cpSig = JSON.stringify(model.external || []); scroll.append(external); }
     const lanes = document.createElement('div');
     lanes.className = 'cp-lanes';
     for (const lane of model.lanes) lanes.append(cpLane(lane));
     scroll.append(lanes);
     projectResults.append(scroll);
-    projectResults.append(cpWorktrees(model.worktrees));
+    const worktrees = cpWorktrees(model.worktrees);
+    worktrees.__cpSig = JSON.stringify(model.worktrees);
+    projectResults.append(worktrees);
     const sources = document.createElement('p');
     sources.className = 'cp-sources';
-    sources.textContent = '数据 · PM ' + (model.sources.pm === 'ok' ? '已读' : '读不到')
-      + ' · 旧板 ' + (model.sources.legacy === 'ok' ? '已读' : '没有')
-      + ' · git ' + model.sources.git;
+    sources.textContent = cpSourcesText(model);
     projectResults.append(sources);
+    cockpitTree = { tabs, top, headline, counts, empty, scroll, external, lanes, worktrees, sources };
+  }
+
+  // 卡片内容换了但 <details> 本身留着：展开态、选中态不丢，焦点也不掉回 body。
+  function refillCard(node, card) {
+    const fresh = cpCard(card);
+    const open = node.open;
+    const selected = node.classList.contains('selected');
+    const focused = node.contains && document.activeElement && node.contains(document.activeElement)
+      ? document.activeElement : null;
+    // 用 firstElementChild 而非 firstChild：<details> 的直系子节点都是元素（summary/body），
+    // 语义一致且与测试桩的节点级 mock DOM 同口径。
+    while (node.firstElementChild) node.removeChild(node.firstElementChild);
+    while (fresh.firstElementChild) node.appendChild(fresh.firstElementChild);
+    node.open = open;
+    node.classList.toggle('selected', selected);
+    if (selected) node.setAttribute('aria-current', 'true');
+    else node.removeAttribute('aria-current');
+    if (focused) {
+      const summary = node.firstElementChild;
+      if (summary) summary.focus({ preventScroll: true });
+    }
+  }
+
+  // 泳道内的卡片列表：按 source:id 复用节点，只增删真正变化的那些。
+  function syncLaneCards(cards, want) {
+    const next = new Map(want.map((card) => [cpKey(card), card]));
+    const live = new Map();
+    for (const node of Array.from(cards.children)) {
+      const key = node.__cpKey;
+      if (!key || !next.has(key) || live.has(key)) { cards.removeChild(node); continue; }
+      live.set(key, node);
+    }
+    let ref = cards.firstElementChild;
+    for (const card of want) {
+      const key = cpKey(card);
+      let node = live.get(key);
+      if (node) {
+        const sig = cpSig(card);
+        if (node.__cpSig !== sig) { node.__cpSig = sig; refillCard(node, card); }
+      } else node = cpCard(card);
+      if (node === ref) ref = ref.nextElementSibling;
+      else cards.insertBefore(node, ref);
+    }
+  }
+
+  function patchLane(section, lane) {
+    const refs = section.__cp;
+    setText(refs.name, lane.label);
+    setText(refs.count, String(lane.count));
+    const { initial, rest } = lanePlan(lane);
+    if (!initial.length) {
+      if (refs.cards) { section.removeChild(refs.cards); refs.cards = null; }
+      if (refs.more) { section.removeChild(refs.more); refs.more = null; }
+      if (!refs.empty) {
+        const empty = document.createElement('p');
+        empty.className = 'cp-lane-empty';
+        empty.textContent = '没有';
+        refs.empty = empty;
+        section.append(empty);
+      }
+      return;
+    }
+    if (refs.empty) { section.removeChild(refs.empty); refs.empty = null; }
+    if (!refs.cards) {
+      const cards = document.createElement('div');
+      cards.className = 'cp-cards';
+      refs.cards = cards;
+      section.insertBefore(cards, refs.more || null);
+    }
+    syncLaneCards(refs.cards, initial);
+    if (!rest.length) {
+      if (refs.more) { section.removeChild(refs.more); refs.more = null; }
+      return;
+    }
+    if (!refs.more) { refs.more = cpMoreButton(lane, rest, refs.cards, refs); section.append(refs.more); }
+    else setText(refs.more, '还有 ' + rest.length + ' 条');
+  }
+
+  // 工作树：<details> 自己留着（展开态不丢），只有数据变了才换内部。
+  function patchWorktrees(detail, worktrees) {
+    const sig = JSON.stringify(worktrees);
+    if (detail.__cpSig === sig) return;
+    detail.__cpSig = sig;
+    const fresh = cpWorktrees(worktrees);
+    while (detail.firstElementChild) detail.removeChild(detail.firstElementChild);
+    while (fresh.firstElementChild) detail.appendChild(fresh.firstElementChild);
+  }
+
+  function patchCockpit(model) {
+    const tree = cockpitTree;
+    for (const entry of tree.tabs.__modes) {
+      const want = entry.mode === projectMode ? 'on' : '';
+      if (entry.button.className !== want) entry.button.className = want;
+    }
+    setText(tree.headline, model.summary.headline);
+    // 顶部计数：泳道 key 复用 chip，只改文字。
+    const staleChips = new Map(Array.from(tree.counts.children).map((chip) => [chip.dataset.lane, chip]));
+    let ref = tree.counts.firstElementChild;
+    for (const lane of model.lanes) {
+      let chip = staleChips.get(lane.key);
+      if (chip) staleChips.delete(lane.key);
+      else {
+        chip = document.createElement('span');
+        chip.className = 'cp-count cp-count-' + lane.key;
+        chip.dataset.lane = lane.key;
+      }
+      setText(chip, lane.label + ' ' + lane.count);
+      if (chip === ref) ref = ref.nextElementSibling;
+      else tree.counts.insertBefore(chip, ref);
+    }
+    for (const chip of staleChips.values()) tree.counts.removeChild(chip);
+    // 空态盒：有就留着，没有才建 / 删。
+    if (model.empty && !tree.empty) {
+      tree.empty = cpEmpty('现在没有任务在跑', '派工或打开一个带 .team 的项目后，六条泳道会自动更新。');
+      tree.top.append(tree.empty);
+    } else if (!model.empty && tree.empty) {
+      tree.top.removeChild(tree.empty);
+      tree.empty = null;
+    }
+    // 外部执行会话带：整条带数据变了才换（内部卡片少，且带自己的「切到项目」动作）。
+    const external = Array.isArray(model.external) ? model.external : [];
+    const externalSig = JSON.stringify(external);
+    if (tree.external && tree.external.__cpSig !== externalSig) {
+      tree.scroll.removeChild(tree.external);
+      tree.external = null;
+    }
+    if (!tree.external && external.length) {
+      tree.external = cpExternal(external);
+      tree.external.__cpSig = externalSig;
+      tree.scroll.insertBefore(tree.external, tree.lanes);
+    }
+    // 六泳道：key 复用 section，只改计数与卡片列表。
+    const staleLanes = new Map(Array.from(tree.lanes.children).map((node) => [node.dataset.lane, node]));
+    ref = tree.lanes.firstElementChild;
+    for (const lane of model.lanes) {
+      let section = staleLanes.get(lane.key);
+      if (section) { staleLanes.delete(lane.key); patchLane(section, lane); }
+      else section = cpLane(lane);
+      if (section === ref) ref = ref.nextElementSibling;
+      else tree.lanes.insertBefore(section, ref);
+    }
+    for (const section of staleLanes.values()) tree.lanes.removeChild(section);
+    patchWorktrees(tree.worktrees, model.worktrees);
+    setText(tree.sources, cpSourcesText(model));
+  }
+
+  function renderCockpit() {
+    if (!lastCockpit) return;
+    const model = lastCockpit;
+    const sig = JSON.stringify(model);
+    // 数据一字未改：零 DOM 写入 —— 滚动位置、展开态、焦点一个字节都不碰。
+    if (cockpitTree && sig === cockpitSync.sig) return;
+    if (cockpitTree) patchCockpit(model);
+    else buildCockpit(model);
+    cockpitSync.sig = sig;
+    markDirty();
   }
 
   // 项目区视图切换：驾驶舱（默认首屏）/ 任务树 / 架构图（后两者是血统视图）；「大图」在独立窗口打开
   function projectModeTabs() {
     const tabs = document.createElement('div'); tabs.className = 'pm-viewtabs';
+    tabs.__modes = [];
     const make = (id, label, mode) => {
       const b = document.createElement('button');
       b.type = 'button'; b.id = id; b.textContent = label;
@@ -847,6 +1076,7 @@
         if (mode === 'map' && !projectWide) { projectWide = true; applyWide(); }
         readProject();
       });
+      tabs.__modes.push({ button: b, mode });
       return b;
     };
     tabs.append(make('project-mode-cockpit', '驾驶舱', 'cockpit'));
@@ -867,6 +1097,10 @@
     tabs.append(big);
     return tabs;
   }
+
+  // 视图切换条在驾驶舱首屏也渲染（放在 #project-results 里、泳道之前）——
+  // 否则默认视图下没有任何 UI 路径能切到任务树 / 架构图 / Agent 大图。
+  // 节点跟着 cockpitTree 常驻：30 秒轮询只 patch 数据，不重建它。
 
   // 面板版 Agent 架构图：面向用户——先看到谁在忙、忙什么、最新一句进展；PM 细节（编号/工作树/租约）收进展开层
   function projectAgentMap(project) {
@@ -1059,11 +1293,13 @@
   async function readCockpit() {
     if (projectRefresh.disabled) return;
     const root = projectRoot.value.trim();
-    projectSource.textContent = projectSourceText(root);
+    setText(projectSource, projectSourceText(root));
     if (!root) {
-      projectMessage.textContent = '输入包含 .team 的项目目录。';
+      setText(projectMessage, '输入包含 .team 的项目目录。');
+      resetCockpitTree();
       projectResults.replaceChildren();
       projectSettled = true;
+      markDirty();
       resize(!panelRevealed);
       return;
     }
@@ -1074,34 +1310,38 @@
     }
     cockpitRoot = root;
     projectRoot.disabled = projectRefresh.disabled = true;
-    projectMessage.textContent = '正在读取驾驶舱…';
-    projectResults.replaceChildren();
+    setText(projectMessage, '正在读取驾驶舱…');
+    // 读取期间保留上一帧：不再 replaceChildren —— 面板不闪白，滚动位置 / 展开态 / 焦点都不丢。
+    markDirty();
     resize();
     try {
       const model = await window.cockpit.read(root);
+      // 目录在读取途中被改过：直接返回。上一帧内容原样留着（不会留一个空白容器），
+      // finally 会去读新目录。
       if (projectRoot.value.trim() !== root) return;
       try { localStorage.setItem(projectKey, root); } catch {}
       lastCockpit = model;
       projectDataRoot = root;
       renderCockpit();
-      projectMessage.textContent = ((model.project && model.project.name) || '项目') + ' · 驾驶舱';
+      setText(projectMessage, ((model.project && model.project.name) || '项目') + ' · 驾驶舱');
       if (cockpitTarget?.root === root) {
         const target = cockpitTarget;
         cockpitTarget = null;
-        if (target.reason) projectMessage.textContent += ' · ' + target.reason;
+        if (target.reason) setText(projectMessage, projectMessage.textContent + ' · ' + target.reason);
         if (target.id) {
           const card = findCockpitCard(target);
           if (card) selectCockpitCard(card);
-          else projectMessage.textContent += ' · 该工单已不在当前列表';
+          else setText(projectMessage, projectMessage.textContent + ' · 该工单已不在当前列表');
         }
       }
     } catch (error) {
       projectLoadFailed = true;
-      if (projectRoot.value.trim() === root) projectMessage.textContent = error.message || '驾驶舱读取失败。';
+      if (projectRoot.value.trim() === root) setText(projectMessage, error.message || '驾驶舱读取失败。');
     } finally {
       projectRoot.disabled = projectRefresh.disabled = false;
       projectSettled = true;
       // 读取途中目录被改过就别急着显示，等对新目录的那次读取落地。
+      markDirty();
       resize(!panelRevealed && projectRoot.value.trim() === root);
       if (projectView.open && projectRoot.value.trim() !== root) void readProject();
     }
@@ -1116,17 +1356,20 @@
   async function readProjectView() {
     if (projectRefresh.disabled) return;
     const root = projectRoot.value.trim();
-    projectSource.textContent = projectSourceText(root);
+    setText(projectSource, projectSourceText(root));
     if (!root) {
-      projectMessage.textContent = '输入包含 .team 的项目目录。';
+      setText(projectMessage, '输入包含 .team 的项目目录。');
+      resetCockpitTree();
       projectResults.replaceChildren();
       projectSettled = true;
+      markDirty();
       resize(!panelRevealed);
       return;
     }
     projectRoot.disabled = projectRefresh.disabled = true;
-    projectMessage.textContent = '正在读取项目…';
-    projectResults.replaceChildren();
+    setText(projectMessage, '正在读取项目…');
+    // 同驾驶舱：读取期间不清空，结果落地后一次性换掉整棵树。
+    markDirty();
     resize();
     try {
       const project = await window.projectPanel.read(root);
@@ -1134,17 +1377,19 @@
       try { localStorage.setItem(projectKey, root); } catch {}
       lastProjectData = project;
       projectDataRoot = root;
-      projectMessage.textContent = project.name || '项目进度';
+      setText(projectMessage, project.name || '项目进度');
       // 工作树明细在「架构图」视图里看，这里只留一行指引
-      if (project.worktrees?.length) projectMessage.textContent += ` · 工作树 ${project.worktrees.length} 个（切「架构图」视图）`;
-      else projectMessage.textContent += ' · 未检测到 Git 工作树';
+      if (project.worktrees?.length) setText(projectMessage, projectMessage.textContent + ` · 工作树 ${project.worktrees.length} 个（切「架构图」视图）`);
+      else setText(projectMessage, projectMessage.textContent + ' · 未检测到 Git 工作树');
+      resetCockpitTree();
+      projectResults.replaceChildren();
       if (project.root && project.currentRoot && project.root !== project.currentRoot) {
         const control = document.createElement('p');
         control.className = 'project-path';
         control.textContent = '控制仓 · ' + project.root;
         projectResults.append(control);
       }
-      if (project.compatibility === 'legacy') projectMessage.textContent += ' · 旧版 PM 状态';
+      if (project.compatibility === 'legacy') setText(projectMessage, projectMessage.textContent + ' · 旧版 PM 状态');
       const done = project.tickets.filter((ticket) => ticket.status === 'done');
       const ended = project.tickets.filter((ticket) => ticket.status === 'ended');
       const counts = document.createElement('p');
@@ -1164,15 +1409,16 @@
           const label = state === 'delivered' ? '待验收' : returnedAt ? '已交回' : state === 'in_progress' ? '接包处理中' : '已派出';
           return { text: [id, title, host, label].filter(Boolean).join(' · '), id };
         }));
-      if (!project.tickets.length && !attention.length && !project.engagements.length) projectMessage.textContent += ' · 暂无任务';
+      if (!project.tickets.length && !attention.length && !project.engagements.length) setText(projectMessage, projectMessage.textContent + ' · 暂无任务');
     } catch (error) {
       projectLoadFailed = true;
-      if (projectRoot.value.trim() === root) projectMessage.textContent = error.message || '项目读取失败。';
+      if (projectRoot.value.trim() === root) setText(projectMessage, error.message || '项目读取失败。');
     } finally {
       projectRoot.disabled = projectRefresh.disabled = false;
       projectSettled = true;
       // 任务树模式没有驾驶舱卡片可展开：目标已消费，别让它把 finally 变成重复读取。
       if (cockpitTarget && cockpitTarget.root === root) cockpitTarget = null;
+      markDirty();
       resize(!panelRevealed && projectRoot.value.trim() === root);
       if (projectView.open && (projectRoot.value.trim() !== root || cockpitTarget)) void readProject();
     }
@@ -1219,7 +1465,7 @@
       button.setAttribute('aria-label', bits.join(' · '));
       button.addEventListener('click', () => {
         if (!pick.hasTeam) {
-          projectMessage.textContent = '「' + (pick.projectName || baseName(pick.project)) + '」没有 .team，无法读取 PM 状态。';
+          setText(projectMessage, '「' + (pick.projectName || baseName(pick.project)) + '」没有 .team，无法读取 PM 状态。');
           return;
         }
         projectSelection++;
@@ -1231,6 +1477,7 @@
       });
       projectPicks.append(button);
     }
+    markDirty();
     resize();
   }
 
@@ -1256,7 +1503,7 @@
   async function readCurrentProject(options = {}) {
     const quiet = !!options.quiet;
     const selection = ++projectSelection;
-    if (!quiet) projectSource.textContent = '正在识别当前项目…';
+    if (!quiet) setText(projectSource, '正在识别当前项目…');
     try {
       const current = await window.pet.invoke('project:workspace');
       if (selection !== projectSelection || !projectView.open) return;
@@ -1274,10 +1521,10 @@
         if (locked) {
           // 锁定优先：来源行明确写「已锁定」，30 秒自动刷新也不覆盖。
           projectOrigin = '已锁定当前项目';
-          projectSource.textContent = '已锁定：' + nextRoot;
+          if (projectSource.textContent !== '已锁定：' + nextRoot) projectSource.textContent = '已锁定：' + nextRoot;
         } else {
           projectOrigin = '跟随最近输入' + (current.source ? ' · ' + current.source : '');
-          projectSource.textContent = projectOrigin + '\n' + nextRoot;
+          setText(projectSource, projectOrigin + '\n' + nextRoot);
         }
       } else if (current?.skipped?.project) {
         projectOrigin = '当前工具工作区「' + baseName(current.skipped.project) + '」不是 PM 项目（没有 .team），保留上次目录';
@@ -1320,15 +1567,16 @@
   });
   projectRoot.addEventListener('input', () => {
     projectSelection++;
-    projectOrigin = '手选目录';
     cockpitTarget = null;
-    projectSource.textContent = projectOrigin + '\n' + projectRoot.value.trim();
+    // 锁定后目录只读：手输不再能覆盖锁定根（见 applyProjectLock）。
+    if (!projectRoot.readOnly) projectOrigin = '手选目录';
+    setText(projectSource, projectOrigin + '\n' + projectRoot.value.trim());
   });
   if (projectLock) projectLock.addEventListener('click', async () => {
     const locked = projectLock.dataset.locked === '1';
     const root = projectRoot.value.trim();
     if (!locked && !root) {
-      projectSource.textContent = '先识别或输入项目目录，再锁定。';
+      setText(projectSource, '先识别或输入项目目录，再锁定。');
       return;
     }
     projectLock.disabled = true;
@@ -1336,7 +1584,7 @@
       // 空 root = 解除锁定；主进程校验绝对路径 + .team 后才写配置。
       const result = await window.pet.invoke('project:lock', { root: locked ? '' : root });
       if (!result || !result.ok) {
-        projectSource.textContent = (result && result.error) || '锁定失败，请重试。';
+        setText(projectSource, (result && result.error) || '锁定失败，请重试。');
         return;
       }
       projectSelection++;
@@ -1344,15 +1592,15 @@
       if (result.locked) {
         projectRoot.value = result.project;
         projectOrigin = '已锁定当前项目';
-        projectSource.textContent = '已锁定：' + result.project;
+        setText(projectSource, '已锁定：' + result.project);
         void readProject();
       } else {
         projectOrigin = '跟随最近输入';
-        projectSource.textContent = projectOrigin;
+        setText(projectSource, projectOrigin);
         void readCurrentProject();
       }
     } catch {
-      projectSource.textContent = '锁定失败，请重试。';
+      setText(projectSource, '锁定失败，请重试。');
     } finally {
       projectLock.disabled = false;
     }
@@ -1360,7 +1608,7 @@
   $('#project-form').addEventListener('submit', (event) => {
     event.preventDefault();
     projectSelection++;
-    projectOrigin = '手选目录';
+    if (!projectRoot.readOnly) projectOrigin = '手选目录';
     void readProject();
   });
   projectView.addEventListener('toggle', () => {
@@ -1378,13 +1626,15 @@
       projectOpenSignature = '';
       projectLoadFailed = false;
     }
+    markDirty();
     resize(!panelRevealed);
   });
   // —— 额度列表增量更新 ——
   // 30 秒轮询 + 每次刷新都会推数据；整表 innerHTML 重写会合上展开中的下拉、抹掉 hover/tooltip、
   // 丢文本选区、把 #info 滚动位置归零。改成按稳定 key 复用行节点，只补丁真正变化的字段：
   // 数据一字未改就完全不碰 DOM，行集合增删时才增删节点。
-  const INFO_ATTRS = ['data-claim', 'title'];
+  // role / tabindex 让「点击领取」整行可聚焦（panel.html 里那条 .info .row.claim:focus-visible 规则随之生效）。
+  const INFO_ATTRS = ['data-claim', 'title', 'role', 'tabindex'];
   const infoRow = (key, cls, k, v, attrs) => ({ key, cls, attrs: attrs || {}, k, v: v || null });
   const attrText = (attrs) => INFO_ATTRS
     .filter((name) => attrs && attrs[name] !== undefined)
@@ -1454,15 +1704,29 @@
   }
   // 「角色」下拉：只有可选项集合真的变了才重建，展开中的下拉框不会被合上；选中值单独同步。
   const charSync = { html: null };
+  // 启动按钮的「放不放得下」测量按名字缓存：名字没变就不再读 scrollWidth / clientWidth。
+  const launchSync = { name: null, short: false };
+  // 数据推送的指纹：同一份 payload 再推一次就不重新量面板高度。
+  let lastDataSig = null;
+  const dataSignature = (d) => { try { return JSON.stringify(d); } catch { return String(Date.now()); } };
+  // 用户刚拖过的控件：推送里的配置值还没追上来时先别覆盖（不跟正在拖的滑块抢）。
+  const userTouched = new Map();
+  const held = (key, next) => {
+    const touched = userTouched.get(key);
+    if (touched === undefined) return false;
+    if (touched === next) { userTouched.delete(key); return false; }
+    return true;
+  };
   function render(d) {
     const ap = d.config.appearance; const rows = [];
     const pal = d.colors || ['--color-primary', '--color-text', '--color-hint'].map(tokenColor);
-    document.documentElement.style.setProperty('--line', pal[0]); document.documentElement.style.setProperty('--text', pal[1]); document.documentElement.style.setProperty('--hint', pal[2]);
+    // 三个根变量是整文档样式失效：值没变就不写。
+    setRootVar('--line', pal[0]); setRootVar('--text', pal[1]); setRootVar('--hint', pal[2]);
     const cur = (d.characters || []).find((c) => c.id === d.character);
     // 当前宿主的 harness 类型：排他只认官方源，通用可接 API/中转（轻量文字，不抢徽标位置）。
     const harness = d.currentHarness;
     const harnessHint = harness ? (harness.kind === 'exclusive' ? ' · 仅官方' : ' · 可接 API') : '';
-    $('#why').textContent = (cur ? cur.name : (d.character || '')) + (d.why ? ' · ' + d.why : '') + harnessHint;
+    setText($('#why'), (cur ? cur.name : (d.character || '')) + (d.why ? ' · ' + d.why : '') + harnessHint);
     const families = d.providerFamilies || {};
     const badgeFor = (p) => srcBadge(familyKind(families[p.type]));
     const nowSec = Date.now() / 1000;
@@ -1475,7 +1739,7 @@
       rows.push(infoRow('claim:' + c.key, 'row claim ' + (stuck ? 'claim-stuck' : 'claim-gift'),
         (stuck ? '💡' : '🎁') + ' ' + esc(c.providerName) + ' ' + (stuck ? esc(c.label) + '用完了' : '待领取'),
         { cls: 'v', html: val },
-        { 'data-claim': c.key, title: '点一下标记已读，停止提醒' }));
+        { 'data-claim': c.key, title: '点一下标记已读，停止提醒', role: 'button', tabindex: '0' }));
     }
     if (d.quotaRoute?.mode === 'direct') {
       rows.push(infoRow('route:direct', 'row q-missing', 'Gemini CLI · API Key 直连', { cls: 'v stale', html: '额度不可查询' }));
@@ -1522,34 +1786,110 @@
     if (charOptions !== charSync.html) { sel.innerHTML = charOptions; charSync.html = charOptions; }
     const wantChar = (!ap.character || ap.character === 'auto' || availChars.some((c) => c.id === ap.character)) ? (ap.character || 'auto') : 'auto';
     if (sel.value !== wantChar) sel.value = wantChar;
-    $('[data-cfg=scale]').value = ap.scale; $('#scale-val').textContent = Math.round(ap.scale * 100) + '%';
-    $('[data-cfg=sound]').value = ap.sound; $('[data-cfg=volume]').value = ap.volume; $('[data-cfg=peakMode]').value = ap.peakMode;
-    for (const k of ['bubbleOn', 'quipsOn', 'snapWindows', 'alwaysOnTop']) $(`[data-cfg=${k}]`).checked = !!ap[k];
+    // 用户正在拖的控件不覆盖：推送里的配置值还没追上用户刚拖到的位置时，.value 与旁边读数一起跳过；
+    // 配置值追上来（相等）就放行并清掉标记。
+    const scaleNext = String(ap.scale);
+    if (!held('scale', scaleNext)) {
+      const scaleEl = $('[data-cfg=scale]');
+      if (scaleEl.value !== scaleNext) scaleEl.value = scaleNext;
+      setText($('#scale-val'), Math.round(ap.scale * 100) + '%');
+    }
+    const volumeNext = String(ap.volume);
+    if (!held('volume', volumeNext)) {
+      const volumeEl = $('[data-cfg=volume]');
+      if (volumeEl.value !== volumeNext) volumeEl.value = volumeNext;
+    }
+    const soundNext = String(ap.sound);
+    const soundEl = $('[data-cfg=sound]');
+    if (soundEl.value !== soundNext) soundEl.value = soundNext;
+    const peakNext = String(ap.peakMode);
+    const peakEl = $('[data-cfg=peakMode]');
+    if (peakEl.value !== peakNext) peakEl.value = peakNext;
+    for (const k of ['bubbleOn', 'quipsOn', 'snapWindows', 'alwaysOnTop']) {
+      const box = $(`[data-cfg=${k}]`);
+      const want = !!ap[k];
+      if (box.checked !== want) box.checked = want;
+    }
     // 启动按钮独占一行，正常长度都能完整显示；名字特别长时先省掉「打开」，再不行才省略号 + 悬停看全称
     const handoffEnabled = d.capabilities?.handoff ?? !d.quotaOnly;
     const pmEnabled = d.capabilities?.pm ?? !d.quotaOnly;
-    $('#transfer-btn').hidden = !handoffEnabled;
-    projectView.hidden = !pmEnabled || !window.projectPanel;
+    const transferBtn = $('#transfer-btn');
+    if (transferBtn.hidden !== !handoffEnabled) transferBtn.hidden = !handoffEnabled;
+    const viewHidden = !pmEnabled || !window.projectPanel;
+    if (projectView.hidden !== viewHidden) projectView.hidden = viewHidden;
     if (projectView.hidden && projectView.open) projectView.open = false;
     if (cockpitTarget && !projectView.hidden && !projectView.open) projectView.open = true;
     const lb = $('#launch-btn');
     if (lb) {
-      lb.hidden = !handoffEnabled;
-      lb.style.display = handoffEnabled ? '' : 'none';
+      if (lb.hidden !== !handoffEnabled) lb.hidden = !handoffEnabled;
+      const display = handoffEnabled ? '' : 'none';
+      if (lb.style.display !== display) lb.style.display = display;
       const name = d.launchLabel || '工具';
-      lb.textContent = '打开 ' + name;
-      if (lb.scrollWidth > lb.clientWidth) lb.textContent = name;
-      lb.title = '打开 ' + name + '（双击角色也可以）';
+      // 先算后写：名字没变就既不写也不量（读 scrollWidth 是强制同步布局）；
+      // 名字变了才量一次放不放得下，之后只写最终文案。
+      if (launchSync.name !== name) {
+        launchSync.name = name;
+        lb.textContent = '打开 ' + name;
+        launchSync.short = lb.scrollWidth > lb.clientWidth;
+      }
+      setText(lb, launchSync.short ? name : '打开 ' + name);
+      const title = '打开 ' + name + '（双击角色也可以）';
+      if (lb.title !== title) lb.title = title;
     }
     // 内容高度上报，主进程据此调整窗口高度；首次真正显示也等这里的数据落地。
     panelDataReady = true;
+    // 数据一字未改就不量高度（见 sizeDirty）；真的变了才让 resize 量一次。
+    const sig = dataSignature(d);
+    if (sig !== lastDataSig) { lastDataSig = sig; markDirty(); }
     resize(!panelRevealed);
   }
+  // 退出是危险操作（app.quit() 不可逆）：先在原地换成「确认退出 / 取消」，第二次点击才真正退出。
+  // 不用定时器：点别处、按 Esc 都会收回武装状态。
+  const quitBtn = $('#quit-btn');
+  const quitCancel = $('#quit-cancel');
+  let quitArmed = false;
+  function setQuitArmed(on) {
+    quitArmed = !!on;
+    if (quitBtn) {
+      setText(quitBtn, quitArmed ? '确认退出' : '退出');
+      if (quitBtn.classList) quitBtn.classList.toggle('quit-armed', quitArmed);
+      quitBtn.setAttribute('aria-label', quitArmed ? '确认退出 ToolPerch' : '退出 ToolPerch');
+    }
+    if (quitCancel) quitCancel.hidden = !quitArmed;
+  }
+  function requestQuit() {
+    if (!quitArmed) { setQuitArmed(true); return; }
+    setQuitArmed(false);
+    window.pet.send('quit');
+  }
+  setQuitArmed(false);
   document.addEventListener('change', (e) => { const k = e.target.dataset.cfg; if (!k) return; let v = e.target.type === 'checkbox' ? e.target.checked : e.target.value; if (k === 'scale' || k === 'volume') v = Number(v); window.pet.send('appearance:set', { [k]: v }); });
-  document.addEventListener('input', (e) => { if (e.target.dataset.cfg === 'scale') $('#scale-val').textContent = Math.round(e.target.value * 100) + '%'; });
-  document.addEventListener('click', (e) => { const a = e.target.closest('[data-act]'); if (!a) return; const act = a.dataset.act; if (act === 'launch') { window.pet.send('launch'); window.pet.send('panel:close'); } else if (act === 'transfer') window.pet.send('transfer:open'); else if (act === 'refresh') window.pet.send('refresh'); else if (act === 'bubble') { window.pet.send('cmd:pet', { name: 'bubble' }); window.pet.send('panel:close'); } else if (act === 'settings') { window.pet.send('open-settings', 'providers'); window.pet.send('panel:close'); } else if (act === 'quit') window.pet.send('quit'); });
+  document.addEventListener('input', (e) => {
+    const k = e.target.dataset.cfg;
+    if (!k) return;
+    // 记下用户刚拖到的位置：配置值还没推回来之前，render() 不许把控件拽回去。
+    userTouched.set(k, String(e.target.value));
+    if (k === 'scale') setText($('#scale-val'), Math.round(e.target.value * 100) + '%');
+  });
+  document.addEventListener('focusout', (e) => { const k = e.target && e.target.dataset && e.target.dataset.cfg; if (k) userTouched.delete(k); });
+  document.addEventListener('click', (e) => { const a = e.target.closest('[data-act]'); if (!a) return; const act = a.dataset.act; if (act === 'launch') { window.pet.send('launch'); window.pet.send('panel:close'); } else if (act === 'transfer') window.pet.send('transfer:open'); else if (act === 'refresh') window.pet.send('refresh'); else if (act === 'settings') { window.pet.send('open-settings', 'providers'); window.pet.send('panel:close'); } else if (act === 'quit') requestQuit(); else if (act === 'quit-cancel') setQuitArmed(false); });
+  // 点别处就收回「确认退出」：不靠定时器，面板失焦关闭时也不会留下一个武装状态。
+  document.addEventListener('click', (e) => {
+    if (!quitArmed) return;
+    const a = e.target.closest ? e.target.closest('[data-act]') : null;
+    if (a && (a.dataset.act === 'quit' || a.dataset.act === 'quit-cancel')) return;
+    setQuitArmed(false);
+  });
   document.addEventListener('click', (e) => { const c = e.target.closest('[data-claim]'); if (!c) return; window.pet.send('gift:claim', c.dataset.claim); });
-  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.pet.send('panel:close'); });
+  // 「点击领取」整行是 role=button：键盘 Enter / Space 与点击等价。
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+    const c = e.target && e.target.closest ? e.target.closest('[data-claim]') : null;
+    if (!c || c.getAttribute('role') !== 'button') return;
+    e.preventDefault();
+    window.pet.send('gift:claim', c.dataset.claim);
+  });
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { setQuitArmed(false); window.pet.send('panel:close'); } });
   window.pet.on('data', render);
   // 托盘「N 项等你确认」/ 角色气泡点进来：直接展开项目进度（默认驾驶舱首屏）。
   window.pet.on('project:open', (target) => {

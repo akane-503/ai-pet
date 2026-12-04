@@ -74,10 +74,17 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
 .btns button:active { background: var(--panel-tint-strong); }
 .btns #launch-btn { flex: 1 0 100%; height: 32px; font-size: var(--font-size-sm); font-weight: 700; color: var(--color-surface); background: linear-gradient(180deg, color-mix(in srgb, var(--line) 90%, var(--color-primary-soft)), var(--line)); border-color: var(--line); box-shadow: var(--panel-shadow); }
 .btns #launch-btn:hover { color: var(--color-surface); background: linear-gradient(180deg, color-mix(in srgb, var(--line) 86%, var(--color-primary-soft)), color-mix(in srgb, var(--line) 88%, var(--color-ink))); }
-.btns #transfer-btn { flex: 1 0 100%; }
-.btns button.quit { flex: 0 0 auto; color: var(--panel-danger-ink); background: transparent; border-color: transparent; }
-.btns button.quit:hover { background: var(--panel-danger-soft); border-color: color-mix(in srgb, var(--color-danger) 28%, transparent); color: var(--panel-danger-ink); box-shadow: none; }
+/* 主操作唯一且在首位：只有「打开工具」是整行强调按钮；「转接」不再独占一行，降为次级并让出宽度给同排两个短按钮。 */
+.btns #transfer-btn { flex: 2 1 auto; }
 .btns button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible, .info .row.claim:focus-visible { outline: 2px solid var(--color-text); outline-offset: 1px; box-shadow: 0 0 0 3px var(--panel-focus); }
+/* —— 次级区：危险/不可逆操作离开主行，放面板底部；点击先原地换成「确认退出 / 取消」。 */
+/* 拉开模式（pm-focus）下主按钮组整体隐藏，但这个区常驻 —— 退出入口任何时候都在。 */
+.panel-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; margin-top: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--panel-line); }
+.panel-foot button { min-height: 26px; padding: 2px 10px; border: 1px solid transparent; border-radius: var(--radius-pill); background: transparent; color: var(--panel-ink-soft); font: inherit; font-size: var(--font-size-2xs); cursor: pointer; transition: background-color var(--dur-panel), border-color var(--dur-panel), color var(--dur-panel); }
+.panel-foot button:hover { background: var(--panel-danger-soft); border-color: color-mix(in srgb, var(--color-danger) 28%, transparent); color: var(--panel-danger-ink); }
+.panel-foot button:focus-visible { outline: 2px solid var(--color-text); outline-offset: 1px; box-shadow: 0 0 0 3px var(--panel-focus); }
+.panel-foot button[hidden] { display: none; }
+.panel-foot .quit-armed { color: var(--panel-danger-ink); border-color: color-mix(in srgb, var(--color-danger) 28%, transparent); }
 
 /* —— 项目进度区 —— */
 .project-view { margin-top: var(--space-3); border-top: 1px solid var(--panel-line); padding-top: var(--space-2); }
@@ -113,7 +120,7 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
 .project-view .project-lock-row { margin: 6px 0 2px; }
 .project-view .project-lock { padding: 3px 8px; border-radius: var(--radius-pill); font-size: var(--font-size-2xs); }
 .project-view .project-lock[data-locked="1"] { border-color: var(--color-text); color: var(--color-text); background: var(--panel-tint); }
-#project-results { max-height: 190px; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--panel-line-strong) transparent; }
+#project-results { overflow-x: hidden; }
 
 /* —— 图形化任务树：根卡片 + 圆角肘形连线 + 状态卡片 —— */
 .project-task-tree { padding-left: 0 !important; list-style: none; }
@@ -315,6 +322,18 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
 .cp-k { flex: none; width: 54px; color: var(--panel-ink-faint); }
 .cp-v { flex: 1 1 auto; min-width: 0; color: var(--panel-ink-soft); overflow-wrap: anywhere; user-select: text; }
 .cp-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+/* 结论块 / 「打开交付物」/ 证据折叠：与 .cp-actions button 同一层级，不再是浏览器默认按钮样式。 */
+.cp-outcome { display: block; }
+.cp-deliverable-open { margin-top: 5px; padding: 1px 8px; border: 1px solid var(--panel-line-strong); border-radius: var(--radius-pill); background: var(--color-surface); color: var(--panel-accent-ink); font: inherit; font-size: var(--font-size-2xs); cursor: pointer; transition: background-color var(--dur-panel), border-color var(--dur-panel), color var(--dur-panel); }
+.cp-deliverable-open:hover:not(:disabled) { background: var(--panel-tint); border-color: var(--color-text); color: var(--panel-ink); }
+.cp-deliverable-open:disabled { opacity: .6; cursor: progress; }
+.cp-evidence { margin-top: 5px; }
+.cp-evidence > summary { position: relative; display: flex; align-items: center; gap: 5px; cursor: pointer; list-style: none; padding: 1px 2px; margin: -1px -2px; border-radius: var(--radius-xs); font-size: var(--font-size-2xs); color: var(--panel-ink-soft); transition: background-color var(--dur-panel), color var(--dur-panel); }
+.cp-evidence > summary::-webkit-details-marker { display: none; }
+.cp-evidence > summary::before { content: ''; flex: none; width: 0; height: 0; border-left: 5px solid var(--panel-accent-ink); border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform var(--dur-panel) var(--ease-out-soft); }
+.cp-evidence[open] > summary::before { transform: rotate(90deg); }
+.cp-evidence > summary:hover { background: var(--panel-tint); color: var(--panel-ink); }
+.cp-evidence-body { margin-top: 4px; }
 .cp-actions button, .cp-more { flex: none; padding: 1px 8px; border: 1px solid var(--panel-line-strong); border-radius: var(--radius-pill); background: var(--color-surface); color: var(--panel-accent-ink); font: inherit; font-size: var(--font-size-2xs); cursor: pointer; transition: background-color var(--dur-panel), border-color var(--dur-panel), color var(--dur-panel); }
 .cp-actions button:hover, .cp-more:hover { background: var(--panel-tint); border-color: var(--color-text); color: var(--panel-ink); }
 .cp-more { display: block; margin: 5px auto 0; }
@@ -361,13 +380,13 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
 .gt-task > button, .cp-actions button, .cp-more, .cp-external-open,
 .cp-reason-send, .cp-reason-cancel, .cp-ack > button,
 .project-view li button, .project-view .project-lock,
-.toggles label, .cp-wt-summary { position: relative; }
+.toggles label, .cp-wt-summary, .cp-evidence > summary, .cp-deliverable-open { position: relative; }
 /* summary / 标签：自身约 16–22px，上下各扩 4px（都落在父级内边距或 4px 间距里，不压到邻居）。 */
 .gt-task summary::after, .pm-ag summary::after, .cp-card summary::after, .project-view > summary::after,
 .cp-external-open::after, .cp-reason-send::after, .cp-reason-cancel::after, .cp-ack > button::after,
-.project-view .project-lock::after, .toggles label::after, .cp-wt-summary::after { content: ''; position: absolute; inset: -4px -2px; }
+.project-view .project-lock::after, .toggles label::after, .cp-wt-summary::after, .cp-evidence > summary::after { content: ''; position: absolute; inset: -4px -2px; }
 /* 小胶囊按钮自身约 16px：上下各扩 5px 才有 26px 命中区；相邻 4px 间距只被压 1px。 */
-.gt-task > button::after, .cp-actions button::after, .cp-more::after, .project-view li button::after { content: ''; position: absolute; inset: -5px -2px; }
+.gt-task > button::after, .cp-actions button::after, .cp-more::after, .project-view li button::after, .cp-deliverable-open::after { content: ''; position: absolute; inset: -5px -2px; }
 /* 候选项目 chip 自带 overflow:hidden，伪元素会被自身裁掉，只能直接给最小高度。 */
 .project-view .project-pick { min-height: 24px; }
 /* 项目路径允许复制；面板其余部分保持不可选，避免误选。 */
@@ -381,10 +400,10 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
 <body><div class="panel">
   <div id="info" class="info"></div>
   <div id="why" class="why"></div>
-  <div class="row"><label>角色</label><select data-cfg="character"></select></div>
-  <div class="row"><label>大小</label><input type="range" min="0.5" max="2.4" step="0.05" data-cfg="scale"><span class="val" id="scale-val"></span></div>
-  <div class="row"><label>音效</label><select data-cfg="sound"><option value="off">关</option><option value="duck">小黄鸭</option><option value="fx1">音效1</option></select><input type="range" min="0" max="1" step="0.05" data-cfg="volume" style="width:60px"></div>
-  <div class="row"><label>峰谷</label><select data-cfg="peakMode"><option value="default">默认</option><option value="liang">梁文峰谷</option><option value="strong">!?强强?!</option><option value="off">关闭</option></select></div>
+  <div class="row"><label for="cfg-character">角色</label><select id="cfg-character" data-cfg="character"></select></div>
+  <div class="row"><label for="cfg-scale">大小</label><input id="cfg-scale" type="range" min="0.5" max="2.4" step="0.05" data-cfg="scale"><span class="val" id="scale-val"></span></div>
+  <div class="row"><label for="cfg-sound">音效</label><select id="cfg-sound" data-cfg="sound"><option value="off">关</option><option value="duck">小黄鸭</option><option value="fx1">音效1</option></select><input id="cfg-volume" type="range" min="0" max="1" step="0.05" data-cfg="volume" aria-label="音量" style="width:60px"></div>
+  <div class="row"><label for="cfg-peakMode">峰谷</label><select id="cfg-peakMode" data-cfg="peakMode"><option value="default">默认</option><option value="liang">梁文峰谷</option><option value="strong">!?强强?!</option><option value="off">关闭</option></select></div>
   <div class="toggles">
     <label><input type="checkbox" data-cfg="bubbleOn"> 气泡</label>
     <label><input type="checkbox" data-cfg="quipsOn"> 台词</label>
@@ -392,20 +411,21 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
     <label><input type="checkbox" data-cfg="alwaysOnTop"> 置顶</label>
   </div>
   <div class="btns"><button data-act="launch" id="launch-btn">打开工具</button>
-  <button id="transfer-btn" data-act="transfer">转接到其他工具</button><button data-act="refresh">刷新</button><button data-act="settings">设置</button><button data-act="quit" class="quit">退出</button></div>
+  <button id="transfer-btn" data-act="transfer">转接到其他工具</button><button data-act="refresh" id="quota-refresh-btn">刷新额度</button><button data-act="settings">设置</button></div>
   <details id="project-view" class="project-view" hidden>
     <summary>项目进度</summary>
     <form id="project-form">
       <label for="project-root">项目目录</label>
       <input id="project-root" type="text" autocomplete="off" spellcheck="false" placeholder="自动识别，或输入项目目录" required>
-      <button id="project-refresh" type="submit">读取</button>
+      <button id="project-refresh" type="submit">刷新</button>
     </form>
-    <div id="project-picks" class="project-picks" hidden></div>
+    <div id="project-picks" class="project-picks" role="group" aria-label="Claude 会话候选项目" hidden></div>
     <div class="project-lock-row"><button id="project-lock" class="project-lock" type="button" data-locked="0" aria-pressed="false">🔒 锁定当前项目</button></div>
     <p id="project-source">展开后自动识别当前项目。</p>
     <p id="project-message" role="status">输入包含 .team 的项目目录。</p>
     <div id="project-results"></div>
   </details>
+  <div class="panel-foot"><button data-act="quit" id="quit-btn" class="quit">退出</button><button data-act="quit-cancel" id="quit-cancel" hidden>取消</button></div>
 </div>
 <script src="../shared/usage.js"></script>
 <script src="panel.js"></script></body></html>
