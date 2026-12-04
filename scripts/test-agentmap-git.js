@@ -551,8 +551,8 @@ test('T-087 cached graph is announced in meta and section head, with an inert fo
   assert.ok(graphNodes.some((node) => /图谱为 60 秒内缓存，未重新读取 git/.test(node.textContent)), '图谱区块头也必须写明缓存');
   const force = graphNodes.find((node) => node.id === 'graph-force');
   assert.ok(force, '缓存命中时要有「强制重读」的可见入口');
-  assert.equal(force.disabled, true, '强制重读本批只做 UI：force 通道待主进程支持，按钮必须如实禁用');
-  assert.match(String(force.attrs['aria-label']), /待主进程支持/);
+  assert.equal(force.disabled, false, '强制重读已接 force 通道，按钮不再是禁用态');
+  assert.match(String(force.attrs['aria-label']), /强制重读/, '可访问名称表达强制重读');
   // 未命中缓存：不写缓存文案，也不出「强制重读」。
   const fresh = await runAgentMap(t087View({ gitGraph: { ...gitGraph, cached: false } }));
   fresh.nodes.get('#map-root').value = 'D:/fixture';
@@ -686,4 +686,32 @@ test('T-087 adds no infinite animations, no bare colors and no timers beyond the
   // 字号令牌：能走令牌的都走了（10px → --font-size-2xs）；14px / 15px 令牌缺失，
   // 按任务书「令牌缺失时先报告，不要新造令牌」保持字面量并已在回报中说明。
   assert.match(agentHtml, /\.mm-ring text \{ font: 700 var\(--font-size-2xs\) var\(--font-sans\);/);
+});
+
+test('T-095 agent map read and force-reload entries pass force: true', async () => {
+  const reads = [];
+  const gitGraph = {
+    branches: [{ name: 'main', taskId: null }, { name: 'task/T-095', taskId: 'T-095' }],
+    branchCount: 2, truncated: false, totalBranches: 2,
+    commits: [commit('h1', ['h2']), commit('h2', [])],
+    commitCount: 2, commitTruncated: false, maxCount: 500,
+    generatedAt: Date.now(), cached: true,
+  };
+  const view = t087View({ gitGraph });
+  const run = await runAgentMap(view, { read: async (root, options) => { reads.push({ root, options }); return view; } });
+  run.nodes.get('#map-root').value = 'D:/fixture';
+  // 「读取」是用户明确的刷新类入口：传 force。
+  await run.nodes.get('#map-read').listeners.click[0]();
+  let last = reads.at(-1);
+  assert.equal(last.root, 'D:/fixture');
+  assert.ok(last.options, '读取按钮要传 options');
+  assert.equal(last.options.force, true, '读取按钮传 force: true');
+  // 缓存命中时出现「强制重读」，点击同样传 force。
+  const force = run.walk(run.nodes.get('#graph-view')).find((node) => node.id === 'graph-force');
+  assert.ok(force, '缓存命中时要有强制重读入口');
+  await force.listeners.click[0]();
+  last = reads.at(-1);
+  assert.equal(last.root, 'D:/fixture');
+  assert.ok(last.options, '强制重读要传 options');
+  assert.equal(last.options.force, true, '强制重读传 force: true');
 });

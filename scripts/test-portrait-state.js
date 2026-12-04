@@ -545,14 +545,14 @@ test('approved standalone portraits can be selected from the character menu with
   evaluateBlock(main, 'const CHARACTERS =', 'function agentLaunch(', context);
   evaluateBlock(main, 'function characterImages(', 'let petWin =', context);
   evaluateBlock(main, 'function characterSelection(', 'function activeProviderIds(', context);
-  evaluateBlock(main, 'function buildMenuTemplate(', 'function petMenuTemplate(', context);
+  evaluateBlock(main, 'function buildMenuTemplate(', 'function updateTrayMenu(', context);
   evaluateBlock(main, 'function setAppearance(', 'function startupLnk(', context);
 
   const roles = vm.runInContext('menuCharacters()', context);
   assert.equal(roles.some(({ id }) => id === 'codex'), true);
   assert.equal(roles.some(({ id }) => id === 'kimi'), false, 'unavailable tool-backed roles stay hidden');
   const images = vm.runInContext('characterImages()', context);
-  const menu = () => vm.runInContext('buildMenuTemplate()', context).find(({ label }) => label === '🎭 角色').submenu;
+  const menu = () => vm.runInContext('buildMenuTemplate()', context).find(({ id }) => id === 'appearance').submenu.find(({ id }) => id === 'character').submenu;
   const approvedRoles = ['mimo', 'hy', 'minimax', 'llama', 'mistral'];
   for (const id of approvedRoles) {
     const role = roles.find((character) => character.id === id);

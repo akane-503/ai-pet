@@ -2176,10 +2176,10 @@ function buildMenuTemplate() {
   // 分组交给 joinMenuGroups 拼装：空组不占位，分隔线只出现在相邻两个非空组之间
   return joinMenuGroups([
     canUsePm() && pulse.total ? [
-      { id: 'team-confirm', label: '📊 ' + pulse.label, click: () => openProjectPanel() },
+      { id: 'team-confirm', label: pulse.label, click: () => openProjectPanel() },
     ] : [],
     quotaUnread ? [
-      { id: 'quota-reminder', label: `⚠️ 额度提醒（${quotaUnread}）`, click: () => openSettings('providers') },
+      { id: 'quota-reminder', label: `额度提醒（${quotaUnread}）`, click: () => openSettings('providers') },
     ] : [],
     toolItems,
     [
@@ -2236,13 +2236,13 @@ function petMenuTemplate() {
   const launchOthers = pick('launch-others'), handoffEntry = pick('handoff');
   return joinMenuGroups([
     job && job.text ? [
-      { label: '📋 复制交接指令', click: () => handoffAction({ action: 'copy', id: job.id }) },
-      ...(job.canMarkReturned ? [{ label: '✅ 已交回', click: () => handoffAction({ action: 'mark-returned', id: job.id }) }] : []),
+      { label: '复制交接指令', click: () => handoffAction({ action: 'copy', id: job.id }) },
+      ...(job.canMarkReturned ? [{ label: '已交回', click: () => handoffAction({ action: 'mark-returned', id: job.id }) }] : []),
       { label: '收起交接提示', click: () => handoffAction({ action: 'close', id: job.id }) },
-      { label: '⏹ 取消交接', click: () => handoffAction({ action: 'cancel', id: job.id }) },
+      { label: '取消交接', click: () => handoffAction({ action: 'cancel', id: job.id }) },
     ] : [],
     parked ? [
-      { label: '✅ 已交回', click: () => handoffAction({ action: 'mark-returned', id: parked.id }) },
+      { label: '已交回', click: () => handoffAction({ action: 'mark-returned', id: parked.id }) },
     ] : [],
     [
       ...(launchOthers ? [launchOthers] : []),
@@ -3519,9 +3519,15 @@ function assertPmPanel(event) {
   }
 }
 
-ipcMain.handle('project:read', (e, directory) => {
+ipcMain.handle('project:read', (e, directory, options) => {
   const isProjectWindow = [panelWin, agentMapWin].some((window) => window && !window.isDestroyed() && e.sender === window.webContents);
   if (!canUsePm() || !isProjectWindow) throw new Error('请在设置中连接 Project Team PM');
+  // 「刷新」强制重读：只清缓存，不无条件失效；不传 force 的行为一字不变。
+  if (options && options.force) {
+    projectStatus.clearProjectStatusCache();
+    projectStatus.resetGitGraphCache();
+    teamRadar.clearRadarCache();
+  }
   return projectStatus.readProjectStatus(directory);
 });
 // Claude Code 会话候选：窗口不在前台也能从 transcript 认出项目/标题/最近真人输入。

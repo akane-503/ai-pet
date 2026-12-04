@@ -486,8 +486,8 @@
     const head = document.createElement('div'); head.className = 'sect-head';
     const title = document.createElement('h2'); title.textContent = 'git 提交图谱';
     // T-087 A1：图谱与标题栏「读取」调同一个 renderMap，不再留第二个功能重复的按钮；
-    // 命中 60 秒缓存时把「这次读到的是缓存」写出来，并给出一个如实标注的「强制重读」入口
-    // （force 通道待主进程支持，本批只做 UI 与文案）。
+    // 命中 60 秒缓存时把「这次读到的是缓存」写出来，并给出一个「强制重读」入口
+    // （点击走 project:read 的 force 通道，绕开缓存重新读 git 与控制面）。
     head.append(title);
     const note = document.createElement('span'); note.className = 'sect-note';
     note.textContent = '随上方「读取」一起更新';
@@ -496,10 +496,9 @@
     if (graph && graph.cached) {
       const force = document.createElement('button');
       force.type = 'button'; force.id = 'graph-force'; force.textContent = '强制重读';
-      force.disabled = true;
-      force.setAttribute('aria-disabled', 'true');
-      force.title = '强制重读待主进程加 force 通道（后续批次）；现在仍走 60 秒缓存';
-      force.setAttribute('aria-label', '强制重读 git（待主进程支持，当前不可用）');
+      force.title = '绕开 60 秒缓存，重新读取 git 提交图谱与控制面';
+      force.setAttribute('aria-label', '强制重读 git 提交图谱');
+      force.addEventListener('click', () => renderMap(true));
       head.append(force);
     }
     const desc = document.createElement('p'); desc.className = 'sect-desc';
@@ -690,7 +689,7 @@
   // 连点「读取」时只有最后一次请求的结果会被采纳；过期响应直接丢弃（与 moduletree.js 一致）。
   let readSeq = 0;
 
-  async function renderMap() {
+  async function renderMap(force) {
     const request = ++readSeq;
     const host = $('#map-view');
     const liveHost = $('#live-view');
@@ -715,7 +714,7 @@
     host.setAttribute('aria-busy', 'true');
     if (meta) meta.textContent = '正在读取控制面…';
     try {
-      const view = await window.projectPanel.read(root);
+      const view = await window.projectPanel.read(root, force ? { force: true } : undefined);
       if (request !== readSeq) return;
       try { localStorage.setItem(agentsKey, root); } catch {}
       // 思维导图区保持原样；图谱区、在途区与 T-077 的两个新区都是新增块，与它并存。
@@ -738,8 +737,8 @@
     }
   }
 
-  $('#map-read').addEventListener('click', renderMap);
-  $('#map-root').addEventListener('keydown', (e) => { if (e.key === 'Enter') renderMap(); });
+  $('#map-read').addEventListener('click', () => renderMap(true));
+  $('#map-root').addEventListener('keydown', (e) => { if (e.key === 'Enter') renderMap(true); });
   $('#map-detect').addEventListener('click', async () => {
     const host = $('#map-view');
     try {
