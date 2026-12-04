@@ -291,7 +291,8 @@ test('reduced motion turns the new bubble motion and hover transitions off', () 
 });
 
 test('hover feedback is shadow/brightness only and keeps geometry still', () => {
-  assert.match(pet, /\.bubble > svg \{ transition: filter var\(--dur-quick\) ease; \}/);
+  // CR-050 / ARB-061：filter 过渡整图重栅格化，T-091 B-5 删除后改为断言其不再出现
+  assert.doesNotMatch(pet, /\.bubble > svg \{[^}]*transition:\s*filter/);
   assert.match(pet, /\.bubble\.open:hover > svg \{ filter: drop-shadow\(0 3px 8px var\(--pet-halo\)\); \}/);
   assert.match(pet, /\.root\.hover \.img \{ filter: drop-shadow\(0 3px 5px var\(--pet-figure-shadow\)\) brightness\(1\.03\); \}/);
   assert.doesNotMatch(pet, /\.root\.hover \.img \{[^}]*(?:transform|translate|scale)\s*:/);

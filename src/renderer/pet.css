@@ -3,9 +3,9 @@
 html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; font-family: var(--font-sans); }
 .root { position: absolute; right: var(--pad, 12px); bottom: var(--pad, 12px); width: var(--base); height: var(--base); }
 .root.left { transform: scaleX(-1); }
-.body { position: absolute; inset: 0; transform-origin: 50% 100%; transition: transform .22s cubic-bezier(.34,1.56,.64,1); }
+.body { position: absolute; inset: 0; transform-origin: 50% 100%; transition: transform var(--dur-base) var(--ease-spring); }
 .body.pressed { transform: scale(.97); }
-.img-wrap { position: absolute; right: 0; bottom: 0; width: 59.45%; height: 59.45%; transform-origin: 50% 100%; transition: transform .12s ease-out; }
+.img-wrap { position: absolute; right: 0; bottom: 0; width: 59.45%; height: 59.45%; transform-origin: 50% 100%; transition: transform var(--dur-fast) ease-out; }
 .img { position: absolute; left: 0; bottom: 0; width: 100%; height: 100%; object-fit: contain; object-position: center bottom; pointer-events: none; transform-origin: 50% 100%; transform: scaleX(var(--chub)); filter: drop-shadow(0 2px 3px var(--pet-figure-shadow)); }
 /* 悬停反馈只改投影与亮度，不动几何，避免影响命中测试与吸附框。
    .img 上不再挂 transition: filter —— 呼吸每帧改 transform 时不再连带重算滤镜，
@@ -13,9 +13,11 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 .root.hover .img { filter: drop-shadow(0 3px 5px var(--pet-figure-shadow)) brightness(1.03); }
 /* 呼吸由 pet.js 按供电/负载自适应驱动；
    常驻循环动画会让透明置顶窗按刷新率持续出帧，GPU 常驻 20%+。 */
-.hop .body { animation: hop .5s cubic-bezier(.3,1.5,.6,1); }
+.hop .body { animation: hop .5s var(--ease-spring); }
 @keyframes hop { 0% { transform: translateY(0) } 35% { transform: translateY(calc(var(--u) * -40)) scale(1.03) } 70% { transform: translateY(0) scale(.99) } 100% { transform: none } }
-/* 前后台/切换工具：旧立绘淡出 + 轻微上滑，新立绘 200ms 淡入下滑，避免硬切 */
+/* 前后台/切换工具：旧立绘淡出 + 轻微上滑，新立绘 200ms 淡入下滑，避免硬切。
+   时长保持字面 200ms（值恰等于 --dur-base）：test-panel-visual.js:1313 钉死字面，
+   令牌化需先改写集外守卫，T-091 不越权。 */
 .img.prev { opacity: 0; }
 .char-swap .img.prev { animation: char-prev 200ms ease both; }
 .char-swap #char-img { animation: char-in 200ms var(--ease-out-soft) both; }
@@ -33,16 +35,20 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 .bubble.open .b2 { transition-delay: 0s; } .bubble.open .b1 { transition-delay: .13s; } .bubble.open .bshape { transition-delay: .26s; }
 .bubble .bshape { transition-delay: .1s; } .bubble .b1 { transition-delay: .2s; } .bubble .b2 { transition-delay: .3s; }
 .bubble.open { pointer-events: auto; }
-/* T-073 让位兜底：状态晚到/极端同显时，ziagent 卡片期间主气泡一律不可见、不可点。 */
+/* T-073 让位兜底：状态晚到/极端同显时，ziagent 卡片期间主气泡一律不可见、不可点。
+   T-091 曾尝试去掉 !important（pet.js 只切 class、无内联样式竞争，同特异性下源顺序
+   已定胜负），但 test-panel-visual.js:1587/1945 钉死「visibility: hidden !important」，
+   按既有契约保留三个 !important；语义与竞争关系不变。 */
 .bubble.yielding { visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }
 /* 整体出现/收起：整朵云向内抬升 4~7px，子元素仍按原阶梯淡出 */
 @media (prefers-reduced-motion: no-preference) {
   .bubble { translate: 0 calc(var(--u) * 18); transition: translate var(--dur-bubble-in) var(--ease-out-soft); }
   .bubble.open { translate: 0 0; }
 }
-/* 悬停反馈：只在气泡上浮起一层柔和光晕，不改轮廓、不放大 */
+/* 悬停反馈：只在气泡上浮起一层柔和光晕，不改轮廓、不放大。
+   T-091：filter 不是合成器属性，过渡它会在光晕渐变期间每帧重栅格化整张 SVG；
+   改为无过渡的静态投影 —— 进/出 hover 各重算一次，光晕本体保留。 */
 @media (prefers-reduced-motion: no-preference) and (hover: hover) {
-  .bubble > svg { transition: filter var(--dur-quick) ease; }
   .bubble.open:hover > svg { filter: drop-shadow(0 3px 8px var(--pet-halo)); }
 }
 .bubble.open svg path, .bubble.open svg ellipse { pointer-events: visiblePainted; cursor: pointer; }
@@ -51,7 +57,7 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 /* 正文不做位移：字号适配按屏幕矩形回算 SVG 坐标，位移中的文字会让拟合偏小 */
 .bubble.open .text { opacity: 1; transition: opacity var(--dur-quick) ease .48s, transform var(--dur-slow) ease; }
 .root.left .text { transform: translate(-50%, -50%) scaleX(-1); }
-.text.fade { animation: tfade .22s ease; }
+.text.fade { animation: tfade var(--dur-base) ease; }
 @keyframes tfade { from { opacity: 0 } to { opacity: 1 } }
 .label { color: var(--pet-ink); font-size: calc(var(--u) * 68); font-weight: 700; letter-spacing: 0; line-height: 1.35; }
 .label.tight { font-size: calc(var(--u) * 58); }
@@ -63,7 +69,7 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 .wrap { white-space: normal; max-width: 100%; line-height: 1.45; overflow-wrap: break-word; }
 .bubble.notice .text { color: var(--text); width: 61%; top: 36%; max-height: 51%; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; pointer-events: auto; cursor: pointer; overscroll-behavior: contain; }
 /* compact（交接进度）：大气泡左上角长出一个小云朵，小云朵写"交接 → 目标"，大气泡写进度 */
-.bubble .puff { stroke: var(--line); opacity: 0; transform: scale(.7); transform-box: fill-box; transform-origin: 50% 100%; transition: opacity .2s ease, transform .2s ease; }
+.bubble .puff { stroke: var(--line); opacity: 0; transform: scale(.7); transform-box: fill-box; transform-origin: 50% 100%; transition: opacity var(--dur-base) ease, transform var(--dur-base) ease; }
 .bubble:not(.compact) .puff { pointer-events: none; }
 .bubble.open.compact .puff { opacity: 1; transform: none; transition-delay: .4s; }
 .puff-text { position: absolute; left: 28.27%; top: 14.29%; transform: translate(-50%, -50%); width: calc(var(--u) * 450); text-align: center; overflow: hidden; text-overflow: ellipsis; font-size: calc(var(--u) * 44); font-weight: 700; color: var(--pet-ink); white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity var(--dur-quick) ease; }
@@ -95,24 +101,22 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 .handoff-target { font-size: calc(var(--u) * 48); font-weight: 600; opacity: .8; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 1.3; max-width: 100%; }
 .handoff-heading { font-size: calc(var(--u) * 62); font-weight: 700; line-height: 1.35; margin: 0; white-space: normal; overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .handoff-detail { font-size: calc(var(--u) * 50); line-height: 1.45; margin: 0; max-width: 100%; white-space: pre-line; overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.handoff-bar { width: 70%; height: calc(var(--u) * 12); margin: calc(var(--u) * 4) auto 0; border-radius: 99px; overflow: hidden; background: color-mix(in srgb, var(--line) 18%, white); }
+.handoff-bar { width: 70%; height: calc(var(--u) * 12); margin: calc(var(--u) * 4) auto 0; border-radius: var(--radius-pill); overflow: hidden; background: color-mix(in srgb, var(--line) 18%, var(--pet-surface)); }
 .handoff-bar i { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--line); transition: width 0.9s linear; }
 .handoff-steps { display: flex; justify-content: center; gap: calc(var(--u) * 16); margin: calc(var(--u) * 9) 0 calc(var(--u) * 14); }
-.handoff-steps i { width: calc(var(--u) * 72); height: calc(var(--u) * 9); border-radius: 99px; background: color-mix(in srgb, var(--line) 16%, white); }
+.handoff-steps i { width: calc(var(--u) * 72); height: calc(var(--u) * 9); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--line) 16%, var(--pet-surface)); }
 .handoff-steps i.done { background: var(--line); }
 .handoff-steps i.current { background: var(--text); box-shadow: 0 0 0 calc(var(--u) * 3) color-mix(in srgb, var(--text) 26%, transparent); }
 .handoff-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: calc(var(--u) * 12); max-width: 100%; }
 .bubble.handoff .handoff-steps { display: none; }
 .bubble.handoff:not(.handoff-actions-on) .handoff-actions { display: none; }
 .bubble.handoff.handoff-actions-on .handoff-actions { display: flex; }
-.handoff-actions button { border: 0; border-radius: 999px; padding: calc(var(--u) * 8) calc(var(--u) * 22); color: var(--text); background: color-mix(in srgb, var(--line) 9%, white); font: 600 calc(var(--u) * 46)/1.3 "Microsoft YaHei UI", sans-serif; cursor: pointer; transition: background .15s, transform .15s; }
-.handoff-actions button:first-child { color: white; background: var(--line); }
+.handoff-actions button { border: 0; border-radius: var(--radius-pill); padding: calc(var(--u) * 8) calc(var(--u) * 22); color: var(--text); background: color-mix(in srgb, var(--line) 9%, var(--pet-surface)); font-family: var(--font-sans); font-weight: 600; font-size: calc(var(--u) * 46); line-height: 1.3; cursor: pointer; transition: background var(--dur-quick), transform var(--dur-quick); }
+.handoff-actions button:first-child { color: var(--pet-surface); background: var(--line); }
 .handoff-actions button:hover { transform: translateY(-1px); filter: brightness(1.12); }
 .handoff-actions button:focus-visible { outline: 2px solid var(--hint); outline-offset: 2px; }
 .handoff-actions button:disabled { opacity: .45; cursor: default; }
-.bubble.handoff .handoff-content.changed { animation: handoff-in .2s ease-out; }
-@keyframes handoff-in { from { opacity: .45; margin-top: 3px; } to { opacity: 1; margin-top: 0; } }
-@media (prefers-reduced-motion: reduce) { .handoff-steps i.current, .bubble.handoff .handoff-content.changed, .bubble.handoff .handoff-shape { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .handoff-steps i.current, .handoff-content.changed .handoff-message, .bubble.handoff .handoff-shape { animation: none; } }
 .gif { position: absolute; left: 44.25%; top: 38%; transform: translate(-50%, -50%); width: 46%; display: none; pointer-events: none; }
 .root.left .gif { transform: translate(-50%, -50%) scaleX(-1); }
 
@@ -125,11 +129,15 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 .root.hover .menu-btn, .root.menu-open .menu-btn { opacity: 1; }
 .root.left .menu-btn { transform: scaleX(-1); }
 
-/* 系统减动效：新增的出现/收起位移与悬停过渡一律关闭，只留静态层次与轮廓 */
+/* 系统减动效：新增的出现/收起位移与悬停过渡一律关闭，只留静态层次与轮廓。
+   T-091 补齐：正文淡入（含 .48s 延迟与 tfade）、云朵阶梯（.bshape/.b1/.b2
+   在 no-preference 守卫之外，必须在此显式关掉）、小云朵与绒毛文字、菜单按钮。 */
 @media (prefers-reduced-motion: reduce) {
   .bubble, .bubble.open { translate: none !important; transition: none !important; }
+  /* 防御性保留：主 svg 已无过渡声明（test-pet-visual.js:288 钉该行存在） */
   .bubble > svg { transition: none !important; }
   .img { transition: none !important; }
   .char-swap .img, .char-swap #char-img { animation: none !important; }
+  .text, .text.fade, .bubble .bshape, .bubble .b1, .bubble .b2, .bubble .puff, .puff-text, .menu-btn { transition: none !important; animation: none !important; }
   .root.hover .img { filter: drop-shadow(0 2px 3px var(--pet-figure-shadow)) !important; }
 }
