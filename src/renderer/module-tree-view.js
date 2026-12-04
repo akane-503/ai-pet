@@ -502,10 +502,36 @@
   // 数据没变就整块跳过：不建 DOM、不 diff，也不为游离 <img> 触发拉取解码。
   const syncMemo = new WeakMap();
 
+  // 签名只看「会画到屏幕上」的字段。真实 payload 里有两类每次读都变、画面却不变的字段
+  // （实测 team status --json：47 个带 run 的 worker 两次读取 idleSec 全部不同）：
+  // teamboard.generatedAt 每次都是新的时间戳；worker.run 的 running / idleSec / stale /
+  // lastLine / tokensUsed 按当前时间递增。画面上的心跳用的是主进程已经算好的 heartbeat
+  // 文案，run 里只画 log / cwd / changedFiles。只剔除这些确定不参与渲染的字段，其余一律
+  // 入签名——漏掉一个画出来的字段会渲染过期内容，多签一个只是少跳过一次。
+  function runInput(run) {
+    if (!run || typeof run !== 'object') return run;
+    const { running, idleSec, stale, lastLine, tokensUsed, ...rest } = run;
+    return rest;
+  }
+
+  function boardInput(project, options) {
+    const board = project && project.teamboard;
+    const plain = board && typeof board === 'object'
+      ? Object.assign({}, board, {
+        generatedAt: undefined,
+        workers: Array.isArray(board.workers)
+          ? board.workers.map((worker) => (worker && typeof worker === 'object' ? Object.assign({}, worker, { run: runInput(worker.run) }) : worker))
+          : board.workers,
+      })
+      : board;
+    // goal / name 是模块根卡标题的回退；DPR 和资源目录决定头像取哪一档。
+    return [plain, project && project.moduleTree, project && project.goal, project && project.name,
+      devicePixelRatio(), assetsDir(), options && options.customImages ? options.customImages : null];
+  }
+
   function boardSignature(project, options) {
     try {
-      return JSON.stringify([project && project.teamboard, project && project.moduleTree,
-        options && options.customImages ? options.customImages : null]);
+      return JSON.stringify(boardInput(project, options));
     } catch (error) {
       return null;
     }
