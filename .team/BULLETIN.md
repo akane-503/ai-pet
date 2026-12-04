@@ -1,7 +1,7 @@
 # 公告栏（BULLETIN）
 
 > 项目：ai-pet · 唯一交接渠道 · 由 `team` CLI 维护，勿手改
-> 协议见 [PROTOCOL.md](PROTOCOL.md)；状态真相在 `.team/local/board.json`；生成于 2026-12-04T05:21:48.285Z
+> 协议见 [PROTOCOL.md](PROTOCOL.md)；状态真相在 `.team/local/board.json`；生成于 2026-12-04T08:06:26.742Z
 
 ## 待认领
 
@@ -11,13 +11,13 @@
 | T-070 设置页并入设计令牌与预览懒加载 | — | 待认领 | — | 等 manager dispatch | 12-04 13:21 |
 | T-071 值守条节点复用与头像分档 | — | 待认领 | — | 等 manager dispatch | 12-04 13:21 |
 | T-072 模块树与 Agent 架构状态保持与动效收敛 | — | 待认领 | — | 等 manager dispatch | 12-04 13:21 |
+| T-073 气泡视觉打磨移植与数字排版下限 | — | 待认领 | — | 等 manager dispatch | 12-04 13:24 |
 
 ## 进行中
 
 | 任务 | 认领者（会话） | 状态 | 证据 | 阻塞 / 下一步 | 更新 |
 |---|---|---|---|---|---|
-| T-066 转接菜单重建与尺寸回环修复 | `Exec·T-066·转接菜单` | 进行中 | — | 等 submit | 12-04 13:20 |
-| T-067 立绘按显示尺寸分档与解析器 | `Exec·T-067·立绘分档` | 进行中 | — | 等 submit | 12-04 13:20 |
+| T-067 立绘按显示尺寸分档与解析器 | `Exec·T-067·立绘分档` | 进行中 | — | 等 submit | 12-04 16:05 |
 | T-068 快捷面板增量更新与动效卫生 | `Exec·T-068·面板增量` | 进行中 | — | 等 submit | 12-04 13:21 |
 
 ## 待验收
@@ -45,6 +45,7 @@
 | T-053 接入 MiniMax 模型娘和五个角色额度休息差分 | `新角色与额度休息差分接入` | 待验收 | `333abdd` · 通过 · 5 文件 | 等 manager 验收 / integrate | 12-01 01:49 |
 | T-054 绘制 Llama、Composer、BigModel 白狐与 Mistral 常态 | `四张社区风格立绘验收与提交` | 待验收 | `a5f7221` · 通过 · 4 文件 | 等 manager 验收 / integrate | 12-01 18:48 |
 | T-055 按 Harness 实际模型与 BigModel 来源切换桌宠角色 | `常用 Harness 模型识别与角色` | 待验收 | `766a6c8` · 通过 · 7 文件 | 等 manager 验收 / integrate | 12-01 18:25 |
+| T-066 转接菜单重建与尺寸回环修复 | `Exec·T-066·转接菜单` | 待验收 | `1adc343` · 通过 · 3 文件 | 集成冲突：.gitignore, .team/ARCHITECTURE.md, .team/BULLETIN.md, .team/CHARTER.md, .team/CURSOR_SESSIONS.md, .team/DECISIONS.md, ".team/cursor-sessions/02-Exec-T-020-Cursor\344\274\232\350\257\235\345\234\260\345\233\276.code-workspace", ".team/cursor-sessions/03-Exec-T-021-\346\216\247\345\210\266\351\235\242\346\214\207\351\222\210.code-workspace", ".team/cursor-sessions/04-Integration-\351\233\206\346\210\220.code-workspace", .team/cursor-sessions/SESSION_MAP.md, .team/cursor-sessions/roles.json, .team/tools/engagement.mjs, .team/tools/team.mjs, CHANGELOG.md, README.md, SESSION_MAP.md, START_HERE.md, ai-pet-team.code-workspace, package.json, scripts/build-editions.js, scripts/installer-latest.js, scripts/open-cursor-sessions.ps1, scripts/release-files.js, scripts/team-auto.ps1, scripts/test-behavior.js, scripts/test-data.js, scripts/test-release.js, scripts/test-skills.js, src/main/config.js, src/main/launcher.js, src/main/main.js, src/main/providers/cursor.js, src/main/providers/index.js, src/main/skills.js, src/main/smoke-test.js, src/renderer/onboarding.js, src/renderer/panel.js, src/renderer/pet.html, src/renderer/pet.js, src/renderer/settings.html, src/renderer/settings.js, src/renderer/transfer.css, src/renderer/transfer.html, src/renderer/transfer.js | 12-04 16:05 |
 
 ## 已集成
 

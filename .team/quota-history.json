@@ -3,246 +3,6 @@
   "samples": [
     {
       "source": "codex",
-      "at": 1796306415367,
-      "usedPercent": 22,
-      "resetAt": 1796322535000,
-      "balance": 0,
-      "currency": null
-    },
-    {
-      "source": "zhipu",
-      "at": 1796306415367,
-      "usedPercent": 100,
-      "resetAt": 1796582061000,
-      "balance": 0,
-      "currency": null
-    },
-    {
-      "source": "deepseek",
-      "at": 1796306489441,
-      "usedPercent": null,
-      "resetAt": null,
-      "balance": 80.73,
-      "currency": "CNY"
-    },
-    {
-      "source": "cursor",
-      "at": 1796306489441,
-      "usedPercent": 100,
-      "resetAt": 1796460860000,
-      "balance": 0,
-      "currency": null
-    },
-    {
-      "source": "claude-ekti",
-      "at": 1796306489441,
-      "usedPercent": null,
-      "resetAt": null,
-      "balance": 0.01027,
-      "currency": "USD"
-    },
-    {
-      "source": "codex",
-      "at": 1796306489441,
-      "usedPercent": 22,
-      "resetAt": 1796322535000,
-      "balance": 0,
-      "currency": null
-    },
-    {
-      "source": "zhipu",
-      "at": 1796306489441,
-      "usedPercent": 100,
-      "resetAt": 1796582061000,
-      "balance": 0,
-      "currency": null
-    },
-    {
-      "source": "deepseek",
-      "at": 1796306548249,
-      "usedPercent": null,
-      "resetAt": null,
-      "balance": 80.73,
-      "currency": "CNY"
-    },
-    {
-      "source": "cursor",
-      "at": 1796306548249,
-      "usedPercent": 100,
-      "resetAt": 1796460860000,
-      "balance": 0,
-      "currency": null
-    },
-    {
-      "source": "claude-ekti",
-      "at": 1796306548249,
-      "usedPercent": null,
-      "resetAt": null,
-      "balance": 0.01027,
-      "currency": "USD"
-    },
-    {
-      "source": "codex",
-      "at": 1796306548249,
-      "usedPercent": 30,
-      "resetAt": 1796322535000,
-      "balance": 0,
-      "currency": null
-    },
-    {
-      "source": "zhipu",
-      "at": 1796306548249,
-      "usedPercent": 100,
-      "resetAt": 1796582061000,
-      "balance": 0,
-      "currency": null
-    },
-    {
-      "source": "deepseek",
-      "at": 1796306591935,
-      "usedPercent": null,
-      "resetAt": null,
-      "balance": 80.73,
-      "currency": "CNY"
-    },
-    {
-      "source": "cursor",
-      "at": 1796306591935,
-      "usedPercent": 100,
-      "resetAt": 1796460860000,
-      "balance": 0,
-      "currency": null
-    },
-    {
-      "source": "claude-ekti",
-      "at": 1796306591935,
-      "usedPercent": null,
-      "resetAt": null,
-      "balance": 0.01027,
-      "currency": "USD"
-    },
-    {
-      "source": "codex",
-      "at": 1796306591935,
-      "usedPercent": 31,
-      "resetAt": 1796322535000,
-      "balance": 0,
-      "currency": null
-    },
-    {
-      "source": "zhipu",
-      "at": 1796306591935,
-      "usedPercent": 100,
-      "resetAt": 1796582061000,
-      "balance": 0,
-      "currency": null
-    },
-    {
-      "source": "deepseek",
-      "at": 1796306650706,
-      "usedPercent": null,
-      "resetAt": null,
-      "balance": 80.73,
-      "currency": "CNY"
-    },
-    {
-      "source": "cursor",
-      "at": 1796306650706,
-      "usedPercent": 100,
-      "resetAt": 1796460860000,
-      "balance": 0,
-      "currency": null
-    },
-    {
-      "source": "claude-ekti",
-      "at": 1796306650706,
-      "usedPercent": null,
-      "resetAt": null,
-      "balance": 0.01027,
-      "currency": "USD"
-    },
-    {
-      "source": "codex",
-      "at": 1796306650706,
-      "usedPercent": 31,
-      "resetAt": 1796322535000,
-      "balance": 0,
-      "currency": null
-    },
-    {
-      "source": "zhipu",
-      "at": 1796306650706,
-      "usedPercent": 100,
-      "resetAt": 1796582061000,
-      "balance": 0,
-      "currency": null
-    },
-    {
-      "source": "deepseek",
-      "at": 1796306710538,
-      "usedPercent": null,
-      "resetAt": null,
-      "balance": 80.73,
-      "currency": "CNY"
-    },
-    {
-      "source": "cursor",
-      "at": 1796306710538,
-      "usedPercent": 100,
-      "resetAt": 1796460860000,
-      "balance": 0,
-      "currency": null
-    },
-    {
-      "source": "claude-ekti",
-      "at": 1796306710538,
-      "usedPercent": null,
-      "resetAt": null,
-      "balance": 0.01027,
-      "currency": "USD"
-    },
-    {
-      "source": "codex",
-      "at": 1796306710538,
-      "usedPercent": 37,
-      "resetAt": 1796322535000,
-      "balance": 0,
-      "currency": null
-    },
-    {
-      "source": "zhipu",
-      "at": 1796306710538,
-      "usedPercent": 100,
-      "resetAt": 1796582061000,
-      "balance": 0,
-      "currency": null
-    },
-    {
-      "source": "deepseek",
-      "at": 1796306771066,
-      "usedPercent": null,
-      "resetAt": null,
-      "balance": 80.73,
-      "currency": "CNY"
-    },
-    {
-      "source": "cursor",
-      "at": 1796306771066,
-      "usedPercent": 100,
-      "resetAt": 1796460860000,
-      "balance": 0,
-      "currency": null
-    },
-    {
-      "source": "claude-ekti",
-      "at": 1796306771066,
-      "usedPercent": null,
-      "resetAt": null,
-      "balance": 0.01027,
-      "currency": "USD"
-    },
-    {
-      "source": "codex",
       "at": 1796306771066,
       "usedPercent": 37,
       "resetAt": 1796322535000,
@@ -15996,6 +15756,246 @@
     {
       "source": "kimi-api",
       "at": 1796361789494,
+      "usedPercent": null,
+      "resetAt": null,
+      "balance": 0,
+      "currency": "CNY"
+    },
+    {
+      "source": "deepseek",
+      "at": 1796361871391,
+      "usedPercent": null,
+      "resetAt": null,
+      "balance": 63.06,
+      "currency": "CNY"
+    },
+    {
+      "source": "cursor",
+      "at": 1796361871391,
+      "usedPercent": 100,
+      "resetAt": 1796460860000,
+      "balance": 0,
+      "currency": null
+    },
+    {
+      "source": "claude-ekti",
+      "at": 1796361871391,
+      "usedPercent": null,
+      "resetAt": null,
+      "balance": 0.01027,
+      "currency": "USD"
+    },
+    {
+      "source": "codex",
+      "at": 1796361871391,
+      "usedPercent": 100,
+      "resetAt": 1796377095000,
+      "balance": 0,
+      "currency": null
+    },
+    {
+      "source": "zhipu",
+      "at": 1796361871391,
+      "usedPercent": 2,
+      "resetAt": 1796378103000,
+      "balance": 0,
+      "currency": null
+    },
+    {
+      "source": "kimi-api",
+      "at": 1796361871391,
+      "usedPercent": null,
+      "resetAt": null,
+      "balance": 0,
+      "currency": "CNY"
+    },
+    {
+      "source": "deepseek",
+      "at": 1796361904115,
+      "usedPercent": null,
+      "resetAt": null,
+      "balance": 63.06,
+      "currency": "CNY"
+    },
+    {
+      "source": "cursor",
+      "at": 1796361904115,
+      "usedPercent": 100,
+      "resetAt": 1796460860000,
+      "balance": 0,
+      "currency": null
+    },
+    {
+      "source": "claude-ekti",
+      "at": 1796361904115,
+      "usedPercent": null,
+      "resetAt": null,
+      "balance": 0.01027,
+      "currency": "USD"
+    },
+    {
+      "source": "codex",
+      "at": 1796361904115,
+      "usedPercent": 100,
+      "resetAt": 1796377095000,
+      "balance": 0,
+      "currency": null
+    },
+    {
+      "source": "zhipu",
+      "at": 1796361904115,
+      "usedPercent": 2,
+      "resetAt": 1796378103000,
+      "balance": 0,
+      "currency": null
+    },
+    {
+      "source": "kimi-api",
+      "at": 1796361904115,
+      "usedPercent": null,
+      "resetAt": null,
+      "balance": 0,
+      "currency": "CNY"
+    },
+    {
+      "source": "deepseek",
+      "at": 1796361984396,
+      "usedPercent": null,
+      "resetAt": null,
+      "balance": 63.06,
+      "currency": "CNY"
+    },
+    {
+      "source": "cursor",
+      "at": 1796361984396,
+      "usedPercent": 100,
+      "resetAt": 1796460860000,
+      "balance": 0,
+      "currency": null
+    },
+    {
+      "source": "claude-ekti",
+      "at": 1796361984396,
+      "usedPercent": null,
+      "resetAt": null,
+      "balance": 0.01027,
+      "currency": "USD"
+    },
+    {
+      "source": "codex",
+      "at": 1796361984396,
+      "usedPercent": 100,
+      "resetAt": 1796377095000,
+      "balance": 0,
+      "currency": null
+    },
+    {
+      "source": "zhipu",
+      "at": 1796361984396,
+      "usedPercent": 2,
+      "resetAt": 1796378103000,
+      "balance": 0,
+      "currency": null
+    },
+    {
+      "source": "kimi-api",
+      "at": 1796361984396,
+      "usedPercent": null,
+      "resetAt": null,
+      "balance": 0,
+      "currency": "CNY"
+    },
+    {
+      "source": "deepseek",
+      "at": 1796371458061,
+      "usedPercent": null,
+      "resetAt": null,
+      "balance": 63.06,
+      "currency": "CNY"
+    },
+    {
+      "source": "cursor",
+      "at": 1796371458061,
+      "usedPercent": 100,
+      "resetAt": 1796460860000,
+      "balance": 0,
+      "currency": null
+    },
+    {
+      "source": "claude-ekti",
+      "at": 1796371458061,
+      "usedPercent": null,
+      "resetAt": null,
+      "balance": 0.01027,
+      "currency": "USD"
+    },
+    {
+      "source": "codex",
+      "at": 1796371458061,
+      "usedPercent": 100,
+      "resetAt": 1796377095000,
+      "balance": 0,
+      "currency": null
+    },
+    {
+      "source": "zhipu",
+      "at": 1796371458061,
+      "usedPercent": 2,
+      "resetAt": 1796378103000,
+      "balance": 0,
+      "currency": null
+    },
+    {
+      "source": "kimi-api",
+      "at": 1796371458061,
+      "usedPercent": null,
+      "resetAt": null,
+      "balance": 0,
+      "currency": "CNY"
+    },
+    {
+      "source": "deepseek",
+      "at": 1796371562459,
+      "usedPercent": null,
+      "resetAt": null,
+      "balance": 63.06,
+      "currency": "CNY"
+    },
+    {
+      "source": "cursor",
+      "at": 1796371562459,
+      "usedPercent": 100,
+      "resetAt": 1796460860000,
+      "balance": 0,
+      "currency": null
+    },
+    {
+      "source": "claude-ekti",
+      "at": 1796371562459,
+      "usedPercent": null,
+      "resetAt": null,
+      "balance": 0,
+      "currency": "USD"
+    },
+    {
+      "source": "codex",
+      "at": 1796371562459,
+      "usedPercent": 92,
+      "resetAt": 1796377095000,
+      "balance": 0,
+      "currency": null
+    },
+    {
+      "source": "zhipu",
+      "at": 1796371562459,
+      "usedPercent": 2,
+      "resetAt": 1796378103000,
+      "balance": 0,
+      "currency": null
+    },
+    {
+      "source": "kimi-api",
+      "at": 1796371562459,
       "usedPercent": null,
       "resetAt": null,
       "balance": 0,
