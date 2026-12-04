@@ -23,7 +23,7 @@
   .tip {
     position: absolute; bottom: calc(7px + var(--bubble-space, 0px) + var(--list-space, 0px)); left: var(--tip-x, 0px);
     box-sizing: border-box; width: max-content; max-width: min(224px, 100%);
-    padding: 7px 9px; border-radius: 12px;
+    padding: 7px 9px; border-radius: var(--radius-xl);
     border: 1px solid var(--panel-line); background: var(--panel-surface);
     box-shadow: 0 3px 9px var(--panel-line-strong);
     color: var(--panel-ink); font-size: var(--font-size-xs); line-height: 15px;
@@ -99,7 +99,7 @@
     position: absolute; bottom: calc(5px + var(--list-space, 0px)); left: var(--bubble-x, 0px);
     width: max-content; max-width: min(190px, 100%); min-height: 27px;
     padding: 5px 10px; text-align: left; font-family: inherit;
-    border: 1px solid var(--panel-line); border-radius: 12px;
+    border: 1px solid var(--panel-line); border-radius: var(--radius-xl);
     background: var(--panel-surface); color: var(--panel-ink-strong);
     box-shadow: 0 3px 9px var(--panel-line-strong);
     cursor: pointer; pointer-events: auto;
@@ -234,7 +234,7 @@
     position: absolute; bottom: 7px; left: var(--list-x, 0px);
     box-sizing: border-box; width: max-content; max-width: min(300px, 100%);
     display: flex; flex-direction: column; gap: 2px;
-    padding: 5px 6px; border-radius: 12px;
+    padding: 5px 6px; border-radius: var(--radius-xl);
     background: var(--panel-surface); border: 1px solid var(--panel-line);
     box-shadow: 0 3px 9px var(--panel-line-strong);
     pointer-events: auto; animation: bubble-in var(--dur-quick) var(--ease-out-soft) both;
@@ -251,7 +251,7 @@
   /* 项目来源小胶囊：只在悬停卡里出现，不占值守条常驻空间；静态、无动画。 */
   .project-mode {
     display: inline-block; padding: 0 5px; border: 1px solid var(--panel-line);
-    border-radius: 999px; font-size: var(--font-size-2xs); line-height: 13px;
+    border-radius: var(--radius-pill); font-size: var(--font-size-2xs); line-height: 13px;
     white-space: nowrap;
   }
   .project-mode[data-mode="locked"] { border-color: var(--color-text); color: var(--color-text); background: var(--panel-tint); }
@@ -292,9 +292,12 @@
 <body>
 <div id="rail" class="rail">
   <div class="bubbles">
-    <div id="host-list" class="list" hidden></div>
-    <div id="tip" class="tip" role="tooltip" hidden></div>
-    <div id="bubbles"></div>
+    <!-- T-090：工单卡是可聚焦的按钮容器，语义是「一组」；悬停卡里也有可点行，
+         所以不再标成 tooltip 语义（tooltip 不该含交互内容）。 -->
+    <div id="host-list" class="list" role="group" hidden></div>
+    <div id="tip" class="tip" role="group" aria-label="宿主详情" hidden></div>
+    <!-- 事件气泡出现时由读屏播报；polite 不打断用户当前的朗读。 -->
+    <div id="bubbles" aria-live="polite"></div>
   </div>
   <div id="row" class="row"></div>
 </div>

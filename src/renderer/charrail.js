@@ -244,11 +244,13 @@
 
   // T-078：卡片里的可点行统一走既有 api.open；键盘可达（Enter / Space），
   // 并且不冒泡到卡片自己的点击处理，也不改变卡片的悬停/收起节奏。
-  function makeClickable(row, label, payload) {
+  // T-090：可点行带一个稳定的 data-focus 键，卡片被重填后键盘焦点能找回同一行。
+  function makeClickable(row, label, payload, focusKey) {
     row.classList.add('clickable');
     row.setAttribute('role', 'button');
     row.setAttribute('tabindex', '0');
     row.setAttribute('aria-label', label);
+    if (focusKey) row.setAttribute('data-focus', focusKey);
     const open = (event) => {
       event.stopPropagation();
       api.open(payload);
@@ -271,9 +273,13 @@
     const chip = entry.chip || null;
     const ticket = chip || (Array.isArray(entry.tickets) ? entry.tickets[0] : null) || null;
     if (chip) {
-      row.append(tipPart('div', 'tip-task', [entry.chip.id, entry.chip.title].filter(Boolean).join(' · ')));
+      const task = tipPart('div', 'tip-task', [entry.chip.id, entry.chip.title].filter(Boolean).join(' · '));
+      watchTruncation(task, task.textContent, 'height');
+      row.append(task);
     } else if (ticket) {
-      row.append(tipPart('div', 'tip-task', [ticket.id, ticket.title].filter(Boolean).join(' · ')));
+      const task = tipPart('div', 'tip-task', [ticket.id, ticket.title].filter(Boolean).join(' · '));
+      watchTruncation(task, task.textContent, 'height');
+      row.append(task);
     } else {
       row.append(tipPart('div', 'tip-task', '暂无关联工单'));
     }
@@ -286,7 +292,7 @@
     return makeClickable(row, ['打开工单 ' + ticket.id, ticket.title, progress].filter(Boolean).join(' · '), {
       kind: 'item', id: ticket.id, source: ticket.source, host: entry.host,
       character: entry.character, lane, project: entry.project || '',
-    });
+    }, 'work');
   }
 
   // T-078：位置与时间合成一行；「多久没动」只在这里出现一次（改动前「上次活动」与「最近活动」
@@ -297,7 +303,7 @@
     if (!project) return row;
     return makeClickable(row, '打开项目 ' + project, {
       kind: 'item', host: entry.host, character: entry.character, project,
-    });
+    }, 'where');
   }
 
   function fillTip(node) {
@@ -339,9 +345,11 @@
             entry.recentActivityLabel ? '最近输入 ' + entry.recentActivityLabel : '最近输入未知']
             .filter(Boolean).join(' · ')));
         for (const item of (entry.externalSessions || []).slice(0, 3)) {
-          tipBox.append(tipPart('div', 'tip-task',
+          const task = tipPart('div', 'tip-task',
             [item.projectName || item.project, item.title,
-              Number.isFinite(item.idleMinutes) ? item.idleMinutes + ' 分钟前' : ''].filter(Boolean).join(' · ')));
+              Number.isFinite(item.idleMinutes) ? item.idleMinutes + ' 分钟前' : ''].filter(Boolean).join(' · '));
+          watchTruncation(task, task.textContent, 'height');
+          tipBox.append(task);
         }
         if (entry.externalDegraded === 'large-transcript') {
           tipBox.append(tipPart('div', 'tip-meta', '大会话已降级读取'));
@@ -405,47 +413,50 @@
     node.setAttribute('aria-describedby', 'tip');
   }
 
-  function positionTip(node) {
-    const center = anchorCenter(node);
-    const left = Math.max(0, Math.min(center - tipBox.offsetWidth / 2, bubbleBox.offsetWidth - tipBox.offsetWidth));
-    tipBox.style.setProperty('--tip-x', Math.round(left) + 'px');
-    tipBox.style.setProperty('--tail-x', Math.round(Math.max(10, Math.min(center - left, tipBox.offsetWidth - 10))) + 'px');
+  // 悬停卡的横向位置与车道高度：写回阶段用本轮量好的几何一次写完，不再自己读布局。
+  // 返回 true 表示卡片车道变了 —— 条高要重新量。
+  function positionTip(geo) {
+    const g = geo && geo.tip;
+    if (!g) return false;
+    const left = Math.max(0, Math.min(g.center - g.width / 2, geo.box - g.width));
+    setStyle(tipBox, '--tip-x', Math.round(left) + 'px');
+    setStyle(tipBox, '--tail-x', Math.round(Math.max(10, Math.min(g.center - left, g.width - 10))) + 'px');
+    // 卡片高度按需留出车道，之后只涨不缩：换人/收起不再反复 resize 窗口。
+    const wrap = bubbleBox.parentElement;
+    const need = g.height + 12;
+    if (need <= tipLane) return false;
+    tipLane = need;
+    wrap.style.setProperty('--tip-lane', tipLane + 'px');
+    return true;
   }
 
-  function showTip(key) {
-    const node = tipNode(key);
-    if (!key || !node || rail.classList.contains('closing')) { hideTipNow(); return; }
+  // 写阶段：把卡片内容换成人对应的宿主，并显示出来。几何与尺寸上报交给 commit()。
+  function applyTip(key) {
+    const node = key ? tipNode(key) : null;
+    if (!key || !node || rail.classList.contains('closing')) { clearTip(); return; }
     fillTip(node);
     tipBox.hidden = false;
     shownTip = key;
-    positionTip(node);
-    // 卡片高度按需留出车道，之后只涨不缩：换人/收起不再反复 resize 窗口。
-    const wrap = bubbleBox.parentElement;
-    const need = tipBox.offsetHeight + 12;
-    if (need > tipLane) {
-      tipLane = need;
-      wrap.style.setProperty('--tip-lane', tipLane + 'px');
-    }
-    wrap.dataset.stacked = bubbleBox.firstElementChild ? '1' : '0';
-    // 悬停卡优先：事件气泡立即让位；卡片收起后由主进程补显排队事件。
-    renderBubble();
-    reportOverlay();
-    resizeNow();
-    syncPreview();
   }
 
-  function hideTipNow() {
+  function showTip(key) {
+    applyTip(key);
+    commit();
+  }
+
+  // 写阶段：收起卡片并清掉驻留计时器。
+  function clearTip() {
     clearTimeout(showTimer); showTimer = null;
     clearTimeout(hideTimer); hideTimer = null;
     if (shownTip) row.querySelector('[aria-describedby="tip"]')?.removeAttribute('aria-describedby');
     shownTip = '';
     if (tipBox.hidden) return;
     tipBox.hidden = true;
-    // 工单卡还开着时事件气泡继续等待；两张卡都收起后立即补显。
-    renderBubble();
-    reportOverlay();
-    resizeNow();
-    syncPreview();
+  }
+
+  function hideTipNow() {
+    clearTip();
+    commit();
   }
 
   function scheduleHide() {
@@ -517,6 +528,31 @@
 
   function setHidden(node, hidden) {
     if (node.hidden !== hidden) node.hidden = hidden;
+  }
+
+  // 值没变就不写：属性写入也算改动，会白白让本轮量好的布局作废。
+  function setAttr(node, name, value) {
+    if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+  }
+
+  // 值没变就不写：样式/属性写入会让本轮已算好的布局失效，
+  // 少写一次就少一次强制布局，测量批次才可能收敛成一次。
+  function setStyle(node, name, value) {
+    if (node.style.getPropertyValue(name) !== value) node.style.setProperty(name, value);
+  }
+
+  // T-090 截断提示：只有真的被 ellipsis / line-clamp 吃掉才给 title，否则满屏 tooltip。
+  // 判定要读 scrollWidth / scrollHeight，所以登记下来交给本轮 measure() 统一量，量完再写 title。
+  // 用 Map 记住仍在文档里的节点：文本没变但条宽变了（卡片换人、窗口变宽）时也要重新判定。
+  const watched = new Map();
+  function attached(node) {
+    for (let cur = node; cur; cur = cur.parentElement) if (cur === rail) return true;
+    return false;
+  }
+  function watchTruncation(node, text, mode) {
+    if (!node) return;
+    if (!text) { node.removeAttribute('title'); watched.delete(node); return; }
+    watched.set(node, { text, mode: mode || 'width' });
   }
 
   function createHostNode(entry) {
@@ -656,6 +692,9 @@
     const titleText = entry.chip ? entry.chip.title : (entry.external ? entry.externalTitle : '');
     setText(parts.title, titleText);
     setHidden(parts.title, !titleText);
+    // 工单号胶囊与标题都是 nowrap + ellipsis：真被截断时补 title，未截断不给。
+    watchTruncation(parts.chip, parts.chip.textContent);
+    watchTruncation(parts.title, titleText);
 
     setData(parts.quota, 'quota', quotaTone(entry.quota));
     const percent = entry.quota && Number.isFinite(entry.quota.percent)
@@ -744,47 +783,66 @@
     return (expanded ? model.expanded : model.collapsed) || [];
   }
 
-  function updateListLane() {
+  // 写回阶段：车道高度按本轮量到的卡片高度写回（卡片收起时撤掉）。
+  // 返回 true 表示车道高度变了 —— 条高要重新量。
+  function updateListLane(geo) {
     const wrap = bubbleBox.parentElement;
-    if (listBox.hidden) {
+    if (listBox.hidden || !geo || !geo.list) {
+      if (!wrap.style.getPropertyValue('--list-space')) return false;
       wrap.style.removeProperty('--list-space');
-      rail.style.removeProperty('min-width');
-      return;
+      return true;
     }
-    const space = Math.max(1, Math.round(listBox.offsetHeight)) + 12;
+    const space = Math.max(1, Math.round(geo.list.height)) + 12;
     const current = parseFloat(wrap.style.getPropertyValue('--list-space')) || 0;
-    if (Math.abs(current - space) > 1) wrap.style.setProperty('--list-space', space + 'px');
+    if (Math.abs(current - space) <= 1) return false;
+    wrap.style.setProperty('--list-space', space + 'px');
+    return true;
   }
 
-  // 卡片宽度是 max-content；先把 max-width 摘掉量出内容真正要多宽，
-  // 再把条的最小宽度撑到刚好放得下卡片。这样白底只包内容，不会被头像行宽度压扁。
-  function measureListNatural() {
-    const previous = listBox.style.maxWidth;
-    listBox.style.maxWidth = 'none';
-    const natural = Math.ceil(listBox.offsetWidth);
-    listBox.style.maxWidth = previous;
-    return natural;
-  }
+  // 卡片宽度是 max-content；条的最小宽度要撑到刚好放得下卡片，白底才只包内容。
+  // T-090：不再「摘 max-width → 读 → 恢复」自成一次强制布局 ——
+  // 写阶段摘掉 max-width 只登记，measure() 顺手读到自然宽度，applyGeometry() 再恢复并撑条。
+  // 只有卡片内容真的变了（changed）才走这一趟，轮询刷新不重复。
+  let listNaturalPending = false;
 
   function reserveListWidth() {
-    if (listBox.hidden) { rail.style.removeProperty('min-width'); return; }
-    const width = Math.min(300, listNatural || measureListNatural());
-    // rail 左右各 6px padding。
-    rail.style.minWidth = (width + 12) + 'px';
+    if (listBox.hidden) {
+      if (rail.style.getPropertyValue('min-width')) rail.style.removeProperty('min-width');
+      return;
+    }
+    // 本轮还没量到自然宽度：先不动 min-width，等 applyGeometry 用新值写。
+    if (listNaturalPending) return;
+    const width = Math.min(300, listNatural);
+    // rail 左右各 6px padding。值没变就不重写：样式写入会让本轮量好的布局作废。
+    if (rail.style.minWidth !== (width + 12) + 'px') rail.style.minWidth = (width + 12) + 'px';
   }
 
-  function positionList() {
-    if (listBox.hidden) return;
-    const node = selected
-      ? [...row.children].find((child) => child.dataset.host === selected)
-      : null;
-    if (!node) return;
-    // 与悬停卡/主泡同一套锚点：卡片中心对准头像圆环，越界时夹在车道内。
-    const center = anchorCenter(node);
-    const width = listBox.offsetWidth;
-    const left = Math.max(0, Math.min(center - width / 2, bubbleBox.offsetWidth - width));
-    listBox.style.setProperty('--list-x', Math.round(left) + 'px');
-    listBox.style.setProperty('--list-tail-x', Math.round(Math.max(10, Math.min(center - left, width - 10))) + 'px');
+  // 写回阶段：恢复 CSS 的 max-width，并把条撑到本轮量到的自然宽度。
+  // 返回 true 表示条宽可能变了，尺寸要重新上报。
+  function finishListWidth(geo) {
+    if (!listNaturalPending) return false;
+    listNaturalPending = false;
+    listBox.style.removeProperty('max-width');
+    const g = geo && geo.list;
+    if (!g) return false;
+    listNatural = g.natural;
+    reserveListWidth();
+    // 自然宽度超过 300px 时，摘掉 max-width 量到的高度是「撑宽后」的高度；
+    // 恢复上限后行数可能变多，补量一次真实高度（只有长文案会走到）。
+    if (g.natural > 300) g.height = listBox.offsetHeight;
+    return true;
+  }
+
+  // 写回阶段：与悬停卡/主泡同一套锚点（卡片中心对准头像圆环，越界时夹在车道内），
+  // 几何来自本轮统一测量，不再自己读布局。
+  function positionList(geo) {
+    const g = geo && geo.list;
+    if (listBox.hidden || !g) return;
+    const center = g.center;
+    const width = g.width;
+    const left = Math.max(0, Math.min(center - width / 2, geo.box - width));
+    setStyle(listBox, '--list-x', Math.round(left) + 'px');
+    setStyle(listBox, '--list-tail-x', Math.round(Math.max(10, Math.min(center - left, width - 10))) + 'px');
   }
 
   function renderList() {
@@ -794,15 +852,15 @@
     const wrap = bubbleBox.parentElement;
     if (!entry) {
       // 选中的头像被收起/过滤掉时整张卡一起消失，不能留在原地悬空。
-      listBox.hidden = true;
-      listBox.replaceChildren();
+      if (!listBox.hidden) listBox.hidden = true;
+      if (listBox.firstElementChild) listBox.replaceChildren();
       listSignature = '';
       listNatural = 0;
-      wrap.style.removeProperty('--list-space');
-      wrap.dataset.list = '0';
-      rail.style.removeProperty('min-width');
-      renderBubble();
-      reportOverlay();
+      listNaturalPending = false;
+      if (listBox.style.getPropertyValue('max-width')) listBox.style.removeProperty('max-width');
+      if (wrap.style.getPropertyValue('--list-space')) wrap.style.removeProperty('--list-space');
+      setData(wrap, 'list', '0');
+      if (rail.style.getPropertyValue('min-width')) rail.style.removeProperty('min-width');
       return;
     }
     const tickets = entry.tickets.slice(0, 4);
@@ -831,7 +889,11 @@
       } else {
         who.textContent = [entry.label, projectName, entry.tickets.length + ' 张工单'].filter(Boolean).join(' · ');
       }
-      who.title = [entry.label, projectName, entry.externalProject].filter(Boolean).join(' · ');
+      // T-090：不再把宿主/项目在 title 里重打一遍。title 只补文本里没有的信息
+      // （外部会话的项目路径），两者没有重复字段。
+      const extraTitle = entry.externalProject && !who.textContent.includes(entry.externalProject)
+        ? entry.externalProject : '';
+      if (extraTitle) setAttr(who, 'title', extraTitle);
       if (who.textContent) who.append(' ');
       const mode = document.createElement('span');
       mode.className = 'project-mode';
@@ -846,12 +908,15 @@
         button.type = 'button';
         button.dataset.host = entry.host;
         button.dataset.project = session.project || '';
+        button.setAttribute('data-focus', 'session:' + (session.project || session.projectName || ''));
         const id = document.createElement('span');
         id.className = 'tid';
         id.textContent = session.projectName || 'Claude Code';
         const title = document.createElement('span');
         title.className = 'ttl';
         title.textContent = session.title;
+        // 会话标题是 nowrap + ellipsis：真被截断时补 title，未截断不给。
+        watchTruncation(title, session.title);
         const lane = document.createElement('span');
         lane.className = 'lane';
         lane.textContent = session.active ? '外部会话' : '已过期';
@@ -885,12 +950,15 @@
         button.dataset.lane = ticket.lane;
         button.dataset.host = entry.host;
         button.dataset.project = projectName;
+        button.setAttribute('data-focus', 'ticket:' + ticket.id);
         const id = document.createElement('span');
         id.className = 'tid';
         id.textContent = ticket.id;
         const title = document.createElement('span');
         title.className = 'ttl';
         title.textContent = ticket.title;
+        // 工单标题是 nowrap + ellipsis：真被截断时才补 title，未截断不给（否则满屏 tooltip）。
+        watchTruncation(title, ticket.title);
         const lane = document.createElement('span');
         lane.className = 'lane';
         lane.textContent = ticket.laneLabel;
@@ -910,15 +978,16 @@
     listBox.dataset.project = projectName;
     listBox.setAttribute('aria-label', [entry.label, projectName].filter(Boolean).join(' · '));
     listBox.hidden = false;
-    wrap.dataset.list = '1';
-    if (changed) listNatural = measureListNatural();
+    if (wrap.dataset.list !== '1') wrap.dataset.list = '1';
+    if (changed) {
+      // 写阶段只摘掉 max-width 并登记：自然宽度交给本轮 measure() 一起读，
+      // 不再「摘 → 读 → 恢复」自成一次强制布局。
+      listBox.style.setProperty('max-width', 'none');
+      listNaturalPending = true;
+    }
     reserveListWidth();
-    // 卡片宽度跟着内容走，车道高度也按卡片实际高度算；换票/收起时底板一起动。
-    updateListLane();
-    positionList();
-    // 工单卡也是让位触发源；卡片期间事件气泡不出，收起后由主进程补显。
-    renderBubble();
-    reportOverlay();
+    // 卡片宽度跟着内容走，车道高度与横向位置由本轮统一测量后写回（applyGeometry）；
+    // 工单卡也是让位触发源：卡片期间事件气泡不出，收起后由主进程补显（commit）。
   }
 
   function bubbleNode(message, anchor) {
@@ -927,6 +996,7 @@
     node.className = 'bubble';
     node.dataset.key = message.key;
     node.dataset.host = message.host;
+    node.setAttribute('data-focus', 'bubble');
     node.dataset.tone = message.kind === 'quota' ? 'quota' : message.kind === 'submitted' ? 'confirm' : 'blocked';
     const headline = document.createElement('span');
     headline.className = 'msg';
@@ -936,6 +1006,8 @@
       const detail = document.createElement('span');
       detail.className = 'detail';
       detail.textContent = message.title;
+      // 详情行是 nowrap + ellipsis：真被截断时才补 title。
+      watchTruncation(detail, message.title);
       node.append(detail);
     }
     // 气泡也带宿主/项目，避免多工具并行时分不清这条确认属于谁。
@@ -971,24 +1043,17 @@
     return row.offsetLeft + node.offsetLeft + avatarCenter - bubbleBox.parentElement.offsetLeft;
   }
 
+  // 写阶段：只决定事件气泡出不出现（卡片期间不出，由主进程 deferred 保存）。
+  // 位置、车道高度、让位上报与尺寸全部交给 commit()，这里不再读布局。
   function renderBubble() {
-    const wrap = bubbleBox.parentElement;
     // 卡片优先：事件气泡在悬停卡/工单卡期间不渲染，模型里的气泡由主进程 deferred 保存。
     if (!bubble || cardVisible()) {
-      bubbleBox.replaceChildren();
-      wrap.style.removeProperty('--bubble-space');
-      wrap.dataset.stacked = '0';
-      reportOverlay();
-      resizeNow();
+      if (bubbleBox.firstElementChild) bubbleBox.replaceChildren();
       return;
     }
-    const anchor = bubble && Array.from(row.querySelectorAll('.host')).find((node) => node.dataset.host === bubble.host);
+    const anchor = Array.from(row.querySelectorAll('.host')).find((node) => node.dataset.host === bubble.host);
     if (!anchor) {
-      bubbleBox.replaceChildren();
-      wrap.style.removeProperty('--bubble-space');
-      wrap.dataset.stacked = '0';
-      reportOverlay();
-      resizeNow();
+      if (bubbleBox.firstElementChild) bubbleBox.replaceChildren();
       return;
     }
     let node = bubbleBox.firstElementChild;
@@ -996,41 +1061,121 @@
       node = bubbleNode(bubble, anchor);
       bubbleBox.replaceChildren(node);
     }
-    const center = anchorCenter(anchor);
-    const left = Math.max(0, Math.min(center - node.offsetWidth / 2, bubbleBox.offsetWidth - node.offsetWidth));
-    node.style.setProperty('--bubble-x', Math.round(left) + 'px');
-    node.style.setProperty('--tail-x', Math.round(Math.max(10, Math.min(center - left, node.offsetWidth - 10))) + 'px');
-    // 主泡在下、头像卡在上，各占一层；不再互相隐藏或抢同一块位置。
-    const space = Math.max(1, Math.round(node.offsetHeight)) + 11;
-    const current = parseFloat(wrap.style.getPropertyValue('--bubble-space')) || 0;
-    if (Math.abs(current - space) > 1) wrap.style.setProperty('--bubble-space', space + 'px');
-    wrap.dataset.stacked = '1';
-    if (shownTip) {
-      const tip = tipNode(shownTip);
-      if (tip) positionTip(tip);
+  }
+
+  // 写回阶段：主泡的横向位置与车道高度（主泡在下、头像卡在上，各占一层）。
+  // 返回 true 表示车道高度变了 —— 条高要重新量。
+  function positionBubble(geo) {
+    const wrap = bubbleBox.parentElement;
+    const g = geo && geo.bubble;
+    const node = bubbleBox.firstElementChild;
+    if (!g || !node) {
+      if (wrap.style.getPropertyValue('--bubble-space')) wrap.style.removeProperty('--bubble-space');
+      return false;
     }
+    const left = Math.max(0, Math.min(g.center - g.width / 2, geo.box - g.width));
+    setStyle(node, '--bubble-x', Math.round(left) + 'px');
+    setStyle(node, '--tail-x', Math.round(Math.max(10, Math.min(g.center - left, g.width - 10))) + 'px');
+    const space = Math.max(1, Math.round(g.height)) + 11;
+    const current = parseFloat(wrap.style.getPropertyValue('--bubble-space')) || 0;
+    if (Math.abs(current - space) <= 1) return false;
+    wrap.style.setProperty('--bubble-space', space + 'px');
+    return true;
+  }
+
+  // T-090 统一测量：写阶段结束后一次读完本轮需要的全部几何（含条自身的尺寸）。
+  // 改动前是「写 → 读 → 写 → 读」交替（measureListNatural / updateListLane / positionList /
+  // renderBubble / resizeNow 各读一次），每次 render 因此产生 3 次强制布局。
+  function measure() {
+    const geo = {
+      rail: { width: rail.offsetWidth, height: rail.offsetHeight },
+      box: bubbleBox.offsetWidth,
+      list: null, bubble: null, tip: null, texts: [],
+    };
+    const listNode = listBox.hidden ? null
+      : (selected ? [...row.children].find((child) => child.dataset.host === selected) : null);
+    if (listNode) {
+      // 本轮摘掉 max-width 时读到的是内容自然宽度；展示宽度仍受 CSS 的 300px 上限约束
+      // （条的最小宽度已经按自然宽度预留，100% 这一半不会再夹）。
+      const raw = listBox.offsetWidth;
+      geo.list = {
+        center: anchorCenter(listNode),
+        natural: listNaturalPending ? raw : listNatural,
+        width: listNaturalPending ? Math.min(300, raw) : raw,
+        height: listBox.offsetHeight,
+      };
+    }
+    const bubbleNode = bubbleBox.firstElementChild;
+    if (bubble && bubbleNode) {
+      const anchor = Array.from(row.querySelectorAll('.host')).find((node) => node.dataset.host === bubble.host);
+      if (anchor) geo.bubble = { center: anchorCenter(anchor), width: bubbleNode.offsetWidth, height: bubbleNode.offsetHeight };
+    }
+    const tipAnchor = shownTip && !tipBox.hidden ? tipNode(shownTip) : null;
+    if (tipAnchor) {
+      geo.tip = { center: anchorCenter(tipAnchor), width: tipBox.offsetWidth, height: tipBox.offsetHeight };
+    }
+    // 截断判定也在同一批里读：只有真的被 ellipsis / line-clamp 吃掉才补 title。
+    for (const [node, item] of watched) {
+      if (!attached(node)) { watched.delete(node); continue; }
+      const clipped = item.mode === 'height'
+        ? node.scrollHeight > node.clientHeight + 1
+        : node.scrollWidth > node.clientWidth + 1;
+      geo.texts.push({ node, text: item.text, clipped });
+    }
+    return geo;
+  }
+
+  // 写回阶段：把量好的几何一次写回去（位置 / 车道 / 截断 title）。
+  // 返回 true 表示条的外框尺寸可能变了（条宽或车道高度），尺寸要重新量。
+  function applyGeometry(geo) {
+    const wrap = bubbleBox.parentElement;
+    let sized = finishListWidth(geo);
+    positionList(geo);
+    if (updateListLane(geo)) sized = true;
+    if (positionBubble(geo)) sized = true;
+    if (positionTip(geo)) sized = true;
+    setData(wrap, 'stacked', geo.bubble ? '1' : '0');
+    for (const item of geo.texts) {
+      if (item.clipped) setAttr(item.node, 'title', item.text);
+      else if (item.node.getAttribute('title')) item.node.removeAttribute('title');
+    }
+    return sized;
+  }
+
+  // T-090 一次提交：写阶段收尾 → 一次测量 → 一次写回 → 一次尺寸上报。
+  // 改动前 render() 会把 renderBubble / resizeNow / reportOverlay 各跑两到三遍。
+  function commit() {
+    // 事件气泡的显隐也是本轮写阶段的一部分（卡片期间让位，收起后由主进程补显）。
+    renderBubble();
     reportOverlay();
-    resizeNow();
+    const geo = measure();
+    // 车道/条宽真的变了才需要写完再量一次；否则直接用本轮量到的尺寸上报，
+    // 不为一个没变的数字再强制一次布局。
+    if (applyGeometry(geo)) resizeNow();
+    else reportSize(geo.rail.width, geo.rail.height);
+    syncPreview();
   }
 
   let dismissedKey = '';
   let expiryTimer;
+  // 写阶段：把事件气泡收掉（到期 / 用户点掉 / 切角色）。
+  function clearBubble() {
+    clearTimeout(expiryTimer);
+    bubble = null;
+    if (bubbleBox.firstElementChild) bubbleBox.replaceChildren();
+    const wrap = bubbleBox.parentElement;
+    if (wrap.style.getPropertyValue('--bubble-space')) wrap.style.removeProperty('--bubble-space');
+  }
   // userDismissed 只由用户点击触发：到期/切角色不算“用户收起”，
   // 否则卡片期间刚好到期的事件被主进程 deferred 后补显时会被同一个 key 永久压掉。
   function dismissBubble(userDismissed = false) {
-    clearTimeout(expiryTimer);
     if (bubble && userDismissed) dismissedKey = bubble.key;
-    bubble = null;
-    bubbleBox.replaceChildren();
-    const wrap = bubbleBox.parentElement;
-    wrap.style.removeProperty('--bubble-space');
-    wrap.dataset.stacked = '0';
+    clearBubble();
     if (shownTip) {
       const tip = tipNode(shownTip);
-      if (tip) showTip(shownTip);
+      if (tip) applyTip(shownTip);
     }
-    reportOverlay();
-    resizeNow();
+    commit();
   }
 
   function setExpanded(value) {
@@ -1042,38 +1187,74 @@
   // 隐藏窗口里 requestAnimationFrame 不会跑，窗口就永远等不到 resize；
   // 直接量尺寸同步上报，不依赖可见性。
   function resizeNow() {
-    const width = Math.max(1, Math.round(rail.offsetWidth));
-    const height = Math.max(1, Math.round(rail.offsetHeight));
-    const key = width + 'x' + height;
-    if (key === lastSizeKey) return;
-    lastSizeKey = key;
-    api.resize({ width, height });
+    reportSize(rail.offsetWidth, rail.offsetHeight);
   }
 
-  function render() {
-    const active = document.activeElement;
-    const focused = row.contains(active) ? active.dataset.tipKey : '';
+  function reportSize(width, height) {
+    const w = Math.max(1, Math.round(width));
+    const h = Math.max(1, Math.round(height));
+    const key = w + 'x' + h;
+    if (key === lastSizeKey) return;
+    lastSizeKey = key;
+    api.resize({ width: w, height: h });
+  }
+
+  // T-090 焦点跟着数据走：头像行、工单卡、悬停卡里的可点元素都可能在本轮被改写，
+  // 重建后按同一个键找回来，键盘用户不会丢位置（改动前只恢复头像行的焦点）。
+  function focusKeyOf(node) {
+    if (!node || typeof node.closest !== 'function') return '';
+    const marked = node.closest('[data-focus]');
+    if (marked) return 'focus:' + marked.getAttribute('data-focus');
+    const host = node.closest('[data-tip-key]');
+    return host ? 'host:' + host.dataset.tipKey : '';
+  }
+
+  function restoreFocus(key) {
+    if (!key) return;
+    const node = key.slice(0, 6) === 'focus:'
+      ? rail.querySelector('[data-focus="' + key.slice(6) + '"]')
+      : tipNode(key.slice(5));
+    if (node && document.activeElement !== node) node.focus({ preventScroll: true });
+  }
+
+  // 写阶段：头像行 / 工单卡 / 悬停卡内容，全都只写不量。
+  // 卡片优先的让位逻辑不变，只是不再在中间穿插渲染与测量。
+  function writeFrame() {
     renderRow();
     renderList();
-    renderBubble();
-    if (focused) tipNode(focused)?.focus({ preventScroll: true });
     if (focusTip && !tipNode(focusTip)) focusTip = '';
     if (pointerTip && !tipNode(pointerTip)) pointerTip = '';
     if (shownTip) {
-      if (tipNode(shownTip)) showTip(shownTip);
+      if (tipNode(shownTip)) applyTip(shownTip);
       else {
-        // 卡片所属头像被刷新移走。hideTipNow 会连驻留计时器一起清掉，
-        // 指针若已停在别的头像上就直接接上它的卡，否则指针不动就再也等不到卡。
-        hideTipNow();
-        if (pointerTip) showTip(pointerTip);
+        // 卡片所属头像被刷新移走：指针若已停在别的头像上就直接接上它的卡，
+        // 否则指针不动就再也等不到卡（hideTipNow 会连驻留计时器一起清掉）。
+        clearTip();
+        if (pointerTip) applyTip(pointerTip);
       }
     } else if (focusTip) {
-      showTip(focusTip);
+      applyTip(focusTip);
     }
-    positionList();
-    resizeNow();
-    syncPreview();
-    reportOverlay();
+  }
+
+  // T-090：一次 render = 一次写阶段 + 一次测量 + 一次写回 + 一次尺寸上报。
+  function render() {
+    const focusKey = focusKeyOf(document.activeElement);
+    writeFrame();
+    commit();
+    restoreFocus(focusKey);
+  }
+
+  // T-090 悬停进出：只改展开状态并重排头像行，不再跑一次全量 render
+  // （全量 render 会重跑工单卡 / 事件气泡 / 悬停卡，各自再测一遍）。
+  // 320ms 的收起缓冲保留，悬停卡的出现/消失节奏不受影响。
+  function setHoverExpanded(value) {
+    if (expanded === value) return;
+    expanded = value;
+    if (!value) selected = '';
+    renderRow();
+    if (!value) renderList();
+    commit();
   }
 
   function apply(payload) {
@@ -1114,21 +1295,20 @@
     if (bubble) dismissedKey = bubble.key;
     pointerTip = '';
     focusTip = '';
-    hideTipNow();
-    dismissBubble();
     // 收起后不保留悬停卡/工单卡车道，下次召唤从紧凑高度开始。
+    applyTip('');
+    clearBubble();
     selected = '';
     expanded = false;
     listSignature = '';
-    renderList();
-    syncPreview();
     tipLane = 0;
-    bubbleBox.parentElement.style.removeProperty('--tip-lane');
-    resizeNow();
+    const wrap = bubbleBox.parentElement;
+    if (wrap.style.getPropertyValue('--tip-lane')) wrap.style.removeProperty('--tip-lane');
+    renderList();
+    commit();
     clearTimeout(enterTimer);
     rail.classList.remove('in', 'entering');
     rail.classList.add('closing');
-    reportOverlay();
   });
   api.on('active', (character) => {
     if (typeof character !== 'string' || !character) return;
@@ -1140,22 +1320,16 @@
   tipBox.addEventListener('click', (event) => event.stopPropagation());
   rail.addEventListener('mouseenter', () => {
     clearTimeout(collapseTimer);
-    if (!expanded) {
-      // 召唤态不展开明细，没必要整排重建；重建会让正在悬停的头像闪一下。
-      const rebuild = !compact;
-      setExpanded(true);
-      if (rebuild) render();
-    }
+    // 召唤态不展开明细，没必要整排重建；重建会让正在悬停的头像闪一下。
+    if (compact) setExpanded(true);
+    else setHoverExpanded(true);
     if (api.summon) api.summon();
   });
   rail.addEventListener('mouseleave', () => {
     if (api.leave) api.leave();
     if (compact) return;
     clearTimeout(collapseTimer);
-    collapseTimer = setTimeout(() => {
-      setExpanded(false);
-      render();
-    }, 320);
+    collapseTimer = setTimeout(() => setHoverExpanded(false), 320);
   });
   rail.addEventListener('click', () => {
     if (selected) {
@@ -1170,13 +1344,30 @@
   // T-071 命中测试降耗：不再每次 move 都调 document.elementFromPoint（整棵树命中测试 + 强制样式计算）。
   // 真实鼠标事件自带 target（浏览器已经做过同一套命中测试），直接在它上面 closest 即可，
   // 判定结果与改动前逐点一致；ignoreMouse 仍然只在结果变化时发。
-  // 不用 requestAnimationFrame 节流：隐藏窗口里 rAF 不跑，而值守条必须能同步回报尺寸。
+  // T-090 节流：目标没变就不重复判定。悬停卡归属、鼠标穿透、召唤续命三个结果都只由命中元素决定，
+  // 所以同一个 target 上再跑一遍 closest() 得不到任何新结论 —— 1000Hz 鼠标在同一个头像上移动时，
+  // 改动前每个事件都白跑 3 次 closest()。
+  // 不用 requestAnimationFrame 节流：窗口不绘制（隐藏/被遮挡）时 rAF 不跑，而鼠标穿透判定
+  // 必须落在当前事件上、不能等下一帧（scripts/test-panel-visual.js 也钉住 charrail.js 不得用 rAF）。
+  // 也不用定时器：目标一变就立即判定，零延迟，也不会留下常驻定时器。
   // target 不是 Element 时（脚本直接 document.dispatchEvent 的自造事件）退回 elementFromPoint，
-  // 否则 document.closest 不存在会抛错，把整条命中链静默吞掉。
+  // 结果与坐标相关，这时必须每次都算，不能按 target 去重。
+  let lastMoveTarget = null;
+  function keepAlive() {
+    const now = Date.now();
+    if (now - lastKeepAt <= 3000) return;
+    lastKeepAt = now;
+    if (api.summon) api.summon();
+  }
   document.addEventListener('mousemove', (event) => {
-    const target = event.target && typeof event.target.closest === 'function'
-      ? event.target
-      : document.elementFromPoint(event.clientX, event.clientY);
+    const own = event.target && typeof event.target.closest === 'function';
+    const target = own ? event.target : document.elementFromPoint(event.clientX, event.clientY);
+    if (own && target === lastMoveTarget) {
+      // 同一个元素：判定结论一定没变，只检查「指针还在条上就续命」。
+      if (lastHit) keepAlive();
+      return;
+    }
+    lastMoveTarget = own ? target : null;
     const overTip = !!(target && target.closest('#tip'));
     if (overTip) {
       // 卡片本身可悬停：从头像移到卡片上不收起，方便读完详情。
@@ -1191,10 +1382,7 @@
       api.ignoreMouse(!hit);
     }
     // 指针留在条上时续命：主进程的 9 秒召唤计时器不会把正在看的条收掉。
-    if (hit) {
-      const now = Date.now();
-      if (now - lastKeepAt > 3000) { lastKeepAt = now; if (api.summon) api.summon(); }
-    }
+    if (hit) keepAlive();
   });
   document.addEventListener('mouseleave', () => {
     pointerTip = '';

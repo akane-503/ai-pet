@@ -587,3 +587,308 @@ test('T-078 额度数值与额度源徽标文本与改动前一致', () => {
   assert.match(h.tipText(), /额度源 API MiniMax API/, h.tipText());
   assert.equal(details.querySelector('.tip-quota').textContent, '余量 42%');
 });
+
+/* ---------------------------------------------------------------------- *
+ * T-090 追加断言（只在本文件末尾追加；上面任何既有断言都未改动）
+ *
+ * 任务：值守条 render 收敛、mousemove 节流与截断提示。断言口径：
+ *   强制布局 —— 上一笔 DOM/样式写之后的第一次布局读（读 offset / scroll / client 才 flush）；
+ *   同数据轮询 —— 一次 render 不得让布局失效；结构变化 —— 只允许一次测量（+ 写回后一次尺寸读）。
+ *   节点复用 —— 轮询与悬停进出都不得重建头像节点（T-071）。
+ * ---------------------------------------------------------------------- */
+
+/* ---------- 布局计数探针：只在测试里给 mock DOM 包一层，返回值与原来完全一致 ---------- */
+
+const layout = { reads: 0, flushes: 0, dirty: false };
+const layoutWrite = () => { layout.dirty = true; };
+const layoutRead = () => {
+  layout.reads += 1;
+  if (layout.dirty) { layout.flushes += 1; layout.dirty = false; }
+};
+const resetLayout = () => { layout.reads = 0; layout.flushes = 0; layout.dirty = false; };
+const railReads = { count: 0 };
+let railRef = null;
+// 模拟「真的被 ellipsis / line-clamp 吃掉」：只让 .title 超宽、.tip-task 超高。
+let simulateClipping = false;
+
+const LAYOUT_DEFAULTS = {
+  offsetWidth: 100, offsetHeight: 20, offsetLeft: 0, offsetTop: 0,
+  scrollWidth: 100, scrollHeight: 20, clientWidth: 100, clientHeight: 20,
+};
+for (const [prop, fallback] of Object.entries(LAYOUT_DEFAULTS)) {
+  Object.defineProperty(RailNode.prototype, prop, {
+    configurable: true,
+    get() {
+      layoutRead();
+      if (this === railRef) railReads.count += 1;
+      if (simulateClipping) {
+        if (prop === 'scrollWidth' && railMatches(this, '.title')) return 999;
+        if (prop === 'scrollHeight' && railMatches(this, '.tip-task')) return 999;
+      }
+      return Object.prototype.hasOwnProperty.call(this, '_' + prop) ? this['_' + prop] : fallback;
+    },
+    set(value) { this['_' + prop] = value; },
+  });
+}
+for (const name of ['append', 'appendChild', 'insertBefore', 'remove', 'replaceChildren', 'setAttribute', 'removeAttribute']) {
+  const original = RailNode.prototype[name];
+  RailNode.prototype[name] = function (...args) { layoutWrite(); return original.apply(this, args); };
+}
+const textDesc = Object.getOwnPropertyDescriptor(RailNode.prototype, 'textContent');
+Object.defineProperty(RailNode.prototype, 'textContent', {
+  configurable: true,
+  get: textDesc.get,
+  set(value) { layoutWrite(); textDesc.set.call(this, value); },
+});
+const classDesc = Object.getOwnPropertyDescriptor(RailNode.prototype, 'className');
+Object.defineProperty(RailNode.prototype, 'className', {
+  configurable: true,
+  get: classDesc.get,
+  set(value) { layoutWrite(); classDesc.set.call(this, value); },
+});
+Object.defineProperty(RailNode.prototype, 'hidden', {
+  configurable: true,
+  get() { return !!this._hidden; },
+  set(value) { if (!!this._hidden !== !!value) layoutWrite(); this._hidden = value; },
+});
+Object.defineProperty(RailNode.prototype, 'style', {
+  configurable: true,
+  get() { return this._styleWrap; },
+  set(value) {
+    const target = value;
+    this._styleWrap = {
+      props: target.props,
+      setProperty(name, val) { layoutWrite(); target.setProperty(name, val); },
+      getPropertyValue(name) { return target.getPropertyValue(name); },
+      removeProperty(name) { layoutWrite(); return target.removeProperty(name); },
+    };
+  },
+});
+const closestCalls = { count: 0 };
+const closestOriginal = RailNode.prototype.closest;
+RailNode.prototype.closest = function (selector) { closestCalls.count += 1; return closestOriginal.call(this, selector); };
+
+function probeHarness() {
+  const h = railHarness();
+  railRef = h.rail;
+  return h;
+}
+
+function dispatchMove(h, target, x = 10, y = 10) {
+  for (const fn of h.doc.listeners.mousemove || []) {
+    fn({ type: 'mousemove', target, clientX: x, clientY: y, stopPropagation() {}, preventDefault() {} });
+  }
+}
+
+/* ---------- F.1 布局读收敛 ---------- */
+
+test('T-090 一次 render 最多一次强制布局：首次 1 次、同数据轮询 0 次、数据变化 1 次', () => {
+  const h = probeHarness();
+  resetLayout();
+  railReads.count = 0;
+  h.push(payload([fullEntry()]));
+  assert.equal(layout.flushes, 1, '首次 render 只允许一次强制布局，实测 ' + layout.flushes);
+  // 一次 resizeNow 只读条宽高两个值（改动前每次 render 调 3 次 resizeNow = 6 次读）。
+  assert.ok(railReads.count <= 2, '条尺寸一次最多读宽/高两个值，实测 ' + railReads.count);
+
+  resetLayout();
+  railReads.count = 0;
+  h.push(payload([fullEntry()]));
+  assert.equal(layout.flushes, 0, '同数据轮询不得让布局失效，实测 ' + layout.flushes);
+  assert.ok(layout.reads > 0, '仍然在同一批读里拿到本轮几何');
+
+  resetLayout();
+  h.push(payload([fullEntry({
+    chip: { id: 'T-078', source: 'pm', title: '值守条悬停卡去重复（改）' },
+    tickets: [{ id: 'T-078', source: 'pm', title: '值守条悬停卡去重复（改）', lane: 'working', laneLabel: '进行中' }],
+  })]));
+  assert.equal(layout.flushes, 1, '数据真的变了也只允许一次强制布局，实测 ' + layout.flushes);
+});
+
+test('T-090 工单卡内容变化时最多两次强制布局（一次测量 + 写回后一次尺寸读）', () => {
+  const h = probeHarness();
+  h.push(payload([fullEntry()]));
+  h.hosts()[0].emit('click');
+  resetLayout();
+  // 卡片内容变了：写阶段摘 max-width → 一次测量 → 写回条宽/车道 → 写完后读一次条尺寸。
+  h.push(payload([fullEntry({
+    chip: { id: 'T-078', source: 'pm', title: '值守条悬停卡去重复（改）' },
+    tickets: [{ id: 'T-078', source: 'pm', title: '值守条悬停卡去重复（改）', lane: 'working', laneLabel: '进行中' }],
+  })]));
+  assert.ok(layout.flushes >= 1, '至少要量一次');
+  assert.ok(layout.flushes <= 2, '结构变化最多两次强制布局，实测 ' + layout.flushes);
+});
+
+/* ---------- F.2 悬停进出不双渲染 ---------- */
+
+test('T-090 悬停进出只做一次增量提交：不整行重建、头像节点复用、合计 ≤2 次强制布局', () => {
+  const six = ['zcode', 'codex', 'claude', 'deepseek', 'gemini', 'kimi']
+    .map((host) => fullEntry({ host, label: host, character: host }));
+  // 收起 3 个、展开 6 个：悬停进出真的会多挂/少挂头像。
+  const rail = (h) => h.push(payload(six, { collapsed: six.slice(0, 3), expanded: six }));
+  const h = probeHarness();
+  rail(h);
+  const before = h.hosts();
+  assert.equal(before.length, 3, '收起态先只显示 3 个头像');
+
+  let rowRebuilds = 0;
+  const originalReplace = h.row.replaceChildren;
+  h.row.replaceChildren = function (...args) { rowRebuilds += 1; return originalReplace.apply(this, args); };
+
+  resetLayout();
+  h.rail.emit('mouseenter');
+  const enterFlushes = layout.flushes;
+  assert.equal(h.hosts().length, 6, '悬停展开到 6 个');
+  assert.ok(enterFlushes <= 1, 'mouseenter 最多一次强制布局，实测 ' + enterFlushes);
+  h.rail.emit('mouseleave');   // 320ms 收起缓冲在 mock 里同步落地
+  const cycleFlushes = layout.flushes;
+  assert.equal(h.hosts().length, 3, '移开后回到 3 个');
+  assert.ok(cycleFlushes - enterFlushes <= 1, 'mouseleave 最多一次强制布局，实测 ' + (cycleFlushes - enterFlushes));
+  assert.ok(cycleFlushes <= 2, '进出合计 ≤2 次强制布局（改动前 12 次），实测 ' + cycleFlushes);
+  assert.equal(rowRebuilds, 0, '悬停进出不得整行 replaceChildren 重建');
+  assert.deepEqual(h.hosts(), before, '头像节点复用（T-071）');
+});
+
+/* ---------- F.3 mousemove 节流 ---------- */
+
+test('T-090 mousemove 同一目标只判定一次；穿透结果与逐事件判定完全一致', () => {
+  const h = probeHarness();
+  h.push(payload([fullEntry()]));
+  const host = h.hosts()[0];
+  closestCalls.count = 0;
+  const ignoreBefore = h.sent.ignore.length;
+  for (let i = 0; i < 10; i += 1) dispatchMove(h, host, 10 + i, 10);
+  assert.ok(closestCalls.count <= 3, '同一目标连续 10 次移动只做一次判定（最多 3 次 closest：卡片/悬停键/命中），实测 ' + closestCalls.count);
+  assert.equal(h.sent.ignore.length - ignoreBefore, 1, '指针进入条内只发一次 ignoreMouse');
+  assert.equal(h.sent.ignore.at(-1), false, '条内不穿透');
+
+  // 跨目标序列：每一跳都判定，最终穿透调用序列与不节流时逐条一致。
+  const body = h.doc.body;
+  const before = h.sent.ignore.length;
+  for (const target of [body, body, host, host, body, host]) dispatchMove(h, target);
+  assert.deepEqual(h.sent.ignore.slice(before), [true, false, true, false],
+    '穿透判定序列不得因为去重而改变');
+});
+
+/* ---------- F.4 截断才给 title ---------- */
+
+test('T-090 只有真的被截断才补 title：超宽/超高给全文，恢复后撤掉', () => {
+  const h = probeHarness();
+  h.push(payload([fullEntry()]));
+  const host = h.hosts()[0];
+  const title = host.querySelector('.title');
+  assert.equal(title.getAttribute('title'), null, '未截断的元素不得有 title（否则满屏 tooltip）');
+
+  simulateClipping = true;
+  h.push(payload([fullEntry()]));
+  assert.equal(title.getAttribute('title'), '值守条悬停卡去重复', '被 ellipsis 吃掉的工单标题要能看全文');
+  const chip = host.querySelector('.chip');
+  assert.equal(chip.getAttribute('title'), null, '没超宽的工单号胶囊不给 title');
+
+  // 悬停卡里被 line-clamp 的行同样要能看全文。
+  h.hover('zcode');
+  const task = h.tip().querySelector('.tip-task');
+  assert.ok(task, '悬停卡有「在干什么」行');
+  assert.equal(task.getAttribute('title'), 'T-078 · 值守条悬停卡去重复', '被 line-clamp 吃掉的行要能看全文');
+
+  simulateClipping = false;
+  h.push(payload([fullEntry()]));
+  assert.equal(title.getAttribute('title'), null, '不再截断就要撤掉 title');
+});
+
+/* ---------- F.5 文案不重复 ---------- */
+
+test('T-090 工单卡标题：三个字段只出现一次，title 只补文本里没有的信息', () => {
+  const h = probeHarness();
+  h.push(payload([fullEntry()]));
+  h.hosts()[0].emit('click');
+  const who = h.ids['host-list'].querySelector('.who');
+  assert.ok(who, '工单卡有标题行');
+  const text = who.textContent;
+  assert.equal(countOf(text, 'ZCode · MiniMax M4'), 1, '宿主名 + 模型只出现一次：' + text);
+  assert.equal(countOf(text, 'ai-pet'), 1, '项目名只出现一次：' + text);
+  assert.equal(who.getAttribute('title'), null, '没被截断、也没有额外信息时不给 title：' + text);
+
+  // 外部会话的卡片：title 只补文本里没有的项目路径，不重复宿主/项目。
+  const ext = probeHarness();
+  ext.push(payload([fullEntry({
+    external: true, chip: null, tickets: [], externalProject: 'D:/repo/ai-pet',
+    externalSessions: [{ projectName: 'ai-pet', project: 'D:/repo/ai-pet', title: '外部会话', active: true }],
+  })]));
+  ext.hosts()[0].emit('click');
+  const ewho = ext.ids['host-list'].querySelector('.who');
+  assert.equal(ewho.getAttribute('title'), 'D:/repo/ai-pet', 'title 只补项目路径');
+  assert.equal(countOf(ewho.textContent, 'ai-pet'), 1, '项目名不在 title 里重复：' + ewho.textContent);
+});
+
+/* ---------- F.6 tooltip 语义 ---------- */
+
+test('T-090 #tip 不再是 tooltip 角色；可点行的键盘载荷不变（T-078 不回退）', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'charrail.html'), 'utf8');
+  assert.doesNotMatch(html, /role="tooltip"/, '#tip 里放可点行，不能再标 tooltip 语义');
+  assert.match(html, /id="tip" class="tip" role="group"/);
+  assert.match(html, /id="host-list" class="list" role="group"/);
+  assert.match(html, /id="bubbles" aria-live="polite"/);
+
+  const h = probeHarness();
+  h.push(payload([fullEntry()]));
+  h.hover('zcode');
+  const work = h.tip().querySelector('.tip-work');
+  assert.equal(work.getAttribute('role'), 'button');
+  assert.equal(work.getAttribute('tabindex'), '0');
+  assert.equal(work.getAttribute('data-focus'), 'work');
+  const before = h.sent.open.length;
+  work.emit('keydown', { key: 'Enter' });
+  assert.equal(h.sent.open.length, before + 1, 'Enter 仍然打开工单');
+  assert.equal(plain(h.sent.open.at(-1)).id, 'T-078');
+});
+
+/* ---------- F.7 焦点存活 ---------- */
+
+test('T-090 焦点存活：#tip 与 #host-list 内聚焦的元素在 render 后仍然聚焦', () => {
+  const h = probeHarness();
+  h.push(payload([fullEntry()]));
+  h.hover('zcode');
+  const work = h.tip().querySelector('.tip-work');
+  work.focus();
+  h.push(payload([fullEntry()]));
+  assert.equal(h.doc.activeElement?.getAttribute('data-focus'), 'work', '悬停卡里的焦点在刷新后保留');
+
+  // 工单卡内容变了会整卡重建：焦点要按 data-focus 找回同一张工单。
+  h.hosts()[0].emit('click');
+  const ticket = h.ids['host-list'].querySelector('.ticket');
+  ticket.focus();
+  h.push(payload([fullEntry({
+    chip: { id: 'T-078', source: 'pm', title: '改过的标题' },
+    tickets: [{ id: 'T-078', source: 'pm', title: '改过的标题', lane: 'working', laneLabel: '进行中' }],
+  })]));
+  const active = h.doc.activeElement;
+  assert.equal(active?.getAttribute('data-focus'), 'ticket:T-078', '工单卡里的焦点在整卡重建后保留');
+  assert.equal(active.querySelector('.ttl').textContent, '改过的标题');
+});
+
+/* ---------- F.8 零回退 ---------- */
+
+test('T-090 零回退：无 infinite 动画 / 常驻定时器 / 裸色值，节点复用与命中区仍在', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'charrail.html'), 'utf8');
+  for (const [name, text] of [['charrail.js', charRailJs], ['charrail.html', html]]) {
+    assert.doesNotMatch(text, /animation:[^;]*\binfinite\b/, name + ' 不得新增 infinite 动画');
+    assert.doesNotMatch(text, /#[0-9a-fA-F]{3,8}\b/, name + ' 不得出现裸色值');
+    assert.doesNotMatch(text, /\b(?:rgba?|hsla?)\(/, name + ' 不得出现裸 rgb/hsl 颜色');
+  }
+  assert.doesNotMatch(charRailJs, /setInterval\(/, '不得新增常驻定时器');
+  assert.match(html, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*animation: none !important;[\s\S]*transition: none !important;/);
+
+  // T-071 节点复用：同样的数据再推一次，头像节点还是原来那几个对象。
+  const h = probeHarness();
+  h.push(payload([fullEntry()]));
+  const first = h.hosts();
+  h.push(payload([fullEntry()]));
+  assert.deepEqual(h.hosts(), first, '轮询不得重建头像节点');
+
+  // 命中区外扩与字号下限（T-071 / T-078）的 CSS 钉子仍在；四态环保持静态。
+  assert.match(html, /\.tip-work\.clickable::after \{ content: ''; position: absolute; inset: 0 -2px -10px -2px; \}/);
+  assert.match(html, /font-size: var\(--font-size-2xs\)/);
+  assert.match(html, /\.quota \{ width: 56px; height: 4px;/);
+  assert.doesNotMatch(html, /animation:[^;]*\.ring/);
+});
