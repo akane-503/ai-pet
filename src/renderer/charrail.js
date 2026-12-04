@@ -751,7 +751,8 @@
     node.addEventListener('click', (event) => {
       event.stopPropagation();
       api.open({
-        kind: message.kind === 'quota' ? 'quota' : 'item',
+        kind: message.kind === 'quota' ? 'quota' : message.kind === 'submitted' ? 'acceptance' : 'item',
+        project: message.project,
         id: message.itemId,
         source: message.source,
         host: message.host,

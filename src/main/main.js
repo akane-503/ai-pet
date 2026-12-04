@@ -3,6 +3,7 @@ const { app, BrowserWindow, ipcMain, screen, Tray, Menu, Notification, shell, na
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const { randomUUID } = require('node:crypto');
 const { JsonStore, defaultConfig, defaultState, deepMerge, AGENT_PRESETS } = require('./config');
 const providers = require('./providers');
 const { detectQuotaRoutes, effectiveQuotaProviders, providerTool, pruneDisabledState, quotaSourceIdentity } = require('./quota-route');
@@ -759,6 +760,8 @@ function togglePanel(options = {}) {
     id: target && target.id ? target.id : '',
     source: target && target.source ? target.source : '',
     lane: target && target.lane ? target.lane : '',
+    kind: target?.kind || '',
+    reason: target?.reason || '',
   } : undefined;
   panelWin.loadFile(path.join(ROOT, 'src', 'renderer', 'panel.html'), query ? { query } : undefined);
   // 等渲染进程报了真实尺寸、内容也落地后再显示；项目面板首屏读取慢一点时多留一点时间，避免先露骨架再跳。
@@ -1370,11 +1373,11 @@ function visibleRadarHosts(radar, now = Date.now(), activeHosts = []) {
   radar.hosts = charrail.filterHosts(radar, { currentHost: currentHostName(), now, activeHosts });
   return radar;
 }
-function notifyToast(title, body) {
+function notifyToast(title, body, onClick = () => openSettings('notifications')) {
   if (!Notification.isSupported()) return false;
   try {
     const t = new Notification({ title, body, icon: path.join(ASSETS, 'app.ico'), silent: true });
-    t.on('click', () => openSettings('notifications'));
+    t.on('click', onClick);
     t.show();
     return true;
   } catch (e) { log('toast failed', e.message); return false; }
@@ -1887,7 +1890,9 @@ async function refreshCharRail(options = {}) {
     saveAlertPolicy(policy);
     if (planned.toast) {
       const event = planned.toast;
-      notifyToast(`ToolPerch · ${event.hostLabel || event.host}`, charrail.bubbleText(event));
+      const onClick = event.type === 'submitted'
+        ? () => openAcceptancePanel({ root, id: event.id, source: event.source }) : undefined;
+      notifyToast(`ToolPerch · ${event.hostLabel || event.host}`, charrail.bubbleText(event), onClick);
     }
     // T-073：悬停卡/工单卡打开期间不抢事件气泡，先排队，卡片收起后补显。
     if (charRailOverlay.cards) {
@@ -2673,6 +2678,29 @@ function handoffAction({ action, id } = {}) {
   if (action === 'close') { job.closed = true; sendPet('cmd', { name: 'hide' }); }
 }
 
+const acceptanceRoutes = new Map();
+
+function openAcceptancePanel({ root, id, source = 'pm', reason = '此提醒未提供可直达的管理员会话' }) {
+  const project = validProjectRoot(root);
+  if (!project || !canUsePm()) return false;
+  openProjectPanel({ kind: 'acceptance', root: project, id, source, lane: 'confirm', reason });
+  return true;
+}
+
+async function openAcceptanceNotice(id) {
+  const route = acceptanceRoutes.get(id);
+  const root = validProjectRoot(route?.root);
+  if (canUsePm() && root) {
+    if (route.managerTarget && await launcher.openManagerSession(route.managerTarget)) return { ok: true };
+    if (openAcceptancePanel({
+      root,
+      id: route.ticketId,
+      reason: route.managerTarget ? '管理员会话未能打开' : undefined,
+    })) return { ok: true };
+  }
+  return { ok: false, message: '找不到此提醒的项目。请回发起验收的管理员会话查看。' };
+}
+
 /** 外部写入 ~/.handoff/latest.txt：只在 sponsor-gate / deliverable-ready / returned 通知，同 engage+kind 只响一次 */
 function announceExternalHandoff(latest) {
   if (handoffExternal.isScratchHandoff(latest && latest.file, (file) => handoff.workspaceOf(file))) {
@@ -2686,8 +2714,19 @@ function announceExternalHandoff(latest) {
 
   const repoRoot = handoff.workspaceOf(latest.file) || '';
   const view = handoffExternal.viewFromLatest(latest, handoff.goalOf, { repoRoot });
-  if (repoRoot) view.repoRoot = repoRoot;
   view.canOpenPanel = !!view.canOpenPanel && canUsePm();
+  if (view.acceptance) {
+    const route = view.acceptance;
+    delete view.acceptance;
+    view.canOpenPanel = !!validProjectRoot(route.root);
+    if (view.canOpenPanel) {
+      view.acceptanceId = randomUUID();
+      acceptanceRoutes.set(view.acceptanceId, route);
+      if (acceptanceRoutes.size > 40) acceptanceRoutes.delete(acceptanceRoutes.keys().next().value);
+    } else {
+      view.detail = '找不到此提醒的项目目录。请回发起验收的管理员会话查看。';
+    }
+  }
   const note = handoffExternal.notificationFromLatest(latest, handoff.goalOf);
   const tool = handoffExternal.toolForExternalHandoff(latest.file);
 
@@ -2730,7 +2769,15 @@ function announceExternalHandoff(latest) {
   if (nc.toast !== false && !quiet && Notification.isSupported()) {
     try {
       const t = new Notification({ title: note.title, body: note.body, icon: path.join(ASSETS, 'app.ico'), silent: !nc.sound });
-      t.on('click', () => { setPetVisible(true); sendPet('handoff', view); });
+      t.on('click', async () => {
+        if (view.acceptanceId) {
+          const result = await openAcceptanceNotice(view.acceptanceId);
+          if (result.ok) return;
+          view.detail = result.message;
+        }
+        setPetVisible(true);
+        sendPet('handoff', view);
+      });
       t.show();
     } catch (e) { log('external handoff toast', e.message); }
   }
@@ -3246,12 +3293,15 @@ ipcMain.on('context-menu', (_e, pt) => {
 });
 registerTransferIpc();
 ipcMain.on('handoff:action', (e, action) => { if (canUseHandoff() && petWin && e.sender === petWin.webContents) handoffAction(action); });
+ipcMain.handle('pm:open-acceptance', (e, id) => {
+  if (!petWin || e.sender !== petWin.webContents || typeof id !== 'string') return { ok: false };
+  return openAcceptanceNotice(id);
+});
 ipcMain.on('panel:toggle', () => togglePanel());
 ipcMain.on('panel:project', (e, payload) => {
   if (!petWin || !canUsePm() || e.sender !== petWin.webContents) return;
   const root = payload && typeof payload.root === 'string' ? payload.root : '';
-  if (root) openProjectPanel({ root });
-  else if (!panelWin || panelWin.isDestroyed()) togglePanel();
+  openAcceptancePanel({ root });
 });
 ipcMain.on('panel:close', () => closePanel());
 ipcMain.on('panel:size', (e, { h, w, reveal, reduce } = {}) => {
@@ -3308,6 +3358,8 @@ ipcMain.on('charrail:open', (e, target) => {
     if (typeof target.project === 'string' && path.isAbsolute(target.project)) {
       openProjectPanel({ kind: 'external', root: target.project });
     }
+  } else if (target.kind === 'acceptance') {
+    openAcceptancePanel({ root: target.project, id: target.id, source: target.source });
   } else if (target.kind === 'item' && charRailPrevRoot) {
     openProjectPanel({ root: charRailPrevRoot, id: target.id, source: target.source, lane: target.lane });
   }

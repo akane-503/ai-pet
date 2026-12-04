@@ -1489,9 +1489,12 @@ test('clicking a rail confirm item opens the cockpit confirm lane with that card
   assert.match(mainSource, /openProjectPanel\(\{ root: charRailPrevRoot, id: target\.id, source: target\.source, lane: target\.lane \}\)/);
   assert.match(mainSource, /lane: target && target\.lane \? target\.lane : ''/);
   assert.match(panelJs, /const initialLane = \(launch && launch\.get\('lane'\)\) \|\| '';/);
-  assert.match(panelJs, /\[initialRoot, initialId, initialSource, initialLane\]\.join\('\|'\)/);
-  assert.match(panelJs, /cockpitTarget = \{ root: initialRoot, id: initialId, source: initialSource, lane: initialLane \}/);
-  assert.match(panelJs, /\[target\.root, target\.id, target\.source, target\.lane \|\| ''\]\.join\('\|'\)/);
+  assert.match(panelJs, /\[initialRoot, initialId, initialSource, initialLane, initialKind, initialReason\]\.join\('\|'\)/);
+  assert.match(panelJs, /cockpitTarget = \{ root: initialRoot, id: initialId, source: initialSource, lane: initialLane, reason: initialReason \}/);
+  assert.match(panelJs, /\[target\.root, target\.id, target\.source, target\.lane, target\.kind, target\.reason\]\.join\('\|'\)/);
+  assert.match(mainSource, /if \(target\.kind === 'acceptance'\) \{\s*openAcceptancePanel\(\{ root: target\.project, id: target\.id, source: target\.source \}\)/);
+  assert.match(charRailJs, /message\.kind === 'submitted' \? 'acceptance' : 'item',\s*project: message\.project/);
+  assert.match(panelJs, /target\?\.kind === 'acceptance' && !!target\.root/);
   assert.match(panelJs, /function selectCockpitCard\(card\)/);
   assert.match(panelJs, /card\.classList\.add\('selected'\)/);
   assert.match(panelJs, /card\.setAttribute\('aria-current', 'true'\)/);

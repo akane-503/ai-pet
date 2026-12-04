@@ -901,6 +901,7 @@ function planBubbles(options = {}) {
       key,
       host: event.host,
       hostLabel: oneLine(event.hostLabel, 40),
+      project: root,
       projectName: oneLine(options.projectName, 80),
       character: event.character || '',
       kind: event.type,

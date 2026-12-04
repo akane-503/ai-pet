@@ -28,6 +28,8 @@
   const initialId = (launch && launch.get('id')) || '';
   const initialSource = (launch && launch.get('source')) || '';
   const initialLane = (launch && launch.get('lane')) || '';
+  const initialKind = (launch && launch.get('kind')) || '';
+  const initialReason = (launch && launch.get('reason')) || '';
   const reduceMotion = () => { try { return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
   let projectSelection = 0;
   let projectOrigin = '手选目录';
@@ -63,8 +65,8 @@
   let projectSettled = !initialProject;
   let projectLoadFailed = false;
   let projectOpenSignature = initialProject
-    ? (initialRoot && initialId && initialSource
-      ? [initialRoot, initialId, initialSource, initialLane].join('|') : 'menu')
+    ? (initialRoot && (initialKind === 'acceptance' || (initialId && initialSource))
+      ? [initialRoot, initialId, initialSource, initialLane, initialKind, initialReason].join('|') : 'menu')
     : '';
   // 面板高度只按上限申请，内容再多也由面板内部滚动，不把窗口撑出屏幕。
   const PANEL_MAX_H = 720;
@@ -1077,9 +1079,12 @@
       if (cockpitTarget?.root === root) {
         const target = cockpitTarget;
         cockpitTarget = null;
-        const card = findCockpitCard(target);
-        if (card) selectCockpitCard(card);
-        else projectMessage.textContent += ' · 该工单已不在当前列表';
+        if (target.reason) projectMessage.textContent += ' · ' + target.reason;
+        if (target.id) {
+          const card = findCockpitCard(target);
+          if (card) selectCockpitCard(card);
+          else projectMessage.textContent += ' · 该工单已不在当前列表';
+        }
       }
     } catch (error) {
       projectLoadFailed = true;
@@ -1338,7 +1343,7 @@
     if (projectView.open) {
       projectSettled = false;
       void loadProjectPicks();
-      if (cockpitTarget) void readProject();
+      if (cockpitTarget || (projectOrigin === '来自验收提醒' && projectRoot.value.trim())) void readProject();
       else void readCurrentProject();
     } else {
       projectSelection++;
@@ -1435,10 +1440,10 @@
   // 托盘「N 项等你确认」/ 角色气泡点进来：直接展开项目进度（默认驾驶舱首屏）。
   window.pet.on('project:open', (target) => {
     const externalTarget = !!(target && target.kind === 'external' && target.root);
-    const hasTarget = externalTarget || !!(target && target.root && target.id && target.source);
+    const acceptanceTarget = target?.kind === 'acceptance' && !!target.root;
+    const hasTarget = externalTarget || acceptanceTarget || !!(target && target.root && target.id && target.source);
     const signature = hasTarget
-      ? (externalTarget ? [target.root, 'external', '', '', ''].join('|')
-        : [target.root, target.id, target.source, target.lane || ''].join('|')) : 'menu';
+      ? [target.root, target.id, target.source, target.lane, target.kind, target.reason].join('|') : 'menu';
     // 同名工单可能同时挂在两个项目上：只有当前驾驶舱读的就是这个根目录，
     // 才允许复用卡片；换过目录后必须重新读取，不能选中另一个项目的同名卡片。
     const sameRoot = !hasTarget || cockpitRoot === target.root;
@@ -1447,7 +1452,7 @@
     // 但停在其他视图时仍要回到驾驶舱，否则点了确认卡却看不到「通过 / 有问题」。
     if (same) {
       if (!hasTarget) return;
-      if (externalTarget) return;
+      if (externalTarget || (acceptanceTarget && !target.id && projectMode === 'cockpit')) return;
       if (projectMode === 'cockpit') {
         const card = findCockpitCard(target);
         if (card) { selectCockpitCard(card); return; }
@@ -1459,7 +1464,7 @@
       cockpitTarget = externalTarget ? null : target;
       projectMode = 'cockpit';
       projectRoot.value = target.root;
-      projectOrigin = externalTarget ? '来自 Claude 会话' : '来自角色值守条';
+      projectOrigin = externalTarget ? '来自 Claude 会话' : acceptanceTarget ? '来自验收提醒' : '来自角色值守条';
     }
     if (projectView.hidden) return;
     if (!projectView.open) projectView.open = true;
@@ -1470,10 +1475,10 @@
   // 这里先展开项目区，让首次 size 上报就是 560 宽。
   if (initialProject) {
     if (initialRoot) projectRoot.value = initialRoot;
-    if (initialRoot && initialId && initialSource) {
-      cockpitTarget = { root: initialRoot, id: initialId, source: initialSource, lane: initialLane };
+    if (initialRoot && (initialKind === 'acceptance' || (initialId && initialSource))) {
+      cockpitTarget = { root: initialRoot, id: initialId, source: initialSource, lane: initialLane, reason: initialReason };
     }
-    projectOrigin = initialRoot && initialId && initialSource ? '来自角色值守条' : '来自项目菜单';
+    projectOrigin = initialKind === 'acceptance' ? '来自验收提醒' : cockpitTarget ? '来自角色值守条' : '来自项目菜单';
     projectSettled = false;
     projectView.open = true;
     void loadProjectPicks();
