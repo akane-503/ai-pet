@@ -127,7 +127,11 @@
       img.setAttribute('data-k', 'img');
       img.alt = '';
       img.decoding = 'async';
-      img.src = url;
+      // T-088：增量同步走 deferImages——地址先挂 data-src，等节点真的进了文档再由
+      // hydrateImages 赋 src。游离 <img> 一旦有 src，Chromium 照样拉取并解码，而它随后
+      // 会被 diff 丢掉，那批解码完全是浪费。
+      if (opts.deferImages) img.setAttribute('data-src', url);
+      else img.src = url;
       img.addEventListener('error', () => { img.hidden = true; fallback.hidden = false; });
       box.append(img);
     }
@@ -190,7 +194,7 @@
         arrow.setAttribute('data-k', 'arrow:' + index);
         line.append(arrow);
       }
-      line.append(avatar(doc, item.character, 'tb-avatar-xs', { key: 'relay-av:' + index, customImages: options && options.customImages }));
+      line.append(avatar(doc, item.character, 'tb-avatar-xs', { key: 'relay-av:' + index, customImages: options && options.customImages, deferImages: options && options.deferImages }));
       const name = el(doc, 'span', 'tb-relay-name', item.label);
       name.setAttribute('data-k', 'relay-name:' + index);
       line.append(name);
@@ -230,7 +234,7 @@
     });
     const head = el(doc, 'div', 'tb-card-head');
     head.setAttribute('data-k', 'head');
-    head.append(avatar(doc, worker.character, 'tb-avatar-lg', { key: 'av', customImages: options && options.customImages }));
+    head.append(avatar(doc, worker.character, 'tb-avatar-lg', { key: 'av', customImages: options && options.customImages, deferImages: options && options.deferImages }));
     const main = el(doc, 'div', 'tb-card-main');
     const line = el(doc, 'div', 'tb-card-line');
     line.append(el(doc, 'b', 'tb-title', worker.title));
@@ -289,7 +293,7 @@
     for (const host of hosts) {
       const row = el(doc, 'div', 'tb-host tb-q-' + host.state);
       row.setAttribute('data-k', 'host:' + host.host);
-      row.append(avatar(doc, host.character, 'tb-avatar-sm', { key: 'av', customImages: options && options.customImages }));
+      row.append(avatar(doc, host.character, 'tb-avatar-sm', { key: 'av', customImages: options && options.customImages, deferImages: options && options.deferImages }));
       const main = el(doc, 'div', 'tb-host-main');
       const line = el(doc, 'div', 'tb-host-line');
       line.append(el(doc, 'b', 'tb-host-name', host.label || host.host || '未知工具'));
@@ -362,10 +366,13 @@
   root.renderTeamBoard = renderTeamBoard;
   root.renderTeamEmpty = (title, hint, document) => emptyState(document || root.document, title, hint);
 
-  // ---------- 增量同步（T-072：轮询不再整树重建） ----------
-  // 每次轮询仍用同一套 renderTeamBoard 生成「目标树」，但把它和宿主里现有的树按
-  // data-k 逐节点对齐：没变的节点原地保留（<details> 展开态、键盘焦点、hover、
-  // 文本选区、已解码的 <img> 都不动），只有真正变了的字段才写回去。
+  // ---------- 增量同步（T-072：轮询不再整树重建；T-088：数据没变就整块跳过） ----------
+  // 数据没变时 syncTeamBoard 直接返回 'skipped'，不建 DOM、不 diff。
+  // 数据变了才用 renderTeamBoard 生成「目标树」，并把它和宿主里现有的树按 data-k
+  // 逐节点对齐：没变的节点原地保留（<details> 展开态、键盘焦点、hover、文本选区、
+  // 已解码的 <img> 都不动），只有真正变了的字段才写回去。
+  // 目标树里的头像一律先挂 data-src，等节点真的进了文档再由 hydrateImages 赋 src，
+  // 所以游离 <img> 不会再触发拉取与解码。
   const ELEMENT_NODE = 1;
   const TEXT_NODE = 3;
 
@@ -382,16 +389,57 @@
 
   // 只补差异。`open`（<details> 展开态）永远不覆盖——那是用户的状态；未变化的属性
   // 不重设，避免 <img> 被重新赋同一个 src 触发重新解码。
+  function styleEntries(node) {
+    const css = (node && node.style && node.style.cssText) || '';
+    const out = new Map();
+    for (const part of String(css).split(';')) {
+      const at = part.indexOf(':');
+      if (at <= 0) continue;
+      out.set(part.slice(0, at).trim(), part.slice(at + 1).trim());
+    }
+    return out;
+  }
+
+  // T-088：不再整体替换 style.cssText（那会把没变的自定义属性也重写一遍）。
+  // 只写真正变了的属性；next 里已经没有的属性清掉。
+  function patchStyle(prev, next) {
+    const prevStyle = prev && prev.style;
+    const nextStyle = next && next.style;
+    if (!prevStyle || !nextStyle || typeof prevStyle.setProperty !== 'function') {
+      const nextCss = (nextStyle && nextStyle.cssText) || '';
+      const prevCss = (prevStyle && prevStyle.cssText) || '';
+      if (prevStyle && nextCss !== prevCss) prevStyle.cssText = nextCss;
+      return;
+    }
+    const nextEntries = styleEntries(next);
+    const prevEntries = styleEntries(prev);
+    for (const [name, value] of nextEntries) {
+      if (prevEntries.get(name) === value) continue;
+      prevStyle.setProperty(name, value);
+    }
+    for (const name of prevEntries.keys()) {
+      if (nextEntries.has(name)) continue;
+      if (typeof prevStyle.removeProperty === 'function') prevStyle.removeProperty(name);
+      else prevStyle.setProperty(name, '');
+    }
+  }
+
   function patchAttrs(prev, next) {
     if (prev.className !== next.className) prev.className = next.className;
     for (const [name, value] of attrList(next)) {
       if (name === 'class' || name === 'open' || name === 'style') continue;
+      if (name === 'data-src') {
+        // 延迟头像：地址没变就什么都不做（已经解码好的 <img> 原地保留）；
+        // 变了才挂上新的 data-src，交给 hydrateImages 在文档里赋 src。
+        if (prev.getAttribute('src') === value) continue;
+        prev.setAttribute('data-src', value);
+        if (prev.hidden) prev.hidden = false;
+        continue;
+      }
       if (prev.getAttribute(name) === value) continue;
       prev.setAttribute(name, value);
     }
-    const nextCss = (next.style && next.style.cssText) || '';
-    const prevCss = (prev.style && prev.style.cssText) || '';
-    if (nextCss !== prevCss) prev.style.cssText = nextCss;
+    patchStyle(prev, next);
   }
 
   function nodeKey(node) {
@@ -442,21 +490,77 @@
   }
 
   /**
-   * 把宿主里的看板刷到最新数据：结构没变就原地补丁，结构变了（空态 ↔ 看板）才整块换。
-   * @returns {'patched'|'rebuilt'}
+   * 给已经进了文档的延迟头像赋 src（只在真正插入之后做，游离节点上永远不赋）。
+   * @returns {number} 真正赋值的 <img> 个数
+   */
+  function hydrateImages(host) {
+    const pending = [];
+    const stack = host && host.childNodes ? Array.prototype.slice.call(host.childNodes) : [];
+    while (stack.length) {
+      const node = stack.pop();
+      if (!node || node.nodeType !== ELEMENT_NODE) continue;
+      if (node.tagName === 'IMG') {
+        const url = node.getAttribute('data-src');
+        if (url && node.getAttribute('src') !== url) pending.push(node);
+      }
+      const kids = node.childNodes;
+      if (kids && kids.length) for (let i = 0; i < kids.length; i += 1) stack.push(kids[i]);
+    }
+    for (const img of pending) {
+      img.src = img.getAttribute('data-src');
+      img.removeAttribute('data-src');
+    }
+    return pending.length;
+  }
+
+  // 数据没变就整块跳过：不建 DOM、不 diff，也不为游离 <img> 触发拉取解码。
+  const syncMemo = new WeakMap();
+
+  function boardSignature(project, options) {
+    try {
+      return JSON.stringify([project && project.teamboard, project && project.moduleTree,
+        options && options.customImages ? options.customImages : null]);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function renderDeferred(project, doc, options) {
+    // 走 root 上的引用，测试才能用计数 spy 观察「到底有没有重建」。
+    const render = typeof root.renderTeamBoard === 'function' ? root.renderTeamBoard : renderTeamBoard;
+    return render(project, doc, Object.assign({}, options, { deferImages: true }));
+  }
+
+  /**
+   * 把宿主里的看板刷到最新数据：数据没变整块跳过；结构没变就原地补丁，
+   * 结构变了（空态 ↔ 看板）才整块换。
+   * @returns {'skipped'|'patched'|'rebuilt'}
    */
   function syncTeamBoard(host, project, document, options) {
     const doc = document || root.document;
-    const next = renderTeamBoard(project, doc, options);
+    const signature = boardSignature(project, options);
+    const memo = host ? syncMemo.get(host) : null;
+    if (memo && signature !== null && memo.signature === signature && memo.node && memo.node.parentNode === host) {
+      return 'skipped';
+    }
+    const next = renderDeferred(project, doc, options);
     const kids = host && host.childNodes ? Array.prototype.slice.call(host.childNodes) : [];
     const current = kids.length === 1 ? kids[0] : null;
+    let live;
+    let result;
     if (current && current.nodeType === ELEMENT_NODE && next.nodeType === ELEMENT_NODE
       && current.tagName === next.tagName && current.className === next.className) {
       patchNode(current, next);
-      return 'patched';
+      live = current;
+      result = 'patched';
+    } else {
+      host.replaceChildren(next);
+      live = next;
+      result = 'rebuilt';
     }
-    host.replaceChildren(next);
-    return 'rebuilt';
+    hydrateImages(host);
+    if (host) syncMemo.set(host, { signature, node: live });
+    return result;
   }
 
   root.syncTeamBoard = syncTeamBoard;
