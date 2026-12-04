@@ -74,3 +74,19 @@
 - 复议：若用户要求恢复旧板状态机或迁移为 PM 票，需 CR 并保留回滚点。
 - 决策者：manager；用户已在本会话确认「按方案开工」；时间：2026-12-01。
 
+
+### D-022 前端/美术/UI-UX 优化批次（T-066..T-072）与并行覆盖授权
+
+- 背景：用户 2026-12-04 要求「优化前端和美术、UI/UX 改顺畅一点，但不要太占内存 CPU」。manager 只读盘点后定位到七类具体问题：立绘 1254² 超规格（40 张 / 42 MB / 每张解码 6.3 MB，显示仅 44–240 px）、透明置顶窗里的 infinite box-shadow 动画（panel.html 的 gt-pulse/pm-pulse、pet.css 的 handoff-pulse、agentmap/moduletree 的 pulse）、桌宠每 mousemove 强制布局 + GPU 回读 + 常驻 1254² alphaCanvas、值守条/面板/模块树/转接菜单的整表重建冲掉 hover/焦点/滚动/展开态、设置页未接入 tokens.css（自成一套色值）、8–9px 字号低于令牌下限、点击目标 < 24px。
+- 决定：
+  1. 拆成 7 个任务：T-066 转接菜单、T-067 立绘分档与解析器、T-068 快捷面板、T-069 桌宠窗口、T-070 设置页、T-071 值守条、T-072 模块树与 Agent 架构。T-069..T-072 依赖 T-067 的 `src/shared/portrait-tier.js` 与 `assets/characters/tiers/`。
+  2. **旧板 T-033..T-055 按 D-021 冻结，不做 integrate/accept**；它们仍被 CLI 的写集重叠判定算作活跃（判定是保守的目录级：任一方含通配符且字面前缀相容即判重叠），因此新任务一律 `dispatch --override-overlap`，机械记录见 ARB-036/037/038。
+  3. 用户 2026-12-04 明确授权「全部授权我直接并行」。为把真实冲突压到最小：新任务**不碰** `src/renderer/pet-bubble.*`（T-033 未合入内容）、**不改** `assets/characters/` 既有立绘（分档产物只写入 `assets/characters/tiers/`）、**不碰** `src/main/**`（T-036/T-037/T-055 未合入内容）。
+  4. **共享测试文件只允许最小追加式修改**：`scripts/test-data.js`、`test-behavior.js`、`test-panel-visual.js`、`test-pet-visual.js`、`test-module-tree.js` 允许多任务并行，但只准在末尾追加自己的断言块、不得重排或改写他人断言、既有断言失败必须先报告；合并由 manager 串行。每个任务另带独立新测试文件，`verify` 用 `npm test && node --test <新文件>`。
+  5. `assets/**` 仍是保护目录：只有「只新增 tiers/ 产物」的 T-067 可带 `--allow-protected --reason` 提交。
+  6. 不降门禁：`npm test` 必须全绿；`needsHuman` 的任务仍需用户 `--human-ok`，本决定不替代人工验收。
+  7. 原图 42 MB 这轮**不动**（用户选择「这轮不动，只加分档」）：渲染层改用分档图，原图仍随包发布；安装包瘦身留作后续独立事项。
+- 影响：本批次完成后，桌宠/值守条/面板/设置/模块树/架构页的常驻内存与空闲 CPU 应进一步下降（分档 + 去掉无限动画 + 去掉整表重建），UI 状态不再被轮询冲掉。基线参考：T-056 后空闲 26.7%→4.6%、760→307 MB。
+- 风险与缓解：7 个任务共享 `src/renderer/`、`scripts/`、`assets/characters/` 目录，文件层面已尽量错开；集成时若出现真实语义冲突，按协议 §5.5「后到者改」串行化，并回本决定追加记录。
+- 备注：派单时 CLI 用下一个 ARB 编号**覆盖**了 manager 手写的 ARB-036 决定正文（现 ARB-036/037/038 为机械覆盖记录），故决定正文改记于本条；手写版本仍在 git 历史 `828df76`。
+- 决策者：用户授权 + manager；时间：2026-12-04。
