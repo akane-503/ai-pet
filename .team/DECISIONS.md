@@ -102,3 +102,17 @@
 - 影响：合入节奏由 manager 串行控制；每个任务合入后 main 必须保持 `npm test` 全绿。
 - 复议：若用户要求恢复 `team/integration` 作为集成分支，需先把它追平 main 并重跑门禁，再改回本决定。
 - 决策者：manager；时间：2026-12-04。
+
+### D-024 控制面补 host 写入端，让值守条卡片能显示工单
+
+- 背景：用户 2026-12-04 问「为啥现在 ziagent minimax 没有工单」。manager 查实：**不是没有工单，是工单没有归属到宿主**。链路：`src/main/charrail.js:405` 按 `item.host` 分组 → `src/main/team-radar.js:397` 的 host 来自 `(runLog && runLog.host) || task.host` → **看板 64 个任务里 `host` 字段是 0 个**，`dispatch.host` 也是 0 个。所以所有工单都归到空 host 名下，任何头像卡片都拿不到，只剩项目名与上次活动（用户截图里那张 ZCode · MiniMax M4 卡就是如此）。
+- 排除的方案：**按 sessionId 前缀推断宿主**。实测 53 个有 sessionId 的任务有三种形态——`agent_*`（19 个）、`/root/*`（约 30 个，其中含 `/root/zcode`、`/root/gemini` 这类**名字里带别的宿主**的）、8 位十六进制（4 个）。靠前缀推会把 `/root/gemini` 判成 gemini 宿主，**挂错头像**，故排除。
+- 决定：
+  1. **只补写入端，读取端不动**：`team-radar.js` 已直接读 `task.host`，宿主 id 口径见 `HOST_LABELS`（`codex`/`cursor`/`zcode`/`dsh`/`deepseek`/`claude`/`gemini`/`kimi`）。
+  2. **legacy 看板 CLI 只存在于本仓** `.team/tools/team.mjs`（`cmdIntegrate`/`cmdAccept` 等 6 处；控制面仓 `project-team-pm` 的 `bin/team.mjs` 与 `skill/scripts/team.mjs` 里是 **0 处**，属 PM 工单线，非同一套）→ **不需要改另一个仓**。
+  3. **host 记在 `claim` / `link` 时，不在派工时快照**：换工具重派会覆盖，永远反映「现在谁在干」。用户担心「要求改模型会对不上」——host 是**宿主**（哪个工具），模型是另一条独立的实时探测链路（`radar.hosts` 的 `observedModel`），改模型不影响工单归属；真正会让它对不上的是换工具，而这由「claim/link 时覆盖」兜住。
+  4. 新增 `--host` 给 `link` 与 `claim`（可选；不传则保持原行为，不写 host，向后兼容）。
+  5. 存量任务用 `link --host zcode` 补写（本批 T-066..T-079 都是 ZCode subagent 干的）。
+- 影响：补上后值守条卡片才能显示「在干什么活/进度」（T-078 的 B 节才有真实数据可显示）；在那之前 T-078 会落到「暂无关联工单」分支——那是真实数据缺口，不是实现缺陷。
+- 风险与缓解：`.team/tools/team.mjs` 是本仓运行时 CLI，`CONTROL_PLANE.md` 记载它由技能 `scripts/team.mjs` 复制刷新——若将来从控制面 refresh，会**覆盖掉本次 host 改动**。因此本决定必须同步回控制面仓，或在 refresh 前核对。已在回报中提示用户。
+- 决策者：用户（选择「控制面记 host」并要求「pm 也顺带着改」）+ manager；时间：2026-12-04。
