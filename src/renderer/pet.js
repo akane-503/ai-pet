@@ -8,9 +8,11 @@
   if (location.hash === '#left') root.classList.add('left');
 
   let data = { snapshots: {}, ledgers: {}, config: null, activity: {}, character: 'deepseek', characterImages: {} };
-  let character = null, imgSrc = null, portraitTimer = null, charSwapTimer = null;
+  let character = null, imgSrc = null, portraitTimer = null;
   // 值守条悬停/点击宿主时的临时立绘：只覆盖显示角色，不改 data.character / 前台识别。
   let previewCharacter = '', previewHost = '';
+  // T-069：alphaCanvas 只做命中测试的 alpha 蒙版，尺寸跟着当前档位图走（≤512²），
+  // 不再长期驻留一张 1254² 的全尺寸 canvas；maskScaleX/Y 是蒙版坐标 → 原图坐标的放大倍数。
   let alphaCanvas = null, alphaCtx = null, alphaBox = null;
   let pages = [], pageIdx = 0, bubbleTimer = null, bubbleMode = null, noticeQueue = [], noticeLink = null, noticeId = null;
   const seenNotices = new Set();
@@ -19,7 +21,7 @@
   const handoffContent = $('#handoff-content');
   let rollVersion = 0;
   let lastBalance = {}, readingBubble = false;
-  let gifTimer = null, refreshClickTimer = null;
+  let gifTimer = null, refreshClickTimer = null, clickTimer = null;
   // T-073：ziagent 小气泡/悬停卡显示期间主气泡让位；卡片收起后恢复或补显排队事件。
   let overlayOpen = false, overlayBefore = null, pendingHandoff = null, pendingSay = null;
   let lastBubbleReport = null;
@@ -92,6 +94,59 @@
       }, Math.min(Math.max(1, expiresAt - Date.now()), 2147483647));
     }
   }
+  // ---------- 立绘分档（T-069） ----------
+  // 当前立绘的原始文件路径 / 实际挂到 <img> 上的 URL（档位产物）。
+  let portraitFile = null, portraitShown = null, charSwapTimer = null;
+  // 立绘实际显示的 CSS 像素长边：.img-wrap 占窗口 59.45%，object-fit: contain 不会超出它。
+  // 只读 offsetWidth（布局值）；拿不到就返回 0，解析器会原样返回原图路径（安全兜底）。
+  function portraitDisplayPx() {
+    const w = Number(root && root.offsetWidth);
+    if (!Number.isFinite(w) || w <= 0) return 0;
+    return Math.ceil(w * 0.5945);
+  }
+  function customImageList() {
+    const cfg = data.config && data.config.appearance && data.config.appearance.customImages;
+    if (!cfg || typeof cfg !== 'object') return [];
+    const out = [];
+    for (const value of Object.values(cfg)) if (typeof value === 'string' && value) out.push(value.replace(/\\/g, '/'));
+    return out;
+  }
+  // 内置立绘按显示尺寸挑 128/256/512 档；自定义图片、拿不到尺寸、非 .png 一律原样返回。
+  function portraitUrlFor(file) {
+    const api = window.PortraitTier;
+    if (!api || typeof api.portraitTierUrl !== 'function' || !file) return file;
+    return api.portraitTierUrl({
+      file, displayPx: portraitDisplayPx(), dpr: window.devicePixelRatio, customImages: customImageList(),
+    });
+  }
+  const toFileUrl = (file) => 'file:///' + String(file).replace(/^\/+/, '');
+  // 命中测试用的 alpha 蒙版：按需构建，长边不超过 512（档位图本身就是 1:1，不需要缩放）。
+  // 换角色 / 换图时重建；不再长期驻留 1254² 的全尺寸 canvas（6.3 MB → ≤1 MB）。
+  const MASK_MAX = 512;
+  function buildAlphaMask() {
+    alphaCanvas = null; alphaCtx = null; alphaBox = null; maskScaleX = 1; maskScaleY = 1;
+    const nw = Number(img.naturalWidth), nh = Number(img.naturalHeight);
+    if (!Number.isFinite(nw) || !Number.isFinite(nh) || nw <= 0 || nh <= 0) return;
+    const k = Math.min(1, MASK_MAX / Math.max(nw, nh));
+    const mw = Math.max(1, Math.round(nw * k)), mh = Math.max(1, Math.round(nh * k));
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = mw; canvas.height = mh;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (k === 1) ctx.drawImage(img, 0, 0); else ctx.drawImage(img, 0, 0, mw, mh);
+      const d = ctx.getImageData(0, 0, mw, mh).data;
+      let x0 = mw, y0 = mh, x1 = 0, y1 = 0;
+      for (let y = 0; y < mh; y += 2) for (let x = 0; x < mw; x += 2) {
+        if (d[(y * mw + x) * 4 + 3] > 24) { x0 = Math.min(x0, x); x1 = Math.max(x1, Math.min(mw, x + 2)); y0 = Math.min(y0, y); y1 = Math.max(y1, Math.min(mh, y + 2)); }
+      }
+      // alphaBox 对外仍是「原图坐标」：吸附、菜单锚点都按 naturalWidth/naturalHeight 换算。
+      maskScaleX = nw / mw; maskScaleY = nh / mh;
+      alphaCanvas = canvas; alphaCtx = ctx;
+      alphaBox = x1 > x0
+        ? { x0: x0 * maskScaleX, y0: y0 * maskScaleY, x1: x1 * maskScaleX, y1: y1 * maskScaleY }
+        : null;
+    } catch (_) { alphaCanvas = null; alphaCtx = null; alphaBox = null; maskScaleX = 1; maskScaleY = 1; }
+  }
   function applyCharacter(ch) {
     const images = data.characterImages || {};
     const { src, base } = window.PetPortrait.selectImage({
@@ -102,44 +157,62 @@
     if (ch === character && src === imgSrc) return;
     const characterChanged = ch !== character;
     const hop = characterChanged && character !== null;
-    const crossFrom = characterChanged && img.getAttribute('src') ? img.src : '';
-    character = ch; imgSrc = src;
-    if (crossFrom && prevImg) {
+    const prevFile = portraitFile, crossFrom = characterChanged && portraitShown ? portraitShown : '';
+    character = ch; imgSrc = src; portraitFile = src;
+    if (crossFrom) {
       // 旧立绘留在下层 200ms 淡出，新立绘淡入，桌宠换工具角色不硬切。
-      prevImg.src = crossFrom;
-      prevImg.hidden = false;
-      root.classList.add('char-swap');
-      clearTimeout(charSwapTimer);
-      charSwapTimer = setTimeout(() => {
-        root.classList.remove('char-swap');
-        prevImg.hidden = true;
-        prevImg.removeAttribute('src');
-      }, 220);
+      // 只有旧图是档位产物时才真正叠一张旧图：走原图兜底时不再解码第二张全尺寸位图，
+      // 改成新立绘自己淡入（仍然不闪白）。
+      const tiered = prevFile && crossFrom !== prevFile;
+      if (tiered && prevImg) {
+        prevImg.src = crossFrom;
+        prevImg.hidden = false;
+        root.classList.add('char-swap');
+        clearTimeout(charSwapTimer);
+        charSwapTimer = setTimeout(() => {
+          root.classList.remove('char-swap');
+          prevImg.hidden = true;
+          prevImg.removeAttribute('src');
+        }, 220);
+      } else {
+        root.classList.add('char-swap');
+        clearTimeout(charSwapTimer);
+        charSwapTimer = setTimeout(() => { root.classList.remove('char-swap'); }, 220);
+      }
     }
     if (characterChanged && gifTimer) {
       pages = buildPages(); pageIdx = 0; bubbleMode = 'info'; renderPage(false); armBubbleTimer();
     }
-    if (characterChanged) { alphaCtx = null; alphaBox = null; }
-    img.onload = () => {
-      try {
-        alphaCanvas = document.createElement('canvas'); alphaCanvas.width = img.naturalWidth; alphaCanvas.height = img.naturalHeight;
-        alphaCtx = alphaCanvas.getContext('2d', { willReadFrequently: true }); alphaCtx.drawImage(img, 0, 0);
-        const d = alphaCtx.getImageData(0, 0, alphaCanvas.width, alphaCanvas.height).data;
-        let x0 = alphaCanvas.width, y0 = alphaCanvas.height, x1 = 0, y1 = 0;
-        for (let y = 0; y < alphaCanvas.height; y += 2) for (let x = 0; x < alphaCanvas.width; x += 2) { if (d[(y * alphaCanvas.width + x) * 4 + 3] > 24) { x0 = Math.min(x0, x); x1 = Math.max(x1, Math.min(alphaCanvas.width, x + 2)); y0 = Math.min(y0, y); y1 = Math.max(y1, Math.min(alphaCanvas.height, y + 2)); } }
-        alphaBox = x1 > x0 ? { x0, y0, x1, y1 } : null;
-      } catch (_) { alphaCtx = null; alphaBox = null; }
-      reportBox();
-    };
+    if (characterChanged) { alphaCanvas = null; alphaCtx = null; alphaBox = null; maskScaleX = 1; maskScaleY = 1; }
+    img.onload = () => { buildAlphaMask(); reportBox(); };
     const fallbacks = [...new Set([base, images['deepseek-classic']])].filter((file) => file && file !== src);
-    const load = (file) => { img.src = 'file:///' + file.replace(/^\/+/, ''); };
+    const triedOriginal = new Set();
+    const load = (file) => { const url = portraitUrlFor(file); portraitShown = url; img.src = toFileUrl(url); };
+    const loadOriginal = (file) => { portraitShown = file; img.src = toFileUrl(file); };
     img.onerror = () => {
+      // 档位产物解码失败 → 先回落到同一张立绘的原图，再走既有角色兜底（绝不白屏）。
+      if (portraitShown && portraitFile && portraitShown !== portraitFile && !triedOriginal.has(portraitFile)) {
+        triedOriginal.add(portraitFile); loadOriginal(portraitFile); return;
+      }
       const fallback = fallbacks.shift();
       if (fallback) load(fallback);
-      else { alphaCtx = null; alphaBox = null; reportBox(); }
+      else { alphaCanvas = null; alphaCtx = null; alphaBox = null; reportBox(); }
     };
     if (src) load(src);
     if (hop) { root.classList.add('hop'); setTimeout(() => root.classList.remove('hop'), 520); }
+  }
+  // 尺寸（--base / 窗口 resize / dpr）变化后重新解析档位：不能一直用首次算出的档。
+  function reapplyPortraitTier() {
+    if (!portraitFile || !img) return;
+    const url = portraitUrlFor(portraitFile);
+    if (url === portraitShown) return;
+    const prev = portraitShown;
+    portraitShown = url;
+    img.src = toFileUrl(url);
+    // 档位变了说明显示尺寸变了，旧图不再适用；交叉淡入层直接撤掉。
+    if (prevImg && prevImg.hidden === false && prevImg.getAttribute('src') === prev) {
+      prevImg.hidden = true; prevImg.removeAttribute('src');
+    }
   }
   function applyColors() {
     const previewPalette = previewCharacter
@@ -155,6 +228,8 @@
     const f = s && Number.isFinite(s.fraction) ? s.fraction : 0.6;
     // 额度只带来轻微体型变化，避免低额度时把立绘明显压瘦。
     document.documentElement.style.setProperty('--chub', (0.98 + Math.max(0, Math.min(1, f)) * 0.04).toFixed(3));
+    // --chub 变了 → 命中测试的横向缩放缓存必须跟着重算。
+    refreshHitGeometry();
   }
 
   // 图片在窗口内的实际可见区域（用于吸附）。只用布局值计算，不受镜像/压扁/上下浮动等 transform 影响，
@@ -177,10 +252,32 @@
   }
   function reportBox() {
     const flip = root.classList.contains('left');
+    // 吸附框重算的时机就是几何可能变了的时机（换图 / resize / 转身 / --chub）：
+    // 顺手把命中测试的布局缓存刷新掉，mousemove 上就不再需要同步布局。
+    refreshHitGeometry();
     const r = imgRect(flip);
     window.pet.send('pet:box', { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), flipped: flip });
   }
   let turnAnimation = null;
+  // T-069：命中测试的布局缓存只在「几何真的在动」时退回实时读取。
+  // .body.pressed（0.22s 过渡）、.hop .body（0.5s 动画）、转身（0.42s）都会改 transform，
+  // 改动前 hitTest 每帧读的是带 transform 的实时矩形；缓存后必须在这几段过渡里同样实时读，
+  // 否则过渡期间轮廓边缘的命中结果会变。稳态（没有这些类变化）下 mousemove 不触发同步布局。
+  const GEOMETRY_CLASSES = ['pressed', 'hop', 'left', 'char-swap'];
+  function watchGeometryClasses(node) {
+    if (typeof MutationObserver !== 'function' || !node) return;
+    new MutationObserver((records) => {
+      for (const record of records) {
+        const before = String(record.oldValue || '').split(/\s+/);
+        const now = String(node.getAttribute ? node.getAttribute('class') || '' : '').split(/\s+/);
+        if (GEOMETRY_CLASSES.some((name) => before.includes(name) !== now.includes(name))) {
+          hitGeom = null; hitGeomLiveUntil = Date.now() + 600; return;
+        }
+      }
+    }).observe(node, { attributes: true, attributeFilter: ['class'], attributeOldValue: true });
+  }
+  watchGeometryClasses(root);
+  watchGeometryClasses(body);
   // 用位移和轻微的整体弹性转身，不把横向比例插值到零。吸附始终使用最终布局。
   function setFlip(flip) {
     if (root.classList.contains('left') === flip) { reportBox(); return; }
@@ -650,21 +747,44 @@
   // ---------- 鼠标穿透 ----------
   let pointerHit = false, pressing = false, rpress = false, dragging = false, start = null, pressAt = 0;
   let charRailHover = false, charRailSummonAt = 0;
+  // T-069：蒙版坐标 → 原图坐标的放大倍数（档位图 1:1，原图兜底时 ≤512 缩放）。
+  let maskScaleX = 1, maskScaleY = 1;
+  // T-069：命中测试的布局量缓存。getBoundingClientRect / getComputedStyle 只在
+  // 窗口 resize、数据变化、--chub 变化、换图、转身时重算（reportBox / applyMood 里刷新），
+  // mousemove 路径上不再触发同步布局；像素映射与阈值与改动前完全一致。
+  let hitGeom = null, hitGeomLiveUntil = 0;
+  function computeHitGeometry() {
+    const r = img.getBoundingClientRect();
+    const chub = Number(getComputedStyle(document.documentElement).getPropertyValue('--chub')) || 1;
+    const nw = Number(img.naturalWidth) || 0, nh = Number(img.naturalHeight) || 0;
+    const s = nw && nh ? Math.min((r.width / chub) / nw, r.height / nh) : 0;
+    return {
+      left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height,
+      chub, nw, nh, s, dw: nw * s * chub, dh: nh * s,
+    };
+  }
+  function refreshHitGeometry() { hitGeom = computeHitGeometry(); return hitGeom; }
+  // 过渡期间（pressed / hop / 转身 / char-swap 刚变化后的 600ms）退回实时读取，
+  // 与改动前逐帧读带 transform 的矩形一致；稳态下用缓存，mousemove 不触发同步布局。
+  function hitGeometry() {
+    if (!hitGeom || Date.now() < hitGeomLiveUntil) return refreshHitGeometry();
+    return hitGeom;
+  }
   function hitTest(e) {
     const t = e.target; if (!t || !t.closest) return false;
     if (t.closest('#menu-btn')) return true;
     if (bubble.classList.contains('open') && t.closest('#bubble') && (t.tagName === 'path' || t.tagName === 'ellipse' || t.closest('#text') || t.closest('#handoff-content'))) return true;
-    const r = img.getBoundingClientRect();
-    if (e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom) return false;
-    if (!alphaCtx || !img.naturalWidth || !img.naturalHeight || !r.width || !r.height) return false;
-    const chub = Number(getComputedStyle(document.documentElement).getPropertyValue('--chub')) || 1;
-    const s = Math.min((r.width / chub) / img.naturalWidth, r.height / img.naturalHeight);
-    const dw = img.naturalWidth * s * chub, dh = img.naturalHeight * s;
-    let px = Math.floor((e.clientX - (r.left + (r.width - dw) / 2)) / (s * chub));
-    const py = Math.floor((e.clientY - (r.bottom - dh)) / s);
-    if (root.classList.contains('left')) px = img.naturalWidth - 1 - px;
-    if (px < 0 || py < 0 || px >= alphaCanvas.width || py >= alphaCanvas.height) return false;
-    try { return alphaCtx.getImageData(px, py, 1, 1).data[3] > 24; } catch (_) { return false; }
+    const g = hitGeometry();
+    if (e.clientX < g.left || e.clientX >= g.right || e.clientY < g.top || e.clientY >= g.bottom) return false;
+    if (!alphaCtx || !g.nw || !g.nh || !g.width || !g.height) return false;
+    let px = Math.floor((e.clientX - (g.left + (g.width - g.dw) / 2)) / (g.s * g.chub));
+    const py = Math.floor((e.clientY - (g.bottom - g.dh)) / g.s);
+    if (root.classList.contains('left')) px = g.nw - 1 - px;
+    if (px < 0 || py < 0 || px >= g.nw || py >= g.nh) return false;
+    // 只读小蒙版：把原图坐标映射到蒙版坐标，不再每次从大 canvas 回读。
+    const mx = Math.floor(px / maskScaleX), my = Math.floor(py / maskScaleY);
+    if (mx < 0 || my < 0 || mx >= alphaCanvas.width || my >= alphaCanvas.height) return false;
+    try { return alphaCtx.getImageData(mx, my, 1, 1).data[3] > 24; } catch (_) { return false; }
   }
   function updatePointerHit(hit, sync = false) {
     const changed = hit !== pointerHit;
@@ -707,19 +827,20 @@
 
   // 菜单固定贴在桌宠身体上 1/4 高度那一行的实际边缘；右边放不下由主进程改放左边
   const menuAnchor = () => {
-    const r = img.getBoundingClientRect();
-    if (!alphaBox || !img.naturalWidth) return { x: r.right, y: r.top + r.height / 4, left: r.left };
-    const chub = Number(getComputedStyle(document.documentElement).getPropertyValue('--chub')) || 1;
-    const s = Math.min((r.width / chub) / img.naturalWidth, r.height / img.naturalHeight), sx = s * chub;
-    const ox = r.left + (r.width - img.naturalWidth * sx) / 2, oy = r.bottom - img.naturalHeight * s;
-    const flip = root.classList.contains('left'), W = img.naturalWidth;
-    // 图片包围盒常常撑满整宽，取锚点那一行真实不透明像素的左右边
+    // 右键菜单是低频路径：直接重算一次布局量，保证锚点跟着最新几何走。
+    const g = refreshHitGeometry();
+    if (!alphaBox || !g.nw) return { x: g.right, y: g.top + g.height / 4, left: g.left };
+    const s = g.s, sx = s * g.chub;
+    const ox = g.left + (g.width - g.nw * sx) / 2, oy = g.bottom - g.nh * s;
+    const flip = root.classList.contains('left'), W = g.nw;
+    // 图片包围盒常常撑满整宽，取锚点那一行真实不透明像素的左右边（读蒙版那一行）
     const ay = Math.floor(alphaBox.y0 + (alphaBox.y1 - alphaBox.y0) / 4);
     let a0 = alphaBox.x0, a1 = alphaBox.x1;
     try {
-      const d = alphaCtx.getImageData(0, ay, W, 1).data; let l = -1, rr = -1;
-      for (let i = 0; i < W; i++) if (d[i * 4 + 3] > 24) { if (l < 0) l = i; rr = i + 1; }
-      if (l >= 0) { a0 = l; a1 = rr; }
+      const my = Math.min(alphaCanvas.height - 1, Math.max(0, Math.floor(ay / maskScaleY)));
+      const d = alphaCtx.getImageData(0, my, alphaCanvas.width, 1).data; let l = -1, rr = -1;
+      for (let i = 0; i < alphaCanvas.width; i++) if (d[i * 4 + 3] > 24) { if (l < 0) l = i; rr = i + 1; }
+      if (l >= 0) { a0 = l * maskScaleX; a1 = rr * maskScaleX; }
     } catch (_) {}
     const x0 = flip ? W - a1 : a0, x1 = flip ? W - a0 : a1;
     return { x: ox + x1 * sx, y: oy + ay * s, left: ox + x0 * sx };
@@ -732,6 +853,8 @@
     if (e.target.closest('#bubble') && bubble.classList.contains('open')) { if (!(bubbleMode === 'notice' && e.target.closest('#text'))) bubbleClick(); return; }
     if (!hitTest(e)) return;
     window.pet.send('charrail:summon');
+    // 新一次按压开始：上一轮延后的单击动作作废。
+    clearTimeout(clickTimer); clickTimer = null;
     pressing = true; dragging = false; start = { x: e.screenX, y: e.screenY }; pressAt = Date.now();
     e.target.setPointerCapture(e.pointerId);
     body.classList.add('pressed'); root.classList.remove('idle'); playSound('press');
@@ -750,11 +873,17 @@
     if (dragging) { dragging = false; window.pet.send('drag:end'); drainNotices(); return; }
     if (e.type === 'pointercancel') { drainNotices(); return; }
     if (bubbleMode === 'notice') return;
-    if (bubble.classList.contains('open') && bubbleMode !== 'usage-rate') hideBubble(); else {
-      showBubble();
-      clearTimeout(refreshClickTimer);
-      refreshClickTimer = setTimeout(() => { refreshClickTimer = null; window.pet.send('refresh'); }, 600);
-    }
+    // 单击动作延后约 250ms：双击发生时把它取消掉，不再先闪一下气泡。
+    // 单击/双击各自的语义不变（单击开关气泡并触发刷新，双击收起气泡并启动）。
+    clearTimeout(clickTimer);
+    clickTimer = setTimeout(() => {
+      clickTimer = null;
+      if (bubble.classList.contains('open') && bubbleMode !== 'usage-rate') hideBubble(); else {
+        showBubble();
+        clearTimeout(refreshClickTimer);
+        refreshClickTimer = setTimeout(() => { refreshClickTimer = null; window.pet.send('refresh'); }, 600);
+      }
+    }, 250);
   };
   document.addEventListener('pointerup', endPress); document.addEventListener('pointercancel', endPress);
   document.addEventListener('pointerup', (e) => {
@@ -764,6 +893,8 @@
     window.pet.send('context-menu', menuAnchor());
   });
   document.addEventListener('dblclick', (e) => { if (hitTest(e) && !e.target.closest('#bubble')) {
+    // 双击：取消还没执行的单击动作（气泡不闪），再走双击自己的语义。
+    clearTimeout(clickTimer); clickTimer = null;
     clearTimeout(refreshClickTimer); refreshClickTimer = null; hideBubble();
     pressing = false; dragging = false; pointerHit = false;
     root.classList.remove('hover'); body.classList.remove('pressed');
@@ -817,6 +948,8 @@
     document.documentElement.style.setProperty('--pad', size.padding + 'px');
     root.classList.add('idle');
     updatePortrait(); applyColors(); applyMood();
+    // --base 变了（缩放）→ 档位要重新解析，不能一直用首次算出的档。
+    reapplyPortraitTier();
     if (prevCharacter !== character) dismissedRate = null;
     if (!ap.bubbleOn && bubble.classList.contains('open')) hideBubble();
     else if (bubbleMode === 'info') refreshInfoPages(prevCharacter !== character);
@@ -832,7 +965,7 @@
   });
   bubble.addEventListener('pointerenter', () => { readingBubble = true; if (bubbleMode !== 'status') clearTimeout(bubbleTimer); });
   bubble.addEventListener('pointerleave', () => { readingBubble = false; if (bubbleMode !== 'status' && bubble.classList.contains('open')) armBubbleTimer(); });
-  setInterval(() => { if (bubbleMode === 'info') refreshInfoPages(); }, 30000);
+  // 额度页的 30 秒刷新已并入 refreshPowerState（F：两个 30 秒定时器合并成一个）。
   textBox.addEventListener('click', () => { if (bubbleMode === 'notice') bubbleClick(); });
   window.pet.on('snap', (s) => setFlip(!!s.flip));
   // compact：交接进度。第一行进左上角小云朵，其余两行进大气泡
@@ -969,6 +1102,7 @@
   }
   function resetBreath() {
     clearBreathTimers();
+    smoothTick = 0; ecoTick = 0;
     img.style.transform = '';
   }
   function breathTransform(k, yPeak) {
@@ -976,12 +1110,20 @@
     const y = (1 + k * yPeak).toFixed(4);
     img.style.transform = `scale(calc(var(--chub) * ${x}), ${y})`;
   }
+  // D（T-069）：呼吸保持单一驱动、任何时刻只有一个循环；写 transform 的频率降到 ≤4fps。
+  // 定时器节拍不变（125ms / 83ms），但每 2 / 3 拍才真正写一次内联 transform——
+  // 写样式才是触发样式重算 + 重绘的那一步，读时间戳算相位几乎不花钱。
+  // 采样的是同一条曲线，峰值（smooth 的 1.7s 处、eco 脉冲中点）都落在写入拍上，幅度不变。
+  const SMOOTH_WRITE_EVERY = 2;
+  const ECO_WRITE_EVERY = 3;
+  let smoothTick = 0, ecoTick = 0;
   function smoothStep() {
     smoothTimer = null;
     if (breathMode !== 'smooth' || breathBlocked()) { applyBreathMode(); return; }
     const elapsed = (Date.now() - smoothStarted) % 3400;
     const k = (1 - Math.cos((elapsed / 3400) * Math.PI * 2)) / 2;
-    breathTransform(k, 0.04);
+    if (smoothTick % SMOOTH_WRITE_EVERY === 0) breathTransform(k, 0.04);
+    smoothTick++;
     smoothTimer = setTimeout(smoothStep, 125);
   }
   function scheduleEcoPulse() {
@@ -998,8 +1140,9 @@
       ecoFrame = null;
       if (breathMode !== 'eco' || breathBlocked()) { applyBreathMode(); return; }
       const t = Math.min(1, (Date.now() - started) / duration);
-      breathTransform(Math.sin(Math.PI * t), 0.04);
       if (t >= 1) { img.style.transform = ''; scheduleEcoPulse(); return; }
+      if (ecoTick % ECO_WRITE_EVERY === 0) breathTransform(Math.sin(Math.PI * t), 0.04);
+      ecoTick++;
       ecoFrame = setTimeout(frame, 83);
     };
     frame();
@@ -1024,7 +1167,11 @@
     if (next === 'smooth') { smoothStarted = Date.now(); smoothStep(); }
     else if (next === 'eco') scheduleEcoPulse();
   }
+  // F：原来两个 30 秒轮询（额度页刷新 + 供电/负载）合并成这一个；隐藏时暂停（不空转），
+  // visibilitychange 回到前台时立刻补一次并继续按 30 秒走。
   function refreshPowerState() {
+    if (document.hidden) return;
+    if (bubbleMode === 'info') refreshInfoPages();
     if (!window.pet || typeof window.pet.invoke !== 'function') return;
     window.pet.invoke('power:state').then((state) => {
       if (!state || typeof state !== 'object') return;
@@ -1074,7 +1221,11 @@
     setTimeout(() => { const a = data.config && data.config.appearance; if (a && a.quipsOn && Number(a.idleQuipMin) > 0 && !bubble.classList.contains('open') && !pressing) showBubble({ random: true }); idleLoop(); }, wait);
   })();
   window.pet.on('cmd', (c) => { if (c.name === 'say') say(c.lines, c.seconds, c.restoreInfo, c.compact); else if (c.name === 'bubble') showBubble(); else if (c.name === 'headpat') showBubble({ headpat: true }); else if (c.name === 'random') showBubble({ random: true }); else if (c.name === 'page') bubbleClick(); else if (c.name === 'hide') hideBubble(); else if (c.name === 'menu-open') root.classList.toggle('menu-open', !!c.on); });
-  window.addEventListener('resize', () => setTimeout(reportBox, 50));
+  window.addEventListener('resize', () => {
+    // 窗口尺寸变化（换屏 / dpr 变化）后重新解析档位，再重算吸附框。
+    reapplyPortraitTier();
+    setTimeout(reportBox, 50);
+  });
   // 任何路径改了 open/notice/compact 类，都把主气泡开合回报给主进程；只做状态同步，不改样式。
   new MutationObserver(reportBubbleState).observe(bubble, { attributes: true, attributeFilter: ['class'] });
   window.__dbgPages = () => ({ active: data.activeProviders, pages: buildPages().map((p) => p.lines.filter(Boolean).map((l) => l.t)) });
