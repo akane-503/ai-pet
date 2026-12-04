@@ -6613,3 +6613,157 @@ test('MiniMax provider registers its type meta and default M Plan source', () =>
   assert.equal(seeded.character, 'minimax');
   assert.equal(seeded.warnPercent, 90);
 });
+
+// ---- T-093 追加：菜单收敛与风格一致性断言（只追加，不改写既有断言） ----
+
+function t093MenuContext(overrides = {}) {
+  const tools = overrides.tools !== undefined ? overrides.tools : ['codex', 'claude'];
+  return vm.createContext({
+    canUseHandoff: () => overrides.canHandoff !== false,
+    canUsePm: () => overrides.canPm !== false,
+    config: { data: { appearance: { character: 'auto', scale: 1, sound: 'off', peakMode: 'default', bubbleOn: true, quipsOn: true, alwaysOnTop: true, snapScreen: true, snapWindows: false }, autostart: false }, saveSoon: () => {} },
+    state: { data: { notifications: [] } },
+    teamPulse: overrides.pulse || { total: 0, label: '' },
+    quotaReminderCount: () => (overrides.quotaUnread || 0),
+    allCharacters: () => [],
+    setAppearance: () => {},
+    launcher: { resolve: () => ({ label: 'Codex' }), menuAvailable: () => tools.length > 0 },
+    CHARACTERS: [], agents: () => [], portraitOnly: () => false,
+    currentCharacter: null, resolveCharacter: () => 'codex', launchCharacterFor: (id) => id,
+    launchCfg: () => ({}),
+    launchCurrent: () => {}, launchFor: () => {},
+    launchTargets: () => tools.map((id) => ({ id, spec: { label: id === 'codex' ? 'Codex' : 'Claude Code' } })),
+    openHandoffPicker: () => {}, refreshAll: () => {}, sendPet: () => {}, openSettings: () => {},
+    winsnap: { available: () => false }, setAutostart: () => {},
+    petWin: { isVisible: () => true }, setPetVisible: () => {},
+    openProjectPanel: () => {}, openModuleTree: () => {}, pushData: () => {},
+    app: { quit: () => {} },
+    handoffJob: overrides.handoffJob || null, lastHandoffJob: null, handoffAction: () => {},
+    currentHandoffSource: () => null,
+  });
+}
+const t093Slice = (src) => src.slice(src.indexOf('function buildMenuTemplate('), src.indexOf('function updateTrayMenu('));
+const t093Emoji = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+function t093Leaves(items) {
+  return items.reduce((acc, m) => {
+    if (!m || m.type === 'separator') return acc;
+    if (m.submenu) return acc.concat(t093Leaves(m.submenu));
+    return acc.concat([m]);
+  }, []);
+}
+function t093SeparatorIssues(items) {
+  let leading = false, consecutive = false;
+  for (let i = 0; i < items.length; i++) {
+    const sep = items[i] && items[i].type === 'separator';
+    if (sep && i === 0) leading = true;
+    if (sep && i > 0 && items[i - 1] && items[i - 1].type === 'separator') consecutive = true;
+  }
+  return { leading, consecutive };
+}
+
+test('T-093 菜单无悬空分隔线：首元素非 separator 且无连续 separator', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const slice = t093Slice(src);
+  const combos = [
+    { name: '全关', canHandoff: false, canPm: false, tools: [] },
+    { name: '能力开无工具', canHandoff: true, canPm: true, tools: [] },
+    { name: '全开带工具带提醒', canHandoff: true, canPm: true, tools: ['codex', 'claude'], pulse: { total: 23, label: '21 项等你确认 · 2 项卡住' }, quotaUnread: 3 },
+  ];
+  for (const combo of combos) {
+    const ctx = t093MenuContext(combo);
+    vm.runInContext(slice, ctx);
+    for (const expr of ['buildMenuTemplate()', 'petMenuTemplate()']) {
+      const { leading, consecutive } = t093SeparatorIssues(vm.runInContext(expr, ctx));
+      assert.equal(leading, false, combo.name + ' ' + expr + ' 首元素不得是分隔线');
+      assert.equal(consecutive, false, combo.name + ' ' + expr + ' 不得有连续分隔线');
+    }
+  }
+});
+
+test('T-093 菜单收敛不丢条目：可点击叶子数与基线 buildMenuTemplate 一致', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const baseline = require('node:child_process').execFileSync('git', ['show', '36fdc41:src/main/main.js'], { cwd: path.join(__dirname, '..'), encoding: 'utf8' });
+  const combos = [
+    { name: '全关', canHandoff: false, canPm: false, tools: [] },
+    { name: '能力开无工具', canHandoff: true, canPm: true, tools: [] },
+    { name: '全开带工具', canHandoff: true, canPm: true, tools: ['codex', 'claude'] },
+  ];
+  for (const combo of combos) {
+    const nowCtx = t093MenuContext(combo);
+    vm.runInContext(t093Slice(src), nowCtx);
+    const thenCtx = t093MenuContext(combo);
+    vm.runInContext(t093Slice(baseline), thenCtx);
+    const now = t093Leaves(vm.runInContext('buildMenuTemplate()', nowCtx));
+    const then = t093Leaves(vm.runInContext('buildMenuTemplate()', thenCtx));
+    assert.equal(now.length, then.length, combo.name + ' 改动前后可点击叶子数一致（基线 ' + then.length + '）');
+  }
+});
+
+test('T-093 既有 id 全在：按能力出现在托盘', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const ctx = t093MenuContext({ canHandoff: true, canPm: true, tools: ['codex', 'claude'], pulse: { total: 23, label: '21 项等你确认 · 2 项卡住' }, quotaUnread: 3 });
+  vm.runInContext(t093Slice(src), ctx);
+  const ids = vm.runInContext('buildMenuTemplate().map(m => m.id)', ctx);
+  for (const id of ['launch-current', 'launch-others', 'handoff', 'headpat', 'notifications', 'team-confirm', 'quota-reminder']) {
+    assert.ok(ids.includes(id), '托盘含既有 id ' + id);
+  }
+});
+
+test('T-093 右键菜单按 id 挑设置/项目，不再按 label 字符串匹配', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const slice = t093Slice(src);
+  const onCtx = t093MenuContext({ canHandoff: true, canPm: true, tools: ['codex', 'claude'] });
+  vm.runInContext(slice, onCtx);
+  const petOn = vm.runInContext('petMenuTemplate()', onCtx);
+  assert.ok(petOn.some((m) => m.id === 'settings'), '能力开时右键含设置');
+  assert.ok(petOn.some((m) => m.id === 'project-menu'), '能力开时右键含项目');
+  const offCtx = t093MenuContext({ canHandoff: false, canPm: false, tools: [] });
+  vm.runInContext(slice, offCtx);
+  const petOff = vm.runInContext('petMenuTemplate()', offCtx);
+  assert.ok(petOff.some((m) => m.id === 'settings'), '能力关时右键仍含设置');
+  assert.equal(petOff.some((m) => m.id === 'project-menu'), false, '能力关时右键不含项目');
+  const petSrc = src.slice(src.indexOf('function petMenuTemplate('), src.indexOf('function updateTrayMenu('));
+  assert.doesNotMatch(petSrc, /m\.label\s*===\s*'📊 项目'/, '不再按 📊 项目 label 挑条目');
+  assert.doesNotMatch(petSrc, /m\.label\s*===\s*'⚙️ 设置…'/, '不再按 ⚙️ 设置… label 挑条目');
+});
+
+test('T-093 常规菜单条目无装饰性 emoji（额度/待办提醒语义符号除外）', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const ctx = t093MenuContext({ canHandoff: true, canPm: true, tools: ['codex', 'claude'] });
+  vm.runInContext(t093Slice(src), ctx);
+  for (const expr of ['buildMenuTemplate()', 'petMenuTemplate()']) {
+    const bad = t093Leaves(vm.runInContext(expr, ctx)).filter((m) => !['team-confirm', 'quota-reminder'].includes(m.id) && t093Emoji.test(m.label || ''));
+    assert.deepEqual(bad.map((m) => m.label), [], expr + ' 常规条目不得带 emoji');
+  }
+});
+
+test('T-093 外观子菜单与快捷动作点击仍触发原副作用', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const ctx = t093MenuContext({ canHandoff: true, canPm: true, tools: ['codex', 'claude'] });
+  const appearances = [], autostarts = [], refreshes = [], cmds = [];
+  ctx.setAppearance = (patch) => appearances.push(patch);
+  ctx.setAutostart = (v) => autostarts.push(v);
+  ctx.refreshAll = (o) => refreshes.push(o && o.reason);
+  ctx.sendPet = (ch, p) => cmds.push(p && p.name);
+  vm.runInContext(t093Slice(src), ctx);
+  const app = vm.runInContext('buildMenuTemplate().find(m => m.id === "appearance")', ctx);
+  assert.ok(app && app.submenu, '外观与开关子菜单存在');
+  const byId = (id) => app.submenu.find((m) => m.id === id);
+  byId('scale').submenu.find((m) => m.label === '150%').click();
+  assert.deepEqual({ ...appearances.at(-1) }, { scale: 1.5 }, '大小点击走 setAppearance scale');
+  byId('sound').submenu.find((m) => m.label === '小黄鸭').click();
+  assert.deepEqual({ ...appearances.at(-1) }, { sound: 'duck' }, '音效点击走 setAppearance sound');
+  byId('peak-mode').submenu.find((m) => m.label === '关闭').click();
+  assert.deepEqual({ ...appearances.at(-1) }, { peakMode: 'off' }, '峰谷文案点击走 setAppearance peakMode');
+  byId('bubble-on').click({ checked: true });
+  assert.deepEqual({ ...appearances.at(-1) }, { bubbleOn: true }, '启用气泡点击走 setAppearance bubbleOn');
+  byId('autostart').click({ checked: true });
+  assert.deepEqual(autostarts.at(-1), true, '开机自启点击走 setAutostart');
+  const tray = vm.runInContext('buildMenuTemplate()', ctx);
+  tray.find((m) => m.label === '刷新额度').click();
+  assert.deepEqual(refreshes, ['menu'], '刷新额度仍走 refreshAll(force,menu)');
+  tray.find((m) => m.label === '显示气泡').click();
+  assert.deepEqual(cmds.at(-1), 'bubble', '显示气泡仍走 sendPet bubble');
+  tray.find((m) => m.label === '随便说句话').click();
+  assert.deepEqual(cmds.at(-1), 'random', '随便说句话仍走 sendPet random');
+});
