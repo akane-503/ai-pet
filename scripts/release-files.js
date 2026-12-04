@@ -4,7 +4,7 @@ const path = require('node:path');
 const FILES = ['package.json', 'package-lock.json', '.npmrc', '.gitignore', 'start.cmd', 'README.md', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md',
   'scripts/start.ps1', 'scripts/pack.js', 'scripts/release-files.js', 'scripts/install-shortcuts.ps1',
   'scripts/test-behavior.js', 'scripts/test-data.js', 'scripts/test-release.js', 'scripts/test-geometry.js', 'scripts/test-skills.js', 'scripts/test-module-tree.js',
-  'scripts/test-pet-visual.js', 'scripts/test-panel-visual.js', 'scripts/test-panel-motion.js', 'scripts/test-transfer-ui.js',
+  'scripts/test-pet-visual.js', 'scripts/test-panel-visual.js', 'scripts/test-panel-motion.js', 'scripts/test-transfer-ui.js', 'scripts/test-portrait-tier.js',
   'scripts/measure-pet-visual.js', 'scripts/measure-panel-visual.js',
   'build/installer.nsh', 'build/component-setup.ps1', 'scripts/installer-latest.js', 'scripts/build-editions.js',
   'scripts/build-components.js', 'docs/components.md'];
