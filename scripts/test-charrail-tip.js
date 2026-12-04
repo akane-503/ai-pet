@@ -582,4 +582,8 @@ test('T-078 额度数值与额度源徽标文本与改动前一致', () => {
   const details = h.tip().querySelector('.tip-details');
   assert.ok(details.querySelector('.src-badge'), '额度源徽标在额度块内');
   assert.ok(details.querySelector('.tip-quota'), '额度数值在额度块内');
+  // 与改动前逐字对齐：改动前这一段的原文是「… · 额度源 API MiniMax API」，改动后只去掉了
+  // 重复的宿主前缀与重复的模型段，额度源这一段本身一字未动。
+  assert.match(h.tipText(), /额度源 API MiniMax API/, h.tipText());
+  assert.equal(details.querySelector('.tip-quota').textContent, '余量 42%');
 });
