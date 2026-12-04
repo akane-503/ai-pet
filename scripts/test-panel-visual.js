@@ -1853,3 +1853,36 @@ test('T-068 panel keeps one poll timer and pauses it while hidden', () => {
   assert.match(panelJs, /if \(charOptions !== charSync\.html\) \{ sel\.innerHTML = charOptions; charSync\.html = charOptions; \}/);
   assert.match(panelJs, /if \(sel\.value !== wantChar\) sel\.value = wantChar;/);
 });
+
+/* ------------------------------------------------------------------ *
+ * T-070 设置页接入设计令牌：与面板 / 模块树 / 架构页共用同一套令牌，
+ * 不再自带影子 :root。这里只追加设置页相关的样式契约断言（D-022：只增不改）。
+ * ------------------------------------------------------------------ */
+test('settings page consumes the shared token sheet instead of its own shadow :root', () => {
+  const settingsCss = strip(read('settings.css'));
+
+  // 顺序：tokens.css 必须先于 settings.css，否则本页的规则会盖掉令牌兜底。
+  const links = [...settingsHtml.matchAll(/<link[^>]*rel="stylesheet"[^>]*href="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(links.includes('tokens.css'), 'settings.html 必须链接 tokens.css');
+  assert.ok(links.indexOf('tokens.css') < links.indexOf('settings.css'), 'tokens.css 必须排在 settings.css 之前');
+
+  // 不再自带一套与令牌不同值的变量。
+  assert.doesNotMatch(settingsCss, /:root\s*\{/, 'settings.css 不应再声明影子 :root');
+  assert.doesNotMatch(settingsCss, /#7b8cb3/i, '旧影子 --hint 值必须删除');
+
+  // 每个 var(--x) 都要在 tokens.css 里有定义——缺变量会让颜色静默变黑/变透明。
+  const defined = new Set([...tokens.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)].map((m) => m[1]));
+  const used = new Set([...settingsCss.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/g)].map((m) => m[1]));
+  assert.ok(used.size > 0, 'settings.css 应至少引用一个令牌');
+  assert.deepEqual([...used].filter((name) => !defined.has(name)).sort(), [],
+    'settings.css 引用了 tokens.css 里没有的变量');
+
+  // 圆角与控件高度走既有令牌刻度，不自造 --r / --h。
+  assert.doesNotMatch(settingsCss, /var\(--r\)|var\(--h\)|--r\s*:|--h\s*:/);
+  assert.match(settingsCss, /var\(--radius-lg\)/);
+  assert.match(settingsCss, /calc\(var\(--space-4\) \* 2\)/);
+
+  // 减动效行为保留。
+  assert.match(settingsCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  assert.match(settingsCss, /transition:\s*none\s*!important/);
+});

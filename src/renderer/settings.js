@@ -455,8 +455,76 @@
     if (id === 'deepseek') return window.pet.assetsDir + (ap.deepseekSkin === 'chibi' ? '/characters/deepseek-chibi.png' : '/characters/deepseek-classic.png');
     return (meta.characterImages || {})[id] || null;
   }
+  // 预览立绘按 CSS 实际尺寸（140×168，长边 168）挑档：dpr=1 时落在 256 档。
+  const PREVIEW_DISPLAY_PX = 168;
+  let previewObserver = null;
+  function previewTieredUrl(id) {
+    const img = imgFor(id);
+    if (!img) return null;
+    // 自定义图一律原样用：解析器要按同一写法比对，所以先把反斜杠归一成正斜杠。
+    const custom = Object.values(cfg.appearance.customImages || {}).map((p) => String(p || '').replace(/\\/g, '/')).filter(Boolean);
+    const tiered = window.PortraitTier
+      ? window.PortraitTier.portraitTierUrl({ file: img, displayPx: PREVIEW_DISPLAY_PX, dpr: window.devicePixelRatio || 1, customImages: custom })
+      : img;
+    return 'file:///' + String(tiered).replace(/^\/+/, '');
+  }
+  // 只有滚进视口的卡片才赋 src 并解码；之前是把十几张 1254px PNG 一次性塞进 DOM（约 76MB 瞬时解码）。
+  function previewObserverFor() {
+    if (previewObserver) return previewObserver;
+    if (typeof IntersectionObserver !== 'function') return null;
+    previewObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const img = entry.target;
+        previewObserver.unobserve(img);
+        const src = img.dataset.src;
+        if (src) { img.src = src; delete img.dataset.src; }
+      }
+    }, { rootMargin: '160px 0px' });
+    return previewObserver;
+  }
   function renderPreview() {
-    $('#preview').innerHTML = meta.characters.map((c) => { const img = imgFor(c.id); return `<div class="pv" data-mood="happy" data-id="${c.id}">${img ? `<img src="file:///${img.replace(/^\/+/, '')}">` : '<div style="width:140px;height:168px;display:flex;align-items:center;justify-content:center;color:#99a">无立绘</div>'}<div>${esc(c.name)}</div><div class="pv-btns"><button data-pick="${c.id}">选图…</button>${(cfg.appearance.customImages || {})[c.id] ? `<button data-unpick="${c.id}">还原</button>` : ''}</div></div>`; }).join('');
+    const box = $('#preview');
+    if (previewObserver) previewObserver.disconnect();
+    const observer = previewObserverFor();
+    box.textContent = '';
+    for (const c of meta.characters) {
+      const card = document.createElement('div');
+      card.className = 'pv';
+      card.dataset.mood = 'happy';
+      card.dataset.id = c.id;
+      const src = previewTieredUrl(c.id);
+      if (src) {
+        const img = document.createElement('img');
+        img.alt = '';
+        img.dataset.src = src;
+        // 没有 IntersectionObserver 时退化为直接加载，宁可多解码也不能静默丢图。
+        if (observer) observer.observe(img); else img.src = src;
+        card.appendChild(img);
+      } else {
+        const empty = document.createElement('div');
+        empty.className = 'pv-empty';
+        empty.textContent = '无立绘';
+        card.appendChild(empty);
+      }
+      const name = document.createElement('div');
+      name.textContent = c.name;
+      card.appendChild(name);
+      const btns = document.createElement('div');
+      btns.className = 'pv-btns';
+      const pick = document.createElement('button');
+      pick.dataset.pick = c.id;
+      pick.textContent = '选图…';
+      btns.appendChild(pick);
+      if ((cfg.appearance.customImages || {})[c.id]) {
+        const un = document.createElement('button');
+        un.dataset.unpick = c.id;
+        un.textContent = '还原';
+        btns.appendChild(un);
+      }
+      card.appendChild(btns);
+      box.appendChild(card);
+    }
   }
   $('#preview').addEventListener('click', async (e) => {
     const pick = e.target.dataset.pick, un = e.target.dataset.unpick;
@@ -596,11 +664,97 @@
   });
 
   // ---------- Notifications ----------
+  // 列表按稳定 key 增量更新：数据没变就一个 DOM 都不碰（保住 hover / 选中 / 键盘焦点 / 滚动位置），
+  // 只有字段真的变了才补丁对应节点，条目增删才增删节点。
+  const NOTIF_EMPTY_TEXT = '还没有消息。额度重置、送额度、模型上新和你真正发起的交接会出现在这里。测试用的临时交接不会再记进来。';
+  const nItemBaseKey = (n) => String(n.id || n.key || [n.ts, n.title, n.body, n.link || '', n.claimKey || ''].join('\u0000'));
+  const nItemSig = (n, pending) => JSON.stringify([n.read ? 1 : 0, n.ts, n.title ?? '', visibleMessage(n.body), n.link || '', n.claimKey && pending.has(n.claimKey) ? 1 : 0]);
+  let nListState = { ready: false, isEmpty: false, keys: [], sigs: [], nodes: [], emptyNode: null };
+
+  function createNotifNode(n, pending) {
+    const el = document.createElement('div');
+    const t = document.createElement('span'); t.className = 't';
+    const b = document.createElement('div'); b.className = 'b';
+    const title = document.createElement('b');
+    const msg = document.createElement('span'); msg.className = 'msg';
+    b.appendChild(title); b.appendChild(msg);
+    el.appendChild(t); el.appendChild(b);
+    el._parts = { t, b, title, msg, link: null, claim: null };
+    patchNotifNode(el, n, pending);
+    return el;
+  }
+  function patchNotifNode(el, n, pending) {
+    const p = el._parts;
+    const cls = 'n-item' + (n.read ? '' : ' unread');
+    if (el.className !== cls) el.className = cls;
+    const stamp = new Date(n.ts).toLocaleString();
+    if (p.t.textContent !== stamp) p.t.textContent = stamp;
+    const head = String(n.title ?? '');
+    if (p.title.textContent !== head) p.title.textContent = head;
+    const body = visibleMessage(n.body);
+    if (p.msg.textContent !== body) p.msg.textContent = body;
+    if (n.link) {
+      if (!p.link) {
+        p.b.appendChild(document.createTextNode(' '));
+        p.link = document.createElement('a'); p.link.href = '#'; p.link.textContent = '打开';
+        p.b.appendChild(p.link);
+      }
+      if (p.link.dataset.link !== String(n.link)) p.link.dataset.link = String(n.link);
+    } else if (p.link) { p.link.remove(); p.link = null; }
+    const wantClaim = !!(n.claimKey && pending.has(n.claimKey));
+    if (wantClaim && !p.claim) {
+      p.b.appendChild(document.createTextNode(' '));
+      p.claim = document.createElement('a'); p.claim.href = '#'; p.claim.dataset.claim = String(n.claimKey); p.claim.textContent = '已领取';
+      p.b.appendChild(p.claim);
+    } else if (!wantClaim && p.claim) { p.claim.remove(); p.claim = null; }
+  }
   function renderNotifications() {
     const list = (data && data.notifications) || [];
     const pending = new Set(((data && data.giftClaims) || []).filter((c) => !c.claimed && !c.resolved).map((c) => c.key));
-    $('#n-list').innerHTML = list.length ? list.map((n) => `<div class="n-item ${n.read ? '' : 'unread'}"><span class="t">${new Date(n.ts).toLocaleString()}</span><div class="b"><b>${esc(n.title)}</b><span class="msg">${esc(visibleMessage(n.body))}</span>${n.link ? ` <a href="#" data-link="${esc(n.link)}">打开</a>` : ''}${n.claimKey && pending.has(n.claimKey) ? ` <a href="#" data-claim="${esc(n.claimKey)}">已领取</a>` : ''}</div></div>`).join('') : '<p class="hint">还没有消息。额度重置、送额度、模型上新和你真正发起的交接会出现在这里。测试用的临时交接不会再记进来。</p>';
-    const unread = list.filter((n) => !n.read).length; $('#unread').textContent = unread; $('#unread').classList.toggle('hidden', !unread);
+    // 角标同样只在变化时才写：数据推送很频繁，没必要每次都换掉文本节点。
+    const unread = list.filter((n) => !n.read).length;
+    const badge = $('#unread');
+    if (badge.textContent !== String(unread)) badge.textContent = String(unread);
+    badge.classList.toggle('hidden', !unread);
+
+    // key 里带出现序号，防止两条内容完全一样的通知互相顶掉
+    const seen = new Map();
+    const keys = list.map((n) => { const base = nItemBaseKey(n); const c = seen.get(base) || 0; seen.set(base, c + 1); return c ? base + '#' + c : base; });
+    const sigs = list.map((n) => nItemSig(n, pending));
+    const prev = nListState;
+    const isEmpty = list.length === 0;
+    if (prev.ready && prev.isEmpty === isEmpty && prev.keys.length === keys.length
+      && prev.keys.every((k, i) => k === keys[i] && prev.sigs[i] === sigs[i])) return; // 完全没变：一个 DOM 都不碰
+
+    const box = $('#n-list');
+    if (isEmpty) {
+      for (const node of prev.nodes) node.remove();
+      if (!prev.emptyNode) {
+        const p = document.createElement('p');
+        p.className = 'hint';
+        p.textContent = NOTIF_EMPTY_TEXT;
+        prev.emptyNode = p;
+      }
+      box.textContent = '';
+      box.appendChild(prev.emptyNode);
+      nListState = { ready: true, isEmpty: true, keys: [], sigs: [], nodes: [], emptyNode: prev.emptyNode };
+      return;
+    }
+    if (prev.isEmpty && prev.emptyNode) prev.emptyNode.remove();
+
+    const prevIndex = new Map(prev.keys.map((k, i) => [k, i]));
+    const reused = new Set();
+    const nodes = list.map((n, i) => {
+      const j = prevIndex.get(keys[i]);
+      const node = j === undefined ? null : prev.nodes[j];
+      if (!node) return createNotifNode(n, pending);
+      reused.add(j);
+      if (prev.sigs[j] !== sigs[i]) patchNotifNode(node, n, pending);
+      return node;
+    });
+    for (let j = 0; j < prev.nodes.length; j += 1) if (!reused.has(j)) prev.nodes[j].remove();
+    nodes.forEach((node, i) => { const cur = box.children[i]; if (cur !== node) box.insertBefore(node, cur || null); });
+    nListState = { ready: true, isEmpty: false, keys, sigs, nodes, emptyNode: prev.emptyNode };
   }
   $('#n-list').addEventListener('click', (e) => { const l = e.target.dataset.link; if (l) { e.preventDefault(); window.pet.send('open-external', l); } const ck = e.target.dataset.claim; if (ck) { e.preventDefault(); window.pet.send('gift:claim', ck); } });
   $('#n-read').addEventListener('click', () => window.pet.send('notifications:read'));
