@@ -124,10 +124,13 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 .root.hover .menu-btn, .root.menu-open .menu-btn { opacity: 1; }
 .root.left .menu-btn { transform: scaleX(-1); }
 
-/* 系统减动效：新增的出现/收起位移与悬停过渡一律关闭，只留静态层次与轮廓 */
+/* 系统减动效：新增的出现/收起位移与悬停过渡一律关闭，只留静态层次与轮廓。
+   T-091 补齐：正文淡入（含 .48s 延迟与 tfade）、云朵阶梯（.bshape/.b1/.b2
+   在 no-preference 守卫之外，必须在此显式关掉）、小云朵与绒毛文字、菜单按钮。 */
 @media (prefers-reduced-motion: reduce) {
   .bubble, .bubble.open { translate: none !important; transition: none !important; }
   .img { transition: none !important; }
   .char-swap .img, .char-swap #char-img { animation: none !important; }
+  .text, .text.fade, .bubble .bshape, .bubble .b1, .bubble .b2, .bubble .puff, .puff-text, .menu-btn { transition: none !important; animation: none !important; }
   .root.hover .img { filter: drop-shadow(0 2px 3px var(--pet-figure-shadow)) !important; }
 }
