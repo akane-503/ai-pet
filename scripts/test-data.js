@@ -4920,6 +4920,56 @@ test('writeReturnReceipt writes HANDOFF-RETURN + repo RETURNED.md only (no engag
   }
 });
 
+test('acceptance notices bind the originating project and registered manager', async () => {
+  const { viewFromLatest, notificationFromLatest, decideAnnounce } = require('../src/main/handoff-external');
+  const { openManagerSession } = require('../src/main/launcher');
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-acceptance-target-'));
+  const root = path.join(temp, 'project-a');
+  const secondRoot = path.join(temp, 'project-b');
+  const managerA = { host: 'codex', sessionId: 'b543b771-afaf-4b35-9b24-deadbeef0001' };
+  const managerB = { host: 'codex', sessionId: 'b543b771-afaf-4b35-9b24-deadbeef0002' };
+  const write = (name, props = {}) => {
+    const file = path.join(temp, name);
+    const meta = { host: 'cursor', kind: 'deliverable-ready', repo: root, ticketId: 'T-042', ...props };
+    fs.writeFileSync(file, '# HANDOFF\n<!-- ai-pet-handoff:' + JSON.stringify(meta) + ' -->\n- m-review for-review 看结果\n');
+    return { file, at: 123 };
+  };
+  try {
+    const current = write('manager-a.md', { managerTarget: managerA });
+    const view = viewFromLatest(current, null, { repoRoot: secondRoot });
+    assert.deepEqual(view.acceptance, { root, managerTarget: managerA, ticketId: 'T-042' });
+    assert.match(view.detail, /点「去验收」打开管理员会话/);
+    assert.match(notificationFromLatest(current).body, /去管理员会话验收/);
+    const sameNotice = write('manager-a-again.md', { managerTarget: managerA });
+    const otherManager = write('manager-b.md', { managerTarget: managerB });
+    const otherProject = write('project-b.md', { managerTarget: managerA, repo: secondRoot });
+    assert.equal(decideAnnounce(current, {}).key, decideAnnounce(sameNotice, {}).key);
+    assert.notEqual(decideAnnounce(current, {}).key, decideAnnounce(otherManager, {}).key);
+    assert.notEqual(decideAnnounce(current, {}).key, decideAnnounce(otherProject, {}).key);
+    assert.equal(viewFromLatest(otherProject).acceptance.root, secondRoot);
+
+    const old = write('legacy.md');
+    assert.deepEqual(viewFromLatest(old).acceptance, { root, managerTarget: null, ticketId: 'T-042' });
+    const unsupported = write('unsupported.md', { managerTarget: { ...managerA, host: 'cursor' } });
+    assert.equal(viewFromLatest(unsupported).acceptance.managerTarget, null);
+    const invalid = write('invalid.md', { managerTarget: { ...managerA, sessionId: managerA.sessionId + '?prompt=unsafe' } });
+    assert.equal(viewFromLatest(invalid).acceptance.managerTarget, null);
+    const nonReview = write('plan.md', { kind: 'sponsor-gate', managerTarget: managerA });
+    assert.equal(viewFromLatest(nonReview).acceptance, null);
+
+    const urls = [];
+    const send = async (url) => { urls.push(url); };
+    assert.equal(await openManagerSession(viewFromLatest(otherManager).acceptance.managerTarget, send), true);
+    assert.equal(await openManagerSession(view.acceptance.managerTarget, send), true);
+    assert.equal(await openManagerSession(viewFromLatest(old).acceptance.managerTarget, send), false);
+    assert.equal(await openManagerSession({ ...managerB, sessionId: '-new-argument' }, send), false);
+    assert.deepEqual(urls, ['codex://threads/' + managerB.sessionId, 'codex://threads/' + managerA.sessionId]);
+    assert.equal(await openManagerSession(managerA, async () => { throw new Error('No protocol handler'); }), false);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
 test('external handoff notifies only sponsor moments and dedupes the same engage+kind', () => {
   const {
     decideAnnounce, rememberAnnounce, dedupeKey, phaseOf, metaFromHandoff, viewFromLatest, notificationFromLatest,

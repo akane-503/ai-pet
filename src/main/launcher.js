@@ -210,6 +210,22 @@ function codexDesktopEntry(spec) {
   const entry = path.join(process.env.APPDATA || '', 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
   return exists(entry) ? entry : '';
 }
+function codexThreadUrl(sessionId, prompt = '') {
+  if (typeof sessionId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(sessionId)) return '';
+  return 'codex://threads/' + encodeURIComponent(sessionId) + (prompt ? '?prompt=' + encodeURIComponent(prompt) : '');
+}
+
+async function openManagerSession(target, openExternal = (url) => shell.openExternal(url)) {
+  const url = target?.host === 'codex' && codexThreadUrl(target.sessionId);
+  if (!url) return false;
+  try {
+    await openExternal(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function codexDraftUrl(spec, cwd, prompt = '') {
   if (!spec || spec.kind !== 'store' || !CODEX_STORE_ID.test(spec.target || '')) return '';
   if (!cwd || !path.isAbsolute(cwd)) return '';
@@ -286,7 +302,7 @@ async function launch(characterId, userLaunch, { cwd = '', prompt = '', session 
         return { ok: true, message: '正在打开 ' + spec.label, workspaceRequested: !!ws && exe !== 'dsh next.exe' };
       case 'store':
         if (resume && characterId === 'codex' && CODEX_STORE_ID.test(spec.target || '')) {
-          await shell.openExternal('codex://threads/' + encodeURIComponent(session.id) + (prompt ? '?prompt=' + encodeURIComponent(prompt) : ''));
+          await shell.openExternal(codexThreadUrl(session.id, prompt));
           return { ok: true, message: prompt ? '已请求返回 Codex 原会话并预填补充指令' : '已请求返回 Codex 原会话', sessionRestored: true, draftPrepared: !!prompt };
         }
         if (ws && codexDraftUrl(spec, ws) && (prompt || !codexDesktopEntry(spec))) {
@@ -331,4 +347,4 @@ async function launch(characterId, userLaunch, { cwd = '', prompt = '', session 
   } catch (e) { return { ok: false, message: `打不开 ${spec.label || characterId}：${e.message}` }; }
 }
 
-module.exports = { launch, resolve, defaults, isRunning, setWindowLookup, agentSpec, discover, claudeSpec, claudeWinSpec, supportsWorkspace, codexDraftUrl, cursorPromptUrl, menuAvailable, localAvailable, FIND_PS };
+module.exports = { launch, resolve, defaults, isRunning, setWindowLookup, agentSpec, discover, claudeSpec, claudeWinSpec, supportsWorkspace, codexDraftUrl, openManagerSession, cursorPromptUrl, menuAvailable, localAvailable, FIND_PS };

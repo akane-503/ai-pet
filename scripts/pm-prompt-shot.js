@@ -87,6 +87,10 @@ const returned = cacheFiles('HANDOFF-RETURN-')[0] || cacheFiles('HANDOFF-SPONSOR
 pushScene('plan', plan || writeFixture('plan.md', { kind: 'sponsor-gate', repo: REPO }, ['- plan-confirm: 确认一次计划']));
 pushScene('decision', decision || writeFixture('decision.md', { kind: 'sponsor-gate', repo: REPO }, ['- decision-escalation: 合入 main 前要不要再跑一次全量回归']));
 pushScene('accept', accept || writeFixture('accept.md', { kind: 'deliverable-ready', repo: REPO }, ['- m-release-aipet-github done 验证干净基础、各扩展、组合和升级']));
+const managerTarget = { host: 'codex', sessionId: 'ac72b6c6-2315-4e59-88e7-72b11cce2d0a' };
+pushScene('manager', writeFixture('manager.md', {
+  kind: 'deliverable-ready', repo: REPO, ticketId: 'T-063', managerTarget,
+}, ['- m-manager-review for-review 核对项目交付物']));
 pushScene('returned', returned || writeFixture('returned.md', { kind: 'returned', engageId: 'E-047', module: transferName(), returned: true }, []));
 pushScene('legacy', writeFixture('legacy.md', { host: 'codex' }, ['旧格式交接，没有 ai-pet-handoff 标记。'], '旧格式交接：窗口吸附补丁'), { legacy: true });
 const unknownFile = writeFixture('unknown.md', { kind: 'ship-it', repo: REPO }, ['- 未知类型事项'], '未知类型事项');
@@ -104,7 +108,10 @@ const sent = [];
 window.pet = {
   assetsDir: ${JSON.stringify(ASSETS)},
   send: (ch, payload) => { sent.push({ ch, payload }); },
-  invoke: async () => null,
+  invoke: async (ch, payload) => {
+    sent.push({ ch, payload });
+    return ch === 'pm:open-acceptance' ? { ok: true } : null;
+  },
   on: (ch, fn) => { if (!listeners.has(ch)) listeners.set(ch, []); listeners.get(ch).push(fn); return () => {}; },
 };
 window.__emit = (ch, payload) => { for (const fn of listeners.get(ch) || []) fn(payload); };
@@ -175,7 +182,7 @@ async function main() {
     if (scene.name === 'accept' || scene.name === 'long') assert.equal(view.canOpenPanel, true, scene.name + ' keeps a real panel entry');
     if (kind) {
       assert.doesNotMatch(`${view.heading} ${view.detail}`, /sponsor-gate|deliverable-ready|ask-sponsor|decision-escalation|plan-confirm|\bdone\b/, scene.name);
-      assert.match(view.detail, /回 PM 会话|项目进度|PM 会话|具体事项/, scene.name + ' tells the user where to act');
+      assert.match(view.detail, /回 PM 会话|项目进度|PM 会话|管理员会话|具体事项/, scene.name + ' tells the user where to act');
     }
     await run(win, `window.__emit('handoff', ${JSON.stringify(view)}); true`);
     await wait(500);
@@ -233,6 +240,24 @@ async function main() {
       'open button sends panel:project with the real repo root');
     assert.equal(await run(win, `!!document.querySelector('.bubble.open')`), false, 'open button closes the bubble');
   }
+
+  const managed = SCENES.find((scene) => scene.name === 'manager');
+  const managedView = viewFromLatest({ file: managed.file, at: Date.now() }, () => '');
+  assert.deepEqual(managedView.acceptance, { root: REPO, managerTarget, ticketId: 'T-063' });
+  delete managedView.acceptance;
+  managedView.acceptanceId = 'notice-fixture-manager';
+  await run(win, `window.__emit('handoff', ${JSON.stringify(managedView)}); true`);
+  const managerButton = await run(win, `(() => {
+    const rect = document.getElementById('handoff-open').getBoundingClientRect();
+    return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) };
+  })()`);
+  win.webContents.sendInputEvent({ type: 'mouseMove', ...managerButton });
+  win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...managerButton });
+  win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...managerButton });
+  await wait(300);
+  const routed = await run(win, `window.__sent.filter(({ ch }) => ch === 'pm:open-acceptance')`);
+  assert.deepEqual(routed, [{ ch: 'pm:open-acceptance', payload: managedView.acceptanceId }]);
+  assert.equal(await run(win, `!!document.querySelector('.bubble.open')`), false, 'successful navigation closes the bubble');
 
   fs.writeFileSync(path.join(OUT, 'unknown.txt'), [
     `file: ${unknownFile}`,

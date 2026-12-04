@@ -143,6 +143,7 @@ function parseBullet(line, kind, catalog) {
         title: (facts && facts.title) || oneLine(m[1], 80),
         detail,
         gap: (facts && facts.gap) || '',
+        ticketId: (facts && facts.ticketId) || '',
         known: !!(facts && catalog.modules.has(facts.id)),
       };
     }
@@ -199,6 +200,7 @@ function gapOf(meta, items) {
 /** 用户能照着做的动作；不写 CLI 参数，也不写 ask-sponsor。 */
 function actionOf(meta, kind) {
   if (kind === 'deliverable-ready') {
+    if (meta.managerTarget) return '点「去验收」打开管理员会话。';
     return '在「项目进度 → 等你确认」点「通过」，或点「有问题」并填一行原因。';
   }
   if (kind === 'returned') return '外包已经交回，下一步在 PM 会话处理交回回执。';
@@ -287,7 +289,7 @@ function sponsorPrompt(input = {}) {
 function notificationCopy(prompt) {
   const subject = prompt.items.length ? prompt.items[0].title : prompt.module;
   const shortAction = prompt.kind === 'deliverable-ready'
-    ? '去项目进度验收'
+    ? (prompt.managerTarget ? '去管理员会话验收' : '去项目进度验收')
     : prompt.kind === 'returned'
       ? '在 PM 会话处理交回'
       : '回 PM 会话确认';

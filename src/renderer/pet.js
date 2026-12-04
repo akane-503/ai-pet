@@ -899,6 +899,7 @@
     $('#handoff-copy').textContent = view.manualSource ? '复制给原 AI' : '复制指令';
     $('#handoff-return').hidden = !view.canMarkReturned;
     $('#handoff-open').hidden = !view.canOpenPanel;
+    $('#handoff-open').disabled = false;
     $('#handoff-cancel').hidden = !!view.done;
     $('#handoff-close').hidden = !view.done;
     const dots = $('#handoff-steps').children;
@@ -907,14 +908,27 @@
     if (changed) { handoffContent.classList.remove('changed'); void handoffContent.offsetWidth; handoffContent.classList.add('changed'); }
     if (view.done) bubbleTimer = setTimeout(() => { if (handoffView && handoffView.id === view.id) hideBubble(); }, view.autoCloseMs || 18000);
   }
-  for (const action of ['copy', 'cancel', 'close', 'return', 'open']) $('#handoff-' + action).addEventListener('click', (e) => {
+  for (const action of ['copy', 'cancel', 'close', 'return', 'open']) $('#handoff-' + action).addEventListener('click', async (e) => {
     e.stopPropagation(); if (!handoffView) return;
     // hideBubble 会把 handoffView 置空，id 必须先取好
     const jobId = handoffView.id;
     if (action === 'open') {
-      const root = handoffView.repoRoot || '';
-      window.pet.send('panel:project', { root });
-      hideBubble();
+      const view = handoffView;
+      const button = $('#handoff-open');
+      if (!view.acceptanceId) {
+        window.pet.send('panel:project', { root: view.repoRoot || '' });
+        hideBubble();
+        return;
+      }
+      button.disabled = true;
+      let result;
+      try { result = await window.pet.invoke('pm:open-acceptance', view.acceptanceId); } catch {}
+      if (handoffView !== view) return;
+      if (result?.ok) hideBubble();
+      else {
+        $('#handoff-detail').textContent = result?.message || '暂时无法打开验收事项，请回管理员会话查看。';
+        button.disabled = false;
+      }
       return;
     }
     if (action === 'close') hideBubble();

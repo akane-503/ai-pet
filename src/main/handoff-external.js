@@ -42,6 +42,13 @@ function sanitize(name) {
     .slice(0, 60);
 }
 
+// Accept only the explicitly bound manager host and identity, never the worker's host.
+function managerTargetOf(value) {
+  if (value?.host !== 'codex' || typeof value.sessionId !== 'string'
+    || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value.sessionId)) return null;
+  return { host: 'codex', sessionId: value.sessionId.toLowerCase() };
+}
+
 /** Guess sponsor repo from briefPath (`…/.team/engagements/E-xxx/BRIEF.md`). */
 function repoRootFromBrief(briefPath) {
   if (!briefPath) return '';
@@ -81,6 +88,7 @@ function metaFromHandoff(file) {
           gap: String(j.gap || '').trim(),
           ticketId: String(j.ticketId || '').trim(),
           repo: String(j.repo || j.repoRoot || '').trim(),
+          managerTarget: managerTargetOf(j.managerTarget),
         };
       }
       const hq = />.*\bhost=([^\s·]+)/i.exec(head);
@@ -207,6 +215,7 @@ function sponsorPresentation(meta, goal, kind, file = '', repoRoot = '') {
     canOpenPanel: prompt.canOpenPanel,
     items: prompt.items,
     gap: prompt.gap,
+    managerTarget: kind === 'deliverable-ready' ? meta.managerTarget : null,
   };
 }
 
@@ -215,8 +224,15 @@ function viewFromLatest(latest, goalOf, opts = {}) {
   const meta = metaFromHandoff(latest.file);
   const kind = sponsorKind(meta, latest.file);
   const isReturn = kind === 'returned';
-  const repoRoot = opts.repoRoot || repoRootFromBrief(meta.briefPath) || meta.repo || '';
+  const repoRoot = (kind === 'deliverable-ready' && meta.repo) || opts.repoRoot
+    || repoRootFromBrief(meta.briefPath) || meta.repo || '';
   const presented = kind ? sponsorPresentation(meta, goal, kind, latest.file, repoRoot) : null;
+  const sourceTicket = meta.ticketId || (presented?.items.length === 1 ? presented.items[0].ticketId : '');
+  const acceptance = kind === 'deliverable-ready' ? {
+    root: repoRoot,
+    managerTarget: meta.managerTarget || null,
+    ticketId: /^T-\d+$/i.test(sourceTicket || '') ? sourceTicket.toUpperCase() : '',
+  } : null;
   return {
     id: `ext-${latest.at}`,
     target: presented ? presented.target : '外部交接',
@@ -241,6 +257,7 @@ function viewFromLatest(latest, goalOf, opts = {}) {
     canMarkReturned: !isReturn && !!meta.engageId,
     repoRoot,
     sponsorKind: kind,
+    acceptance,
     module: presented ? presented.module : '',
     action: presented ? presented.action : '',
     where: presented ? presented.where : '',
@@ -338,8 +355,18 @@ function contentFingerprint(file) {
 function dedupeKey(meta, file, kind) {
   const id = meta && String(meta.engageId || '').trim();
   const k = kind != null && String(kind) !== '' ? String(kind) : sponsorKind(meta, file);
+  if (k === 'deliverable-ready' && file) {
+    const fp = contentFingerprint(file);
+    if (fp) {
+      const root = meta?.repo || repoRootFromBrief(meta?.briefPath);
+      if (id && !root && !meta?.managerTarget) return `engage:${id}:${k}`;
+      const project = root ? path.normalize(root) : '';
+      const scoped = process.platform === 'win32' ? project.toLowerCase() : project;
+      return JSON.stringify(['acceptance', scoped, id, meta?.managerTarget?.sessionId || '', meta?.ticketId || '', id ? '' : fp]);
+    }
+  }
   if (id) return k ? `engage:${id}:${k}` : `engage:${id}`;
-  if ((k === 'sponsor-gate' || k === 'deliverable-ready') && file) {
+  if (k === 'sponsor-gate' && file) {
     const fp = contentFingerprint(file);
     if (fp) return `sponsor:${k}:${fp}`;
   }
