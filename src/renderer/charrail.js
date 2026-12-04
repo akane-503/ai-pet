@@ -38,16 +38,27 @@
       .filter((file, index, list) => file && list.indexOf(file) === index)
       .map((file) => encodeURI('file:///' + String(file).replace(/^\/+/, '')));
   }
-  const faceUrl = (character) => faceUrls(character)[0] || '';
-  function warmFaces(entries) {
-    for (const entry of entries || []) {
-      const url = faceUrl(entry.character);
-      if (!url || warmedFaces.has(url)) continue;
-      warmedFaces.add(url);
-      const pre = new Image();
-      pre.decoding = 'async';
-      pre.src = url;
-    }
+  // T-071：头像按需加载 —— 不再用 new Image() 预解码 6.3MB 的原图（N 个 host × 6.3MB）。
+  // 立绘由 <img> 自身在第一次真正渲染时按分档 URL 加载；这里只记账已经交给 <img> 的候选，
+  // 供「src 未变就不重新赋值」的判断使用。
+  function warmFaces(urls) {
+    for (const url of urls || []) if (url) warmedFaces.add(url);
+  }
+  // T-071 头像分档：44px（召唤态 40px）@2x = 88 → 128 档。
+  // 解析器是纯字符串函数：自定义用户图、非 png、已在 tiers/ 内、深层路径一律原样返回，绝不抛。
+  // 注意：本段必须放在 warmFaces 之后 —— scripts/test-pet-visual.js 会把
+  // 「const FACE_FILE = {」到「function warmFaces(」这一段单独抽进一个没有 PortraitTier 的 vm，
+  // 那一段里只能有原图候选链。
+  const tierApi = window.PortraitTier || null;
+  const FACE_PX = 44;
+  const FACE_PX_COMPACT = 40;
+  function faceCandidates(character, displayPx) {
+    const raw = faceUrls(character);
+    if (!raw.length || !tierApi) return raw;
+    const dpr = Number(window.devicePixelRatio) > 0 ? Number(window.devicePixelRatio) : 1;
+    const tiered = raw.map((url) => tierApi.portraitTierUrl({ file: url, displayPx, dpr }));
+    // 分档图排前、原图留在队尾：分档缺失或解码失败时还能退回原图，不会永久空白。
+    return [...tiered, ...raw].filter((url, index, list) => url && list.indexOf(url) === index);
   }
   const initial = (label, character) => (String(label || character || '?').trim().charAt(0) || '?');
 
@@ -385,110 +396,82 @@
     });
   }
 
-  function hostNode(entry, index = 0) {
+  // T-071 节点复用：create 只在条目真正新增时跑一次，之后轮询/点击只 patch 变化的字段。
+  // 不 replaceChildren、不重建 <img>；src 未变就不重新赋值（重复赋同一个 src 也会重新解码并触发 load）。
+  function setData(node, key, value) {
+    if (node.dataset[key] !== value) node.dataset[key] = value;
+  }
+
+  function setText(node, text) {
+    if (node.textContent !== text) node.textContent = text;
+  }
+
+  function setHidden(node, hidden) {
+    if (node.hidden !== hidden) node.hidden = hidden;
+  }
+
+  function createHostNode(entry) {
     const node = document.createElement('button');
     node.type = 'button';
-    node.className = 'host'
-      + (selected === entry.host ? ' selected' : '')
-      + (currentActive && entry.character === currentActive ? ' active' : '');
-    node.style.setProperty('--i', String(index));
+    node.className = 'host';
     node.dataset.host = entry.host;
-    node.dataset.state = entry.state;
-    node.dataset.character = entry.character;
-    node.dataset.recent = String(!!entry.recentActivity);
-    node.dataset.placeholder = String(!!entry.placeholder);
-    node.setAttribute('aria-label', entry.label + ' · ' + entry.stateLabel);
-    bindTip(node, entry.host, entry);
 
     const ring = document.createElement('span');
     ring.className = 'ring';
-    // 第一张是自定义/包内首选立绘，后面是解码失败时的回退候选。
-    const faces = faceUrls(entry.character);
-    // 图片解码前先显示首字母，避免慢加载/坏图时头像框空白或露出破图图标；load 后自动换图。
-    node.dataset.mono = '1';
     const img = document.createElement('img');
     img.className = 'face';
     img.alt = '';
     img.draggable = false;
     img.decoding = 'async';
     img.loading = 'eager';
-    img.hidden = !faces.length;
-    let faceIndex = 0;
-    img.addEventListener('load', () => { img.hidden = false; delete node.dataset.mono; });
-    img.addEventListener('error', () => {
-      const next = faces[faceIndex + 1];
-      if (next) { faceIndex += 1; img.src = next; return; }
-      img.hidden = true;
-      node.dataset.mono = '1';
-    });
-    if (faces.length) img.src = faces[0];
     const mono = document.createElement('span');
     mono.className = 'mono';
-    mono.textContent = initial(entry.label, entry.character);
-    ring.append(img, mono);
-
-    if (entry.pendingCount > 0) {
-      const badge = document.createElement('span');
-      badge.className = 'badge';
-      badge.textContent = entry.pendingCount > 9 ? '9+' : String(entry.pendingCount);
-      ring.append(badge);
-    } else if (entry.blockedCount > 0) {
-      const badge = document.createElement('span');
-      badge.className = 'badge';
-      badge.textContent = '!';
-      ring.append(badge);
-    }
-    if (entry.extra > 0) {
-      const extra = document.createElement('span');
-      extra.className = 'extra';
-      extra.textContent = '+' + entry.extra;
-      ring.append(extra);
-    }
-    if (entry.quota && entry.quota.free) {
-      const free = document.createElement('span');
-      free.className = 'free';
-      free.textContent = '免费';
-      ring.append(free);
-    }
-    node.append(ring);
+    const badge = document.createElement('span');
+    badge.className = 'badge';
+    const extra = document.createElement('span');
+    extra.className = 'extra';
+    const free = document.createElement('span');
+    free.className = 'free';
+    free.textContent = '免费';
+    ring.append(img, mono, badge, extra, free);
 
     const chip = document.createElement('span');
     chip.className = 'chip';
-    if (entry.chip) {
-      const id = document.createElement('b');
-      id.textContent = entry.chip.id;
-      chip.append(id);
-    } else if (entry.external) {
-      chip.textContent = 'Claude Code';
-    } else {
-      chip.textContent = entry.quota?.observedModel
-        ? (entry.quota.modelLabel || entry.quota.observedModel) : entry.stateLabel;
-    }
-    node.append(chip);
+    const chipId = document.createElement('b');
+    const chipText = document.createTextNode('');
+    chip.append(chipId, chipText);
 
     const title = document.createElement('span');
     title.className = 'title';
-    title.textContent = entry.chip ? entry.chip.title : (entry.external ? entry.externalTitle : '');
-    if (!title.textContent) title.hidden = true;
-    node.append(title);
 
     const quota = document.createElement('span');
     quota.className = 'quota';
-    quota.dataset.quota = quotaTone(entry.quota);
     const fill = document.createElement('i');
-    const percent = entry.quota && Number.isFinite(entry.quota.percent) ? Math.max(0, Math.min(100, entry.quota.percent)) : 0;
-    fill.style.width = percent + '%';
     quota.append(fill);
-    node.append(quota);
 
-    const text = quotaText(entry.quota);
-    if (text) {
-      const qtext = document.createElement('span');
-      qtext.className = 'qtext';
-      qtext.textContent = text;
-      node.append(qtext);
-    }
+    const qtext = document.createElement('span');
+    qtext.className = 'qtext';
+
+    node.append(ring, chip, title, quota, qtext);
+    node.parts = { ring, img, mono, badge, extra, free, chip, chipId, chipText, title, quota, fill, qtext };
+    // 头像候选链：faces[0] 是分档首选，解码失败时逐个回退，最后才落到首字母。
+    node.face = { faces: [], index: 0, key: '' };
+
+    // 不再「先显示首字母、等 load 再换图」：节点一建出来 <img> 就可见，轮询复用时更不会闪。
+    // load / error 仍然必须留着 —— 解码失败要退回下一候选，全部失败才落回首字母。
+    img.addEventListener('load', () => { img.hidden = false; delete node.dataset.mono; });
+    img.addEventListener('error', () => {
+      const face = node.face;
+      const next = face.faces[face.index + 1];
+      if (next) { face.index += 1; img.src = next; return; }
+      img.hidden = true;
+      node.dataset.mono = '1';
+    });
+
     node.addEventListener('click', (event) => {
+      // entry 跟着节点走：patch 之后点到的必须是最新的宿主数据，而不是建节点时的快照。
+      const entry = node.tipEntry;
+      if (!entry) return;
       event.stopPropagation();
       if (bubble && bubble.host !== entry.host) dismissBubble(true);
       if (compact) {
@@ -503,43 +486,146 @@
       setExpanded(true);
       render();
     });
+    bindTip(node, entry.host, entry);
     return node;
   }
 
+  function patchHostNode(node, entry, index = 0) {
+    const parts = node.parts;
+    const className = 'host'
+      + (selected === entry.host ? ' selected' : '')
+      + (currentActive && entry.character === currentActive ? ' active' : '');
+    if (node.className !== className) node.className = className;
+    const order = String(index);
+    if (node.style.getPropertyValue('--i') !== order) node.style.setProperty('--i', order);
+    setData(node, 'host', entry.host);
+    setData(node, 'state', entry.state);
+    setData(node, 'character', entry.character);
+    setData(node, 'recent', String(!!entry.recentActivity));
+    setData(node, 'placeholder', String(!!entry.placeholder));
+    const label = entry.label + ' · ' + entry.stateLabel;
+    if (node.getAttribute('aria-label') !== label) node.setAttribute('aria-label', label);
+    node.tipEntry = entry;
+
+    // 头像：候选链没变就完全不碰 src，也不碰 data-mono —— 轮询刷新时头像不闪。
+    const faces = faceCandidates(entry.character, compact ? FACE_PX_COMPACT : FACE_PX);
+    const face = node.face;
+    const img = parts.img;
+    const key = faces.join('\u0001');
+    if (key !== face.key) {
+      face.key = key;
+      face.faces = faces;
+      face.index = 0;
+      if (faces.length) {
+        delete node.dataset.mono;
+        img.hidden = false;
+        img.src = faces[0];
+        warmFaces(faces);
+      } else {
+        img.hidden = true;
+        node.dataset.mono = '1';
+      }
+    }
+    setText(parts.mono, initial(entry.label, entry.character));
+
+    const badgeText = entry.pendingCount > 0 ? (entry.pendingCount > 9 ? '9+' : String(entry.pendingCount))
+      : (entry.blockedCount > 0 ? '!' : '');
+    setText(parts.badge, badgeText);
+    setHidden(parts.badge, !badgeText);
+
+    const extraText = entry.extra > 0 ? '+' + entry.extra : '';
+    setText(parts.extra, extraText);
+    setHidden(parts.extra, !extraText);
+
+    setHidden(parts.free, !(entry.quota && entry.quota.free));
+
+    setText(parts.chipId, entry.chip ? entry.chip.id : '');
+    const chipText = entry.chip ? '' : (entry.external ? 'Claude Code'
+      : (entry.quota?.observedModel ? (entry.quota.modelLabel || entry.quota.observedModel) : entry.stateLabel));
+    if (parts.chipText.data !== chipText) parts.chipText.data = chipText;
+
+    const titleText = entry.chip ? entry.chip.title : (entry.external ? entry.externalTitle : '');
+    setText(parts.title, titleText);
+    setHidden(parts.title, !titleText);
+
+    setData(parts.quota, 'quota', quotaTone(entry.quota));
+    const percent = entry.quota && Number.isFinite(entry.quota.percent)
+      ? Math.max(0, Math.min(100, entry.quota.percent)) : 0;
+    const width = percent + '%';
+    if (parts.fill.style.width !== width) parts.fill.style.width = width;
+
+    const text = quotaText(entry.quota);
+    setText(parts.qtext, text);
+    setHidden(parts.qtext, !text);
+    return node;
+  }
+
+  // +N 展开/收起控件（T-065）：同样复用节点，只 patch 文案与无障碍属性。
+  function createMoreNode() {
+    const button = document.createElement('button');
+    button.className = 'more';
+    button.type = 'button';
+    const pill = document.createElement('span');
+    pill.className = 'more-pill';
+    pill.setAttribute('aria-hidden', 'true');
+    button.append(pill);
+    bindTip(button, '+more');
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (compact) {
+        rosterOpen = !rosterOpen;
+        rail.classList.toggle('roster-open', rosterOpen);
+        if (api.summon) api.summon();
+      } else {
+        setExpanded(!expanded);
+      }
+      render();
+    });
+    button.morePill = pill;
+    return button;
+  }
+
+  function patchMoreNode(button, isOpen, more) {
+    const pill = button.morePill;
+    if (pill.textContent !== (isOpen ? '' : '+' + more)) pill.textContent = isOpen ? '' : '+' + more;
+    if (button.getAttribute('aria-expanded') !== String(isOpen)) button.setAttribute('aria-expanded', String(isOpen));
+    if (button.getAttribute('aria-label') !== (isOpen ? '收起角色列表' : '展开其余 ' + more + ' 个角色')) {
+      button.setAttribute('aria-label', isOpen ? '收起角色列表' : '展开其余 ' + more + ' 个角色');
+    }
+    return button;
+  }
+
   function renderRow() {
-    row.replaceChildren();
-    if (!model) return;
+    if (!model) { row.replaceChildren(); return; }
     const hosts = compact
       ? (rosterOpen ? (model.roster || []) : (model.relevant || model.roster || []))
       : (expanded ? model.expanded : model.collapsed);
     const more = compact ? (model.relevantMore ?? model.rosterMore ?? 0) : model.more.collapsed;
     const isOpen = compact ? rosterOpen : expanded;
-    warmFaces(hosts);
-    hosts.forEach((entry, index) => row.append(hostNode(entry, index)));
+
+    // 按 entry.host 复用既有节点：轮询/点击后只 patch 变化的字段，不整行重建。
+    const existing = new Map();
+    for (const child of [...row.children]) {
+      if (child.dataset.host) existing.set(child.dataset.host, child);
+    }
+    const wanted = [];
+    hosts.forEach((entry, index) => {
+      const node = existing.get(entry.host) || createHostNode(entry);
+      patchHostNode(node, entry, index);
+      wanted.push(node);
+    });
     if (more > 0 || (compact && rosterOpen)) {
-      const button = document.createElement('button');
-      button.className = 'more';
-      button.type = 'button';
-      const pill = document.createElement('span');
-      pill.className = 'more-pill';
-      pill.setAttribute('aria-hidden', 'true');
-      pill.textContent = isOpen ? '' : '+' + more;
-      button.append(pill);
-      button.setAttribute('aria-label', isOpen ? '收起角色列表' : '展开其余 ' + more + ' 个角色');
-      button.setAttribute('aria-expanded', String(isOpen));
-      bindTip(button, '+more');
-      button.addEventListener('click', (event) => {
-        event.stopPropagation();
-        if (compact) {
-          rosterOpen = !rosterOpen;
-          rail.classList.toggle('roster-open', rosterOpen);
-          if (api.summon) api.summon();
-        } else {
-          setExpanded(!expanded);
-        }
-        render();
-      });
-      row.append(button);
+      const button = row.querySelector('.more') || createMoreNode();
+      patchMoreNode(button, isOpen, more);
+      wanted.push(button);
+    }
+    // 只在顺序真的变了才移动节点：移动会丢 hover 与 :focus-visible，身份不变时零 DOM 变更。
+    const keep = new Set(wanted);
+    for (const child of [...row.children]) if (!keep.has(child)) child.remove();
+    let cursor = row.firstElementChild;
+    for (const node of wanted) {
+      if (node === cursor) { cursor = cursor.nextElementSibling; continue; }
+      row.insertBefore(node, cursor);
     }
   }
 
@@ -972,8 +1058,12 @@
     if (!expanded) { setExpanded(true); render(); }
   });
 
+  // T-071 命中测试降耗：不再每次 move 都调 document.elementFromPoint（整棵树命中测试 + 强制样式计算）。
+  // mousemove 自带 target（浏览器已经做过同一套命中测试），直接在它上面 closest 即可，
+  // 判定结果与改动前逐点一致；ignoreMouse 仍然只在结果变化时发。
+  // 不用 requestAnimationFrame 节流：隐藏窗口里 rAF 不跑，而值守条必须能同步回报尺寸。
   document.addEventListener('mousemove', (event) => {
-    const target = document.elementFromPoint(event.clientX, event.clientY);
+    const target = event.target || document.elementFromPoint(event.clientX, event.clientY);
     const overTip = !!(target && target.closest('#tip'));
     if (overTip) {
       // 卡片本身可悬停：从头像移到卡片上不收起，方便读完详情。
