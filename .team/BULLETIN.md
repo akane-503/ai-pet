@@ -1,24 +1,19 @@
 # 公告栏（BULLETIN）
 
 > 项目：ai-pet · 唯一交接渠道 · 由 `team` CLI 维护，勿手改
-> 协议见 [PROTOCOL.md](PROTOCOL.md)；状态真相在 `.team/local/board.json`；生成于 2026-12-04T11:38:19.439Z
+> 协议见 [PROTOCOL.md](PROTOCOL.md)；状态真相在 `.team/local/board.json`；生成于 2026-12-04T11:40:28.610Z
 
 ## 待认领
 
 | 任务 | 认领者（会话） | 状态 | 证据 | 阻塞 / 下一步 | 更新 |
 |---|---|---|---|---|---|
-| T-083 设置页保存模型统一与按钮重排 | — | 待认领 | — | 等 manager dispatch | 12-04 19:38 |
-| T-085 面板驾驶舱增量渲染、按钮重排与拉开模式修复 | — | 待认领 | — | 等 manager dispatch | 12-04 19:38 |
-| T-088 模块树轮询不再重建、按钮降权与卡片语义修正 | — | 待认领 | — | 等 manager dispatch | 12-04 19:38 |
-| T-089 转接窗状态色、隐藏来源项目与每键重排收敛 | — | 待认领 | — | 等 manager dispatch | 12-04 19:38 |
-| T-090 值守条 render 收敛、mousemove 节流与截断提示 | — | 待认领 | — | 等 manager dispatch | 12-04 19:38 |
-| T-091 桌宠与气泡样式走令牌、补齐 reduced-motion、去掉 filter 过渡 | — | 待认领 | — | 等 manager dispatch | 12-04 19:38 |
-
-## 进行中
-
-| 任务 | 认领者（会话） | 状态 | 证据 | 阻塞 / 下一步 | 更新 |
-|---|---|---|---|---|---|
-| T-077 额度用尽与转接、任务接收情况展示 | `Exec·T-077·额度与接收` | 进行中 | — | 等 submit | 12-04 19:38 |
+| T-083 设置页保存模型统一与按钮重排 | — | 待认领 | — | 等执行会话 claim | 12-04 19:38 |
+| T-085 面板驾驶舱增量渲染、按钮重排与拉开模式修复 | — | 待认领 | — | 等执行会话 claim | 12-04 19:38 |
+| T-088 模块树轮询不再重建、按钮降权与卡片语义修正 | — | 待认领 | — | 等执行会话 claim | 12-04 19:38 |
+| T-089 转接窗状态色、隐藏来源项目与每键重排收敛 | — | 待认领 | — | 等执行会话 claim | 12-04 19:38 |
+| T-090 值守条 render 收敛、mousemove 节流与截断提示 | — | 待认领 | — | 等执行会话 claim | 12-04 19:38 |
+| T-091 桌宠与气泡样式走令牌、补齐 reduced-motion、去掉 filter 过渡 | — | 待认领 | — | 等执行会话 claim | 12-04 19:38 |
+| T-092 回退呼吸写入帧率到 8fps 修复卡顿 | — | 待认领 | — | 等 manager dispatch | 12-04 19:40 |
 
 ## 已完成
 
@@ -96,9 +91,14 @@
 | T-076 Agent 架构页接 git 图谱与在途智能体动态 | `Exec·T-076·git图谱` | 关闭 | `172d28f` · 通过 · 7 文件 | 历史积压：分支已合入 main 并随 2.0.x 发布；旧集成分支停用，按归档关闭（2026-12-04 用户指示统一收口） | 12-04 17:53 |
 | T-080 Mistral 常驻立绘风格返工 | `Exec·T-080·Mistral 立绘返工` | 关闭 | — | ImageGen 重绘已出，原设红帽白羽、红白礼装、金发猫耳与法棍齐全，眼睛自然居中。与现用、Llama、Codex 同框，含 155px 左右贴边与浅深底目检，预览 C:/Users/31557/.codex/visualizations/mistral-t080/mistral-style-and-docking.png。透明候选 mistral-candidate.png，等待人工确认。 | 12-04 18:06 |
 
+## 阻塞
+
+| 任务 | 认领者（会话） | 状态 | 证据 | 阻塞 / 下一步 | 更新 |
+|---|---|---|---|---|---|
+| T-077 额度用尽与转接、任务接收情况展示 | `Exec·T-077·额度与接收` | 阻塞 | — | rebase 已完成、门禁全绿（npm test 606/606；node --test scripts/test-agentmap-quota.js 10/10，退出码均 0），但 submit 被 CLI 基线挡住：WRITE_VIOLATION 列了 19 个 main 带入的文件（.team/CHANGES/CR-049.md、.team/TASKS/T-081.md、T-082.md、assets/characters/mistral.png、package.json、src/main/main.js、src/main/providers/minimax.js、scripts/test-project-status-trees.js 等）。原因：allChangedFiles 用 task.dispatch.baseSha=79abe7a 为基线，只有当集成分支 tip 是 HEAD 祖先且不是 baseSha 祖先时才改用集成分支；team/integration=61649f6 不是 HEAD 祖先（已 rebase 到 main 9af18c4），所以 diff 79abe7a..HEAD 含 main 的全部新增文件。本任务对 main 是纯追加：5 个写集文件、904 插入 / 1 删除（那 1 处是 agentmap.js 里一行注释）。执行者无法合规修（改 baseSha 或移动 team/integration 都是控制面写操作）。请 manager 二选一：1) 把 T-077 dispatch.baseSha 更新到 main 9af18c4；2) git branch -f team/integration main（届时 integration 成为 HEAD 祖先，基线自动切到 integration）。之后我立即重试 submit --needs-human。工作树干净，分支 task/T-077，HEAD 372fe6f。 | 12-04 19:38 |
+
 ## 公告 / 通知
 
-- 12-04 00:22 [manager] T-056 驳回：实机人工验收：不卡已达标，但呼吸在正常观看距离下不可见（1.4s 动 / 静 5-8s 太稀疏）；返工为按本机状态自适应：AC+低负载连续 4fps 呼吸，电池/高负载退回省电脉冲
 - 12-04 00:38 [executor] T-056 阻塞：返工代码已完成并全绿，但 submit 被 CLI 基线挡住：task.dispatch.baseSha=23970e7 早于 main f8ac2a0（T-057 合入 + 2.0.1 发布）。按任务书已 git merge main，导致 git diff 23970e7..HEAD 含 23 个非本任务文件（.team/*、T-057 的 quota-route/host-model/providers/settings、package/CHANGELOG），submit 报 WRITE_VIOLATION。CLI 只在 cfg.integrationBranch(team/integration=61649f6，非 HEAD 祖先) 或 dispatch.baseSha 上取基线，执行者无合规修法。请 manager 二选一：1) git branch -f team/integration main 后我重新 submit（届时 diff=本任务 5 文件）；2) 把 T-056 dispatch.baseSha 更新到当前 main（dispatch --reuse）。代码：HEAD 18e2e42，npm test 397/397；smooth 实测整机 4.22-7.77%、eco 4.11%（GPU+桌宠渲染合计 smooth 1.7-3.5%、eco 1.9%）
 - 12-04 00:38 [executor] T-056 进行中：dispatch 基线更新到当前 main（任务分支已 merge main）；重新 submit
 - 12-04 01:00 [manager] T-058 驳回：端到端验证：值守条悬停卡模型显示 Kimi K3，但额度源仍是 PM radar 的『官方 Z.ai Coding Plan』且附带『未绑定额度源』，与桌宠/面板的实际 matched 路由（Kimi API）不一致；需当前宿主的悬停卡改用实时 route+snapshot
@@ -138,6 +138,7 @@
 - 12-04 18:11 [manager] T-082 Mistral 接入验收：用户已确认以工单接入该预览。main 9af18c4；PNG 与确认稿 SHA-256 一致，128/256/512 档尺寸、透明度和 manifest 符合，主分支 604/604。此次不打包，随下次发布进入本机。
 - 12-04 19:31 [executor] T-077 阻塞：rebase main 冲突：src/main/project-status.js 5 处（全是纯追加型冲突，我的块与 T-079 的 prepareControl/wantedWorktreeKeys/clearProjectStatusCache 落在同一锚点）。已 git rebase --abort，工作树干净，3 个提交完好（7e5c5fb/9d47487/21160c6），未自行解冲突。npm test 594/594 + node --test scripts/test-agentmap-quota.js 10/10 在基线上全绿；性能实测已完成。待 manager 裁决合并方式。
 - 12-04 19:38 [executor] T-077 进行中：manager 已裁决：按「两边都保留」机械解 5 处冲突并 rebase --continue 完成（对 main 纯追加 288 行 / 0 删除）；门禁全绿，正在 submit
+- 12-04 19:38 [executor] T-077 阻塞：rebase 已完成、门禁全绿（npm test 606/606；node --test scripts/test-agentmap-quota.js 10/10，退出码均 0），但 submit 被 CLI 基线挡住：WRITE_VIOLATION 列了 19 个 main 带入的文件（.team/CHANGES/CR-049.md、.team/TASKS/T-081.md、T-082.md、assets/characters/mistral.png、package.json、src/main/main.js、src/main/providers/minimax.js、scripts/test-project-status-trees.js 等）。原因：allChangedFiles 用 task.dispatch.baseSha=79abe7a 为基线，只有当集成分支 tip 是 HEAD 祖先且不是 baseSha 祖先时才改用集成分支；team/integration=61649f6 不是 HEAD 祖先（已 rebase 到 main 9af18c4），所以 diff 79abe7a..HEAD 含 main 的全部新增文件。本任务对 main 是纯追加：5 个写集文件、904 插入 / 1 删除（那 1 处是 agentmap.js 里一行注释）。执行者无法合规修（改 baseSha 或移动 team/integration 都是控制面写操作）。请 manager 二选一：1) 把 T-077 dispatch.baseSha 更新到 main 9af18c4；2) git branch -f team/integration main（届时 integration 成为 HEAD 祖先，基线自动切到 integration）。之后我立即重试 submit --needs-human。工作树干净，分支 task/T-077，HEAD 372fe6f。
 
 ## 外包 / 血缘（engagements）
 
