@@ -310,16 +310,29 @@
     const NODE_W = 280, COL_GAP = 76, SIB_GAP = 18;
     // 量宽高会强制 reflow，所以只在必要时量一次：首次布局、节点展开/收起后、字体就绪后。
     // T-087：展开/收起只量被标记的那一张卡片（markDirtyNode），不再整图读 offsetWidth/offsetHeight。
+    // T-096：首次测量必须全量，且只认可「量到非零高度」的结果；元素还没挂进文档时
+    // offsetHeight 是 0，那一次不置 measured，等挂载后的补测全量重来，避免叶子节点按 0 高排布重叠。
     dirtyNodes = null;
     let measured = false;
     function measure() {
+      if (!measured) {
+        // 首次全量：忽略 dirtyNodes（局部测量只能在首次全量完成之后才生效）。
+        let complete = true;
+        for (const n of all) {
+          n.w = n.el.offsetWidth || NODE_W;
+          n.h = n.el.offsetHeight || 0;
+          if (!n.h) complete = false;
+        }
+        dirtyNodes = null;
+        if (complete) measured = true;
+        return;
+      }
       const targets = dirtyNodes ? [...dirtyNodes] : all;
       for (const n of targets) {
         n.w = n.el.offsetWidth || NODE_W;
         n.h = n.el.offsetHeight || 0;
       }
       dirtyNodes = null;
-      measured = true;
     }
     // 连线元素只建一次；之后每次 layout 只改真正变了的 d / class，不再整块 replaceChildren。
     const linkEls = new Map();
@@ -393,6 +406,12 @@
     layout();
     lastLayout = layout;
     wrap.append(graph);
+    // T-096：首帧量到的高度是 0（画布这时还没挂进文档）。挂载后补一次全量重测，
+    // 用完即止，不起循环；若首帧已量到真实高度（如测试桩直接模拟已连入）则跳过。
+    const postMount = () => { if (!measured) layout(true); };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(postMount);
+    else if (typeof queueMicrotask === 'function') queueMicrotask(postMount);
+    else Promise.resolve().then(postMount);
     const legend = document.createElement('div'); legend.className = 'mm-legend';
     legend.append('图例 · ');
     legend.append(mmChip('👑 决策', 'role'), mmChip('🧭 工作线', 'role'), mmChip('⚡ 执行', 'role'));
