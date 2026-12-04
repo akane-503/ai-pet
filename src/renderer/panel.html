@@ -177,6 +177,9 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
 .pm-viewtabs button { font-size: var(--font-size-2xs); line-height: 1.7; padding: 2px 10px; border-radius: var(--radius-pill); border: 1px solid transparent; background: transparent; color: var(--panel-ink-soft); cursor: pointer; transition: background-color var(--dur-panel), color var(--dur-panel), box-shadow var(--dur-panel); }
 .pm-viewtabs button:hover { background: color-mix(in srgb, var(--color-surface) 72%, transparent); color: var(--panel-ink); }
 .pm-viewtabs button.on { background: var(--line); color: var(--color-surface); border-color: var(--line); box-shadow: var(--panel-shadow); }
+/* 「大图」是动作不是视图：同一套胶囊样式，只把可点高度撑到 24px 并给出描边以区别于选中态。 */
+.pm-viewtabs button.pm-bigmap { min-height: 24px; margin-left: 4px; border-color: var(--panel-line); background: var(--color-surface); color: var(--panel-accent-ink); }
+.pm-viewtabs button.pm-bigmap:hover { background: var(--panel-tint); border-color: var(--panel-line-strong); color: var(--panel-ink); }
 
 /* —— 分组菜单：待处理 / 外包 —— */
 .pm-map { padding-left: 0 !important; list-style: none; }
