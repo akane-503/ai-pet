@@ -1292,7 +1292,9 @@ test('summon shows only relevant characters and folds the rest behind +N', () =>
   assert.match(mainSource, /charRailRelevant > 0/);
   assert.match(charRailJs, /rosterOpen \? \(model\.roster \|\| \[\]\) : \(model\.relevant \|\| model\.roster \|\| \[\]\)/);
   assert.match(charRailJs, /rosterOpen = !rosterOpen/);
-  assert.match(charRailJs, /button\.textContent = isOpen \? '收起' : '展开 \+' \+ more/);
+  assert.match(charRailJs, /pill\.textContent = isOpen \? '' : '\+' \+ more/);
+  assert.match(charRailJs, /button\.setAttribute\('aria-expanded', String\(isOpen\)\)/);
+  assert.match(charRailJs, /button\.setAttribute\('aria-label', isOpen \? '收起角色列表' : '展开其余 ' \+ more \+ ' 个角色'\)/);
 });
 
 test('clicking an avatar focuses its tool window and foreground changes highlight the rail', () => {

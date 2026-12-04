@@ -278,6 +278,106 @@ app.disableHardwareAcceleration();
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+async function verifyOverflow(win, dbg) {
+  win.setContentSize(620, 240);
+  await win.loadFile(path.join(BASELINE || path.join(ROOT, 'src', 'renderer'), 'charrail.html'));
+  await wait(240);
+  const pushRoster = (side, count) => win.webContents.executeJavaScript(
+    `window.__push('summon', { side: ${JSON.stringify(side)}, relevantMore: ${count}, rosterMore: 0 }); true`);
+  const readOverflow = () => win.webContents.executeJavaScript(`(() => {
+    const control = document.querySelector('.more');
+    const pill = control.querySelector('.more-pill');
+    const rect = control.getBoundingClientRect();
+    const lastHost = [...document.querySelectorAll('.host')].at(-1)?.getBoundingClientRect();
+    const x = Math.floor(rect.x + rect.width / 2);
+    const y = Math.floor(rect.y + rect.height / 2);
+    return {
+      text: control.textContent, expanded: control.getAttribute('aria-expanded'),
+      label: control.getAttribute('aria-label'), arrow: pill && getComputedStyle(pill, '::after').transform,
+      hosts: document.querySelectorAll('.host').length, focused: control === document.activeElement,
+      x, y, width: rect.width, height: rect.height,
+      fits: rect.right <= window.__resize.at(-1).w && (!lastHost || rect.left > lastHost.right),
+      hit: document.elementFromPoint(x, y) === control,
+      tip: document.querySelector('#tip .tip-name')?.textContent,
+    };
+  })()`);
+  const clickOverflow = async (open, count) => {
+    const state = await readOverflow();
+    assert.equal(state.expanded, String(open));
+    assert.equal(state.label, open ? '收起角色列表' : '展开其余 ' + count + ' 个角色');
+    assert.equal(state.text, BASELINE ? (open ? '收起' : '展开 +' + count) : (open ? '' : '+' + count));
+    assert.equal(state.hosts, (open ? SUMMON.roster : SUMMON.relevant).length);
+    assert.ok(state.fits && state.hit, state.label + '在报告的窗口范围内，鼠标能命中');
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await dbg.sendCommand('Input.dispatchMouseEvent', { type, x: state.x, y: state.y, button: 'left', clickCount: 1 });
+    }
+  };
+  const screenshot = async (name) => {
+    await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+    const rect = await win.webContents.executeJavaScript(`(() => {
+      document.documentElement.style.background = '#dbe3f0';
+      const rail = document.querySelector('.rail').getBoundingClientRect();
+      return { x: 0, y: Math.floor(rail.bottom - 62), width: Math.ceil(rail.width), height: 62 };
+    })()`);
+    await wait(330);
+    const image = await win.webContents.capturePage(rect);
+    fs.writeFileSync(path.join(OUT, 'charrail-roster-' + name + '.png'), image.toPNG());
+  };
+
+  const arrows = {};
+  for (const side of ['right', 'left']) {
+    await pushRoster(side, 11);
+    const closed = await readOverflow();
+    if (side === 'right') await screenshot('collapsed');
+    await clickOverflow(false, 11);
+    await wait(140);
+    const open = await readOverflow();
+    assert.ok(open.expanded === 'true' && open.focused);
+    assert.deepEqual([open.width, open.height], [closed.width, closed.height], '展开不改变按钮的命中尺寸');
+    arrows[side] = { open: open.arrow, closed: closed.arrow };
+    if (side === 'right') {
+      // 花名册里的 HY 必须从真实资源成功解码。
+      const hyLoaded = await win.webContents.executeJavaScript(`(() => {
+        const host = document.querySelector('.host[data-character="hy"]');
+        const img = host?.querySelector('.face');
+        return !!img && img.complete && img.naturalWidth > 0 && host.dataset.mono !== '1';
+      })()`);
+      assert.ok(hyLoaded, '花名册中 HY 能加载 assets/characters/hy.png');
+      await screenshot('expanded');
+    }
+    await pushRoster(side, 100);
+    assert.ok((await readOverflow()).focused, '轮询刷新保留收起按钮焦点');
+    await clickOverflow(true, 100);
+    const triple = await readOverflow();
+    await pushRoster(side, 1);
+    const single = await readOverflow();
+    assert.deepEqual([single.x, single.width, single.height], [triple.x, triple.width, triple.height], '计数变化不移动按钮');
+    assert.ok(single.focused);
+    if (!BASELINE) assert.equal(single.tip, '展开其余 1 个角色', '焦点提示随计数更新');
+    await clickOverflow(false, 1);
+    await clickOverflow(true, 1);
+    assert.equal((await readOverflow()).expanded, 'false', '反复操作仍能收起');
+  }
+  if (!BASELINE) {
+    assert.notEqual(arrows.right.open, arrows.right.closed, '箭头随展开状态翻转');
+    assert.deepEqual(arrows.left, { open: arrows.right.closed, closed: arrows.right.open }, '箭头随桌宠贴边翻转');
+  }
+
+  await win.webContents.executeJavaScript(`document.activeElement?.blur(); true`);
+  const neighbor = await win.webContents.executeJavaScript(`(() => {
+    const host = [...document.querySelectorAll('.host')].at(-1);
+    const rect = host.getBoundingClientRect();
+    return { x: Math.floor(rect.right - 4), y: Math.floor(rect.y + rect.height / 2), host: host.dataset.host };
+  })()`);
+  await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: neighbor.x, y: neighbor.y });
+  await wait(210);
+  const nearTip = await win.webContents.executeJavaScript(`(() => {
+    const hovered = document.querySelector('.host[aria-describedby="tip"]');
+    return { hidden: document.querySelector('#tip').hidden, host: hovered?.dataset.host };
+  })()`);
+  assert.deepEqual(nearTip, { hidden: false, host: neighbor.host }, '邻近头像悬停仍属于头像');
+}
+
 async function main() {
   fs.mkdirSync(OUT, { recursive: true });
   const win = new BrowserWindow({
@@ -310,6 +410,14 @@ async function main() {
   await dbg.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   // 透明条在纯透明背景上看不清：垫一层桌面感的浅灰，只为截图证据，不影响真实窗口。
   await win.webContents.executeJavaScript("document.documentElement.style.background = '#dbe3f0'; true");
+  if (process.env.AIPET_CHARRAIL_OVERFLOW_ONLY) {
+    await verifyOverflow(win, dbg);
+    console.log('Overflow verified for both edges and +1 / +11 / +100.');
+    dbg.detach();
+    win.destroy();
+    app.quit();
+    return;
+  }
   const scenes = BASELINE ? Object.keys(HOVER_CASES) : Object.keys(FIXTURES);
   for (const name of scenes) {
     const hover = HOVER_CASES[name];
@@ -763,62 +871,7 @@ async function main() {
   await win.webContents.executeJavaScript("document.getElementById('rail').click(); true");
   await wait(160);
 
-  // T-058：HY 等新立绘不再靠静态白名单；展开花名册后要能真正解码出包内 hy.png。
-  win.setContentSize(620, 240);
-  await win.loadFile(path.join(ROOT, 'src', 'renderer', 'charrail.html'));
-  await wait(240);
-  await win.webContents.executeJavaScript("window.__push('summon', { relevantMore: 11, rosterMore: 0 }); true");
-  const readOverflow = () => win.webContents.executeJavaScript(`(() => {
-    const control = document.querySelector('.more');
-    const rect = control.getBoundingClientRect();
-    const x = Math.floor(rect.x + rect.width / 2);
-    const y = Math.floor(rect.y + rect.height / 2);
-    return {
-      text: control.textContent, expanded: control.getAttribute('aria-expanded'),
-      hosts: document.querySelectorAll('.host').length, focused: control === document.activeElement,
-      x, y, fits: rect.right <= window.__resize.at(-1).w,
-      hit: document.elementFromPoint(x, y) === control,
-    };
-  })()`);
-  const clickOverflow = async (text, hosts) => {
-    const state = await readOverflow();
-    assert.equal(state.text, text);
-    assert.equal(state.hosts, hosts);
-    assert.ok(state.fits && state.hit, text + ' 按钮在报告的窗口范围内，鼠标能命中');
-    for (const type of ['mousePressed', 'mouseReleased']) {
-      await dbg.sendCommand('Input.dispatchMouseEvent', { type, x: state.x, y: state.y, button: 'left', clickCount: 1 });
-    }
-  };
-  await clickOverflow('展开 +11', SUMMON.relevant.length);
-  await wait(360);
-  const openedRoster = await readOverflow();
-  assert.ok(openedRoster.text === '收起' && openedRoster.expanded === 'true' && openedRoster.focused);
-  const hyFace = await win.webContents.executeJavaScript(`(() => {
-    const host = document.querySelector('.host[data-character="hy"]');
-    const img = host && host.querySelector('.face');
-    return { shown: !!host, loaded: !!img && img.complete && img.naturalWidth > 0,
-      naturalWidth: img ? img.naturalWidth : 0, mono: host ? host.dataset.mono : '' };
-  })()`);
-  assert.ok(hyFace.shown, '花名册里必须有 HY');
-  assert.ok(hyFace.loaded && hyFace.naturalWidth > 0, 'HY 立绘必须能从 assets/characters/hy.png 解码：' + JSON.stringify(hyFace));
-  assert.notEqual(hyFace.mono, '1', 'HY 立绘加载成功后不能继续显示首字母');
-  const hyImage = await win.webContents.capturePage();
-  fs.writeFileSync(path.join(OUT, 'charrail-roster-hy.png'), hyImage.toPNG());
-  await win.webContents.executeJavaScript("window.__push('summon', { relevantMore: 12, rosterMore: 0 }); true");
-  assert.ok((await readOverflow()).focused, '刷新保留收起按钮焦点');
-  await clickOverflow('收起', SUMMON.roster.length);
-  const collapsedRoster = await readOverflow();
-  assert.ok(collapsedRoster.text === '展开 +12' && collapsedRoster.expanded === 'false' && collapsedRoster.focused);
-  assert.equal(collapsedRoster.hosts, SUMMON.relevant.length);
-  await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
-  await wait(300);
-  const collapsedImage = await win.webContents.capturePage();
-  fs.writeFileSync(path.join(OUT, 'charrail-roster-collapsed.png'), collapsedImage.toPNG());
-  await clickOverflow('展开 +12', SUMMON.relevant.length);
-  const reopenedRoster = await readOverflow();
-  assert.ok(reopenedRoster.text === '收起' && reopenedRoster.focused, '再次展开仍保留原生按钮焦点');
-  await clickOverflow('收起', SUMMON.roster.length);
-  assert.equal((await readOverflow()).text, '展开 +12', '反复操作仍能收起');
+  await verifyOverflow(win, dbg);
 
   await dbg.sendCommand('Emulation.clearDeviceMetricsOverride');
   win.setContentSize(560, 700);
