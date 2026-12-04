@@ -38,7 +38,7 @@
       .filter((file, index, list) => file && list.indexOf(file) === index)
       .map((file) => encodeURI('file:///' + String(file).replace(/^\/+/, '')));
   }
-  // T-071：头像按需加载 —— 不再用 new Image() 预解码 6.3MB 的原图（N 个 host × 6.3MB）。
+  // T-071：头像按需加载 —— 不再预解码 6.3MB 的原图（N 个 host × 6.3MB）。
   // 立绘由 <img> 自身在第一次真正渲染时按分档 URL 加载；这里只记账已经交给 <img> 的候选，
   // 供「src 未变就不重新赋值」的判断使用。
   function warmFaces(urls) {
