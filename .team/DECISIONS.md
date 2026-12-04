@@ -90,3 +90,15 @@
 - 风险与缓解：7 个任务共享 `src/renderer/`、`scripts/`、`assets/characters/` 目录，文件层面已尽量错开；集成时若出现真实语义冲突，按协议 §5.5「后到者改」串行化，并回本决定追加记录。
 - 备注：派单时 CLI 用下一个 ARB 编号**覆盖**了 manager 手写的 ARB-036 决定正文（现 ARB-036/037/038 为机械覆盖记录），故决定正文改记于本条；手写版本仍在 git 历史 `828df76`。
 - 决策者：用户授权 + manager；时间：2026-12-04。
+
+### D-023 本批次集成路径：直接合入 main，不走 team/integration
+
+- 背景：T-066 提交后执行 `integrate`，与 `team/integration` 产生 48 文件冲突（ARB-039）。冲突方是集成分支：它落后基线 320 提交且已分叉，D-021 早已判定该分支废弃。
+- 决定：
+  1. 本批次（T-066..T-073）**直接合入基线 `main`**：`git merge --no-ff task/T-0xx`，门禁 `npm test` 在 main 上跑，全绿才提交合入。这与 main 上已有的 `merge(task): T-063 / T-064` 做法一致。
+  2. 不让执行者去 rebase 一个废弃分支（协议 §5.5「后到者改」的前提是集成分支是活的基线，这里不成立）。
+  3. 旧板的 `integrate` 步骤对本批次跳过；任务在公告栏上停在「待验收」，等用户 `--human-ok`（这些任务都标了 needsHuman，管理层不代勾）。
+  4. 新增的测试文件在合入时由集成者同步加进 `package.json` 的 `test` 脚本与 `scripts/release-files.js` 的白名单——`test-release.js` 断言「`npm test` 里列的每个脚本都必须进发布白名单」，漏加会让门禁变红（T-066 已踩过一次，已修）。
+- 影响：合入节奏由 manager 串行控制；每个任务合入后 main 必须保持 `npm test` 全绿。
+- 复议：若用户要求恢复 `team/integration` 作为集成分支，需先把它追平 main 并重跑门禁，再改回本决定。
+- 决策者：manager；时间：2026-12-04。
