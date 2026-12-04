@@ -1,5 +1,152 @@
 'use strict';
 (function () {
+  // ───────────── T-076：提交图谱泳道布局（纯函数，不依赖 DOM） ─────────────
+  // 几何常量放在函数外，渲染层与单测共用同一套数字。
+  const LANE_W = 22, ROW_H = 26, PAD_X = 18, PAD_Y = 16, NODE_R = 5, LABEL_GAP = 18, LABEL_W = 330;
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  // buildGraph(commits) → { nodes, edges, lanes, slots, rows, labelX, width, height }
+  // 提交先做稳定拓扑排序（git log 默认按日期排，日期可能乱序），保证子提交永远在父提交之上；
+  // 再按「泳道等待哪个提交」分配泳道，merge 的第二个父提交另开泳道。
+  // 跨泳道的连线走独立的竖直通道（channel），通道在经过的每一行都必须是空的，
+  // 因此连线不会穿过任何无关节点。
+  function buildGraph(commits) {
+    const input = (Array.isArray(commits) ? commits : []).filter((c) => c && typeof c.hash === 'string' && c.hash);
+    const byHash = new Map();
+    for (const c of input) if (!byHash.has(c.hash)) byHash.set(c.hash, c);
+    const unique = [...byHash.values()];
+    const known = new Set(unique.map((c) => c.hash));
+    const parentsOf = (c) => (Array.isArray(c.parents) ? c.parents : []).filter((p) => known.has(p) && p !== c.hash);
+
+    // 稳定拓扑排序：无「已知子提交」的先出，父提交在其子提交全部出完后出。
+    const pending = new Map(unique.map((c) => [c.hash, 0]));
+    for (const c of unique) for (const p of parentsOf(c)) pending.set(p, pending.get(p) + 1);
+    const queue = unique.filter((c) => pending.get(c.hash) === 0).map((c) => c.hash);
+    const emitted = new Set();
+    const order = [];
+    for (let head = 0; head < queue.length; head++) {
+      const hash = queue[head];
+      if (emitted.has(hash)) continue;
+      emitted.add(hash);
+      order.push(hash);
+      for (const p of parentsOf(byHash.get(hash))) {
+        pending.set(p, pending.get(p) - 1);
+        if (pending.get(p) === 0) queue.push(p);
+      }
+    }
+    // 环保护：理论上不该发生，剩下按输入顺序补齐。
+    for (const c of unique) if (!emitted.has(c.hash)) { emitted.add(c.hash); order.push(c.hash); }
+    const sorted = order.map((hash) => byHash.get(hash));
+
+    const lanes = [];            // lanes[i] = 该泳道正在等待的提交哈希，或 null
+    const reservedFrom = [];     // 该泳道最近一次被占用的起始行
+    const nodes = [];
+    const nodeByHash = new Map();
+    const rawEdges = [];
+    const laneOf = (hash) => { for (let i = 0; i < lanes.length; i++) if (lanes[i] === hash) return i; return -1; };
+    const freeLane = () => { for (let i = 0; i < lanes.length; i++) if (lanes[i] === null) return i; lanes.push(null); return lanes.length - 1; };
+
+    sorted.forEach((commit, row) => {
+      const waiting = [];
+      for (let i = 0; i < lanes.length; i++) if (lanes[i] === commit.hash) waiting.push(i);
+      let lane;
+      if (waiting.length) {
+        lane = waiting[0];
+        for (const extra of waiting.slice(1)) { lanes[extra] = null; reservedFrom[extra] = -1; }
+      } else {
+        lane = freeLane();
+      }
+      const parents = parentsOf(commit);
+      const node = {
+        hash: commit.hash,
+        short: commit.short || commit.hash.slice(0, 7),
+        subject: commit.subject || '',
+        date: commit.date || '',
+        refs: Array.isArray(commit.refs) ? commit.refs.slice() : [],
+        taskIds: Array.isArray(commit.taskIds) ? commit.taskIds.slice() : [],
+        head: !!commit.head,
+        merge: (Array.isArray(commit.parents) ? commit.parents.length : 0) > 1,
+        lane, row, x: 0, y: 0,
+      };
+      nodes.push(node);
+      nodeByHash.set(node.hash, node);
+      lanes[lane] = parents.length ? parents[0] : null;
+      reservedFrom[lane] = parents.length ? row : -1;
+      for (const parent of parents.slice(1)) {
+        if (laneOf(parent) >= 0) continue;
+        const extra = freeLane();
+        lanes[extra] = parent;
+        reservedFrom[extra] = row;
+      }
+      parents.forEach((parent, index) => rawEdges.push({ from: commit.hash, to: parent, merge: index > 0 }));
+    });
+
+    for (const node of nodes) {
+      node.x = PAD_X + node.lane * LANE_W;
+      node.y = PAD_Y + node.row * ROW_H + ROW_H / 2;
+    }
+
+    // busy[row] = 该行已被占用的 x 槽位（节点本身 + 泳道竖线 + 已分配的通道）。
+    const busy = new Map();
+    const mark = (row, slot) => { if (!busy.has(row)) busy.set(row, new Set()); busy.get(row).add(slot); };
+    const isFree = (rows, slot) => rows.every((row) => !busy.get(row)?.has(slot));
+    for (const node of nodes) mark(node.row, node.lane);
+    // 同泳道竖线：泳道被占用期间经过的行都算忙，通道就不会与之重叠。
+    for (const edge of rawEdges) {
+      const a = nodeByHash.get(edge.from), b = nodeByHash.get(edge.to);
+      if (a.lane !== b.lane) continue;
+      for (let row = a.row + 1; row < b.row; row++) mark(row, a.lane);
+    }
+
+    let slotCount = lanes.length;
+    const edges = [];
+    const seen = new Set();
+    for (const edge of rawEdges) {
+      const a = nodeByHash.get(edge.from), b = nodeByHash.get(edge.to);
+      const key = a.hash + '>' + b.hash;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const record = { from: a.hash, to: b.hash, kind: edge.merge ? 'merge' : 'parent', fromLane: a.lane, toLane: b.lane, channel: -1, d: '' };
+      if (a.lane === b.lane) {
+        record.d = `M ${a.x} ${a.y} V ${b.y}`;
+      } else {
+        const y1 = a.y + ROW_H / 2;   // 源行下边界
+        const y2 = b.y - ROW_H / 2;   // 目标行上边界
+        const between = [];
+        for (let row = a.row + 1; row < b.row; row++) between.push(row);
+        if (!between.length) {
+          record.d = `M ${a.x} ${a.y} V ${y1} H ${b.x} V ${b.y}`;
+        } else {
+          let slot = 0;
+          while (slot < lanes.length + 64 && !isFree(between, slot)) slot++;
+          record.channel = slot;
+          for (const row of between) mark(row, slot);
+          if (slot + 1 > slotCount) slotCount = slot + 1;
+          const cx = PAD_X + slot * LANE_W;
+          record.d = `M ${a.x} ${a.y} V ${y1} H ${cx} V ${y2} H ${b.x} V ${b.y}`;
+        }
+      }
+      edges.push(record);
+    }
+
+    const labelX = PAD_X + slotCount * LANE_W + LABEL_GAP;
+    return {
+      nodes, edges,
+      lanes: lanes.length,
+      slots: slotCount,
+      rows: nodes.length,
+      labelX,
+      width: labelX + LABEL_W + PAD_X,
+      height: PAD_Y * 2 + nodes.length * ROW_H,
+    };
+  }
+
+  // node 里直接 require 本文件时只导出纯函数，不碰 DOM。
+  if (typeof document === 'undefined') {
+    if (typeof module === 'object' && module && module.exports) module.exports = { buildGraph };
+    return;
+  }
+
   const $ = (s) => document.querySelector(s);
   const agentsKey = 'aipet.projectRoot';
   const agentStatusLabels = { open: '待办', assigned: '已分派', working: '进行中', ready: '待验收',
@@ -209,11 +356,166 @@
     return wrap;
   }
 
+  // ───────────── T-076：git 提交图谱区 ─────────────
+  const graphTime = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '时间未知' : d.toLocaleString(); };
+  const taskToneOf = (taskIds) => { let sum = 0; for (const id of taskIds) for (const ch of String(id)) sum = (sum * 31 + ch.charCodeAt(0)) % 9973; return sum % 6; };
+
+  function gitGraphSvg(graph, inspect) {
+    const layout = buildGraph(graph.commits);
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'git-graph');
+    svg.setAttribute('width', layout.width); svg.setAttribute('height', layout.height);
+    svg.setAttribute('viewBox', `0 0 ${layout.width} ${layout.height}`);
+    svg.setAttribute('role', 'group');
+    svg.setAttribute('aria-label', `git 提交图谱：${layout.nodes.length} 个提交，${graph.branchCount} 个分支`);
+    for (const edge of layout.edges) {
+      const path = document.createElementNS(SVG_NS, 'path');
+      path.setAttribute('d', edge.d);
+      path.setAttribute('class', edge.kind === 'merge' ? 'ge ge-merge' : 'ge ge-parent');
+      svg.append(path);
+    }
+    for (const node of layout.nodes) {
+      const label = `${node.subject || '（无标题）'} · ${graphTime(node.date)} · ${node.short}`
+        + (node.taskIds.length ? ' · 属于 ' + node.taskIds.join('、') : '')
+        + (node.head ? ' · 当前 HEAD' : '')
+        + (node.merge ? ' · 合并提交' : '');
+      const g = document.createElementNS(SVG_NS, 'g');
+      let cls = 'gn';
+      if (node.merge) cls += ' gn-merge';
+      if (node.taskIds.length) cls += ' gn-task t' + taskToneOf(node.taskIds);
+      if (node.head) cls += ' gn-head';
+      g.setAttribute('class', cls);
+      g.setAttribute('tabindex', '0');
+      g.setAttribute('role', 'button');
+      g.setAttribute('aria-label', label);
+      const tip = document.createElementNS(SVG_NS, 'title');
+      tip.textContent = label;
+      g.append(tip);
+      const dot = document.createElementNS(SVG_NS, 'circle');
+      dot.setAttribute('cx', node.x); dot.setAttribute('cy', node.y);
+      dot.setAttribute('r', node.head ? NODE_R + 1.5 : NODE_R);
+      g.append(dot);
+      const text = document.createElementNS(SVG_NS, 'text');
+      text.setAttribute('x', layout.labelX); text.setAttribute('y', node.y + 4);
+      text.setAttribute('class', 'gn-label');
+      text.textContent = (node.taskIds.length ? node.taskIds.join('、') + ' · ' : '') + (node.subject || '（无标题）');
+      g.append(text);
+      g.addEventListener('mouseenter', () => inspect(node, label));
+      g.addEventListener('focus', () => inspect(node, label));
+      g.addEventListener('click', () => copyShortHash(node, inspect));
+      g.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        copyShortHash(node, inspect);
+      });
+      svg.append(g);
+    }
+    return svg;
+  }
+
+  // 复制短哈希：优先剪贴板 API，file:// 下不可用时退回隐藏文本框 + execCommand。
+  function copyShortHash(node, inspect) {
+    const report = (ok) => inspect(node, (ok ? '已复制短哈希 ' : '复制失败，') + node.short + ' · ' + (node.subject || '（无标题）'));
+    const fallback = () => {
+      const box = document.createElement('textarea');
+      box.className = 'graph-copy';
+      box.value = node.short;
+      box.setAttribute('readonly', '');
+      document.body.append(box);
+      box.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch { ok = false; }
+      box.remove();
+      report(ok);
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(node.short).then(() => report(true), fallback);
+      return;
+    }
+    fallback();
+  }
+
+  function gitGraphSection(view) {
+    const sect = document.createElement('section'); sect.className = 'sect'; sect.id = 'git-graph';
+    const head = document.createElement('div'); head.className = 'sect-head';
+    const title = document.createElement('h2'); title.textContent = 'git 提交图谱';
+    const refresh = document.createElement('button');
+    refresh.type = 'button'; refresh.id = 'graph-refresh'; refresh.textContent = '刷新';
+    refresh.title = '手动重新读取一次控制面与 git（不轮询）';
+    refresh.setAttribute('aria-label', '手动刷新 git 提交图谱与在途智能体');
+    refresh.addEventListener('click', () => { renderMap(); });
+    head.append(title, refresh);
+    const desc = document.createElement('p'); desc.className = 'sect-desc';
+    sect.append(head, desc);
+    const graph = view.gitGraph;
+    if (!graph) {
+      desc.textContent = '拿不到 git 图谱：这个目录不是 git 仓库、没有登记的工作树，或 .team 控制面读不到。';
+      return sect;
+    }
+    const lines = graph.branches.filter((branch) => branch.taskId).map((branch) => branch.name + ' → ' + branch.taskId);
+    desc.textContent = `只画 main + 在途任务分支，共 ${graph.branchCount} 个分支（上限 12）`
+      + (graph.truncated ? `，在途分支共 ${graph.totalBranches} 个，按最近活动只取前 12` : '')
+      + ` · ${graph.commitCount} 个提交` + (graph.commitTruncated ? `（已到 ${graph.maxCount} 条上限）` : '')
+      + (lines.length ? ' · 在途分支：' + lines.join('、') : ' · 没有在途任务分支')
+      + ` · 读取于 ${new Date(graph.generatedAt).toLocaleTimeString()}` + (graph.cached ? '（60 秒缓存）' : '')
+      + ' · 手动刷新，不轮询。';
+    const scroller = document.createElement('div'); scroller.className = 'graph-scroll';
+    const inspector = document.createElement('p'); inspector.className = 'graph-inspect'; inspector.id = 'graph-inspect';
+    inspector.textContent = '悬停或用 Tab 聚焦任一提交，看完整标题、时间与短哈希；点击或回车复制短哈希。';
+    const inspect = (node, text) => { inspector.textContent = text; };
+    scroller.append(gitGraphSvg(graph, inspect));
+    sect.append(scroller, inspector);
+    return sect;
+  }
+
+  // ───────────── T-076：此刻在干活 ─────────────
+  function liveSection(view) {
+    const sect = document.createElement('section'); sect.className = 'sect'; sect.id = 'live-agents';
+    const head = document.createElement('div'); head.className = 'sect-head';
+    const title = document.createElement('h2'); title.textContent = '此刻在干活';
+    head.append(title);
+    const desc = document.createElement('p'); desc.className = 'sect-desc';
+    sect.append(head, desc);
+    const rows = Array.isArray(view.inFlight) ? view.inFlight : [];
+    if (!rows.length) {
+      desc.textContent = '现在没有在途任务：没有租约，也没有进行中或已分派的任务。点上面的「刷新」再读一次。';
+      return sect;
+    }
+    desc.textContent = `${rows.length} 个在途任务 · 随「刷新」手动更新，不轮询 · 读取于 ${new Date().toLocaleTimeString()}`;
+    const list = document.createElement('ul'); list.className = 'live-list';
+    for (const row of rows) {
+      const li = document.createElement('li'); li.className = 'live-row';
+      const top = document.createElement('p'); top.className = 'live-top';
+      top.append(mmChip(row.id, 'mm-task'));
+      const name = document.createElement('span'); name.className = 'live-title';
+      name.textContent = row.title || '（无标题）';
+      top.append(name, mmChip(agentStatusLabels[row.status] || row.status || '状态未知', 'st-' + ticketTone(row.status)));
+      if (!row.worktreeRegistered) top.append(mmChip('工作树未登记', 'st-blocked'));
+      li.append(top);
+      mmLine(li, '执行 · ' + (row.workerId || row.sessionLabel || '未标注执行者') + (row.workerId && row.sessionLabel ? '（' + row.sessionLabel + '）' : ''), true);
+      mmLine(li, '工作树 · ' + (row.worktree || '未登记') + ' · 分支 ' + (row.branch || '未知'), true);
+      const doing = row.latest
+        ? (row.latest.subject ? row.latest.subject + ' · ' + graphTime(row.latest.date) : '图谱窗口内没有该分支的提交 · 工作树 HEAD ' + row.latest.short)
+        : '读不到该分支的最近提交';
+      mmLine(li, '在干什么 · ' + doing, true);
+      mmLine(li, row.lease
+        ? `租约 · ${row.lease.paths} 条路径 · ${row.lease.active ? '有效' : '已过期'} · 到期 ${graphTime(row.lease.expiresAt)}`
+        : '租约 · 无', true);
+      list.append(li);
+    }
+    sect.append(list);
+    return sect;
+  }
+
   async function renderMap() {
     const host = $('#map-view');
+    const liveHost = $('#live-view');
+    const graphHost = $('#graph-view');
     const root = $('#map-root').value.trim();
     if (!root) {
       host.replaceChildren();
+      liveHost.replaceChildren();
+      graphHost.replaceChildren();
       const p = document.createElement('p'); p.className = 'hint';
       p.textContent = '填项目目录后读取，或点「自动识别当前项目」。'; host.append(p); return;
     }
@@ -221,7 +523,12 @@
     try {
       const view = await window.projectPanel.read(root);
       try { localStorage.setItem(agentsKey, root); } catch {}
+      // 思维导图区保持原样；图谱区与在途区是新增的两块，与它并存。
       host.replaceChildren(agentsGraph(view));
+      liveHost.replaceChildren(liveSection(view));
+      graphHost.replaceChildren(gitGraphSection(view));
+      const meta = $('#map-meta');
+      if (meta) meta.textContent = `${view.name || ''} · 读取于 ${new Date().toLocaleTimeString()}`;
     } catch (e) { host.textContent = '读取失败：' + e.message; }
   }
 

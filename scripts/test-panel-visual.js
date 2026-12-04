@@ -2724,3 +2724,66 @@ test('T-072 module tree polls through the in-place sync and tiers avatars', () =
     assert.match(body, /body, body \*/, name + ' reduced-motion scope is not universal');
   }
 });
+
+/* ------------------------------------------------------------------ *
+ * T-076 Agent 架构页接 git 图谱与在途智能体动态（只追加，不改既有断言）
+ * ------------------------------------------------------------------ */
+
+test('T-076 panel big-map button exists with a 24px click target and no raw colors', () => {
+  assert.match(panelJs, /big\.id = 'project-open-agentmap'/);
+  assert.match(panelJs, /big\.textContent = '大图'/);
+  assert.match(panelJs, /big\.setAttribute\('aria-label', '[^']+'\)/);
+  assert.match(panelJs, /window\.pet\.send\('open-agent-map'\)/);
+  assert.match(panelJs, /tabs\.append\(big\)/);
+  // 与既有视图切换控件同一套胶囊样式，可点高度 ≥ 24px。
+  const rule = (panelCss.match(/\.pm-viewtabs button\.pm-bigmap \{[^}]*\}/) || [''])[0];
+  assert.ok(rule, '大图按钮样式缺失');
+  const min = /min-height:\s*(\d+)px/.exec(rule);
+  assert.ok(min && Number(min[1]) >= 24, '大图按钮可点高度必须 ≥ 24px：' + rule);
+  // 零裸色值：按钮规则只引用令牌。
+  assert.doesNotMatch(rule, /#[0-9a-fA-F]{3,8}\b/, '大图按钮规则出现裸色值');
+  assert.doesNotMatch(rule, /\b(?:rgba?|hsla?)\(/, '大图按钮规则出现裸色值');
+  // 不新增无限动画，也不新增 backdrop-filter / will-change。
+  assert.doesNotMatch(panelHtml, /\binfinite\b/);
+  assert.doesNotMatch(panelCss, /\bbackdrop-filter\b/);
+  assert.doesNotMatch(panelCss, /\bwill-change\b/);
+});
+
+test('T-076 agent map adds graph and live sections without polling or infinite animation', () => {
+  assert.doesNotMatch(agentHtml, /\binfinite\b/, 'agentmap.html 不得出现 infinite 动画');
+  assert.doesNotMatch(agentCss, /\binfinite\b/, 'agentmap 样式不得出现 infinite 动画');
+  assert.doesNotMatch(agentCss, /\bbackdrop-filter\b/);
+  assert.doesNotMatch(agentCss, /\bwill-change\b/);
+  // 不轮询：架构页没有常驻定时器，只靠手动「刷新」。
+  assert.doesNotMatch(agentJs, /setInterval/);
+  assert.doesNotMatch(agentJs, /setTimeout/);
+  // 图谱区与在途区与既有思维导图区并存，不替换它。
+  assert.match(agentHtml, /<div id="live-view"><\/div>/);
+  assert.match(agentHtml, /<div id="graph-view"><\/div>/);
+  assert.match(agentJs, /host\.replaceChildren\(agentsGraph\(view\)\)/);
+  assert.match(agentJs, /liveHost\.replaceChildren\(liveSection\(view\)\)/);
+  assert.match(agentJs, /graphHost\.replaceChildren\(gitGraphSection\(view\)\)/);
+  assert.match(agentJs, /refresh\.id = 'graph-refresh'/);
+  // 泳道布局是可单测的纯函数。
+  assert.match(agentJs, /module\.exports = \{ buildGraph \}/);
+  // 节点可聚焦、可复制短哈希。
+  assert.match(agentJs, /g\.setAttribute\('tabindex', '0'\)/);
+  assert.match(agentJs, /g\.setAttribute\('aria-label', label\)/);
+  assert.match(agentJs, /navigator\.clipboard\.writeText\(node\.short\)/);
+});
+
+test('T-076 git graph container scrolls inside the window instead of overflowing it', () => {
+  const rule = (agentCss.match(/\.graph-scroll \{[^}]*\}/) || [''])[0];
+  assert.ok(rule, '图谱滚动容器样式缺失');
+  assert.match(rule, /max-width: 100%;/, '图谱容器必须限制在窗口宽度内');
+  assert.match(rule, /overflow: auto;/, '图谱容器必须可横向滚动');
+  assert.match(rule, /max-height: \d+px;/, '图谱容器要有高度上限，否则会把页面撑到几千像素');
+  const main = (agentCss.match(/^main \{[^}]*\}/m) || [''])[0];
+  assert.ok(main, 'main 样式缺失');
+  assert.match(main, /overflow-x: hidden;/, 'main 不得横向溢出');
+  assert.match(agentCss, /#live-view, #graph-view \{[^}]*max-width: 100%;/);
+  // 既有思维导图容器约束没有被改坏。
+  assert.match(agentCss, /\.mm-graph \{[^}]*max-width: 100%;/);
+  assert.match(agentCss, /\.mm-graph \{[^}]*overflow: auto;/);
+  assert.match(agentCss, /\.mm-node \{[^}]*width: 280px;/);
+});

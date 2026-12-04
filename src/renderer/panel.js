@@ -856,6 +856,15 @@
     tabs.append(bloodline);
     tabs.append(make('project-mode-tree', '任务树', 'tree'));
     tabs.append(make('project-mode-map', '架构图', 'map'));
+    // 「大图」不是视图切换而是动作：把 Agent 架构页（含 git 提交图谱与在途智能体）开成独立窗口。
+    // 只发送 main.js 里已存在的 open-agent-map IPC，本任务不改 main.js。
+    const big = document.createElement('button');
+    big.type = 'button'; big.id = 'project-open-agentmap'; big.className = 'pm-bigmap';
+    big.textContent = '大图';
+    big.title = '在独立窗口打开 Agent 架构大图（含 git 提交图谱与此刻在干活的智能体）';
+    big.setAttribute('aria-label', '在独立窗口打开 Agent 架构大图');
+    big.addEventListener('click', () => { window.pet.send('open-agent-map'); });
+    tabs.append(big);
     return tabs;
   }
 

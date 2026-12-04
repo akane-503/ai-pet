@@ -7,6 +7,34 @@ const { promisify } = require('node:util');
 
 const exec = promisify(execFile);
 
+// ───────────────────────── T-076：git 图谱与在途智能体 ─────────────────────────
+// 只读：一次 git spawn 取全部提交，60 秒缓存；git 或控制面不可用时整块降级为 null，
+// 绝不让 project:read 抛错。现有返回字段一个都不动，只新增 gitGraph / inFlight。
+const GRAPH_BRANCH_LIMIT = 12;      // 含 main 在内的 ref 总数上限
+const GRAPH_COMMIT_LIMIT = 200;     // 一次取回的提交总数上限
+const GRAPH_CACHE_MS = 60 * 1000;   // 连续点两次「刷新」不重复 spawn
+const GRAPH_RECORD = '\x1e';
+const GRAPH_FIELD = '\x1f';
+const GRAPH_PRETTY = '--pretty=tformat:%H%x1f%P%x1f%s%x1f%cI%x1f%D%x1e';
+const GRAPH_GIT_BASE = ['--no-optional-locks', '--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath='];
+// 已收尾的状态（英文来自新版控制面，中文来自旧板）不再算「在途」。
+const FINISHED_STATUSES = new Set(['done', 'ended', '已完成', '已集成', '关闭', '已关闭', 'cancelled']);
+// 真正「此刻在干活」：有租约，或状态是进行中 / 已分派。
+const ACTIVE_STATUSES = new Set(['working', 'assigned', '进行中', '已分派']);
+
+const gitGraphCache = new Map();
+let gitGraphExec = exec;
+let gitGraphClock = () => Date.now();
+
+// 测试注入点：换成计数 spy 就能断言「同一 key 不重复 spawn」。
+function setGitGraphDeps(deps) {
+  if (!deps) { gitGraphExec = exec; gitGraphClock = () => Date.now(); gitGraphCache.clear(); return; }
+  if (typeof deps.exec === 'function') gitGraphExec = deps.exec;
+  if (typeof deps.now === 'function') gitGraphClock = deps.now;
+  if (deps.reset) gitGraphCache.clear();
+}
+function resetGitGraphCache() { gitGraphCache.clear(); }
+
 function canonical(p) {
   try { return fsSync.realpathSync.native(p); }
   catch { return path.resolve(p); }
@@ -203,6 +231,288 @@ async function projectTickets(root, tickets, status, worktrees) {
   });
 }
 
+function epochOf(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function leaseTaskId(lease) {
+  if (!lease || typeof lease !== 'object') return '';
+  if (lease.taskId) return String(lease.taskId);
+  if (lease.ticketId) return String(lease.ticketId);
+  // 新版租约 ownerId 形如 `<workerId>:<ticketId>`。
+  const owner = typeof lease.ownerId === 'string' ? lease.ownerId : '';
+  return owner.includes(':') ? owner.split(':').pop() : '';
+}
+
+function toArray(value) {
+  if (Array.isArray(value)) return value.filter(Boolean);
+  if (value && typeof value === 'object') return Object.values(value).filter(Boolean);
+  return [];
+}
+
+// 控制面只读快照：旧板（.team/local/board.json）与工单库（.team/tickets.json）。
+// 任一读不到都返回 null —— 调用方据此把 gitGraph 降级为 null。
+async function readControlBoard(root) {
+  const teamDir = path.join(root, '.team');
+  const readJson = async (file, cap) => {
+    const info = await fs.stat(file).catch(() => null);
+    if (!info?.isFile() || info.size > cap) return null;
+    try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return null; }
+  };
+  const board = await readJson(path.join(teamDir, 'local', 'board.json'), 2 * 1024 * 1024);
+  const tickets = await readJson(path.join(teamDir, 'tickets.json'), 8 * 1024 * 1024);
+  if (!board && !tickets) return null;
+  const records = new Map();
+  // 旧板是活真相，优先；工单库只补它没有的 id。
+  // 任务表可能是对象（id 在键上）也可能是数组，两种都要能读。
+  const addRecords = (source, overwrite) => {
+    if (!source || typeof source !== 'object') return;
+    const entries = Array.isArray(source) ? source.map((task) => [task?.id, task]) : Object.entries(source);
+    for (const [key, task] of entries) {
+      if (!task || typeof task !== 'object') continue;
+      const id = String(task.id || key || '');
+      if (!id || (!overwrite && records.has(id))) continue;
+      records.set(id, { ...task, id });
+    }
+  };
+  addRecords(board?.tasks, true);
+  addRecords(tickets?.tickets ?? tickets, false);
+  return { records: [...records.values()], leases: toArray(board?.leases) };
+}
+
+// 在途任务归一化：任务号 / 状态 / 分支 / 工作树 / 租约 / 最近活动时间。
+// `graphable` 只在分支确实登记在某个工作树上时为真 —— 用来避免把已删除的 ref 丢给 git。
+function collectInFlight(records, leases, worktrees) {
+  const leaseByTask = new Map();
+  for (const lease of toArray(leases)) {
+    const id = leaseTaskId(lease);
+    if (!id) continue;
+    const expiresAt = epochOf(lease.expiresAt);
+    const previous = leaseByTask.get(id);
+    if (!previous || expiresAt > previous.expiresAt) {
+      leaseByTask.set(id, {
+        expiresAt,
+        paths: Array.isArray(lease.paths) ? lease.paths.length : 0,
+        createdAt: epochOf(lease.createdAt),
+      });
+    }
+  }
+  const treeByBranch = new Map();
+  for (const tree of toArray(worktrees)) if (tree.branch && !treeByBranch.has(tree.branch)) treeByBranch.set(tree.branch, tree);
+  const rows = [];
+  for (const record of toArray(records)) {
+    const id = String(record?.id || '');
+    if (!id) continue;
+    const status = String(record.status || '');
+    if (FINISHED_STATUSES.has(status)) continue;
+    const dispatch = record.dispatch && typeof record.dispatch === 'object' ? record.dispatch : {};
+    const assignment = record.assignment && typeof record.assignment === 'object' ? record.assignment : {};
+    const lease = leaseByTask.get(id) || null;
+    const rawBranch = String(dispatch.branch || assignment.branch || '');
+    const worktree = String(dispatch.worktree || assignment.worktree || '');
+    // 没派工、没工作树、也没租约 = 不在途（例如还没认领的任务）。
+    if (!rawBranch && !worktree && !lease) continue;
+    const tree = treeByBranch.get(rawBranch);
+    const activity = Math.max(
+      epochOf(dispatch.dispatchedAt), epochOf(record.updatedAt), epochOf(record.createdAt),
+      epochOf(record.claim?.createdAt), epochOf(record.evidence?.at?.(-1)?.at),
+      epochOf(record.reports?.at?.(-1)?.at), lease?.createdAt || 0,
+    );
+    rows.push({
+      id,
+      title: String(record.title || ''),
+      status,
+      branch: tree?.branch || rawBranch,
+      worktree: worktree || tree?.path || '',
+      worktreeRegistered: !!tree || (!!worktree && toArray(worktrees).some((item) => samePath(item.path, worktree))),
+      treeHead: String(tree?.head || ''),
+      graphable: !!tree,
+      active: !!lease || ACTIVE_STATUSES.has(status),
+      activity,
+      lease,
+    });
+  }
+  rows.sort((a, b) => b.activity - a.activity || a.id.localeCompare(b.id));
+  return rows;
+}
+
+// 图谱 ref 集合：main（主工作树所在分支）+ 在途任务分支，总数封顶 GRAPH_BRANCH_LIMIT。
+function selectGraphBranches(rows, base, limit = GRAPH_BRANCH_LIMIT) {
+  const candidates = toArray(rows)
+    .filter((row) => row.graphable && row.branch && row.branch !== base)
+    // 超出上限时按最近活动时间取前 N；这里再排一次，调用方不必保证顺序。
+    .sort((a, b) => (b.activity || 0) - (a.activity || 0) || String(a.id).localeCompare(String(b.id)));
+  const room = Math.max(0, limit - 1);
+  const picked = candidates.slice(0, room);
+  return {
+    base,
+    branches: [
+      { name: base, taskId: '', activity: 0 },
+      ...picked.map((row) => ({ name: row.branch, taskId: row.id, activity: row.activity })),
+    ],
+    truncated: candidates.length > picked.length,
+    totalBranches: candidates.length + 1,
+  };
+}
+
+function parseGitLog(stdout) {
+  const commits = [];
+  for (const chunk of String(stdout || '').split(GRAPH_RECORD)) {
+    const record = chunk.replace(/^\n+|\n+$/g, '');
+    if (!record) continue;
+    const [hash, parents, subject, date, decoration] = record.split(GRAPH_FIELD);
+    if (!/^[0-9a-f]{7,40}$/.test(hash || '')) continue;
+    commits.push({
+      hash,
+      short: hash.slice(0, 7),
+      parents: String(parents || '').split(' ').filter(Boolean),
+      subject: String(subject || ''),
+      date: String(date || ''),
+      refs: String(decoration || '').split(',').map((item) => item.trim()).filter(Boolean),
+      taskIds: [],
+      head: false,
+    });
+  }
+  return commits;
+}
+
+function decorationBranchNames(refs) {
+  const names = [];
+  for (const ref of toArray(refs)) {
+    if (/^tag:/.test(ref)) continue;
+    const name = ref.startsWith('HEAD ->') ? ref.slice('HEAD ->'.length).trim() : (ref === 'HEAD' ? '' : ref);
+    if (name) names.push(name);
+  }
+  return names;
+}
+
+// 分支归属：某提交「属于任务 T-0xx」= 它在 task/T-0xx 上但不在 main 上。
+function markOwnership(commits, branches) {
+  const byHash = new Map(commits.map((commit) => [commit.hash, commit]));
+  const tips = new Map();
+  for (const commit of commits) {
+    for (const name of decorationBranchNames(commit.refs)) if (!tips.has(name)) tips.set(name, commit);
+  }
+  const reach = (tip) => {
+    const seen = new Set();
+    const stack = [tip];
+    while (stack.length) {
+      const hash = stack.pop();
+      if (seen.has(hash)) continue;
+      seen.add(hash);
+      const commit = byHash.get(hash);
+      if (commit) for (const parent of commit.parents) stack.push(parent);
+    }
+    return seen;
+  };
+  const base = branches[0] ? tips.get(branches[0].name) : null;
+  const baseReach = base ? reach(base.hash) : new Set();
+  for (const branch of branches) {
+    const tip = tips.get(branch.name);
+    branch.tip = tip ? tip.hash : '';
+    // 分支尖端落在 --max-count 窗口之外时拿不到标题，调用方据此降级到工作树 HEAD。
+    branch.latest = tip ? { subject: tip.subject, date: tip.date, short: tip.short } : null;
+    if (branch === branches[0] || !tip || !branch.taskId) continue;
+    for (const hash of reach(tip.hash)) {
+      if (baseReach.has(hash)) continue;
+      byHash.get(hash)?.taskIds.push(branch.taskId);
+    }
+  }
+}
+
+async function readGitGraph(root, plan, options = {}) {
+  const branches = toArray(plan?.branches);
+  if (!root || !branches.length) return null;
+  const maxCount = Number(options.maxCount) > 0 ? Number(options.maxCount) : GRAPH_COMMIT_LIMIT;
+  const now = (options.now || gitGraphClock)();
+  const key = [canonical(root), branches.map((branch) => branch.name).join(','), String(maxCount)].join('|');
+  const hit = gitGraphCache.get(key);
+  if (hit && now - hit.at < GRAPH_CACHE_MS) return { ...hit.value, cached: true };
+  const run = options.exec || gitGraphExec;
+  let stdout;
+  try {
+    const result = await run('git', [
+      ...GRAPH_GIT_BASE, 'log', '--no-color', '--date=iso-strict', GRAPH_PRETTY,
+      ...branches.map((branch) => branch.name), '--max-count=' + maxCount,
+    ], { cwd: root, encoding: 'utf8', timeout: 8000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+    stdout = result && typeof result.stdout === 'string' ? result.stdout : '';
+  } catch {
+    return null;
+  }
+  const commits = parseGitLog(stdout);
+  const head = String(options.head || '');
+  if (head) for (const commit of commits) if (commit.hash.startsWith(head)) { commit.head = true; break; }
+  markOwnership(commits, branches);
+  const value = {
+    branches: branches.map(({ name, taskId, activity, tip, latest }) => ({ name, taskId, activity, tip: tip || '', latest: latest || null })),
+    branchCount: branches.length,
+    totalBranches: Number(plan.totalBranches) || branches.length,
+    truncated: !!plan.truncated,
+    commitCount: commits.length,
+    commitTruncated: commits.length >= maxCount,
+    maxCount,
+    head,
+    commits,
+    generatedAt: new Date(now).toISOString(),
+    cached: false,
+  };
+  gitGraphCache.set(key, { at: now, value });
+  for (const [cachedKey, entry] of gitGraphCache) {
+    if (now - entry.at >= GRAPH_CACHE_MS) gitGraphCache.delete(cachedKey);
+  }
+  return value;
+}
+
+// 「此刻在干活」一行：任务号 / 标题 / 状态 / 执行者 / 工作树 / 在干什么 / 租约。
+function decorateInFlight(rows, tickets, graph) {
+  const ticketById = new Map(toArray(tickets).map((ticket) => [ticket.id, ticket]));
+  const branchByName = new Map(toArray(graph?.branches).map((branch) => [branch.name, branch]));
+  return toArray(rows).filter((row) => row.active).map((row) => {
+    const ticket = ticketById.get(row.id);
+    const assignment = ticket?.assignment || {};
+    const graphed = branchByName.get(row.branch);
+    // 图谱窗口里没有这个分支的尖端时，退回工作树 HEAD（只有短哈希，没有标题）。
+    const latest = graphed?.latest
+      || (row.treeHead ? { subject: '', date: '', short: row.treeHead } : null);
+    return {
+      id: row.id,
+      title: row.title || ticket?.title || '',
+      status: ticket?.status || row.status,
+      workerId: assignment.workerId || '',
+      sessionLabel: assignment.sessionLabel || '',
+      worktree: row.worktree,
+      branch: row.branch,
+      worktreeRegistered: row.worktreeRegistered,
+      graphed: !!graphed,
+      latest,
+      lease: row.lease
+        ? { paths: row.lease.paths, expiresAt: row.lease.expiresAt, active: row.lease.expiresAt > Date.now() }
+        : null,
+    };
+  });
+}
+
+// 整块降级：任何一步失败都只把 gitGraph 置 null，project:read 照常返回。
+async function attachGitGraph(root, location, view) {
+  view.gitGraph = null;
+  view.inFlight = [];
+  try {
+    const control = await readControlBoard(root);
+    if (!control) return;
+    const rows = collectInFlight(control.records, control.leases, location.worktrees);
+    const mainTree = location.worktrees.find((tree) => tree.current) || location.worktrees[0];
+    const base = location.worktrees[0]?.branch || mainTree?.branch || 'main';
+    const plan = selectGraphBranches(rows, base);
+    let graph = null;
+    try { graph = await readGitGraph(root, plan, { head: mainTree?.head || '' }); }
+    catch { graph = null; }
+    view.gitGraph = graph;
+    view.inFlight = decorateInFlight(rows, view.tickets, graph);
+  } catch { /* 图谱是加分项，读不到就整块留空。 */ }
+}
+
 async function readProjectStatus(directory) {
   const location = await locateProject(directory);
   const { root } = location;
@@ -211,6 +521,7 @@ async function readProjectStatus(directory) {
   if (legacy?.isFile() && !current?.isFile()) {
     const view = await readLegacyProject(location);
     await describeWorktrees(view, view.tickets);
+    await attachGitGraph(root, location, view);
     return view;
   }
   const cli = cliPath();
@@ -249,7 +560,14 @@ async function readProjectStatus(directory) {
       .map(({ id, title, host, state, returnedAt }) => ({ id, title, host, state, returnedAt })),
   };
   await describeWorktrees(view, view.tickets);
+  await attachGitGraph(root, location, view);
   return view;
 }
 
-module.exports = { readProjectStatus, locateProject, samePath, cliPath, pmCliAvailable, readLegacyProject, projectTickets };
+module.exports = {
+  readProjectStatus, locateProject, samePath, cliPath, pmCliAvailable, readLegacyProject, projectTickets,
+  // T-076：图谱与在途智能体（只增不改，供渲染层与单测使用）
+  readGitGraph, selectGraphBranches, collectInFlight, decorateInFlight, parseGitLog,
+  setGitGraphDeps, resetGitGraphCache,
+  GRAPH_BRANCH_LIMIT, GRAPH_COMMIT_LIMIT, GRAPH_CACHE_MS,
+};

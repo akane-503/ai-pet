@@ -20,9 +20,43 @@ button:active { background: var(--panel-tint-strong); }
 #map-read { background: var(--line); border-color: var(--line); color: var(--color-surface); font-weight: 700; }
 #map-read:hover { color: var(--color-surface); background: color-mix(in srgb, var(--line) 88%, var(--color-ink)); box-shadow: var(--panel-shadow); }
 .meta { color: var(--panel-ink-soft); font-size: var(--font-size-xs); white-space: nowrap; }
-main { flex: 1; min-height: 0; display: flex; padding: 14px 16px 12px; }
+main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-3); padding: 14px 16px 12px; overflow-y: auto; overflow-x: hidden; }
 .hint { color: var(--panel-ink-soft); margin: 0; }
-#map-view { flex: 1; min-width: 0; }
+#map-view { flex: 1 1 360px; min-height: 300px; min-width: 0; }
+#live-view, #graph-view { flex: none; min-width: 0; max-width: 100%; }
+/* 新增两块：与思维导图区并存，不替换它。 */
+.sect { display: flex; flex-direction: column; gap: var(--space-2); max-width: 100%; }
+.sect-head { display: flex; align-items: center; gap: var(--space-2); }
+.sect-head h2 { margin: 0; font-size: var(--font-size-md); font-weight: 700; color: var(--panel-ink-strong); }
+.sect-head button { height: 26px; padding: 0 12px; }
+.sect-desc { margin: 0; color: var(--panel-ink-soft); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
+.graph-scroll { max-width: 100%; max-height: 420px; overflow: auto; background: var(--color-surface); border-radius: var(--radius-xl); box-shadow: var(--panel-shadow), inset 0 0 0 1px var(--panel-line); scrollbar-width: thin; scrollbar-color: var(--panel-line-strong) transparent; }
+.git-graph { display: block; }
+.ge { fill: none; stroke: color-mix(in srgb, var(--color-text) 34%, var(--color-surface)); stroke-width: 2; }
+.ge.ge-merge { stroke: color-mix(in srgb, var(--color-text) 60%, var(--color-surface)); stroke-dasharray: 5 4; }
+.gn { cursor: pointer; }
+.gn circle { fill: var(--color-surface); stroke: var(--color-text); stroke-width: 2; }
+.gn-merge circle { fill: var(--panel-tint); stroke: var(--color-primary); }
+.gn-task circle { stroke-width: 3; }
+.gn-task.t0 circle { stroke: var(--color-primary); }
+.gn-task.t1 circle { stroke: var(--color-ok); }
+.gn-task.t2 circle { stroke: var(--color-warn); }
+.gn-task.t3 circle { stroke: var(--color-danger); }
+.gn-task.t4 circle { stroke: var(--color-primary-soft); }
+.gn-task.t5 circle { stroke: var(--color-hint); }
+.gn-head circle { fill: var(--line); stroke: var(--line); stroke-width: 3; }
+.gn-label { font-size: var(--font-size-xs); fill: var(--panel-ink-soft); }
+.gn-task .gn-label { fill: var(--panel-ink); font-weight: 700; }
+.gn:focus-visible circle, .gn:hover circle { stroke-width: 4; }
+.gn:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
+.graph-inspect { margin: 0; color: var(--panel-ink-soft); font-size: var(--font-size-xs); min-height: 1.5em; overflow-wrap: anywhere; }
+.graph-copy { position: absolute; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
+.live-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.live-row { background: var(--color-surface); border: 1px solid var(--panel-line); border-radius: var(--radius-xl); padding: 9px 12px; box-shadow: var(--panel-shadow); }
+.live-top { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin: 0; }
+.live-title { font-weight: 700; color: var(--panel-ink); }
+.live-row p { margin: 3px 0; overflow-wrap: anywhere; }
+.live-row p.mm-sub { padding-left: 10px; color: var(--panel-ink-faint); font-size: var(--font-size-xs); }
 #map-view > .hint { margin: auto; text-align: center; max-width: 560px; line-height: 1.7; }
 .mm-wrap { display: flex; flex-direction: column; gap: var(--space-2); height: 100%; min-height: 0; }
 .mm-graph { position: relative; flex: 1; min-height: 0; max-width: 100%; background: var(--color-surface); border-radius: var(--radius-xl); overflow: auto; box-shadow: var(--panel-shadow), inset 0 0 0 1px var(--panel-line); scrollbar-width: thin; scrollbar-color: var(--panel-line-strong) transparent; }
@@ -88,6 +122,8 @@ main { flex: 1; min-height: 0; display: flex; padding: 14px 16px 12px; }
 </header>
 <main>
   <div id="map-view"><p class="hint">填项目目录后读取，或点「自动识别当前项目」。<br>决策者 → 工作线 → 执行，点节点展开该 agent 的任务、工作树、租约和最近报告。<br>与快捷面板共用最近使用的项目。只读，数据不出本机。</p></div>
+  <div id="live-view"></div>
+  <div id="graph-view"></div>
 </main>
 <script src="agentmap.js"></script>
 </body>
