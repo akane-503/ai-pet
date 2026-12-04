@@ -132,16 +132,32 @@
     for (const n of all) {
       const own = n === holder ? byNode.get('__stray__') : (byNode.get(n.data.id) || []);
       n.state = nodeStateOf(own, n.data);
-      n.el = agentsNodeEl(n, own, () => layout());
+      n.el = agentsNodeEl(n, own, () => layout(true));
     }
     for (const n of all) graph.append(n.el);
 
     const NODE_W = 280, COL_GAP = 76, SIB_GAP = 18;
-    function layout() {
-      for (const n of all) { n.w = n.el.offsetWidth; n.h = n.el.offsetHeight; }
+    // 量宽高会强制 reflow，所以只在必要时量一次：首次布局、节点展开/收起后、字体就绪后。
+    let measured = false;
+    function measure() {
+      for (const n of all) {
+        n.w = n.el.offsetWidth || NODE_W;
+        n.h = n.el.offsetHeight || 0;
+      }
+      measured = true;
+    }
+    function layout(remeasure) {
+      if (!measured || remeasure) measure();
       const depths = [...new Set(all.map((n) => n.depth))].sort((a, b) => a - b);
+      // 列宽取该层实测最大宽度：宽于 280px 的节点不再压到下一列。
+      const colW = new Map();
+      for (const d of depths) {
+        let widest = 0;
+        for (const n of all) if (n.depth === d && n.w > widest) widest = n.w;
+        colW.set(d, widest || NODE_W);
+      }
       let x = 12; const colX = new Map();
-      for (const d of depths) { colX.set(d, x); x += NODE_W + COL_GAP; }
+      for (const d of depths) { colX.set(d, x); x += colW.get(d) + COL_GAP; }
       let cursor = 12;
       const place = (n) => {
         if (!n.children.length) { n.cy = cursor + n.h / 2; cursor += n.h + SIB_GAP; return; }
@@ -158,7 +174,7 @@
       graph.style.height = cursor + 'px';
       svg.setAttribute('width', x); svg.setAttribute('height', cursor);
       svg.replaceChildren();
-      // 箭头指向执行方向；有任务在跑的连线流动、完成的连线实线变绿
+      // 箭头指向执行方向；有任务在跑的连线虚线、完成的连线实线变绿
       const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
       const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
       marker.setAttribute('id', 'mm-arrow'); marker.setAttribute('viewBox', '0 0 8 8');
@@ -169,7 +185,8 @@
       marker.append(arrowPath); defs.append(marker); svg.append(defs);
       for (const n of all) {
         if (!n.parent || !n.parent.el) continue;
-        const px = colX.get(n.parent.depth) + NODE_W, py = n.parent.cy;
+        // 起点用父节点实测宽度，终点用本列实测列宽，连线不会穿进节点里。
+        const px = colX.get(n.parent.depth) + (n.parent.w || colW.get(n.parent.depth)), py = n.parent.cy;
         const cx = colX.get(n.depth) - 3, cy = n.cy, mid = (px + cx) / 2;
         const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
         path.setAttribute('d', `M ${px} ${py} C ${mid} ${py}, ${mid} ${cy}, ${cx} ${cy}`);
@@ -187,7 +204,7 @@
     legend.append('图例 · ');
     legend.append(mmChip('👑 决策', 'role'), mmChip('🧭 工作线', 'role'), mmChip('⚡ 执行', 'role'));
     legend.append(mmChip('进行中', 'st-working'), mmChip('待验收', 'st-ready'), mmChip('已完成', 'st-done'), mmChip('阻塞', 'st-blocked'));
-    legend.append(` · 连线流动＝有任务在跑 · ${org.length || roots.length} 个节点 · ${tickets.length} 项任务 · 读取于 ${new Date().toLocaleTimeString()}`);
+    legend.append(` · 虚线＝有任务在跑 · ${org.length || roots.length} 个节点 · ${tickets.length} 项任务 · 读取于 ${new Date().toLocaleTimeString()}`);
     wrap.append(legend);
     return wrap;
   }
@@ -221,5 +238,5 @@
   try { $('#map-root').value = localStorage.getItem(agentsKey) || ''; } catch {}
   // 带着最近使用的项目自动出图；字体就绪后重排一次，避免测量偏差
   if ($('#map-root').value.trim()) renderMap();
-  document.fonts.ready.then(() => { if (lastLayout) lastLayout(); });
+  document.fonts.ready.then(() => { if (lastLayout) lastLayout(true); });
 })();
