@@ -469,7 +469,7 @@ test('project progress panel and module progress menu stay side by side', () => 
   vm.runInContext(source.slice(source.indexOf('function buildMenuTemplate('), source.indexOf('function updateTrayMenu(')), ctx);
   for (const menu of ['buildMenuTemplate()', 'petMenuTemplate()']) {
     const items = vm.runInContext(menu, ctx);
-    const project = items.find((m) => m.label === '📊 项目');
+    const project = items.find((m) => m.label === '项目');
     assert.ok(project, menu + ' 有项目子菜单');
     const labels = (project.submenu || []).map((m) => m.label || '');
     assert.ok(labels.includes('项目进度…'), menu);
@@ -1913,7 +1913,7 @@ test('flat transfer selection returns from a chosen session to tools and retains
 
 test('flat transfer opens from the pet menu without nesting tools in native submenus', () => {
   const source=fs.readFileSync(path.join(__dirname,'../src/main/main.js'),'utf8');
-  assert.match(source,/label: '🔁 转接到其他工具…', click: \(\) => openHandoffPicker\(\)/);
+  assert.match(source,/label: '转接到其他工具…', click: \(\) => openHandoffPicker\(\)/);
   assert.ok(!source.includes('function handoffMenu('));assert.ok(!source.includes('function sessionMenu('));
   const html=fs.readFileSync(path.join(__dirname,'../src/renderer/transfer.html'),'utf8');
   assert.match(html,/<details id="more">[\s\S]*DS 总结后接手/);
@@ -2273,7 +2273,7 @@ test('ZCode uses the live task index, and ignores archived chats and hidden user
 test('pet right-click drops the redundant launch item: double-click already opens the tool', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const ctx = vm.createContext({ ...capabilityStubs(true),
-    buildMenuTemplate: () => [{ id: 'launch-current', label: '🚀 打开 Codex' }, { id: 'launch-others', label: '🚀 打开其他…' }, { id: 'handoff', label: '🔁 转接到其他工具…' }, { id: 'headpat', label: '✋ 摸摸头' }, { id: 'notifications', label: '📨 消息记录' }, { label: '📊 项目', submenu: [] }, { label: '⚙️ 设置…' }],
+    buildMenuTemplate: () => [{ id: 'launch-current', label: '🚀 打开 Codex' }, { id: 'launch-others', label: '🚀 打开其他…' }, { id: 'handoff', label: '🔁 转接到其他工具…' }, { id: 'headpat', label: '✋ 摸摸头' }, { id: 'notifications', label: '📨 消息记录' }, { id: 'project-menu', label: '📊 项目', submenu: [] }, { id: 'settings', label: '⚙️ 设置…' }],
     handoffJob: null, lastHandoffJob: null, petWin: null,
     handoffAction: () => {}, sendPet: () => {}, launchCurrent: () => {},
   });
@@ -2335,28 +2335,28 @@ test('tray and right-click menus only list tools that exist locally, three dead 
   assert.equal(trayAbsent.some((m) => m.label === '🚀 打开其他…'), false, '没有可确认入口时不留空的「打开其他」子菜单');
   assert.equal(trayAbsent.some((m) => m.label === '🔁 转接到其他工具…'), false, '没有可转接的工具时不挂「转接」入口');
   assert.equal(petAbsent.some((m) => String(m.label || '').startsWith('🚀') || m.label === '🔁 转接到其他工具…'), false, '右键同样不出现死入口');
-  // 改前：三个入口无条件占行，托盘顶层 26 行（22 功能项 + 4 分隔线）；改后本机没有工具时 23 行（19 功能项）。
-  assert.equal(trayAbsent.length, 23, '工具全缺失时托盘顶层行数（改前同场景为 26）');
-  assert.equal(rows(trayAbsent), 19, '工具全缺失时托盘功能项数（改前同场景为 22）');
-  assert.equal(petAbsent.length, 6, '工具全缺失时右键 6 行（改前同场景为 7：空的「打开其他」占一行）');
+  // 最早三个入口无条件占行，托盘顶层 26 行（22 功能项 + 4 分隔线）；入口按存在性挂载后 23 行（19 功能项）；外观与开关收进子菜单后 12 行（10 功能项）。
+  assert.equal(trayAbsent.length, 12, '工具全缺失时托盘顶层行数（改前同场景为 26；外观与开关收进子菜单前为 23）');
+  assert.equal(rows(trayAbsent), 10, '工具全缺失时托盘功能项数（改前同场景为 22；外观与开关收进子菜单前为 19，收进去的 10 行见外观子菜单）');
+  assert.equal(petAbsent.length, 5, '工具全缺失时右键 5 行（改前同场景为 7：空的「打开其他」占一行；其后为 6，多出的首行是悬空分隔线）');
 
   currentAvailable = true;
   const trayPresent = vm.runInContext('buildMenuTemplate()', ctx);
-  assert.equal(trayPresent.length - trayAbsent.length, 3, '装了工具后托盘多出的正是 打开当前/打开其他/转接 三行');
-  const current = trayPresent.find((m) => m.label === '🚀 打开 Codex');
+  assert.equal(trayPresent.length - trayAbsent.length, 4, '装了工具后托盘多出 打开当前/打开其他/转接 三行，外加工具组与前一组之间的 1 条分隔线（工具缺失时该组为空、不占位）');
+  const current = trayPresent.find((m) => m.label === '打开 Codex');
   assert.ok(current, '当前角色的入口带工具名');
   current.click(); assert.deepEqual(launches, ['current'], '「打开当前工具」点击仍走 launchCurrent');
-  const others = trayPresent.find((m) => m.label === '🚀 打开其他…');
+  const others = trayPresent.find((m) => m.label === '打开其他…');
   assert.deepEqual(others.submenu.map((m) => m.label), ['Codex', 'Claude Code'], '「打开其他」子菜单逐个列出本机存在的工具');
   others.submenu[1].click(); assert.deepEqual(launches, ['current', 'claude'], '子菜单点击启动对应工具');
-  const handoff = trayPresent.find((m) => m.label === '🔁 转接到其他工具…');
+  const handoff = trayPresent.find((m) => m.label === '转接到其他工具…');
   handoff.click(); assert.equal(pickers.length, 1, '「转接」点击仍打开转接面板');
   const trayHeadpat = trayPresent.find((m) => m.id === 'headpat');
   trayHeadpat.click(); assert.deepEqual(cmds, ['headpat'], '保留入口点击行为在册：摸摸头');
   const trayMsg = trayPresent.find((m) => m.id === 'notifications');
-  assert.match(trayMsg.label, /📨 消息记录/);
+  assert.match(trayMsg.label, /消息记录/);
   trayMsg.click(); assert.deepEqual(opened, ['notifications'], '保留入口点击行为在册：消息记录进设置的通知页');
-  assert.equal(rows(trayPresent), 22, '工具齐全时托盘功能项数（改前改后一致）');
+  assert.equal(rows(trayPresent), 13, '工具齐全时托盘功能项数（外观与开关收进子菜单前为 22；少掉的 9 行是外观 10 行并成 1 行）');
 
   const petPresent = vm.runInContext('petMenuTemplate()', ctx);
   assert.ok(petPresent.some((m) => m.id === 'launch-others'), '右键保留「打开其他」');
@@ -2404,7 +2404,7 @@ test('character submenu follows tool availability: absent characters vanish, aut
     handoffAction: () => {},
   });
   const slice = source.slice(source.indexOf('function buildMenuTemplate('), source.indexOf('function updateTrayMenu('));
-  const charMenu = (ctx) => Array.from(vm.runInContext('buildMenuTemplate().find(m => m.label === "🎭 角色").submenu.map(m => ({ label: m.label, checked: m.checked }))', ctx)); // Array.from 拷出宿主数组，跨 realm 的 deepStrictEqual 才成立
+  const charMenu = (ctx) => Array.from(vm.runInContext('buildMenuTemplate().find(m => m.id === "appearance").submenu.find(m => m.id === "character").submenu.map(m => ({ label: m.label, checked: m.checked }))', ctx)); // Array.from 拷出宿主数组，跨 realm 的 deepStrictEqual 才成立
   // 选中角色被隐藏：菜单不再出现 Kimi 娘/豆包，自动与存在角色保留，动态角色保持现状
   const ctx = mk('kimi');
   vm.runInContext(slice, ctx);
@@ -2428,7 +2428,7 @@ test('character submenu follows tool availability: absent characters vanish, aut
   assert.equal(rows2.find((r) => r.label === 'Grok 娘 · xAI').checked, true, '存在角色保留且正常勾选');
   assert.equal(ctx2.config.data.appearance.character, 'grok', '选中的角色存在时不改配置');
   assert.deepEqual(saves, ['kimi'], '存在选中不触发保存');
-  vm.runInContext('buildMenuTemplate().find(m => m.label === "🎭 角色").submenu.find(m => m.label === "Grok 娘 · xAI").click()', ctx2);
+  vm.runInContext('buildMenuTemplate().find(m => m.id === "appearance").submenu.find(m => m.id === "character").submenu.find(m => m.label === "Grok 娘 · xAI").click()', ctx2);
   assert.deepEqual(picks, ['grok'], '存在角色点击行为在册');
 });
 
@@ -6612,4 +6612,158 @@ test('MiniMax provider registers its type meta and default M Plan source', () =>
   assert.equal(seeded.baseUrl, 'https://www.minimax.cn');
   assert.equal(seeded.character, 'minimax');
   assert.equal(seeded.warnPercent, 90);
+});
+
+// ---- T-093 追加：菜单收敛与风格一致性断言（只追加，不改写既有断言） ----
+
+function t093MenuContext(overrides = {}) {
+  const tools = overrides.tools !== undefined ? overrides.tools : ['codex', 'claude'];
+  return vm.createContext({
+    canUseHandoff: () => overrides.canHandoff !== false,
+    canUsePm: () => overrides.canPm !== false,
+    config: { data: { appearance: { character: 'auto', scale: 1, sound: 'off', peakMode: 'default', bubbleOn: true, quipsOn: true, alwaysOnTop: true, snapScreen: true, snapWindows: false }, autostart: false }, saveSoon: () => {} },
+    state: { data: { notifications: [] } },
+    teamPulse: overrides.pulse || { total: 0, label: '' },
+    quotaReminderCount: () => (overrides.quotaUnread || 0),
+    allCharacters: () => [],
+    setAppearance: () => {},
+    launcher: { resolve: () => ({ label: 'Codex' }), menuAvailable: () => tools.length > 0 },
+    CHARACTERS: [], agents: () => [], portraitOnly: () => false,
+    currentCharacter: null, resolveCharacter: () => 'codex', launchCharacterFor: (id) => id,
+    launchCfg: () => ({}),
+    launchCurrent: () => {}, launchFor: () => {},
+    launchTargets: () => tools.map((id) => ({ id, spec: { label: id === 'codex' ? 'Codex' : 'Claude Code' } })),
+    openHandoffPicker: () => {}, refreshAll: () => {}, sendPet: () => {}, openSettings: () => {},
+    winsnap: { available: () => false }, setAutostart: () => {},
+    petWin: { isVisible: () => true }, setPetVisible: () => {},
+    openProjectPanel: () => {}, openModuleTree: () => {}, pushData: () => {},
+    app: { quit: () => {} },
+    handoffJob: overrides.handoffJob || null, lastHandoffJob: null, handoffAction: () => {},
+    currentHandoffSource: () => null,
+  });
+}
+const t093Slice = (src) => src.slice(src.indexOf('function buildMenuTemplate('), src.indexOf('function updateTrayMenu('));
+const t093Emoji = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+function t093Leaves(items) {
+  return items.reduce((acc, m) => {
+    if (!m || m.type === 'separator') return acc;
+    if (m.submenu) return acc.concat(t093Leaves(m.submenu));
+    return acc.concat([m]);
+  }, []);
+}
+function t093SeparatorIssues(items) {
+  let leading = false, consecutive = false;
+  for (let i = 0; i < items.length; i++) {
+    const sep = items[i] && items[i].type === 'separator';
+    if (sep && i === 0) leading = true;
+    if (sep && i > 0 && items[i - 1] && items[i - 1].type === 'separator') consecutive = true;
+  }
+  return { leading, consecutive };
+}
+
+test('T-093 菜单无悬空分隔线：首元素非 separator 且无连续 separator', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const slice = t093Slice(src);
+  const combos = [
+    { name: '全关', canHandoff: false, canPm: false, tools: [] },
+    { name: '能力开无工具', canHandoff: true, canPm: true, tools: [] },
+    { name: '全开带工具带提醒', canHandoff: true, canPm: true, tools: ['codex', 'claude'], pulse: { total: 23, label: '21 项等你确认 · 2 项卡住' }, quotaUnread: 3 },
+  ];
+  for (const combo of combos) {
+    const ctx = t093MenuContext(combo);
+    vm.runInContext(slice, ctx);
+    for (const expr of ['buildMenuTemplate()', 'petMenuTemplate()']) {
+      const { leading, consecutive } = t093SeparatorIssues(vm.runInContext(expr, ctx));
+      assert.equal(leading, false, combo.name + ' ' + expr + ' 首元素不得是分隔线');
+      assert.equal(consecutive, false, combo.name + ' ' + expr + ' 不得有连续分隔线');
+    }
+  }
+});
+
+test('T-093 菜单收敛不丢条目：可点击叶子数与基线 buildMenuTemplate 一致', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const baseline = require('node:child_process').execFileSync('git', ['show', '36fdc41:src/main/main.js'], { cwd: path.join(__dirname, '..'), encoding: 'utf8' });
+  const combos = [
+    { name: '全关', canHandoff: false, canPm: false, tools: [] },
+    { name: '能力开无工具', canHandoff: true, canPm: true, tools: [] },
+    { name: '全开带工具', canHandoff: true, canPm: true, tools: ['codex', 'claude'] },
+  ];
+  for (const combo of combos) {
+    const nowCtx = t093MenuContext(combo);
+    vm.runInContext(t093Slice(src), nowCtx);
+    const thenCtx = t093MenuContext(combo);
+    vm.runInContext(t093Slice(baseline), thenCtx);
+    const now = t093Leaves(vm.runInContext('buildMenuTemplate()', nowCtx));
+    const then = t093Leaves(vm.runInContext('buildMenuTemplate()', thenCtx));
+    assert.equal(now.length, then.length, combo.name + ' 改动前后可点击叶子数一致（基线 ' + then.length + '）');
+  }
+});
+
+test('T-093 既有 id 全在：按能力出现在托盘', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const ctx = t093MenuContext({ canHandoff: true, canPm: true, tools: ['codex', 'claude'], pulse: { total: 23, label: '21 项等你确认 · 2 项卡住' }, quotaUnread: 3 });
+  vm.runInContext(t093Slice(src), ctx);
+  const ids = vm.runInContext('buildMenuTemplate().map(m => m.id)', ctx);
+  for (const id of ['launch-current', 'launch-others', 'handoff', 'headpat', 'notifications', 'team-confirm', 'quota-reminder']) {
+    assert.ok(ids.includes(id), '托盘含既有 id ' + id);
+  }
+});
+
+test('T-093 右键菜单按 id 挑设置/项目，不再按 label 字符串匹配', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const slice = t093Slice(src);
+  const onCtx = t093MenuContext({ canHandoff: true, canPm: true, tools: ['codex', 'claude'] });
+  vm.runInContext(slice, onCtx);
+  const petOn = vm.runInContext('petMenuTemplate()', onCtx);
+  assert.ok(petOn.some((m) => m.id === 'settings'), '能力开时右键含设置');
+  assert.ok(petOn.some((m) => m.id === 'project-menu'), '能力开时右键含项目');
+  const offCtx = t093MenuContext({ canHandoff: false, canPm: false, tools: [] });
+  vm.runInContext(slice, offCtx);
+  const petOff = vm.runInContext('petMenuTemplate()', offCtx);
+  assert.ok(petOff.some((m) => m.id === 'settings'), '能力关时右键仍含设置');
+  assert.equal(petOff.some((m) => m.id === 'project-menu'), false, '能力关时右键不含项目');
+  const petSrc = src.slice(src.indexOf('function petMenuTemplate('), src.indexOf('function updateTrayMenu('));
+  assert.doesNotMatch(petSrc, /m\.label\s*===\s*'📊 项目'/, '不再按 📊 项目 label 挑条目');
+  assert.doesNotMatch(petSrc, /m\.label\s*===\s*'⚙️ 设置…'/, '不再按 ⚙️ 设置… label 挑条目');
+});
+
+test('T-093 常规菜单条目无装饰性 emoji（额度/待办提醒语义符号除外）', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const ctx = t093MenuContext({ canHandoff: true, canPm: true, tools: ['codex', 'claude'] });
+  vm.runInContext(t093Slice(src), ctx);
+  for (const expr of ['buildMenuTemplate()', 'petMenuTemplate()']) {
+    const bad = t093Leaves(vm.runInContext(expr, ctx)).filter((m) => !['team-confirm', 'quota-reminder'].includes(m.id) && t093Emoji.test(m.label || ''));
+    assert.deepEqual(bad.map((m) => m.label), [], expr + ' 常规条目不得带 emoji');
+  }
+});
+
+test('T-093 外观子菜单与快捷动作点击仍触发原副作用', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const ctx = t093MenuContext({ canHandoff: true, canPm: true, tools: ['codex', 'claude'] });
+  const appearances = [], autostarts = [], refreshes = [], cmds = [];
+  ctx.setAppearance = (patch) => appearances.push(patch);
+  ctx.setAutostart = (v) => autostarts.push(v);
+  ctx.refreshAll = (o) => refreshes.push(o && o.reason);
+  ctx.sendPet = (ch, p) => cmds.push(p && p.name);
+  vm.runInContext(t093Slice(src), ctx);
+  const app = vm.runInContext('buildMenuTemplate().find(m => m.id === "appearance")', ctx);
+  assert.ok(app && app.submenu, '外观与开关子菜单存在');
+  const byId = (id) => app.submenu.find((m) => m.id === id);
+  byId('scale').submenu.find((m) => m.label === '150%').click();
+  assert.deepEqual({ ...appearances.at(-1) }, { scale: 1.5 }, '大小点击走 setAppearance scale');
+  byId('sound').submenu.find((m) => m.label === '小黄鸭').click();
+  assert.deepEqual({ ...appearances.at(-1) }, { sound: 'duck' }, '音效点击走 setAppearance sound');
+  byId('peak-mode').submenu.find((m) => m.label === '关闭').click();
+  assert.deepEqual({ ...appearances.at(-1) }, { peakMode: 'off' }, '峰谷文案点击走 setAppearance peakMode');
+  byId('bubble-on').click({ checked: true });
+  assert.deepEqual({ ...appearances.at(-1) }, { bubbleOn: true }, '启用气泡点击走 setAppearance bubbleOn');
+  byId('autostart').click({ checked: true });
+  assert.deepEqual(autostarts.at(-1), true, '开机自启点击走 setAutostart');
+  const tray = vm.runInContext('buildMenuTemplate()', ctx);
+  tray.find((m) => m.label === '刷新额度').click();
+  assert.deepEqual(refreshes, ['menu'], '刷新额度仍走 refreshAll(force,menu)');
+  tray.find((m) => m.label === '显示气泡').click();
+  assert.deepEqual(cmds.at(-1), 'bubble', '显示气泡仍走 sendPet bubble');
+  tray.find((m) => m.label === '随便说句话').click();
+  assert.deepEqual(cmds.at(-1), 'random', '随便说句话仍走 sendPet random');
 });
