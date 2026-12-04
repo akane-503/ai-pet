@@ -188,6 +188,28 @@ function clearProjectStatusCache() {
   gitGraphCache.clear();
 }
 
+// 极简信号量：per-tree git 同时最多 TREE_GIT_CONCURRENCY 条，
+// 避免一次 Promise.all 把进程表拉满（本仓 130+ 棵 × 2 条）。
+let treeSlots = 0;
+const treeSlotQueue = [];
+
+function releaseTreeSlot() {
+  treeSlots -= 1;
+  const next = treeSlotQueue.shift();
+  if (next) next();
+}
+
+function withTreeSlot(run) {
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      treeSlots += 1;
+      Promise.resolve().then(run).then(resolve, reject).then(releaseTreeSlot, releaseTreeSlot);
+    };
+    if (treeSlots < TREE_GIT_CONCURRENCY) start();
+    else treeSlotQueue.push(start);
+  });
+}
+
 /** 引用路径的缓存键：与 samePath 同一套 canonical 归一化，再小写（Windows 上路径不分大小写）。 */
 function wantedKey(value) {
   const text = typeof value === 'string' ? value.trim() : '';
@@ -238,9 +260,9 @@ function wantedWorktreeKeys(location, tickets, rows) {
 async function readTreeFacts(treePath, now = treeClock()) {
   const key = wantedKey(treePath);
   const opts = { ...TREE_GIT_OPTS, cwd: treePath };
-  const readHead = () => treeExec('git', [...TREE_GIT_BASE, 'rev-parse', '--short', 'HEAD'], opts)
+  const readHead = () => withTreeSlot(() => treeExec('git', [...TREE_GIT_BASE, 'rev-parse', '--short', 'HEAD'], opts))
     .then((r) => r.stdout.trim()).catch(() => '');
-  const readDirty = () => treeExec('git', [...TREE_GIT_BASE, 'status', '--porcelain', '-z'], opts)
+  const readDirty = () => withTreeSlot(() => treeExec('git', [...TREE_GIT_BASE, 'status', '--porcelain', '-z'], opts))
     .then((r) => r.stdout.split('\0').filter(Boolean).length).catch(() => -1);
   const headEntry = treeCacheRead(treeHeadCache, key, now);
   const dirtyEntry = treeCacheRead(treeDirtyCache, key, now);
