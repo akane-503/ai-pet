@@ -1197,6 +1197,14 @@ function openSettings(tab) {
   settingsWin.setMenu(null);
   settingsWin.loadFile(path.join(ROOT, 'src', 'renderer', 'settings.html'), { hash: tab || 'tools' });
   settingsWin.on('closed', () => { settingsWin = null; });
+  // 关窗流程：拦下关闭请求，交给渲染进程按脏态决定（干净直接关 / 脏态三选一）。
+  // 应用退出（quitting 已置位）和带放行标记的请求不拦，直接关；系统关机走退出路径同样放行。
+  settingsWin.on('close', (e) => {
+    if (quitting || settingsWin.__closeAllowed) { settingsWin.__closeAllowed = false; return; }
+    e.preventDefault();
+    if (settingsWin.webContents.isLoading()) { settingsWin.__closeAllowed = true; settingsWin.close(); return; }
+    settingsWin.webContents.send('settings:close-request');
+  });
   settingsWin.webContents.on('before-input-event', (e, input) => { if (input.key === 'F12' && input.type === 'keyDown') settingsWin.webContents.toggleDevTools(); });
   settingsWin.webContents.once('did-finish-load', () => pushData());
 }
@@ -3628,6 +3636,12 @@ ipcMain.handle('project:lock', (e, payload) => {
 });
 ipcMain.on('cmd:pet', (e, c) => sendPet('cmd', c));
 ipcMain.on('open-settings', (e, tab) => openSettings(tab));
+// 渲染进程走完三选一（干净 / 保存 / 放弃）后带放行标记请求真正关闭。
+ipcMain.on('settings:close-confirm', (e) => {
+  if (!settingsWin || settingsWin.isDestroyed() || e.sender !== settingsWin.webContents) return;
+  settingsWin.__closeAllowed = true;
+  settingsWin.close();
+});
 ipcMain.on('open-agent-map', () => openAgentMap());
 ipcMain.on('launch', (e, id) => {
   const fromSettings = settingsWin && !settingsWin.isDestroyed() && e.sender === settingsWin.webContents;

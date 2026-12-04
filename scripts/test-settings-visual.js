@@ -518,6 +518,8 @@ function advancedBlock(tabId) {
 function runSaveModel({ cfg, baseline, invoke } = {}) {
   const saveMsg = { textContent: '', dataset: {} };
   const beforeUnload = [];
+  const closeRequest = [];
+  const sent = [];
   const calls = [];
   const timers = [];
   const renders = { components: 0, providers: 0, appearance: 0, notify: 0, launch: 0, environment: 0 };
@@ -534,7 +536,11 @@ function runSaveModel({ cfg, baseline, invoke } = {}) {
     renderEnvironment: () => { renders.environment += 1; },
     document: { createElement: () => { throw new Error('askUnsaved 不应在测试里真弹框'); }, body: { appendChild() {} } },
     window: {
-      pet: { invoke: async (name, patch) => { calls.push({ name, patch }); return invoke ? invoke(name, patch) : null; } },
+      pet: {
+        invoke: async (name, patch) => { calls.push({ name, patch }); return invoke ? invoke(name, patch) : null; },
+        on: (ch, fn) => { if (ch === 'settings:close-request') closeRequest.push(fn); return () => {}; },
+        send: (ch, payload) => { sent.push({ ch, payload }); },
+      },
       addEventListener: (type, fn) => { if (type === 'beforeunload') beforeUnload.push(fn); },
     },
     setTimeout: (fn, ms) => { const t = { fn, ms, cancelled: false }; timers.push(t); return t; },
@@ -542,7 +548,7 @@ function runSaveModel({ cfg, baseline, invoke } = {}) {
   };
   vm.createContext(sandbox);
   vm.runInContext(slice(CONFIGDIFF_START, SAVE_START) + slice(SAVE_START, SAVE_END), sandbox, { filename: 'settings.js#save-model' });
-  return { sandbox, saveMsg, beforeUnload, calls, timers, renders };
+  return { sandbox, saveMsg, beforeUnload, closeRequest, sent, calls, timers, renders };
 }
 const fireTimers = (timers) => { for (const t of timers.filter((x) => !x.cancelled)) t.fn(); };
 
@@ -651,21 +657,47 @@ test('两个偷存按钮的源码里不再调 persistSettings()', () => {
   assert.equal((settingsJs.match(/await persistSettings\(\)/g) || []).length, 2);
 });
 
-/* ---------- E3 关窗拦截 ---------- */
+/* ---------- E3 关窗拦截（新契约：主进程拦 close → 渲染端按脏态决定） ---------- */
 
-test('脏态下 beforeunload 会 preventDefault；干净态不会', () => {
-  const { sandbox, beforeUnload } = runSaveModel({ cfg: { notify: {} }, baseline: { notify: {} } });
-  assert.equal(beforeUnload.length, 1, '必须注册 beforeunload');
+test('关窗新契约：不再靠 beforeunload 静默拦关窗', () => {
+  const { beforeUnload, closeRequest } = runSaveModel({ cfg: { notify: {} }, baseline: { notify: {} } });
+  assert.equal(beforeUnload.length, 0, 'beforeunload 必须移除（Electron 里 preventDefault 会静默取消关闭）');
+  assert.equal(closeRequest.length, 1, '必须注册 settings:close-request 监听');
+});
 
-  const clean = { prevented: false, returnValue: undefined, preventDefault() { this.prevented = true; } };
-  beforeUnload[0](clean);
-  assert.equal(clean.prevented, false, '干净态不该拦关窗');
+test('关窗新契约：干净态收到关闭请求直接放行', async () => {
+  const { closeRequest, sent } = runSaveModel({ cfg: { notify: {} }, baseline: { notify: {} } });
+  await closeRequest[0]();
+  assert.deepEqual(sent.map((s) => s.ch), ['settings:close-confirm']);
+});
 
-  sandbox.markDirty();
-  const dirtyEvt = { prevented: false, returnValue: undefined, preventDefault() { this.prevented = true; } };
-  beforeUnload[0](dirtyEvt);
-  assert.equal(dirtyEvt.prevented, true, '脏态必须拦关窗');
-  assert.match(String(dirtyEvt.returnValue), /未保存/);
+test('关窗新契约：脏态弹三选一——取消不放行、放弃与先保存都放行', async () => {
+  // 取消：留在设置页，不发关闭确认
+  const cancel = runSaveModel({ cfg: { notify: { toast: true } }, baseline: { notify: { toast: false } } });
+  cancel.sandbox.markDirty();
+  cancel.sandbox.askUnsaved = async () => 'cancel';
+  await cancel.closeRequest[0]();
+  assert.equal(cancel.sent.length, 0, '取消不得发关闭确认');
+
+  // 放弃更改：直接放行，不写盘
+  const discard = runSaveModel({ cfg: { notify: { toast: true } }, baseline: { notify: { toast: false } } });
+  discard.sandbox.markDirty();
+  discard.sandbox.askUnsaved = async () => 'discard';
+  await discard.closeRequest[0]();
+  assert.deepEqual(discard.sent.map((s) => s.ch), ['settings:close-confirm']);
+  assert.equal(discard.calls.length, 0, '放弃更改不得写盘');
+
+  // 先保存：先写盘再放行
+  const save = runSaveModel({
+    cfg: { notify: { toast: true } }, baseline: { notify: { toast: false } },
+    invoke: (name, patch) => ({ notify: { toast: true } }),
+  });
+  save.sandbox.markDirty();
+  save.sandbox.askUnsaved = async () => 'save';
+  await save.closeRequest[0]();
+  assert.deepEqual(save.sent.map((s) => s.ch), ['settings:close-confirm']);
+  assert.deepEqual(save.calls.map((c) => c.name), ['config:set'], '先保存必须真的写盘');
+  assert.equal(save.saveMsg.dataset.state, 'ok', '先保存成功后进入已保存态');
 });
 
 /* ---------- E4 向导不覆盖 ---------- */

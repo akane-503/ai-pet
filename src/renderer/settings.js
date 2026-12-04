@@ -55,12 +55,18 @@
     renderAppearance(); renderNotify(); renderLaunch(); renderEnvironment();
     return cfg;
   }
-  // 关窗 / 离开前拦未保存改动：脏态才拦，干净态不拦。
-  window.addEventListener('beforeunload', (e) => {
-    if (!dirty) return;
-    e.preventDefault();
-    e.returnValue = '设置里有未保存的更改，确定关闭吗？';
-    return e.returnValue;
+  // 关窗流程：主进程在 close 事件里拦下请求并发 settings:close-request 到这里；
+  // 这里按脏态决定——干净直接确认关闭，脏态走三选一（先保存 / 放弃更改 / 取消）。
+  // 不再用 beforeunload 的 preventDefault：Electron 里那会静默取消关闭，用户没有任何出路。
+  window.pet.on('settings:close-request', async () => {
+    try {
+      const choice = await resolveUnsaved('关闭窗口会丢失设置页里尚未保存的更改。', askUnsaved);
+      if (choice === 'cancel') return; // 取消：留在设置页
+    } catch (e) {
+      setSaveState('error', '保存失败：' + e.message); // 先保存失败：不关窗，留在设置页
+      return;
+    }
+    window.pet.send('settings:close-confirm');
   });
   // 未保存改动与别的动作冲突时让用户三选一：先保存 / 放弃更改 / 取消。
   function askUnsaved(what) {

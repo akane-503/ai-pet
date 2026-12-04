@@ -6811,3 +6811,85 @@ test('T-095 refresh entries pass force; polling and auto paths do not', () => {
   assert.ok(agentJs.includes("if (project) { $('#map-root').value = project; renderMap(); }"), '自动识别不传 force');
   assert.ok(agentJs.includes("if ($('#map-root').value.trim()) renderMap();"), '首次自动出图不传 force');
 });
+
+test('T-097 设置关窗：主进程拦 close，quitting / 放行标记才放行', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const start = source.indexOf("settingsWin.on('close', (e) => {");
+  const end = source.indexOf("settingsWin.webContents.on('before-input-event'", start);
+  assert.ok(start >= 0 && end > start, '找不到设置窗口 close 拦截处理');
+
+  const sent = [];
+  const closed = [];
+  const ctx = vm.createContext({
+    quitting: false,
+    settingsWin: {
+      __closeAllowed: false,
+      webContents: { isLoading: () => false, send: (ch) => sent.push(ch) },
+      close: () => closed.push('close'),
+    },
+  });
+  let closeHandler = null;
+  ctx.settingsWin.on = (ev, fn) => { if (ev === 'close') closeHandler = fn; };
+  vm.runInContext(source.slice(start, end), ctx);
+  assert.ok(closeHandler, 'close 拦截已注册');
+
+  const evt = () => ({ prevented: false, preventDefault() { this.prevented = true; } });
+  // 非放行且非退出：拦下并通知渲染进程
+  const e1 = evt();
+  closeHandler(e1);
+  assert.equal(e1.prevented, true, '首次 close 必须拦下');
+  assert.deepEqual(sent, ['settings:close-request'], '拦下后要通知渲染进程');
+  assert.equal(closed.length, 0, '拦下时不得真正关闭');
+
+  // 应用退出：quitting 置位直接放行，不弹窗不卡退出
+  ctx.quitting = true;
+  const e2 = evt();
+  closeHandler(e2);
+  assert.equal(e2.prevented, false, '应用退出必须放行');
+  ctx.quitting = false;
+
+  // 带放行标记：直接放行并复位标记
+  ctx.settingsWin.__closeAllowed = true;
+  const e3 = evt();
+  closeHandler(e3);
+  assert.equal(e3.prevented, false, '带放行标记必须放行');
+  assert.equal(ctx.settingsWin.__closeAllowed, false, '放行后要复位标记');
+});
+
+test('T-097 设置关窗：settings:close-confirm 只接受设置窗口，放行后 close', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const start = source.indexOf("ipcMain.on('settings:close-confirm', (e) => {");
+  const end = source.indexOf("ipcMain.on('open-agent-map'", start);
+  assert.ok(start >= 0 && end > start, '找不到 settings:close-confirm 处理');
+
+  const closed = [];
+  const settingsWin = {
+    __closeAllowed: false,
+    isDestroyed: () => false,
+    webContents: { id: 'settings' },
+    close: () => closed.push('close'),
+  };
+  let handler = null;
+  const ctx = vm.createContext({
+    settingsWin,
+    ipcMain: { on: (ch, fn) => { if (ch === 'settings:close-confirm') handler = fn; } },
+  });
+  vm.runInContext(source.slice(start, end), ctx);
+  assert.ok(handler, 'handler 已注册');
+
+  // 正确 sender：放行并 close
+  handler({ sender: settingsWin.webContents });
+  assert.equal(settingsWin.__closeAllowed, true, '正确 sender 要放行');
+  assert.deepEqual(closed, ['close']);
+
+  // 非设置窗口 sender：忽略
+  settingsWin.__closeAllowed = false;
+  handler({ sender: { id: 'other' } });
+  assert.equal(settingsWin.__closeAllowed, false, '非设置窗口不得放行');
+  assert.equal(closed.length, 1, '非设置窗口不得重复 close');
+
+  // 窗口已销毁：忽略
+  ctx.settingsWin = null;
+  handler({ sender: { id: 'settings' } });
+  assert.equal(closed.length, 1, '窗口已销毁不得 close');
+});
