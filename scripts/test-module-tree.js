@@ -1052,3 +1052,533 @@ test('T-072 头像按显示尺寸走分档，未接分档解析器时回退原�
   t072vm.runInContext(t072ViewSource, bare);
   assert.equal(srcOf(bare, worker('zcode')), 'file:///D:/app/assets/characters/zcode.png', '没有分档解析器时用原图');
 });
+
+/* ---------- T-088 轮询零无用功、按钮降权与卡片语义（追加，不改动上面任何断言） ---------- */
+function t088Connected(node, host) {
+  let cur = node;
+  while (cur) {
+    if (cur === host) return true;
+    cur = cur.parentNode;
+  }
+  return false;
+}
+
+// 在 T-072 的节点模型上再套一层计数：src 赋值（区分游离 / 已入文档）与文本、取值写入。
+function t088Element(tag, counters, hostRef) {
+  const node = t072Element(tag);
+  // T-072 的节点模型没有 childElementCount（浏览器里数的是元素子节点）。workerCard 靠它
+  // 判断要不要挂「打开日志 / 工作树」，缺了它按钮在测试里永远进不了树。只在 T-088 这层补。
+  Object.defineProperty(node, 'childElementCount', {
+    configurable: true,
+    get() { return this.childNodes.filter((kid) => kid.nodeType === 1).length; },
+  });
+  const desc = Object.getOwnPropertyDescriptor(node, 'src');
+  Object.defineProperty(node, 'src', {
+    configurable: true,
+    get() { return desc.get.call(this); },
+    set(value) {
+      counters.srcWrites += 1;
+      if (t088Connected(node, hostRef())) counters.connectedSrc += 1;
+      else counters.detachedSrc += 1;
+      desc.set.call(this, value);
+    },
+  });
+  return node;
+}
+
+function t088CountText(node, counters) {
+  const desc = Object.getOwnPropertyDescriptor(node, 'textContent');
+  Object.defineProperty(node, 'textContent', {
+    configurable: true,
+    get() { return desc.get.call(this); },
+    set(value) { counters.sourceTextWrites += 1; desc.set.call(this, value); },
+  });
+}
+
+function t088CountValue(node, counters) {
+  let store = '';
+  Object.defineProperty(node, 'value', {
+    configurable: true,
+    get() { return store; },
+    set(value) { counters.rootValueWrites += 1; store = String(value); },
+  });
+}
+
+function t088Harness(config) {
+  const cfg = config || {};
+  const counters = { elements: 0, texts: 0, srcWrites: 0, detachedSrc: 0, connectedSrc: 0, renders: 0, sourceTextWrites: 0, rootValueWrites: 0 };
+  const nodes = new Map();
+  const hostRef = { current: null };
+  const document = {
+    hidden: false,
+    activeElement: null,
+    createElement: (tag) => { counters.elements += 1; return t088Element(tag, counters, () => hostRef.current); },
+    createTextNode: (value) => { counters.texts += 1; return t072Text(value); },
+    querySelector(selector) {
+      if (!nodes.has(selector)) {
+        const node = t088Element('div', counters, () => hostRef.current);
+        if (selector === '#source') t088CountText(node, counters);
+        if (selector === '#root') t088CountValue(node, counters);
+        if (selector === '#notice') node.hidden = true; // 页面里 <p id="notice" hidden>
+        nodes.set(selector, node);
+      }
+      return nodes.get(selector);
+    },
+  };
+  const store = new Map();
+  const listeners = {};
+  let poll = null;
+  let reads = 0;
+  const context = {
+    document,
+    devicePixelRatio: 1,
+    localStorage: {
+      getItem: (key) => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => { store.set(key, String(value)); },
+    },
+    setInterval: (handler) => { poll = handler; return 1; },
+    clearInterval: () => {},
+    addEventListener: (name, handler) => { (listeners[name] = listeners[name] || []).push(handler); },
+    pet: {
+      assetsDir: 'D:/app/assets',
+      invoke: async (channel, arg) => {
+        if (channel === 'project:workspace') return cfg.workspace === undefined ? { project: 'D:/proj' } : cfg.workspace;
+        if (channel === 'pick-directory') return cfg.pick === undefined ? null : cfg.pick;
+        if (channel === 'module-tree:read') {
+          reads += 1;
+          if (typeof cfg.fail === 'function' && cfg.fail(reads, arg)) throw new Error('控制面读不到');
+          return typeof cfg.view === 'function' ? cfg.view(reads, arg) : (cfg.view || t072View('稳定进展'));
+        }
+        return null;
+      },
+    },
+  };
+  context.window = context;
+  t072vm.createContext(context);
+  t072vm.runInContext(t072TierSource, context);
+  t072vm.runInContext(t072ViewSource, context);
+  const baseRender = context.renderTeamBoard;
+  context.renderTeamBoard = function (project, doc, options) {
+    counters.renders += 1;
+    return baseRender(project, doc, options);
+  };
+  t072vm.runInContext(t072PageSource, context);
+  const host = document.querySelector('#view');
+  hostRef.current = host;
+  return {
+    context, document, host, counters,
+    get poll() { return poll; },
+    get reads() { return reads; },
+    fire(name) { for (const handler of listeners[name] || []) handler(); },
+  };
+}
+
+const t088Tick = async () => { for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+
+test('T-088 数据没变时轮询零工作：不调用 renderTeamBoard，也不创建任何节点', async () => {
+  const harness = t088Harness({ view: () => t072View('稳定进展') });
+  await t088Tick();
+  assert.equal(harness.reads, 1, '开场读取一次');
+  assert.equal(harness.counters.renders, 1, '首次出图建一次树');
+  const before = { ...harness.counters };
+
+  harness.poll();
+  await t088Tick();
+  assert.equal(harness.reads, 2, '轮询确实又读了一次');
+  assert.equal(harness.counters.renders, before.renders, '数据没变不得再调 renderTeamBoard');
+  assert.equal(harness.counters.elements, before.elements, '数据没变不得创建任何元素');
+  assert.equal(harness.counters.texts, before.texts, '数据没变不得创建任何文本节点');
+  assert.equal(harness.host.replaceCount, 1, '不得整板替换');
+});
+
+test('T-088 头像零重复加载：同 payload 连续轮询，img.src 赋值次数为 0', async () => {
+  const harness = t088Harness({ view: () => t072View('稳定进展') });
+  await t088Tick();
+  const imgs = t072FindAll(harness.host, (node) => node.tagName === 'IMG');
+  assert.ok(imgs.length >= 3, '头像 <img> 已生成');
+  assert.equal(harness.counters.detachedSrc, 0, '游离 <img> 上一次 src 都不能赋');
+  const before = harness.counters.srcWrites;
+  assert.equal(before, imgs.length, '首屏只在节点进文档后各赋一次 src');
+
+  for (let i = 0; i < 4; i += 1) {
+    harness.poll();
+    await t088Tick();
+  }
+  assert.equal(harness.counters.srcWrites, before, '轮询期间不得再赋 src');
+  assert.equal(harness.counters.detachedSrc, 0, '游离 <img> 永远不赋 src');
+  assert.deepEqual(t072FindAll(harness.host, (node) => node.tagName === 'IMG'), imgs, '头像节点原地保留');
+
+  // 数据真的变了（进展文案）也只补丁：仍然不为游离节点触发拉取解码。
+  const changing = t088Harness({ view: (n) => t072View('进展 ' + n) });
+  await t088Tick();
+  changing.poll();
+  await t088Tick();
+  assert.equal(changing.reads, 2);
+  assert.ok(changing.counters.renders >= 2, '数据变了要重新生成目标树');
+  assert.equal(changing.counters.detachedSrc, 0, '目标树里的头像一律不赋 src');
+  assert.equal(changing.counters.srcWrites, changing.counters.connectedSrc, '只允许在文档里赋 src');
+});
+
+test('T-088 状态文本稳定：轮询与 focus 重复触发都不写 #source 与 #root', async () => {
+  const harness = t088Harness({ view: () => t072View('稳定进展') });
+  await t088Tick();
+  const source = harness.document.querySelector('#source');
+  const input = harness.document.querySelector('#root');
+  const textNode = source.childNodes[0];
+  assert.ok(textNode, '状态行有文本节点');
+  const before = { text: harness.counters.sourceTextWrites, value: harness.counters.rootValueWrites };
+
+  for (let i = 0; i < 3; i += 1) {
+    harness.poll();
+    await t088Tick();
+    harness.fire('focus');
+    await t088Tick();
+  }
+  assert.equal(harness.counters.sourceTextWrites, before.text, '状态文本没变就不写');
+  assert.equal(harness.counters.rootValueWrites, before.value, '根目录没变就不写');
+  assert.equal(source.childNodes[0], textNode, '文本节点没被换掉，用户选中的文字范围存活');
+  assert.equal(input.value, 'D:/proj');
+});
+
+test('T-088 读失败不清板：保留上一次好渲染与展开态，错误提示可见', async () => {
+  const harness = t088Harness({ view: () => t072View('稳定进展'), fail: (n) => n >= 2 });
+  await t088Tick();
+  assert.equal(harness.reads, 1);
+  const board = t072Find(harness.host, (node) => t072HasClass(node, 'tb-board'));
+  const modules = t072Find(harness.host, (node) => t072HasClass(node, 'tb-modules'));
+  const modCard = t072Find(harness.host, (node) => t072HasClass(node, 'mod-card'));
+  const card = t072Find(harness.host, (node) => t072HasClass(node, 'tb-card'));
+  assert.ok(board && modules && modCard && card, '首次渲染完整');
+  modules.open = true;
+  modCard.open = true;
+  harness.document.activeElement = card;
+  const notice = harness.document.querySelector('#notice');
+  assert.equal(notice.hidden, true, '成功渲染后没有错误提示');
+
+  harness.poll();
+  await t088Tick();
+  assert.equal(harness.reads, 2, '失败的那次读确实发生了');
+  assert.equal(harness.host.replaceCount, 1, '读失败不得整板替换');
+  assert.equal(t072Find(harness.host, (node) => t072HasClass(node, 'tb-board')), board, '看板节点仍在');
+  assert.equal(modules.open, true, '<details> 展开态仍在');
+  assert.equal(modCard.open, true, '展开的模块卡仍在');
+  assert.equal(harness.document.activeElement, card, '焦点仍在');
+  assert.ok(t072Walk(harness.host).includes(card), '焦点卡片仍在树里');
+  assert.equal(notice.hidden, false, '错误提示可见');
+  assert.match(harness.document.querySelector('#notice-title').textContent, /暂时读不到协作进度/);
+  assert.match(harness.document.querySelector('#notice-hint').textContent, /控制面读不到/);
+  assert.match(harness.document.querySelector('#source').textContent, /读取失败/);
+});
+
+test('T-088 刷新不再强调：标题栏没有带强调样式的按钮', () => {
+  const html = t072Read('moduletree.html');
+  const open = html.indexOf('<style>');
+  const close = html.indexOf('</style>');
+  const css = html.slice(open + 7, close);
+  assert.doesNotMatch(css, /#read\s*\{/, '不得再给「刷新」单独加强调样式');
+  assert.doesNotMatch(css, /#[a-z-]*read[a-z-]*\s*\{[^}]*background/, '标题栏按钮不得带强调背景');
+  const header = html.slice(html.indexOf('<header>'), html.indexOf('</header>'));
+  assert.match(header, /<button id="read">刷新<\/button>/, '「刷新」文案不变');
+  assert.doesNotMatch(header, /primary|emphasis/, '标题栏不得出现强调类');
+  assert.equal((header.match(/<button/g) || []).length, 3, '选择目录 / 自动识别当前项目 / 刷新');
+  assert.match(header, /aria-label="项目目录的完整路径"/, '#root 要有可访问的名字');
+});
+
+test('T-088 自动识别可恢复：手选后点「自动识别当前项目」回到跟随，文案说清模式', async () => {
+  const harness = t088Harness({ view: () => t072View('稳定进展') });
+  await t088Tick();
+  const source = harness.document.querySelector('#source');
+  const input = harness.document.querySelector('#root');
+  assert.equal(input.value, 'D:/proj', '开场自动识别');
+  assert.match(source.textContent, /已识别当前项目/);
+
+  input.value = 'D:/manual';
+  input.listeners.input[0]();
+  assert.match(source.textContent, /已停止自动跟随/, '手选后文案要说明跟随停了');
+  assert.match(source.textContent, /自动识别当前项目/, '文案要指明怎么恢复');
+
+  const readsBefore = harness.reads;
+  harness.fire('focus');
+  await t088Tick();
+  assert.equal(input.value, 'D:/manual', '手选后 focus 不得把目录改回自动识别值');
+  assert.equal(harness.reads, readsBefore, '手选后 focus 不再触发跟随读取');
+
+  const auto = harness.document.querySelector('#auto');
+  assert.ok(auto.listeners.click && auto.listeners.click.length === 1, '「自动识别当前项目」按钮已接线');
+  auto.listeners.click[0]();
+  await t088Tick();
+  assert.equal(input.value, 'D:/proj', '点按钮回到自动跟随');
+  assert.match(source.textContent, /已识别当前项目/);
+});
+
+test('T-088 卡片语义：role="button" 里不再嵌 button，同一 cwd 打开动作只有一个入口', async () => {
+  assert.doesNotMatch(t072ViewSource, /setAttribute\('role', 'button'\)/, '源码里不得再把卡片做成 role="button"');
+  assert.doesNotMatch(t072ViewSource, /card\.addEventListener\('(click|keydown)'/, '卡片整块不再监听点击/键盘');
+
+  const harness = t088Harness({ view: () => t072View('稳定进展') });
+  await t088Tick();
+  const card = t072Find(harness.host, (node) => t072HasClass(node, 'tb-card'));
+  assert.ok(card, '卡片已渲染');
+  assert.equal(card.getAttribute('role'), null, '卡片是普通容器');
+  assert.equal(card.listeners.click, undefined, '卡片整块不可点');
+  assert.equal(card.listeners.keydown, undefined, '卡片整块不接键盘');
+  // 不存在 role="button" 的元素内部还含 <button>。
+  for (const node of t072FindAll(harness.host, (item) => item.getAttribute('role') === 'button')) {
+    assert.equal(t072FindAll(node, (kid) => kid.tagName === 'BUTTON').length, 0, 'role="button" 内不得嵌套 button');
+  }
+  const buttons = t072FindAll(card, (node) => node.tagName === 'BUTTON');
+  assert.deepEqual(buttons.map((button) => button.textContent), ['打开日志', '工作树'], '打开动作只由卡内按钮提供');
+  assert.equal(buttons.filter((button) => button.textContent === '工作树').length, 1, '打开 cwd 只有一个入口');
+});
+
+test('T-088 零回退：不得新增 infinite / backdrop-filter / will-change / 常驻定时器 / 裸色值', () => {
+  for (const file of ['moduletree.html', 'moduletree.js', 'module-tree-view.js']) {
+    const text = t072Read(file);
+    assert.doesNotMatch(text, /\binfinite\b/, file + ' 出现了 infinite 动画');
+    assert.doesNotMatch(text, /\bbackdrop-filter\b/, file + ' 出现了 backdrop-filter');
+    assert.doesNotMatch(text, /\bwill-change\b/, file + ' 出现了 will-change');
+    assert.doesNotMatch(text, /#[0-9a-fA-F]{3,8}\b/, file + ' 出现了裸色值');
+    assert.doesNotMatch(text, /\b(?:rgba?|hsla?)\(/, file + ' 出现了裸 rgb/hsl 色值');
+  }
+  const page = t072Read('moduletree.js');
+  assert.equal((page.match(/setInterval\(/g) || []).length, 1, '仍然只有 15 秒轮询这一个定时器');
+  assert.equal((page.match(/setTimeout\(/g) || []).length, 0, '不得新增定时器');
+  assert.equal((t072Read('module-tree-view.js').match(/setInterval\(|setTimeout\(/g) || []).length, 0, '渲染层不得新增定时器');
+});
+
+/* ---------- T-088 续：真实 payload 的易变字段、签名覆盖面、补丁细节与失败分支（仍然只追加） ---------- */
+
+// 真实控制面的 payload 长这样：画面没变，但 teamboard.generatedAt 每次都是新的时间戳，
+// worker.run.idleSec 按当前时间递增（实测两次读取，带 run 的 worker 的 idleSec 全部不同）。
+function t088Volatile(seed) {
+  const view = t072View('稳定进展');
+  view.teamboard.generatedAt = new Date(Date.UTC(2026, 11, 4, 12, 0, 0) + seed * 15000).toISOString();
+  view.teamboard.workers[0].run.idleSec += seed * 15;
+  view.teamboard.workers[0].run.lastLine = '第 ' + seed + ' 次读到的日志尾行';
+  return view;
+}
+
+test('T-088 真实 payload 的易变字段不算数据变化：generatedAt / idleSec 每轮都变也整块跳过', async () => {
+  let tweak = null;
+  const harness = t088Harness({ view: (n) => { const view = t088Volatile(n); if (tweak) tweak(view); return view; } });
+  await t088Tick();
+  assert.equal(harness.counters.renders, 1, '首次出图建一次树');
+  const before = { ...harness.counters };
+  for (let i = 0; i < 3; i += 1) {
+    harness.poll();
+    await t088Tick();
+  }
+  assert.equal(harness.reads, 4, '每轮都真的读了控制面');
+  assert.equal(harness.counters.renders, before.renders, '原始 JSON 每轮都不同，但画面没变：不得再建树');
+  assert.equal(harness.counters.elements, before.elements, '不创建任何元素');
+  assert.equal(harness.counters.texts, before.texts, '不创建任何文本节点');
+  assert.equal(harness.counters.srcWrites, before.srcWrites, '不赋 src');
+  assert.equal(harness.host.replaceCount, 1, '不整板替换');
+
+  // 易变字段不进签名，但画出来的字段一个都不能漏：这些一变就必须重新出图并补到屏上。
+  const card = () => t072Find(harness.host, (node) => t072HasClass(node, 'tb-card'));
+  const visible = [
+    ['心跳文案', (view) => { view.teamboard.workers[0].heartbeat.text = '空闲 3 分钟'; },
+      () => t072Find(harness.host, (node) => t072HasClass(node, 'tb-heart')).textContent],
+    ['已改文件数', (view) => { view.teamboard.workers[0].run.changedFiles = 7; }, () => card().textContent],
+    ['进度百分比', (view) => { view.teamboard.progress.percent = 50; },
+      () => t072Find(harness.host, (node) => t072HasClass(node, 'tb-bar-fill')).style.cssText],
+  ];
+  for (const [label, mutate, shown] of visible) {
+    const renders = harness.counters.renders;
+    const was = shown();
+    tweak = mutate;
+    harness.poll();
+    await t088Tick();
+    assert.equal(harness.counters.renders, renders + 1, label + ' 变了要重新出目标树');
+    assert.notEqual(shown(), was, label + ' 变了要补到屏上');
+    tweak = null;
+    harness.poll();
+    await t088Tick();
+    assert.equal(harness.counters.renders, renders + 2, label + ' 变回去也要重新出图');
+    assert.equal(shown(), was, label + ' 恢复');
+  }
+  assert.equal(harness.host.replaceCount, 1, '数据变化只打补丁，不整板替换');
+});
+
+test('T-088 签名覆盖全部渲染输入：项目名回退、头像档位（DPR / 自定义头像）变了也重新出图', async () => {
+  const harness = t088Harness({ view: () => t072View('稳定进展') });
+  await t088Tick();
+  const { context, host, document } = harness;
+  const sync = (view, options) => context.syncTeamBoard(host, view, document, Object.assign({ onOpen() {} }, options));
+  const goal = () => t072Find(host, (node) => t072HasClass(node, 'mod-goal')).textContent;
+  // 模块树没有标题时，根卡标题回退到 project.goal / project.name。
+  const named = (seed, name) => { const view = t088Volatile(seed); view.moduleTree.title = ''; view.name = name; return view; };
+
+  assert.equal(sync(named(1, '项目甲')), 'patched');
+  assert.equal(goal(), '项目甲');
+  assert.equal(sync(named(2, '项目甲')), 'skipped', '只有易变字段不同：跳过');
+  assert.equal(sync(named(3, '项目乙')), 'patched', 'project.name 变了不得因为跳过而留着旧标题');
+  assert.equal(goal(), '项目乙');
+
+  // 头像档位跟着 DPR 和自定义头像走：这两项变了，payload 没变也要重新出图。
+  context.devicePixelRatio = 3;
+  assert.equal(sync(named(3, '项目乙')), 'patched', 'DPR 变了要重新出图');
+  context.devicePixelRatio = 1;
+  const custom = { customImages: ['file:///D:/app/assets/characters/zcode.png'] };
+  assert.equal(sync(named(3, '项目乙'), custom), 'patched', '自定义头像变了要重新出图');
+  const avatar = t072Find(host, (node) => t072HasClass(node, 'tb-avatar-lg'));
+  assert.equal(t072Find(avatar, (node) => node.tagName === 'IMG').getAttribute('src'), 'file:///D:/app/assets/characters/zcode.png', '自定义头像用原图');
+  assert.equal(sync(named(4, '项目乙'), custom), 'skipped', '同样的输入第二次跳过');
+});
+
+test('T-088 头像地址变了：同一个 <img> 只在文档里补一次 src，游离节点不赋值', async () => {
+  let swap = false;
+  const harness = t088Harness({ view: () => {
+    const view = t072View('稳定进展');
+    if (swap) view.teamboard.workers[0].character = 'claude';
+    return view;
+  } });
+  await t088Tick();
+  const avatar = () => t072Find(harness.host, (node) => t072HasClass(node, 'tb-avatar-lg'));
+  const img = t072Find(avatar(), (node) => node.tagName === 'IMG');
+  assert.match(img.getAttribute('src'), /zcode@128\.webp$/, '首屏头像已赋 src');
+  const before = { ...harness.counters };
+
+  swap = true;
+  harness.poll();
+  await t088Tick();
+  assert.equal(harness.counters.renders, before.renders + 1, '角色变了要重新出目标树');
+  assert.equal(harness.counters.detachedSrc, 0, '目标树里的游离 <img> 不赋 src');
+  assert.equal(harness.counters.srcWrites, before.srcWrites + 1, '只给变了的那一个头像补一次 src');
+  assert.equal(harness.counters.connectedSrc, before.connectedSrc + 1, '补 src 发生在文档里');
+  assert.equal(t072Find(avatar(), (node) => node.tagName === 'IMG'), img, '同一个 <img> 节点原地复用');
+  assert.match(img.getAttribute('src'), /claude@128\.webp$/, '地址已更新');
+  assert.equal(img.getAttribute('data-src'), null, '补完 src 后 data-src 清掉');
+});
+
+test('T-088 样式只补变化的属性：进度变了只写一个 --tb-fill，不整体替换 style.cssText', async () => {
+  let percent = 33;
+  const harness = t088Harness({ view: (n) => { const view = t088Volatile(n); view.teamboard.progress.percent = percent; return view; } });
+  await t088Tick();
+  const watch = (className) => {
+    const node = t072Find(harness.host, (item) => t072HasClass(item, className));
+    const style = node.style;
+    const sets = [];
+    let cssWrites = 0;
+    const setProperty = style.setProperty;
+    style.setProperty = (name, value) => { sets.push([name, value]); return setProperty.call(style, name, value); };
+    const desc = Object.getOwnPropertyDescriptor(style, 'cssText');
+    Object.defineProperty(style, 'cssText', {
+      configurable: true, get: desc.get, set(value) { cssWrites += 1; desc.set.call(style, value); },
+    });
+    return { node, sets, cssWrites: () => cssWrites };
+  };
+  const hero = watch('tb-bar-fill');
+  const quota = watch('tb-qbar-fill');
+  assert.equal(hero.node.style.cssText, '--tb-fill:33%');
+
+  percent = 67;
+  harness.poll();
+  await t088Tick();
+  assert.equal(harness.counters.renders, 2, '进度变了要出目标树');
+  assert.deepEqual(hero.sets, [['--tb-fill', '67%']], '只写变化的那个自定义属性');
+  assert.deepEqual(quota.sets, [], '没变的额度条一个属性都不写');
+  assert.equal(hero.cssWrites(), 0, '不得整体替换 style.cssText');
+  assert.equal(quota.cssWrites(), 0, '不得整体替换 style.cssText');
+  assert.equal(hero.node.style.cssText, '--tb-fill:67%', '值确实补上了');
+});
+
+test('T-088 从未成功渲染时读失败：显示空态；随后读成功，提示条收起、看板出现', async () => {
+  const harness = t088Harness({ view: () => t072View('稳定进展'), fail: (n) => n === 1 });
+  await t088Tick();
+  assert.equal(harness.reads, 1);
+  const notice = harness.document.querySelector('#notice');
+  assert.equal(notice.hidden, true, '没有看板可保留时不弹提示条');
+  const emptyTitle = () => t072Find(harness.host, (node) => t072HasClass(node, 'tb-empty-title'));
+  assert.equal(emptyTitle().textContent, '暂时读不到协作进度', '退回空态');
+  assert.match(harness.document.querySelector('#source').textContent, /读取失败/);
+
+  harness.poll(); // 第二次读成功
+  await t088Tick();
+  assert.equal(harness.reads, 2);
+  assert.ok(t072Find(harness.host, (node) => t072HasClass(node, 'tb-board')), '看板出现');
+  assert.equal(emptyTitle(), undefined, '空态撤掉');
+  assert.equal(notice.hidden, true, '提示条保持收起');
+  assert.match(harness.document.querySelector('#source').textContent, /已识别当前项目/, '状态行回到模式说明');
+});
+
+test('T-088 读失败后的恢复：同一目录先失败再成功，看板节点不动、提示条收起', async () => {
+  let broken = false;
+  const harness = t088Harness({ view: () => t072View('稳定进展'), fail: () => broken });
+  await t088Tick();
+  const board = t072Find(harness.host, (node) => t072HasClass(node, 'tb-board'));
+  const notice = harness.document.querySelector('#notice');
+
+  broken = true;
+  harness.poll();
+  await t088Tick();
+  assert.equal(notice.hidden, false, '失败时提示条可见');
+  assert.equal(t072Find(harness.host, (node) => t072HasClass(node, 'tb-board')), board, '看板保留');
+
+  broken = false;
+  harness.poll();
+  await t088Tick();
+  assert.equal(notice.hidden, true, '读成功后提示条收起');
+  assert.equal(t072Find(harness.host, (node) => t072HasClass(node, 'tb-board')), board, '看板节点原地不动');
+  assert.equal(harness.host.replaceCount, 1, '全程不整板替换');
+  assert.equal(harness.document.querySelector('#source').classList.contains('is-error'), false, '错误色去掉');
+});
+
+test('T-088 「选择目录」也进手动模式：文案说明跟随已停，并能回到自动跟随', async () => {
+  const harness = t088Harness({ view: () => t072View('稳定进展'), pick: 'D:/picked' });
+  await t088Tick();
+  const source = harness.document.querySelector('#source');
+  const input = harness.document.querySelector('#root');
+  assert.match(source.textContent, /已识别当前项目/, '开场自动识别');
+
+  harness.document.querySelector('#pick').listeners.click[0]();
+  await t088Tick();
+  assert.equal(input.value, 'D:/picked', '选中的目录填进输入框');
+  assert.match(source.textContent, /已停止自动跟随/, '选目录后文案说明跟随停了');
+  const reads = harness.reads;
+  harness.fire('focus');
+  await t088Tick();
+  assert.equal(harness.reads, reads, '手选后 focus 不再跟随');
+  assert.equal(input.value, 'D:/picked', '目录不被改写');
+
+  harness.document.querySelector('#auto').listeners.click[0]();
+  await t088Tick();
+  assert.equal(input.value, 'D:/proj', '点「自动识别当前项目」回到跟随');
+  assert.match(source.textContent, /已识别当前项目/);
+});
+
+test('T-088 没识别到项目时点「自动识别当前项目」：跟随已恢复，文案说清未识别', async () => {
+  const cfg = { view: () => t072View('稳定进展'), workspace: { project: null } };
+  const harness = t088Harness(cfg);
+  await t088Tick();
+  const source = harness.document.querySelector('#source');
+  const input = harness.document.querySelector('#root');
+  assert.equal(input.value, '', '没识别到项目时输入框保持空白');
+  assert.match(source.textContent, /未识别到当前项目/);
+
+  input.value = 'D:/manual';
+  input.listeners.input[0]();
+  assert.match(source.textContent, /已停止自动跟随/);
+
+  harness.document.querySelector('#auto').listeners.click[0](); // 点了恢复，但此刻仍没识别到项目
+  await t088Tick();
+  assert.equal(input.value, 'D:/manual', '识别不到时不改写手选的目录');
+  assert.match(source.textContent, /未识别到当前项目/, '文案说清现在是「没识别到」，而不是继续声称已停止跟随');
+
+  cfg.workspace = { project: 'D:/other' }; // 之后识别到了项目
+  harness.fire('focus');
+  await t088Tick();
+  assert.equal(input.value, 'D:/other', '跟随已恢复：focus 时自动切到识别到的项目');
+  assert.match(source.textContent, /已识别当前项目/);
+});
+
+test('T-088 页面契约：没有 role="button" 容器、没有强调类按钮，自动识别入口与可访问名字在位', () => {
+  const html = t072Read('moduletree.html');
+  assert.doesNotMatch(html, /role="button"/, '页面里不得有 role="button" 容器');
+  assert.doesNotMatch(html, /class="[^"]*(?:primary|emphasis)/, '不得靠强调类做主按钮');
+  assert.doesNotMatch(t072ViewSource, /setAttribute\('role', 'button'\)/, '渲染层不得把容器做成 role="button"');
+  assert.match(html, /<p id="notice" role="alert" hidden>/, '读失败提示条用 role="alert"，默认收起');
+  assert.match(html, /<input id="root"[^>]*aria-label="项目目录的完整路径"/, '#root 有可访问的名字');
+  assert.match(html, /<button id="auto">自动识别当前项目<\/button>/, '自动识别入口的文案');
+});
