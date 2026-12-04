@@ -8,21 +8,21 @@
 <link rel="stylesheet" href="settings.css">
 </head>
 <body>
-<aside id="nav">
+<aside id="nav" role="tablist" aria-label="设置页导航">
   <div class="brand">ToolPerch<small id="brand-who">额度 · 角色 · 提醒</small></div>
   <div class="nav-label">日常</div>
-  <a href="#appearance" data-tab="appearance">外观</a>
-  <a href="#notifications" data-tab="notifications">消息中心 <span id="unread" class="pill hidden"></span></a>
+  <a href="#appearance" data-tab="appearance" role="tab" aria-selected="false">外观</a>
+  <a href="#notifications" data-tab="notifications" role="tab" aria-selected="false">消息中心 <span id="unread" class="pill hidden"></span></a>
   <div class="nav-label">工具</div>
-  <a href="#tools" data-tab="tools">工具与环境</a>
-  <a href="#providers" data-tab="providers">账号与额度</a>
+  <a href="#tools" data-tab="tools" role="tab" aria-selected="false">工具与环境</a>
+  <a href="#providers" data-tab="providers" role="tab" aria-selected="false">账号与额度</a>
   <div class="nav-label">可选功能</div>
-  <a href="#notify" data-tab="notify">通知</a>
-  <a href="#components" data-tab="components">扩展组件</a>
-  <a href="#takeover" data-tab="takeover" data-capability="handoff" class="hidden">接手与转接</a>
-  <a href="#activity" data-tab="activity">检测规则</a>
-  <a href="#launch" data-tab="launch">启动覆盖</a>
-  <div class="nav-foot"><a href="#about" data-tab="about">关于</a><button id="save" class="primary">保存设置</button><div id="save-msg"></div></div>
+  <a href="#notify" data-tab="notify" role="tab" aria-selected="false">通知</a>
+  <a href="#components" data-tab="components" role="tab" aria-selected="false">扩展组件</a>
+  <a href="#takeover" data-tab="takeover" data-capability="handoff" class="hidden" role="tab" aria-selected="false">接手与转接</a>
+  <a href="#activity" data-tab="activity" role="tab" aria-selected="false">检测规则</a>
+  <a href="#launch" data-tab="launch" role="tab" aria-selected="false">启动覆盖</a>
+  <div class="nav-foot"><a href="#about" data-tab="about" role="tab" aria-selected="false">关于</a><button id="save" class="primary">保存设置</button><div id="save-msg"></div></div>
 </aside>
 <main>
   <section id="tab-tools" class="tab">
@@ -30,9 +30,9 @@
     <div id="environment-status" class="hint" role="status">正在读取本机环境…</div>
     <div class="tool-controls"><input id="tool-search" type="search" placeholder="搜索工具、路径或能力" aria-label="搜索工具"><select id="tool-filter" aria-label="工具范围"><option value="local">本机与已配置</option><option value="all">全部支持的工具</option><option value="attention">需要配置</option></select></div>
     <div id="environment-list"></div>
-    <details class="card extension"><summary>扩展工具接入</summary><p class="hint">添加新工具的识别规则、会话目录或模型状态文件。现有配置始终优先，重新检测不会替你改动它们。</p>
+    <details class="card extension"><summary>扩展工具接入</summary><p class="hint">添加新工具的识别规则、会话目录或模型状态文件。</p>
     <h2>自定义 Agent</h2>
-    <p class="hint">按进程名或窗口标题认出工具，桌宠就切过去；没有自己的立绘时借用一个内置角色。填了「会话目录」还会像内置工具一样参与活跃检测（按目录最近写入判断你正在用谁）。额度在「数据源」里加一个，对应角色选它。启动路径不用填，会从运行中的进程、安装记录、快捷方式和各盘目录里自动找 exe，找不到才开网页。</p>
+    <p class="hint">按进程名或窗口标题认出工具，桌宠就切过去；额度在「数据源」加、对应角色选它，启动路径会自动找。</p>
     <div id="agents"></div>
     <div class="toolbar"><select id="agent-preset" aria-label="Agent 预设"><option value="">自定义…</option></select><button id="add-agent">＋ 添加 Agent</button></div>
     </details>
@@ -75,7 +75,7 @@
 
   <section id="tab-providers" class="tab hidden">
     <h1>账号与额度</h1>
-    <p class="hint">每个数据源对应一个额度来源。余额类（DeepSeek / 中转站）显示金额，窗口类（Codex / GLM / Claude 订阅 / Gemini CLI）显示窗口用量。Gemini CLI 会自动读 ~/.gemini：有中转站地址就按中转站计费显示，没地址就按官方登录查配额。所有凭据只存在本机 <code id="userdata"></code>。</p>
+    <p class="hint">每个数据源对应一个额度来源：余额类显示金额，窗口类显示用量，凭据只存在本机 <code id="userdata"></code>。</p>
     <div class="toolbar">
       <select id="add-type"></select><button id="add-provider">＋ 添加</button>
     </div>
@@ -111,7 +111,7 @@
     </div>
     <div class="card">
       <h3>更新消息来源</h3>
-      <p class="hint">启用后每 10 分钟检查 Codex、Claude Code、Gemini CLI 正式发布，以及 OpenAI 的 Tibo（@thsottiaux）。Tibo 使用第三方 X 转录，按内容分诊（加量/送额度、预告重置、故障、模型），转推与无关内容不推送；额度类提醒附上你自己账号的当前状态作对照，附原帖链接。预告不代表账号额度已重置。首次只记基线，不刷历史消息。桌宠退出时不会检查。</p>
+      <p class="hint">启用后每 10 分钟检查各工具正式发布与 Tibo（@thsottiaux）的额度类消息，附原帖链接；首次只记基线，预告不代表额度已重置，桌宠退出时不检查。</p>
       <h3>自定义 RSS / Atom（需勾选 RSS 资讯）</h3>
       <div id="rss-list"></div>
       <button id="rss-add">＋ 添加订阅</button>
@@ -193,7 +193,7 @@
   <section id="tab-launch" class="tab hidden">
     <h1>启动覆盖</h1>
     <div class="toolbar"><input id="launch-search" type="search" placeholder="搜索工具入口" aria-label="搜索工具入口"><label><input type="checkbox" id="launch-show-all"> 显示未安装工具</label></div>
-    <p class="hint">双击角色、右键菜单「打开 …」或快捷面板「打开工具」时，按当前角色启动对应的 agent。桌面应用已经开着就只置前不重复开；CLI 每次开一个新终端窗口；网页用默认浏览器打开。留空使用内置默认值；找不到或装了新工具就点「帮我找」重扫一次本机，填路径时方式会按内容自动判断。</p>
+    <p class="hint">双击角色、右键菜单或快捷面板「打开工具」时按当前角色启动对应工具；留空用内置默认值，找不到就点「帮我找」，填路径方式会自动判断。</p>
     <div id="launch-list"></div>
     <datalist id="wsl-distro-list"></datalist>
   </section>
