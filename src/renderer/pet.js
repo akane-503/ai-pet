@@ -364,11 +364,17 @@
     return badge ? badge + ' · ' + label : label;
   }
   // T-073（T-034 移植）：中转站额度页与设置页同口径——
-  // 指标名（余额 / 累计已用 / 账户余额）与指标说明都直接取 window.PetUsage.relayMetric，
-  // 主机名只在「没有剩余余额、只能看累计已用」时出现，两处不再各写一套说法。
+  // 指标名与指标说明都直接取 window.PetUsage.relayMetric，不再各写一套说法。
+  // 「当前路由页」与「后台额度页」共用这一个拼法，同一来源翻页时提示不再变样。
+  // （当前路由页的现有文案已被 scripts/test-data.js 断言钉住，这里保持它逐字不变。）
   function relayHint(metric, provider, staleText) {
-    const host = metric.kind === 'used' ? quotaHostname(provider) : '';
-    return [host, metric.hint, staleText].filter(Boolean).join(' · ');
+    const used = metric.kind === 'used';
+    return [
+      used ? metric.label : Number.isFinite(metric.value) ? metric.hint : '',
+      quotaHostname(provider),
+      used ? metric.hint : '',
+      staleText,
+    ].filter(Boolean).join(' · ');
   }
   function currentHarness() {
     return data.currentHarness && typeof data.currentHarness === 'object' ? data.currentHarness : null;
@@ -448,8 +454,9 @@
       if (current && (route.mode === 'matched' || window.PetUsage.isRelay(p, s))) {
         const metric = window.PetUsage.relayMetric(s, led);
         const value = metric.value;
+        // 不可查询时用设置页同一个指标名（账户余额 / 累计已用），不再自造「余额不可查询」。
         const t = Number.isFinite(value) ? fmtMoney(value, metric.currency) : metric.label + '不可查询';
-        out.push({ pid: p.id, lines: [{ t: name + ' ' + metric.label, s: 'A', w: true }, { t, s: Number.isFinite(value) ? amountStyle(t) : 'S', roll: Number.isFinite(value) ? value : undefined, cur: metric.currency }, { t: relayHint(metric, p, staleText), s: 'C', w: true }] });
+        out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, { t, s: Number.isFinite(value) ? amountStyle(t) : 'S', roll: Number.isFinite(value) ? value : undefined, cur: metric.currency }, { t: relayHint(metric, p, staleText), s: 'C', w: true }] });
         continue;
       }
       if (window.PetUsage.isRelay(p, s)) {

@@ -430,3 +430,82 @@ test('T-069: the pet window resolves portrait tiers and keeps no full-size alpha
   assert.doesNotMatch(renderer, /alphaCanvas\.width = img\.naturalWidth/, 'the full-size alpha canvas must be gone');
   assert.match(renderer, /const MASK_MAX = 512;/);
 });
+
+/* ---------------------------------------------------------------------- *
+ * T-073 追加断言（只在本文件末尾追加；上面任何既有断言都未改动）
+ * ---------------------------------------------------------------------- */
+
+test('T-073: bubble styles stay on tokens, use role colors for the menu button and add no infinite animation', () => {
+  assert.doesNotMatch(bubble, /#[0-9a-fA-F]{3,8}\b/, 'pet-bubble.css must not contain a raw hex color');
+  assert.doesNotMatch(bubble, /\b(?:rgba?|hsla?)\(/, 'pet-bubble.css must not contain a raw rgb/hsl color');
+  assert.doesNotMatch(bubble, /\binfinite\b/, 'pet-bubble.css must not contain an infinite animation');
+  assert.doesNotMatch(bubble, /backdrop-filter|will-change/, 'no backdrop-filter / will-change in the always-on-top pet window');
+
+  // 菜单按钮与交接按钮共用同一套控件令牌（尺寸 / 圆角 / 间距 / 配色）
+  const root = /\.root \{\s*--action-border-width[\s\S]*?\n\}/.exec(bubble);
+  assert.ok(root, 'the shared control token block is missing');
+  for (const token of ['--action-border-width', '--action-radius', '--action-pad', '--action-gap', '--action-font', '--action-shadow', '--action-border', '--action-ink', '--action-idle', '--action-hover']) {
+    assert.match(root[0], new RegExp(token.replace(/[-]/g, '\\-') + '\\s*:'), token + ' missing');
+  }
+  // 菜单按钮与交接按钮各自引用同一组控件令牌（尺寸 / 圆角 / 阴影 / 配色）
+  // 只看 T-073 追加的控件段，避免命中文件前面同名的旧规则。
+  const controls = bubble.slice(bubble.indexOf('--action-border-width'));
+  assert.ok(controls.length > 0, 'the shared control token block is missing');
+  for (const selector of ['\\.root \\.menu-btn', '\\.bubble \\.handoff-actions button']) {
+    const rule = new RegExp(selector + ' \\{[^}]*\\}').exec(controls);
+    assert.ok(rule, selector + ' rule missing from the control block');
+    assert.match(rule[0], /border: var\(--action-border-width\) solid var\(--action-border\);/, selector + ' must share the control border');
+    assert.match(rule[0], /border-radius: var\(--action-radius\);/, selector + ' must share the control radius');
+    assert.match(rule[0], /box-shadow: var\(--action-shadow\);/, selector + ' must share the control shadow');
+    assert.match(rule[0], /background: var\(--action-idle\);/, selector + ' must share the control surface');
+  }
+  assert.match(controls, /\.root \.menu-btn span \{ background: var\(--line\); \}/);
+  assert.match(controls, /\.root \.menu-btn:hover \{[^}]*background: var\(--action-hover\);/);
+  assert.match(controls, /\.bubble \.handoff-actions button:hover:not\(:disabled\) \{[^}]*background: var\(--action-hover\);/);
+
+  // 菜单按钮只用角色变量 --line / --text / --hint，不写死色值
+  const menuRules = controls.split('\n').filter((line) => /\.menu-btn/.test(line)).join('\n');
+  assert.doesNotMatch(menuRules, /#[0-9a-fA-F]{3,8}\b/);
+  assert.match(root[0], /--action-border: color-mix\(in srgb, var\(--line\) 45%, var\(--pet-surface\)\);/);
+  assert.match(root[0], /--action-idle: color-mix\(in srgb, var\(--hint\) 18%, var\(--pet-surface\)\);/);
+  assert.match(root[0], /--action-hover: color-mix\(in srgb, var\(--text\) 20%, var\(--pet-surface\)\);/);
+
+  // 交接按钮：图标 + 单词级可见标签，真实文本留给无障碍名
+  assert.match(controls, /\.bubble \.handoff-actions button \{[^}]*font-size: 0;/);
+  assert.match(controls, /\.bubble \.handoff-actions button::after \{\s*content: attr\(data-label\);/);
+  assert.match(controls, /\.bubble \.handoff-actions button::before \{[^}]*mask: var\(--action-icon, none\) center \/ contain no-repeat;/);
+  for (const id of ['handoff-copy', 'handoff-return', 'handoff-open', 'handoff-cancel', 'handoff-close']) {
+    assert.match(controls, new RegExp('#' + id + ' \\{\\s*--action-icon: url\\('), '#' + id + ' has no icon');
+  }
+  // 弱提示仍是最弱一档但不再淡到读不出来
+  assert.match(bubble, /\.bubble #text > \.hint \{\s*color: color-mix\(in srgb, var\(--pet-ink-soft\) 46%, var\(--pet-ink-strong\)\);\s*\}/);
+});
+
+test('T-073: the numeric typography floor exists and the amount roll no longer refits every frame', () => {
+  const bubbleJs = read('pet-bubble.js');
+  const petJs = read('pet.js');
+  assert.match(bubbleJs, /const MIN_SCALE = 0\.6;/, 'the readable floor constant is missing');
+  assert.match(bubbleJs, /fitSingleLine\(element, element === amount && numeric \? MIN_SCALE : minimum\)/);
+  assert.doesNotMatch(bubbleJs, /numeric \? 0 : minimum/, 'the numeric amount must not be fitted with minimum 0');
+  assert.doesNotMatch(bubbleJs, /let low = 0\.05;/, 'copy must not be shrunk below the floor any more');
+  // 滚动期间挂起、结束后补一次；characterData 观察保留
+  assert.match(bubbleJs, /window\.PetBubbleFit = \{\s*suspend\(\) \{ rolling = true; \},/);
+  assert.match(bubbleJs, /resume\(\) \{[\s\S]*?fitBubble\(\);/);
+  assert.match(bubbleJs, /if \(frame \|\| rolling\) return;/);
+  assert.match(bubbleJs, /characterData: true, subtree: true/);
+  assert.match(petJs, /if \(fit\) fit\.suspend\(\);/);
+  assert.match(petJs, /else if \(fit\) fit\.resume\(\);/);
+  // 排版脚本不得改动气泡几何
+  assert.doesNotMatch(bubbleJs, /bubble\.style\.(?:width|height|left|top|transform)/);
+  assert.equal((bubbleJs.match(/bubble\.clientWidth/g) || []).length, 1);
+});
+
+test('T-073: exhausted-quota notices keep their three-layer layout inside pet.js', () => {
+  const petJs = read('pet.js');
+  assert.match(petJs, /function quotaNoticeLines\(title, body, action\) \{/);
+  assert.match(petJs, /function quotaResetText\(text\) \{/);
+  assert.match(petJs, /const isQuotaNotice = n\.kind === 'stuck' && !!n\.claimKey;/);
+  assert.match(petJs, /const status = document\.createElement\('strong'\);/);
+  assert.match(petJs, /function relayHint\(metric, provider, staleText\) \{/);
+  assert.match(bubble, /\.bubble\.notice \.amount strong \{ font-weight: 700; \}/);
+});
