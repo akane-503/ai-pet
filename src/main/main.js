@@ -707,6 +707,16 @@ function pushData() {
   const currentHarness = harnessHost ? { host: harnessHost, ...harnessKinds[harnessHost] } : null;
   const providerFamilies = Object.fromEntries(Object.entries(providers.TYPE_META)
     .map(([type, meta]) => [type, meta.family]));
+  // T-081：套餐源（MiniMax M Plan）不挂来源徽标；同一个 type 的按量 API 仍标 API。
+  const providerFamilyById = Object.fromEntries(sources.map((provider) => {
+    const family = provider && provider.type === 'minimax'
+      ? (String(provider.auth || '').toLowerCase() === 'api' ? 'api' : null)
+      : (providers.TYPE_META[provider.type] || {}).family || null;
+    return [provider.id, family];
+  }));
+  // T-081：MiniMax-M4 只消耗每周额度，渲染层需要当前实际模型来判断是否隐藏 5 小时窗口。
+  const currentModelLabel = (typeof foreground !== 'undefined' && foreground && foreground.label)
+    || (typeof recent !== 'undefined' && recent && recent.label) || '';
   // 已禁用 provider 的旧快照/通知不再下发给任何窗口（state.json 里残留也不渲染）。
   const enabledIds = new Set(sources.map((source) => source.id));
   const visibleNotifications = state.data.notifications.filter((n) => !n.providerId || enabledIds.has(n.providerId));
@@ -718,7 +728,7 @@ function pushData() {
     giftClaims: (state.data.giftClaims || []).filter((c) => !c.claimed && !c.resolved && (!c.providerId || enabledIds.has(c.providerId))),
     snapAvailable: winsnap.available(), refreshing, launchLabel: (launcher.resolve(launchTarget, launchCfg()) || {}).label || null,
     colors: (allCharacters().find((c) => c.id === character) || CHARACTERS[0]).colors, why: whyCharacter(), activeProviders: activeProviderIds(),
-    providerFamilies, harnessKinds, currentHarness,
+    providerFamilies, providerFamilyById, currentModelLabel, harnessKinds, currentHarness,
     quips: canUseModelApi() ? state.data.quips?.byCharacter || {} : {},
   };
   sendPet('data', payload);

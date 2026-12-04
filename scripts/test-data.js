@@ -3562,6 +3562,25 @@ test('pushData carries the tray-caliber character list and falls back before res
   ctx.codexWorking = true;
   vm.runInContext('pushData()', ctx);
   assert.deepEqual(sent.at(-1)[2].usageRates, { codex: { perHour: 2 }, relay: { perHour: 2 } });
+  // T-081：套餐源按 provider id 下发 null，渲染层不再从 TYPE_META 给它挂 API 徽标。
+  ctx.enabledProviders = () => [
+    { id: 'minimax-plan', type: 'minimax', auth: 'plan', name: 'MiniMax' },
+    { id: 'minimax-api', type: 'minimax', auth: 'api', name: 'MiniMax API' },
+    { id: 'codex', type: 'codex' },
+    { id: 'relay', type: 'newapi' },
+  ];
+  ctx.foreground = { label: 'ZCode · MiniMax M4' };
+  vm.runInContext('pushData()', ctx);
+  const t081 = sent.at(-1)[2];
+  assert.equal(t081.providerFamilyById['minimax-plan'], null, 'MiniMax 套餐不挂来源徽标');
+  assert.equal(t081.providerFamilyById['minimax-api'], 'api', 'MiniMax 按量 API 仍标 API');
+  assert.equal(t081.providerFamilyById.codex, 'harness');
+  assert.equal(t081.providerFamilyById.relay, 'relay');
+  assert.equal(t081.currentModelLabel, 'ZCode · MiniMax M4', '当前模型标签供 M4 周额度判断');
+  ctx.foreground = {};
+  ctx.recent = { label: 'ZCode · MiniMax M2' };
+  vm.runInContext('pushData()', ctx);
+  assert.equal(sent.at(-1)[2].currentModelLabel, 'ZCode · MiniMax M2', '前台无标签时回退最近输入');
 });
 
 test('panel character dropdown shares the tray caliber: absent characters vanish, auto stays, hidden selection falls back', () => {
@@ -6250,6 +6269,27 @@ test('MiniMax M Plan windows use remaining counts and surface base_resp errors',
   assert.equal(counts.windows[0].resetsAt, null);
   assert.equal(counts.fraction, 0.25);
 
+  // T-081：total_count=0 时接口没有真实剩余量，remaining 必须是 null，不能显示「剩 0」。
+  const zero = minimax.parsePlan({
+    base_resp: { status_code: 0 },
+    model_remains: [{
+      model_name: 'MiniMax-M4',
+      current_interval_total_count: 0,
+      current_interval_usage_count: 0,
+      current_interval_remaining_percent: 100,
+      current_weekly_total_count: 0,
+      current_weekly_usage_count: 0,
+      current_weekly_remaining_percent: 93,
+      end_time: 1760000000000,
+    }],
+  });
+  assert.equal(zero.ok, true);
+  assert.deepEqual(zero.windows.map((w) => ({ key: w.key, total: w.total, remaining: w.remaining, usedPercent: w.usedPercent })), [
+    { key: '5h', total: 0, remaining: null, usedPercent: 0 },
+    { key: 'weekly', total: 0, remaining: null, usedPercent: 7 },
+  ]);
+  assert.ok(Math.abs(zero.fraction - 0.93) < 1e-9, 'fraction 按每周剩余 93% 计算');
+
   assert.equal(minimax.parsePlan({ base_resp: { status_code: 2062, status_msg: 'no active token plan subscription' } }).error,
     '该 Key 没有活跃的 M Plan 订阅；积分余额需在 MiniMax 控制台查看');
   assert.equal(minimax.parsePlan({ base_resp: { status_code: 2049 } }).error, 'MiniMax API Key 无效');
@@ -6297,6 +6337,31 @@ test('MiniMax M Plan windows use remaining counts and surface base_resp errors',
   assert.match(active.lines[1], /5小时剩余 100%/);
   assert.match(active.lines[2], /每周剩余 75%/);
   assert.equal(active.fraction, 0.75);
+
+  // T-081：真实套餐响应 total_count=0，lines 只能给百分比，不能出现「剩 0」。
+  const zeroImpl = mockedModule('src/main/providers/minimax.js', {
+    '../http': httpMock(async (url) => url.endsWith('/v1/token_plan/remains')
+      ? response({
+        base_resp: { status_code: 0 },
+        model_remains: [{
+          model_name: 'MiniMax-M4',
+          current_interval_total_count: 0,
+          current_interval_usage_count: 0,
+          current_interval_remaining_percent: 100,
+          current_weekly_total_count: 0,
+          current_weekly_usage_count: 0,
+          current_weekly_remaining_percent: 93,
+          end_time: 1760000000000,
+        }],
+      })
+      : response({}, false, 404)),
+  });
+  const zeroSnap = await zeroImpl.fetchSnapshot({ apiKey: 'sk-cp-test', baseUrl: 'https://www.minimax.cn' });
+  assert.equal(zeroSnap.ok, true);
+  assert.deepEqual(Array.from(zeroSnap.windows, (w) => w.remaining), [null, null]);
+  assert.ok(zeroSnap.lines.every((line) => !line.includes('剩 0')), '百分比行不能出现「剩 0」：' + zeroSnap.lines.join(' / '));
+  assert.match(zeroSnap.lines[1], /5小时剩余 100%/);
+  assert.match(zeroSnap.lines[2], /每周剩余 93%/);
 });
 
 test('MiniMax API wallet parses available balance and respects base_resp errors', async () => {

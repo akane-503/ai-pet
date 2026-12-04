@@ -45,6 +45,9 @@ function windowFrom(total, remaining, percent, endTime, { key, label, windowMinu
   if (used === null || !Number.isFinite(used)) return null;
   used = Math.max(0, Math.min(100, Math.round(used * 10) / 10));
   const end = num(endTime, null);
+  // T-081：total_count=0 的套餐响应没有真实剩余量（usage_count 也恒为 0），
+  // 不能把它当成「剩 0」；剩余量置 null，显示退回到 remaining_percent。
+  const noTotal = totalN !== null && totalN <= 0;
   return {
     key,
     label,
@@ -52,7 +55,7 @@ function windowFrom(total, remaining, percent, endTime, { key, label, windowMinu
     resetsAt: end !== null && end > 0 ? Math.round(end / 1000) : null,
     windowMinutes,
     total: totalN,
-    remaining: remainN,
+    remaining: noTotal ? null : remainN,
     remainsTime: num(remainsTime, null),
   };
 }

@@ -352,7 +352,11 @@
   function shortName(p) { const n = String(p.name || '').replace(/\s*\/.*$/, '').replace(/^中转站\s*/, '').replace(/^https?:\/\//, '').trim(); return n.length > 13 ? n.slice(0, 12) + '…' : n; }
   function quotaHostname(provider) { return window.PetUsage.providerHostname(provider); }
   // T-058：气泡是 SVG 文本，不做 DOM chip；用「官方 · / API · / 中转 ·」短前缀标清额度源。
+  // T-081：套餐源由主进程按 provider id 直接下发 null，不显示任何来源徽标。
   function sourceFamily(provider) {
+    const id = provider && provider.id;
+    const byId = data.providerFamilyById;
+    if (byId && typeof byId === 'object' && Object.prototype.hasOwnProperty.call(byId, id)) return byId[id];
     const families = data.providerFamilies || {};
     return families[provider && provider.type] || null;
   }
@@ -378,6 +382,12 @@
   }
   function currentHarness() {
     return data.currentHarness && typeof data.currentHarness === 'object' ? data.currentHarness : null;
+  }
+  // T-081：MiniMax-M4 按官方规则只消耗每周额度，套餐页不再展示对它无意义的 5 小时窗口。
+  function minimaxWeeklyOnly(provider) {
+    return !!provider && provider.type === 'minimax'
+      && String(provider.auth || '').toLowerCase() === 'plan'
+      && /MiniMax[- ]?M4/i.test(String(data.currentModelLabel || ''));
   }
 
   function geminiQuotaLines(s, warnPercent, staleText) {
@@ -466,7 +476,10 @@
         const t = fmtMoney(s.balance, s.currency);
         out.push({ pid: p.id, lines: [{ t: plain + ' 余额', s: 'A' }, { t, s: amountStyle(t), roll: s.balance, cur: s.currency }, { t: staleText || (led && Number.isFinite(led.todayUsage) ? '今日已用 ' + fmtMoney(led.todayUsage, s.currency) : ''), s: 'C' }] });
       } else if (s.windows && s.windows.length) {
-        for (const w of s.windows) {
+        const windows = minimaxWeeklyOnly(p)
+          ? s.windows.filter((w) => !(w.key === '5h' || String(w.label || '').includes('5小时')))
+          : s.windows;
+        for (const w of windows) {
           const left = w.resetsAt ? fmtLeft(w.resetsAt - Date.now() / 1000) : '';
           const warn = w.usedPercent >= (Number(p.warnPercent) || 90);
           const rem = Number.isFinite(w.remaining) ? `剩 ${w.remaining.toLocaleString()}` : '';
