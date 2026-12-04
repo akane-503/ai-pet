@@ -56,7 +56,9 @@ module.exports = async function agentMapShot(ctx) {
     };
     await present();
 
-    // 填项目根并读取；renderMap 是异步的，轮询等 .mm-node 出现（最多 8 秒）。
+    // 填项目根并读取；renderMap 是异步的，轮询等 .mm-node 出现（最多 20 秒）。
+    // T-099：仓库变大后本机冷读主仓约 8.3 秒，原来的 8 秒上限会卡在边缘导致证据跑不出来；
+    // 这里只放宽等待上限，不改读取、指标和截图步骤。
     await win.webContents.executeJavaScript(`(async () => {
       document.getElementById('map-root').value = ${JSON.stringify(project)};
       document.getElementById('map-read').click();
@@ -66,7 +68,7 @@ module.exports = async function agentMapShot(ctx) {
       const started = Date.now();
       const timer = setInterval(() => {
         const ready = document.querySelectorAll('.mm-node').length > 0;
-        if (ready || Date.now() - started > 8000) { clearInterval(timer); resolve(ready); }
+        if (ready || Date.now() - started > 20000) { clearInterval(timer); resolve(ready); }
       }, 120);
     })`);
     if (!rendered) throw new Error('渲染超时：没有读到 .mm-node');
@@ -102,6 +104,55 @@ module.exports = async function agentMapShot(ctx) {
     await metrics('900x600');
     await present();
     await capture(win, `out/${name}-900x600.png`);
+
+    // T-099 证据：根节点进度环必须作为 .mm-head 里的行内 flex 项排在头像右侧，
+    // 不能被 `.mm-graph svg` 的后代选择器改成绝对定位贴到卡片左上角。
+    const measureRoot = async (label) => {
+      const m = await win.webContents.executeJavaScript(`(() => {
+        const root = document.querySelector('.mm-node.root');
+        if (!root) return { error: 'no .mm-node.root' };
+        const rectOf = (sel) => {
+          const el = root.querySelector(sel);
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return [r.left, r.top, r.right, r.bottom];
+        };
+        const ringEl = root.querySelector('.mm-ring');
+        const ring = rectOf('.mm-ring');
+        const avatar = rectOf('.mm-avatar');
+        const title = rectOf('.mm-title');
+        const intersect = (a, b) => !(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1]);
+        return {
+          ring, avatar, title,
+          ringPosition: ringEl ? getComputedStyle(ringEl).position : null,
+          ringAvatarIntersect: ring && avatar ? intersect(ring, avatar) : null,
+        };
+      })()`);
+      console.log(`[agentmap-shot] root-${label}=${JSON.stringify(m)}`);
+      return m;
+    };
+    const assertRootRing = (m, label) => {
+      if (!m || m.error) throw new Error(`根节点测量失败（${label}）：${m && m.error}`);
+      if (m.ringAvatarIntersect) throw new Error(`[${label}] .mm-ring 与 .mm-avatar 相交：${JSON.stringify(m)}`);
+      if (m.ringPosition === 'absolute') throw new Error(`[${label}] .mm-ring 的 position 仍是 absolute：${JSON.stringify(m)}`);
+      if (!(m.avatar[2] <= m.ring[0])) throw new Error(`[${label}] .mm-avatar 未在 .mm-ring 左侧：${JSON.stringify(m)}`);
+      if (!(m.ring[2] <= m.title[0])) throw new Error(`[${label}] .mm-ring 未在 .mm-title 左侧：${JSON.stringify(m)}`);
+    };
+
+    const rootInitial = await measureRoot('initial');
+    assertRootRing(rootInitial, 'initial');
+
+    // 不是只对首帧成立：点开一张非根卡片触发重排后再量一次。
+    const clicked = await win.webContents.executeJavaScript(`(() => {
+      const card = [...document.querySelectorAll('.mm-node.mm-toggle')].find((n) => !n.classList.contains('root'));
+      if (!card) return false;
+      card.click();
+      return true;
+    })()`);
+    if (!clicked) throw new Error('找不到可点击的非根卡片，无法验证重排后仍成立');
+    await wait(600);
+    const rootAfterClick = await measureRoot('after-click');
+    assertRootRing(rootAfterClick, 'after-click');
 
     out('done');
     app.quit();
