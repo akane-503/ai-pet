@@ -21,7 +21,7 @@
   const handoffContent = $('#handoff-content');
   let rollVersion = 0;
   let lastBalance = {}, readingBubble = false;
-  let gifTimer = null, refreshClickTimer = null;
+  let gifTimer = null, refreshClickTimer = null, clickTimer = null;
   // T-073：ziagent 小气泡/悬停卡显示期间主气泡让位；卡片收起后恢复或补显排队事件。
   let overlayOpen = false, overlayBefore = null, pendingHandoff = null, pendingSay = null;
   let lastBubbleReport = null;
@@ -829,6 +829,8 @@
     if (e.target.closest('#bubble') && bubble.classList.contains('open')) { if (!(bubbleMode === 'notice' && e.target.closest('#text'))) bubbleClick(); return; }
     if (!hitTest(e)) return;
     window.pet.send('charrail:summon');
+    // 新一次按压开始：上一轮延后的单击动作作废。
+    clearTimeout(clickTimer); clickTimer = null;
     pressing = true; dragging = false; start = { x: e.screenX, y: e.screenY }; pressAt = Date.now();
     e.target.setPointerCapture(e.pointerId);
     body.classList.add('pressed'); root.classList.remove('idle'); playSound('press');
@@ -847,11 +849,17 @@
     if (dragging) { dragging = false; window.pet.send('drag:end'); drainNotices(); return; }
     if (e.type === 'pointercancel') { drainNotices(); return; }
     if (bubbleMode === 'notice') return;
-    if (bubble.classList.contains('open') && bubbleMode !== 'usage-rate') hideBubble(); else {
-      showBubble();
-      clearTimeout(refreshClickTimer);
-      refreshClickTimer = setTimeout(() => { refreshClickTimer = null; window.pet.send('refresh'); }, 600);
-    }
+    // 单击动作延后约 250ms：双击发生时把它取消掉，不再先闪一下气泡。
+    // 单击/双击各自的语义不变（单击开关气泡并触发刷新，双击收起气泡并启动）。
+    clearTimeout(clickTimer);
+    clickTimer = setTimeout(() => {
+      clickTimer = null;
+      if (bubble.classList.contains('open') && bubbleMode !== 'usage-rate') hideBubble(); else {
+        showBubble();
+        clearTimeout(refreshClickTimer);
+        refreshClickTimer = setTimeout(() => { refreshClickTimer = null; window.pet.send('refresh'); }, 600);
+      }
+    }, 250);
   };
   document.addEventListener('pointerup', endPress); document.addEventListener('pointercancel', endPress);
   document.addEventListener('pointerup', (e) => {
@@ -861,6 +869,8 @@
     window.pet.send('context-menu', menuAnchor());
   });
   document.addEventListener('dblclick', (e) => { if (hitTest(e) && !e.target.closest('#bubble')) {
+    // 双击：取消还没执行的单击动作（气泡不闪），再走双击自己的语义。
+    clearTimeout(clickTimer); clickTimer = null;
     clearTimeout(refreshClickTimer); refreshClickTimer = null; hideBubble();
     pressing = false; dragging = false; pointerHit = false;
     root.classList.remove('hover'); body.classList.remove('pressed');
@@ -931,7 +941,7 @@
   });
   bubble.addEventListener('pointerenter', () => { readingBubble = true; if (bubbleMode !== 'status') clearTimeout(bubbleTimer); });
   bubble.addEventListener('pointerleave', () => { readingBubble = false; if (bubbleMode !== 'status' && bubble.classList.contains('open')) armBubbleTimer(); });
-  setInterval(() => { if (bubbleMode === 'info') refreshInfoPages(); }, 30000);
+  // 额度页的 30 秒刷新已并入 refreshPowerState（F：两个 30 秒定时器合并成一个）。
   textBox.addEventListener('click', () => { if (bubbleMode === 'notice') bubbleClick(); });
   window.pet.on('snap', (s) => setFlip(!!s.flip));
   // compact：交接进度。第一行进左上角小云朵，其余两行进大气泡
@@ -1123,7 +1133,11 @@
     if (next === 'smooth') { smoothStarted = Date.now(); smoothStep(); }
     else if (next === 'eco') scheduleEcoPulse();
   }
+  // F：原来两个 30 秒轮询（额度页刷新 + 供电/负载）合并成这一个；隐藏时暂停（不空转），
+  // visibilitychange 回到前台时立刻补一次并继续按 30 秒走。
   function refreshPowerState() {
+    if (document.hidden) return;
+    if (bubbleMode === 'info') refreshInfoPages();
     if (!window.pet || typeof window.pet.invoke !== 'function') return;
     window.pet.invoke('power:state').then((state) => {
       if (!state || typeof state !== 'object') return;
