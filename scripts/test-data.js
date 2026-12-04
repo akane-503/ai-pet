@@ -6147,3 +6147,266 @@ test('projectLock survives a config reload and an explicit unlock clears it', (t
   third.load();
   assert.equal(third.data.projectLock, '', '解除锁定后重启保持自动');
 });
+
+test('MiniMax M Plan windows use remaining counts and surface base_resp errors', async () => {
+  const minimax = require('../src/main/providers/minimax');
+  const plan = minimax.parsePlan({
+    base_resp: { status_code: 0, status_msg: '' },
+    model_remains: [{
+      model_name: 'MiniMax-M4',
+      current_interval_total_count: 1000,
+      // usage_count 是「剩余」而不是已用；percent 字段直接给剩余百分比。
+      current_interval_usage_count: 400,
+      current_interval_remaining_percent: 80,
+      current_weekly_total_count: 5000,
+      current_weekly_usage_count: 2000,
+      current_weekly_remaining_percent: 40,
+      start_time: 1759990000000,
+      end_time: 1760000000000,
+      remains_time: 3600,
+    }],
+  });
+  assert.equal(plan.ok, true);
+  assert.equal(plan.plan, 'MiniMax-M4');
+  assert.deepEqual(plan.windows.map((w) => ({ key: w.key, label: w.label, usedPercent: w.usedPercent, resetsAt: w.resetsAt })), [
+    { key: '5h', label: '5小时', usedPercent: 20, resetsAt: 1760000000 },
+    { key: 'weekly', label: '每周', usedPercent: 60, resetsAt: 1760000000 },
+  ]);
+  assert.equal(plan.fraction, 0.4, 'fraction 取最差窗口的剩余比例');
+
+  // 没有 percent 时按 remaining 语义换算已用：total 1000、剩 250 → 已用 75%；没有 weekly 字段就不加窗口。
+  const counts = minimax.parsePlan({ model_remains: [{ model_name: 'MiniMax-M3', current_interval_total_count: 1000, current_interval_usage_count: 250 }] });
+  assert.equal(counts.ok, true);
+  assert.equal(counts.windows.length, 1);
+  assert.equal(counts.windows[0].usedPercent, 75);
+  assert.equal(counts.windows[0].resetsAt, null);
+  assert.equal(counts.fraction, 0.25);
+
+  assert.equal(minimax.parsePlan({ base_resp: { status_code: 2062, status_msg: 'no active token plan subscription' } }).error,
+    '该 Key 没有活跃的 M Plan 订阅；积分余额需在 MiniMax 控制台查看');
+  assert.equal(minimax.parsePlan({ base_resp: { status_code: 2049 } }).error, 'MiniMax API Key 无效');
+  assert.match(minimax.parsePlan({ base_resp: { status_code: 1004, status_msg: 'unauthorized' } }).error, /MiniMax 额度接口：unauthorized/);
+  assert.match(minimax.parsePlan({ base_resp: { status_code: 0 }, model_remains: [] }).error, /缺少 model_remains/);
+
+  // HTTP 200 + 2062：无订阅时按手填积分兜底；没填则如实报错。
+  const planImpl = mockedModule('src/main/providers/minimax.js', {
+    '../http': httpMock(async () => response({ base_resp: { status_code: 2062, status_msg: 'no active token plan subscription' } })),
+  });
+  const manual = await planImpl.fetchSnapshot({ id: 'minimax-plan', type: 'minimax', name: 'MiniMax M Plan', auth: 'plan', apiKey: 'sk-cp-test', manualCredits: 1234 });
+  assert.equal(manual.ok, true);
+  assert.equal(manual.kind, 'window');
+  assert.equal(manual.manual, true);
+  assert.equal(manual.credits, 1234);
+  assert.equal(manual.balance, 1234);
+  assert.equal(manual.currency, '积分');
+  assert.deepEqual(Array.from(manual.lines), ['积分余额（手填） 1234', 'M Plan 订阅不可查询（积分包/已到期）']);
+  const missing = await planImpl.fetchSnapshot({ apiKey: 'sk-cp-test' });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.error, '该 Key 没有活跃的 M Plan 订阅；积分余额需在 MiniMax 控制台查看');
+
+  const okImpl = mockedModule('src/main/providers/minimax.js', {
+    '../http': httpMock(async (url) => url.endsWith('/v1/token_plan/remains')
+      ? response({
+        base_resp: { status_code: 0 },
+        model_remains: [{
+          model_name: 'MiniMax-M4',
+          current_interval_total_count: 100,
+          current_interval_usage_count: 100,
+          current_interval_remaining_percent: 100,
+          current_weekly_total_count: 1000,
+          current_weekly_usage_count: 750,
+          current_weekly_remaining_percent: 75,
+          end_time: 1760000000000,
+        }],
+      })
+      : response({}, false, 404)),
+  });
+  const active = await okImpl.fetchSnapshot({ apiKey: 'sk-cp-test', baseUrl: 'https://www.minimax.cn/v1' });
+  assert.equal(active.ok, true);
+  assert.equal(active.plan, 'MiniMax-M4');
+  assert.equal(active.windows.length, 2);
+  assert.match(active.lines[0], /MiniMax M Plan · MiniMax-M4/);
+  assert.match(active.lines[1], /5小时剩余 100%/);
+  assert.match(active.lines[2], /每周剩余 75%/);
+  assert.equal(active.fraction, 0.75);
+});
+
+test('MiniMax API wallet parses available balance and respects base_resp errors', async () => {
+  const minimax = require('../src/main/providers/minimax');
+  assert.deepEqual(minimax.parseWallet({ available_amount: 61.5, cash_balance: 50, voucher_balance: 11.5, credit_balance: 0 }), {
+    ok: true, currency: 'CNY', balance: 61.5, available: 61.5, cash: 50, voucher: 11.5, credit: 0,
+  });
+  assert.deepEqual(minimax.parseWallet({ data: { available_amount: '0.00', cash_balance: '0.00', voucher_balance: '0.00', credit_balance: '0.00' } }), {
+    ok: true, currency: 'CNY', balance: 0, available: 0, cash: 0, voucher: 0, credit: 0,
+  });
+  assert.equal(minimax.parseWallet({ available_amount: null }).ok, false);
+  assert.match(minimax.parseWallet({ base_resp: { status_code: 1004, status_msg: 'unauthorized' } }).error, /余额接口：unauthorized/);
+  assert.equal(minimax.parseWallet({ base_resp: { status_code: 2049 } }).error, 'MiniMax API Key 无效');
+
+  // 按量 Key 即使余额全是 0 也是有效结果，不能当成“无数据”。
+  const walletImpl = mockedModule('src/main/providers/minimax.js', {
+    '../http': httpMock(async (url) => {
+      if (!url.endsWith('/account/query_balance')) return response({}, false, 404);
+      return response({ base_resp: { status_code: 0 }, available_amount: 12.5, cash_balance: 10, voucher_balance: 2.5, credit_balance: 0 });
+    }),
+  });
+  const snap = await walletImpl.fetchSnapshot({ id: 'minimax-api', type: 'minimax', name: 'MiniMax API', auth: 'api', apiKey: 'ak-test', baseUrl: 'https://api.minimax.cn' });
+  assert.equal(snap.ok, true);
+  assert.equal(snap.kind, 'balance');
+  assert.equal(snap.currency, 'CNY');
+  assert.equal(snap.balance, 12.5);
+  assert.equal(snap.toppedUp, 10);
+  assert.equal(snap.granted, 2.5);
+  assert.equal(snap.lines[0], 'MiniMax 余额 ¥12.50');
+  assert.match(snap.lines[1], /其中赠送 ¥2\.50/);
+
+  const zeroImpl = mockedModule('src/main/providers/minimax.js', {
+    '../http': httpMock(async () => response({ base_resp: { status_code: 0 }, available_amount: '0.00', cash_balance: '0.00', voucher_balance: '0.00', credit_balance: '0.00' })),
+  });
+  const zero = await zeroImpl.fetchSnapshot({ apiKey: 'ak-test', auth: 'api' });
+  assert.equal(zero.ok, true);
+  assert.equal(zero.balance, 0);
+  assert.equal(zero.lines[0], 'MiniMax 余额 ¥0.00');
+
+  // 没有显式 auth 时：sk-cp- 是订阅，api.* 地址是按量，其余按订阅。
+  assert.equal(minimax.resolveAuth({ apiKey: 'sk-cp-x' }), 'plan');
+  assert.equal(minimax.resolveAuth({ apiKey: 'ak-x', baseUrl: 'https://api.minimax.cn' }), 'api');
+  assert.equal(minimax.resolveAuth({}), 'plan');
+});
+
+test('ZCode MiniMax keys detect plan/api endpoints and seed providers idempotently', (t) => {
+  const minimax = require('../src/main/providers/minimax');
+  assert.equal(minimax.detectFromZcode({ home: path.join(os.tmpdir(), 'aipet-missing-minimax-' + Date.now()) }), null);
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-minimax-seed-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const writeRules = (rules) => {
+    const file = path.join(home, '.zcode', 'v2', 'provider_config.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ config: { providerConfigRules: { providerRules: rules } } }));
+  };
+  const rule = (id, apiKey = 'test-key', providerName = id) => ({
+    providerId: id, templateId: id, providerName, config: { access: { type: 'api', apiKey } },
+  });
+
+  // CN 订阅：-cn 或中文 providerName 都走 minimax.cn；中间的其它 provider 不能被误认。
+  writeRules([{ providerId: 'superahhilai', config: { access: { apiKey: 'relay-test-key' } } },
+    rule('minimax-m-plan-cn', 'sk-cp-cn', 'MiniMax M Plan（中国）')]);
+  assert.deepEqual(minimax.detectFromZcode({ home }), {
+    auth: 'plan', baseUrl: 'https://www.minimax.cn', apiKey: 'sk-cp-cn',
+    templateId: 'minimax-m-plan-cn', from: 'ZCode MiniMax',
+  });
+  writeRules([rule('minimax-m-plan', 'sk-cp-intl', 'MiniMax M Plan')]);
+  assert.equal(minimax.detectFromZcode({ home }).baseUrl, 'https://www.minimax.io');
+  writeRules([rule('minimax-m-plan-intl', 'sk-cp-intl', 'MiniMax M Plan (International)')]);
+  assert.equal(minimax.detectFromZcode({ home }).baseUrl, 'https://www.minimax.io');
+  // 按量 Key：钱包端点，auth api。
+  writeRules([rule('minimax-api', 'ak-test', 'MiniMax API')]);
+  assert.deepEqual(minimax.detectFromZcode({ home }), {
+    auth: 'api', baseUrl: 'https://api.minimax.cn', apiKey: 'ak-test',
+    templateId: 'minimax-api', from: 'ZCode MiniMax',
+  });
+  // 没 Key 跳过；文件缺失返回 null。
+  writeRules([rule('minimax-m-plan-cn', '')]);
+  assert.equal(minimax.detectFromZcode({ home }), null);
+  fs.rmSync(path.join(home, '.zcode'), { recursive: true, force: true });
+  assert.equal(minimax.detectFromZcode({ home }), null);
+
+  const detected = { auth: 'plan', baseUrl: 'https://www.minimax.cn', apiKey: 'sk-cp-test' };
+  const list = [];
+  assert.equal(minimax.seedProvider(list, detected), true);
+  assert.deepEqual(list, [{
+    id: 'minimax-plan', type: 'minimax', name: 'MiniMax M Plan', enabled: true, character: 'minimax',
+    auth: 'plan', baseUrl: 'https://www.minimax.cn', apiKey: 'sk-cp-test', warnPercent: 90, lowBalance: undefined,
+  }]);
+  assert.equal(minimax.seedProvider(list, detected), false, '幂等：已有带 Key 的源不再改动');
+  assert.equal(list.length, 1);
+
+  // 已带 Key 的源完全不动（含自定义名称、地址和手动停用）。
+  const configured = [{ id: 'my-minimax', type: 'minimax', name: '我的 MiniMax', enabled: false, auth: 'plan', baseUrl: 'https://www.minimax.io', apiKey: 'keep-test-key' }];
+  assert.equal(minimax.seedProvider(configured, detected), false);
+  assert.deepEqual(configured, [{ id: 'my-minimax', type: 'minimax', name: '我的 MiniMax', enabled: false, auth: 'plan', baseUrl: 'https://www.minimax.io', apiKey: 'keep-test-key' }]);
+
+  // 缺 Key 的默认模板只补 Key，不覆盖 auth/base/name/enabled。
+  const template = [{ id: 'minimax-plan', type: 'minimax', name: 'MiniMax M Plan', enabled: false, auth: 'plan', baseUrl: 'https://www.minimax.cn' }];
+  assert.equal(minimax.seedProvider(template, detected), true);
+  assert.equal(template[0].apiKey, 'sk-cp-test');
+  assert.equal(template[0].enabled, false);
+  assert.equal(template[0].name, 'MiniMax M Plan');
+  assert.equal(template[0].baseUrl, 'https://www.minimax.cn');
+
+  // 没有同 auth 条目才新增：按量 Key 不会把手填/订阅模板改成钱包源。
+  const mixed = [{ id: 'minimax-plan', type: 'minimax', name: 'MiniMax M Plan', enabled: false, auth: 'plan', baseUrl: 'https://www.minimax.cn' }];
+  assert.equal(minimax.seedProvider(mixed, { auth: 'api', baseUrl: 'https://api.minimax.cn', apiKey: 'ak-test' }), true);
+  assert.equal(mixed[0].apiKey, undefined);
+  assert.equal(mixed[0].auth, 'plan');
+  assert.deepEqual(mixed[1], {
+    id: 'minimax-api', type: 'minimax', name: 'MiniMax API', enabled: true, character: 'minimax',
+    auth: 'api', baseUrl: 'https://api.minimax.cn', apiKey: 'ak-test', warnPercent: 90, lowBalance: 5,
+  });
+  assert.equal(minimax.seedProvider([], null), false);
+  assert.equal(minimax.seedProvider([], { auth: 'plan', apiKey: '' }), false);
+});
+
+test('ZCode MiniMax models route to the matching M Plan or API source', (t) => {
+  const { detectQuotaRoutes, zcodeVendor } = require('../src/main/quota-route');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-minimax-route-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  assert.equal(zcodeVendor('minimax-m-plan-cn'), 'minimax');
+  assert.equal(zcodeVendor('minimax'), 'minimax');
+  assert.equal(zcodeVendor('superahhilai'), null);
+
+  const providers = [
+    { id: 'minimax-plan', type: 'minimax', enabled: true, character: 'minimax', auth: 'plan', baseUrl: 'https://www.minimax.cn', apiKey: 'sk-cp-plan' },
+    { id: 'minimax-api', type: 'minimax', enabled: true, character: 'minimax', auth: 'api', baseUrl: 'https://api.minimax.cn', apiKey: 'ak-api' },
+  ];
+  const zcodeEnv = (key) => ({ ZCODE_BASE_URL: 'https://zcode.z.ai', ...(key ? { ZCODE_API_KEY: key } : {}) });
+  const model = { provider: 'minimax-m-plan-cn', modelId: 'MiniMax-M4' };
+  // 两个 minimax 源都在时，按 ZCode 当前 Key 落到唯一源。
+  assert.deepEqual(detectQuotaRoutes({ providers }, { home, env: zcodeEnv('sk-cp-plan'), zcodeModel: model }).zcode,
+    { mode: 'matched', id: 'minimax-plan' });
+  assert.deepEqual(detectQuotaRoutes({ providers }, { home, env: zcodeEnv('ak-api'), zcodeModel: model }).zcode,
+    { mode: 'matched', id: 'minimax-api' });
+  // 中转站 providerId + MiniMax 模型：立绘按模型，但额度不挂第一方 MiniMax 源。
+  assert.deepEqual(detectQuotaRoutes({ providers }, {
+    home, env: zcodeEnv(), zcodeModel: { provider: 'superahhilai', modelId: 'MiniMax-M4' },
+  }).zcode, { mode: 'manual' });
+  // 没有模型时按 ZCode base 地址兜底到钱包源。
+  assert.deepEqual(detectQuotaRoutes({ providers }, {
+    home, env: { ZCODE_BASE_URL: 'https://api.minimax.cn/v1' }, zcodeModel: null,
+  }).zcode, { mode: 'matched', id: 'minimax-api' });
+});
+
+test('ZCode MiniMax models map to the MiniMax character and vendor', () => {
+  const hostModel = require('../src/main/host-model');
+  const mapped = hostModel.mapModel('MiniMax-M4', 'minimax-m-plan-cn');
+  assert.deepEqual(
+    { character: mapped.character, vendor: mapped.vendor, provider: mapped.provider, label: mapped.label },
+    { character: 'minimax', vendor: 'minimax', provider: 'minimax', label: 'ZCode · MiniMax M4' });
+  assert.equal(hostModel.mapModel('MiniMax-M4', 'minimax').label, 'ZCode · MiniMax M4');
+  // 中转站下立绘仍按模型走，但 vendor 为空：额度不能记到第一方 MiniMax。
+  const relay = hostModel.mapModel('MiniMax-M4', 'superahhilai');
+  assert.equal(relay.character, 'minimax');
+  assert.equal(relay.vendor, null);
+  assert.equal(relay.provider, 'superahhilai');
+  // providerId 缺失（旧 DB/旧配置）时才按模型名推断厂商。
+  assert.equal(hostModel.mapModel('minimax-m4', '').vendor, 'minimax');
+});
+
+test('MiniMax provider registers its type meta and default M Plan source', () => {
+  const { TYPE_META } = require('../src/main/providers');
+  assert.deepEqual(TYPE_META.minimax, {
+    label: 'MiniMax（M Plan / API）',
+    fields: ['auth', 'baseUrl', 'apiKey', 'manualCredits', 'warnPercent', 'lowBalance'],
+    kind: 'window',
+    defaultCharacter: 'minimax',
+    family: 'api',
+  });
+  const seeded = require('../src/main/config').defaultConfig().providers.find((p) => p.type === 'minimax');
+  assert.ok(seeded, '全新安装也能在设置里选到 MiniMax');
+  assert.equal(seeded.id, 'minimax-plan');
+  assert.equal(seeded.enabled, false);
+  assert.equal(seeded.auth, 'plan');
+  assert.equal(seeded.baseUrl, 'https://www.minimax.cn');
+  assert.equal(seeded.character, 'minimax');
+  assert.equal(seeded.warnPercent, 90);
+});
