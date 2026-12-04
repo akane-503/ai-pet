@@ -151,7 +151,7 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
 .gt-task.st-ready .gt-dot { background: var(--color-warn); box-shadow: 0 0 0 3px var(--panel-warn-soft); }
 .gt-task.st-blocked .gt-dot { background: var(--color-danger); box-shadow: 0 0 0 3px var(--panel-danger-soft); }
 .gt-task.st-working .gt-dot { background: var(--color-text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-text) 16%, transparent); }
-/* 「进行中」用静态双层 ring 表达（与值守条同口径）：透明置顶窗里不再跑 infinite 的 box-shadow 动画。 */
+/* 「进行中」用静态双层 ring 表达（与值守条同口径）：透明置顶窗里不再跑循环的 box-shadow 动画。 */
 .gt-dot.pulse { background: var(--color-text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-text) 16%, transparent), 0 0 0 6px color-mix(in srgb, var(--color-text) 8%, transparent); }
 .gt-id { flex: none; font-family: var(--font-mono); font-size: var(--font-size-2xs); color: var(--panel-ink-soft); }
 .gt-title { flex: 1 1 auto; min-width: 30px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); color: var(--panel-ink); }
