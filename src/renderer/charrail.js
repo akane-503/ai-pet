@@ -155,12 +155,17 @@
   }
 
   // Harness / 模型 / 额度源一件事一行，但徽标各自标明来源，不能只写一个「额度源」。
+  // T-078：harnessLabel 传空串表示标题里已经写了宿主名 —— 这时「Harness · <宿主>」前缀
+  // 与宿主徽标都是重复信息，整段不渲染（标题不含宿主名时照旧保留）。
   function modelLine(harnessLabel, harnessKindValue, modelLabel, sourceLabel, sourceKind) {
     const line = tipPart('div', 'tip-model', '');
-    line.append(document.createTextNode('Harness · ' + harnessLabel + ' '));
-    const hostBadge = badgeNode(harnessKindValue === 'exclusive' ? 'official' : (harnessKindValue ? 'open' : null));
-    if (hostBadge) line.append(hostBadge);
-    line.append(document.createTextNode(' · 模型 ' + modelLabel + ' · 额度源 '));
+    if (harnessLabel) {
+      line.append(document.createTextNode('Harness · ' + harnessLabel + ' '));
+      const hostBadge = badgeNode(harnessKindValue === 'exclusive' ? 'official' : (harnessKindValue ? 'open' : null));
+      if (hostBadge) line.append(hostBadge);
+      line.append(document.createTextNode(' · '));
+    }
+    line.append(document.createTextNode('模型 ' + modelLabel + ' · 额度源 '));
     const sourceBadge = badgeNode(sourceKind);
     if (sourceBadge) line.append(sourceBadge);
     line.append(document.createTextNode((sourceBadge ? ' ' : '') + sourceLabel));
@@ -201,6 +206,96 @@
     if (api.preview) api.preview(next);
   }
 
+  // T-078：原始模型 id 与显示名重复时只留显示名。
+  // 判断标准：两边都去掉大小写与分隔符后，如果原始 id 与显示名相同，或者只是互相多带了一截
+  // 版本号/日期之类的尾巴（一方包含另一方），括号里的 id 就没有任何新信息，不渲染；
+  // 只有 id 确实带来显示名之外的信息时才保留括号形式。
+  function rawModelSuffix(rawId, displayLabel) {
+    const norm = (text) => String(text || '').toLowerCase().replace(/[^0-9a-z\u4e00-\u9fa5]/g, '');
+    const id = norm(rawId);
+    const shown = norm(displayLabel);
+    if (!id || !shown || id === shown || id.includes(shown) || shown.includes(id)) return '';
+    return '（' + rawId + '）';
+  }
+
+  // T-078：标题（entry.label）里已经写了宿主名时，「Harness · <宿主>」前缀就是重复信息。
+  function titleHasHost(entry) {
+    const title = String(entry.label || '').toLowerCase();
+    const host = String(entry.harnessLabel || entry.harness || entry.host || '').toLowerCase();
+    return !!host && title.includes(host);
+  }
+
+  // T-078：「在干什么」的进度只拼条目里真实的计数；没有数字的段直接省略，
+  // 绝不从项目名 / 会话名推测「在干活」。
+  function progressText(entry) {
+    const positive = (value) => (Number.isFinite(value) && value > 0 ? value : 0);
+    const working = positive(entry.workingCount);
+    const blocked = positive(entry.blockedCount);
+    const pending = positive(entry.pendingCount) || positive(entry.confirmCount);
+    const total = Number.isFinite(entry.count) && entry.count > 0 ? entry.count : 0;
+    const parts = [];
+    if (working) parts.push('进行中 ' + working);
+    if (blocked) parts.push('卡住 ' + blocked);
+    if (pending) parts.push('待验收 ' + pending);
+    if (total) parts.push('共 ' + total);
+    return parts.join(' · ');
+  }
+
+  // T-078：卡片里的可点行统一走既有 api.open；键盘可达（Enter / Space），
+  // 并且不冒泡到卡片自己的点击处理，也不改变卡片的悬停/收起节奏。
+  function makeClickable(row, label, payload) {
+    row.classList.add('clickable');
+    row.setAttribute('role', 'button');
+    row.setAttribute('tabindex', '0');
+    row.setAttribute('aria-label', label);
+    const open = (event) => {
+      event.stopPropagation();
+      api.open(payload);
+    };
+    row.addEventListener('click', open);
+    row.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      open(event);
+    });
+    return row;
+  }
+
+  // T-078：「在干什么」一行 —— 用户最想先看到的信息，放在位置与时间之下、额度之上。
+  // 有工单才可点（进项目面板并定位到该工单）；没有工单就是纯文本「暂无关联工单」，
+  // 不给假入口：不可点、无 hover、无 cursor:pointer。
+  function workRow(entry) {
+    const row = document.createElement('div');
+    row.className = 'tip-work';
+    const chip = entry.chip || null;
+    const ticket = chip || (Array.isArray(entry.tickets) ? entry.tickets[0] : null) || null;
+    if (chip) {
+      row.append(tipPart('div', 'tip-task', [entry.chip.id, entry.chip.title].filter(Boolean).join(' · ')));
+    } else if (ticket) {
+      row.append(tipPart('div', 'tip-task', [ticket.id, ticket.title].filter(Boolean).join(' · ')));
+    } else {
+      row.append(tipPart('div', 'tip-task', '暂无关联工单'));
+    }
+    const progress = progressText(entry);
+    if (progress) row.append(tipPart('div', 'tip-progress', progress));
+    if (!ticket || !ticket.id) return row;
+    return makeClickable(row, ['打开工单 ' + ticket.id, ticket.title, progress].filter(Boolean).join(' · '), {
+      kind: 'item', id: ticket.id, source: ticket.source, host: entry.host,
+      character: entry.character, lane: ticket.lane, project: entry.project || '',
+    });
+  }
+
+  // T-078：位置与时间合成一行；「多久没动」只在这里出现一次（改动前「上次活动」与「最近活动」
+  // 各渲染一遍同一个 recentActivityLabel）。有项目时这一行可点进项目面板。
+  function whereRow(entry, text) {
+    const row = tipPart('div', 'tip-meta tip-where', text);
+    const project = String(entry.project || '');
+    if (!project) return row;
+    return makeClickable(row, '打开项目 ' + project, {
+      kind: 'item', host: entry.host, character: entry.character, project,
+    });
+  }
+
   function fillTip(node) {
     const entry = node.tipEntry;
     const header = tipPart('div', 'tip-head', '');
@@ -216,15 +311,20 @@
     tipBox.dataset.status = entry?.state || '';
     tipBox.dataset.recent = String(!!entry?.recentActivity);
     // 排他 harness 的顶部说明：只认官方源；通用 harness 则可以接 API/中转。
-    if (entry && !entry.placeholder && entry.harnessKind) {
+    // T-078：额度源徽标已经写明「能接什么源」（还带具体源名），这一行只在没有任何徽标时兜底，
+    // 否则「可接 API」与「API · MiniMax API」就是同一件事说两遍。
+    const sourceKinds = Array.isArray(entry?.harnesses) && entry.harnesses.length > 1
+      ? entry.harnesses.map((item) => item.quotaSourceKind) : [entry?.quotaSourceKind];
+    const hasSourceBadge = sourceKinds.some((kind) => !!BADGE_LABEL[kind]);
+    if (entry && !entry.placeholder && entry.harnessKind && !hasSourceBadge) {
       tipBox.append(tipPart('div', 'tip-meta', entry.harnessKind === 'exclusive' ? '仅官方' : '可接 API'));
     }
     if (!entry) {
       tipBox.append(tipPart('div', 'tip-meta', node.getAttribute('aria-label')));
     } else {
-      const harness = entry.harnessLabel || entry.harness || entry.label;
+      const harness = titleHasHost(entry) ? '' : (entry.harnessLabel || entry.harness || entry.label);
       const modelText = entry.observedModelLabel || entry.observedModel || '未知';
-      const rawModel = entry.observedModel && entry.observedModel !== modelText ? `（${entry.observedModel}）` : '';
+      const rawModel = rawModelSuffix(entry.observedModel, modelText);
       const age = entry.observedModel ? observedAge(entry.observedAt) : '';
       const source = entry.quotaSourceLabel || entry.quotaSource || '未匹配';
       const session = entry.sessionLabel || entry.session || '';
@@ -250,41 +350,38 @@
         } else {
           tipBox.append(tipPart('div', 'tip-meta', '项目内没有可见的进行中工单'));
         }
-      } else if (entry.chip) {
-        // 信息层级压缩：先给「哪个项目/会话 + 哪张工单」，再把 Harness/模型/额度源并成一行；
+      } else if (!entry.placeholder) {
+        // T-078：四行左右 —— 身份（head）/ 位置与时间 / 在干什么 / 额度（details）。
         // 项目、工单号、标题、模型、额度源、额度这些关键字段都保留，只是不再各占一整行。
-        const where = [entry.project, session, entry.lastActivityLabel].filter(Boolean).join(' · ');
-        if (where) tipBox.append(tipPart('div', 'tip-meta', where));
-        tipBox.append(tipPart('div', 'tip-task', [entry.chip.id, entry.chip.title].filter(Boolean).join(' · ')));
-        if (entry.reason && entry.reason !== entry.chip.title) {
+        const activity = entry.recentActivityLabel || entry.lastActivityLabel || '';
+        const where = [entry.project, session, activity ? '最近活动 ' + activity : ''].filter(Boolean).join(' · ');
+        if (where) tipBox.append(whereRow(entry, where));
+        tipBox.append(workRow(entry));
+        const workTicket = entry.chip || (Array.isArray(entry.tickets) ? entry.tickets[0] : null);
+        if (entry.reason && entry.reason !== (workTicket && workTicket.title)) {
           tipBox.append(tipPart('div', 'tip-reason', entry.reason));
         }
-      } else if (!entry.placeholder) {
-        tipBox.append(tipPart('div', 'tip-meta',
-          [entry.project, session, entry.recentActivityLabel ? '上次活动 ' + entry.recentActivityLabel : '暂无进行中的工单']
-            .filter(Boolean).join(' · ')));
       }
 
       if (!entry.placeholder) {
         // Harness / 观察模型 / 额度源是三件事：不能把宿主默认模型当成当前模型，也不能拿额度源顶替。
         // 同一模型被多个 Harness 用时，合并卡里逐个列出，避免只看见其中一家的信息。
+        // T-078：模型/额度源与额度数值并进同一个底部块，卡片不再为它们各占一整行。
+        const details = tipPart('div', 'tip-details', '');
         const harnesses = Array.isArray(entry.harnesses) && entry.harnesses.length > 1 ? entry.harnesses : null;
         if (harnesses) {
           for (const item of harnesses) {
-            tipBox.append(modelLine(item.harnessLabel || item.host, item.harnessKind,
+            details.append(modelLine(item.harnessLabel || item.host, item.harnessKind,
               item.observedModelLabel || '未知', item.quotaSourceLabel || item.quotaSource || '未匹配',
               item.quotaSourceKind));
           }
         } else {
-          tipBox.append(modelLine(harness, entry.harnessKind, modelText + rawModel + (age ? ' · ' + age : ''),
+          details.append(modelLine(harness, entry.harnessKind, modelText + rawModel + (age ? ' · ' + age : ''),
             source, entry.quotaSourceKind));
         }
-        const details = tipPart('div', 'tip-details', '');
         const value = tipPart('span', 'tip-quota', tipQuota(entry));
         value.dataset.tone = quotaTone(entry.quota);
         details.append(value);
-        const recent = entry.recentActivityLabel ? '最近活动 ' + entry.recentActivityLabel : '';
-        if (recent) details.append(tipPart('span', 'tip-meta', recent));
         const note = entry.quota?.note;
         if (note && !entry.quota.availability && note !== value.textContent) {
           details.append(tipPart('span', 'tip-meta', note));
