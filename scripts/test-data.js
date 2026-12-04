@@ -6325,14 +6325,24 @@ test('ZCode MiniMax keys detect plan/api endpoints and seed providers idempotent
   const configured = [{ id: 'my-minimax', type: 'minimax', name: '我的 MiniMax', enabled: false, auth: 'plan', baseUrl: 'https://www.minimax.io', apiKey: 'keep-test-key' }];
   assert.equal(minimax.seedProvider(configured, detected), false);
   assert.deepEqual(configured, [{ id: 'my-minimax', type: 'minimax', name: '我的 MiniMax', enabled: false, auth: 'plan', baseUrl: 'https://www.minimax.io', apiKey: 'keep-test-key' }]);
+  assert.equal(configured[0].enabled, false, '已有 Key 且被用户停用时保持停用');
 
-  // 缺 Key 的默认模板只补 Key，不覆盖 auth/base/name/enabled。
+  // 缺 Key 的默认模板补 Key 并启用（默认模板不等于用户主动停用），不覆盖 auth/base/name。
   const template = [{ id: 'minimax-plan', type: 'minimax', name: 'MiniMax M Plan', enabled: false, auth: 'plan', baseUrl: 'https://www.minimax.cn' }];
   assert.equal(minimax.seedProvider(template, detected), true);
   assert.equal(template[0].apiKey, 'sk-cp-test');
-  assert.equal(template[0].enabled, false);
+  assert.equal(template[0].enabled, true);
   assert.equal(template[0].name, 'MiniMax M Plan');
   assert.equal(template[0].baseUrl, 'https://www.minimax.cn');
+  assert.equal(template[0].auth, 'plan');
+
+  // 真正从默认配置拿到的 minimax-plan（无 Key、默认停用）补种后必须启用，用户才能在设置里看到。
+  const defaults = [require('../src/main/config').defaultConfig().providers.find((p) => p.type === 'minimax')];
+  assert.equal(defaults[0].id, 'minimax-plan');
+  assert.equal(defaults[0].apiKey, undefined);
+  assert.equal(minimax.seedProvider(defaults, detected), true);
+  assert.equal(defaults[0].apiKey, 'sk-cp-test');
+  assert.equal(defaults[0].enabled, true);
 
   // 没有同 auth 条目才新增：按量 Key 不会把手填/订阅模板改成钱包源。
   const mixed = [{ id: 'minimax-plan', type: 'minimax', name: 'MiniMax M Plan', enabled: false, auth: 'plan', baseUrl: 'https://www.minimax.cn' }];

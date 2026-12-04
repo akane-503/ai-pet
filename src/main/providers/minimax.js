@@ -300,7 +300,8 @@ function providerAuth(provider) {
 
 /**
  * 幂等补种：已有同 auth 的 minimax 源且带 Key 时完全不动（尊重名称/启停/地址）；
- * 缺 Key 的条目只补 Key，不改 auth/base/name/enabled。没有同 auth 条目才新增。
+ * 缺 Key 的条目（默认模板或刚添加未填）补上 Key 并启用，否则补种出来的源永远不可见。
+ * 已有 Key 的条目一律不改 enabled/name/base/auth：用户主动停用就保持停用。
  * @returns {boolean} 是否改动了 providers
  */
 function seedProvider(providers, detected) {
@@ -312,6 +313,8 @@ function seedProvider(providers, detected) {
   if (existing) {
     if (typeof existing.apiKey === 'string' && existing.apiKey.trim()) return false;
     existing.apiKey = apiKey;
+    // 没有 Key 的默认模板不算用户主动停用；补 Key 与 Kimi API 一样同时启用。
+    existing.enabled = true;
     return true;
   }
   const baseUrl = detected.baseUrl || (auth === 'plan' ? PLAN_BASE_CN : WALLET_BASE_CN);

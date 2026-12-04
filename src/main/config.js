@@ -62,7 +62,7 @@ function defaultConfig() {
       // 默认停用；启动时若 ZCode 里配了 moonshot-kimi 的 Key，会补种 Key 并启用（见 main.js）。
       { id: 'kimi-api', type: 'moonshot', name: 'Kimi API', enabled: false, baseUrl: 'https://api.moonshot.cn', apiKey: '', lowBalance: 5, warnPercent: 90, character: 'kimi' },
       // MiniMax：M Plan 订阅（5 小时/每周窗口）与按量 API（钱包余额）共用 type。
-      // 默认停用；启动时若 ZCode 里配了 minimax-m-plan-* 的 Key，会补种 Key（见 main.js）。
+      // 默认停用；启动时若 ZCode 里配了 minimax-m-plan-* 的 Key，会补种 Key 并启用（见 main.js）。
       { id: 'minimax-plan', type: 'minimax', name: 'MiniMax M Plan', enabled: false, auth: 'plan', baseUrl: 'https://www.minimax.cn', character: 'minimax', warnPercent: 90 },
     ],
     providersSeen: [],         // 合入过配置的内置服务商 id；新版本新增项据此补进老配置，删除过的不会复活

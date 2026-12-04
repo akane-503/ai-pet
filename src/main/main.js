@@ -171,7 +171,7 @@ try {
   if (moonshot.seedProvider(ps, detected)) config.save();
 } catch (_) { /* 配置/用户目录还没成形就不迁移 */ }
 // MiniMax：ZCode 的 providerRules 里有 minimax-m-plan-*（sk-cp- 订阅 Key）或按量 Key 时补种。
-// 只补 Key，不改用户已有的 auth/base/name/enabled；读不到 ZCode 配置时不报错、不补种。
+// 缺 Key 的默认模板补 Key 并启用；已有 Key 的条目完全不动（用户停用就保持停用）。
 try {
   const ps = config.data.providers || [];
   const minimax = require('./providers/minimax');
