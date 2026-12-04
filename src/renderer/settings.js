@@ -292,6 +292,10 @@
   $('#skill-tools').addEventListener('click', (e) => {
     const action = e.target.dataset.skillAction, row = e.target.closest('[data-skill]');
     if (!action || !row) return;
+    if (action === 'remove') {
+      const tool = (skillsState?.tools || []).find((t) => t.id === row.dataset.skill);
+      if (!confirm(`从「${tool?.name || row.dataset.skill}」移除 handoff / takeover 技能？该工具将不再能直接接手会话，此操作无法撤销。`)) return;
+    }
     applySkills(action, [row.dataset.skill]);
   });
   $('#skills-all').addEventListener('click', () => {
@@ -346,7 +350,8 @@
       <div class="head"><input type="checkbox" data-f="enabled" ${p.enabled ? 'checked' : ''} title="启用"><input class="name" data-f="name" value="${esc(p.name)}"><span class="type">${esc(m.label)}</span>${family ? `<span class="type src-badge" data-kind="${family.kind}" title="数据源类别">${esc(family.label)}</span>` : ''}</div>
       <div class="prov-status hint"></div>
       <details class="provider-config"><summary>连接与提醒设置</summary><div class="fields">${fields}<label><span>对应角色</span><select data-f="character">${chars}</select></label></div></details>
-      <div class="foot"><button data-act="test">测试</button><span class="test-result"></span><button class="danger" data-act="del">删除</button></div>
+      <div class="foot"><button data-act="test">测试</button><span class="test-result"></span></div>
+      <div class="danger-row"><button class="danger" data-act="del">删除</button></div>
     </div>`;
   }
   function renderProviders() {
@@ -699,7 +704,8 @@
         </div>
         <p class="hint" data-launch-entry style="overflow-wrap:anywhere">${custom ? '当前启动' : '自动检测'}：${esc(entry || '尚未配置，请填写启动入口')}${launchFindMiss[c.id] ? '（自动找没找到；可手动填、点「选择程序…」，或装好工具后重启桌宠再找）' : ''}</p>
         ${workspace ? `<p class="hint">支持工作区的工具会打开这个目录；交接时优先使用交接文件所在目录。${v.kind === 'wsl-cli' ? 'WSL 也可填 Linux 路径。' : ''}</p>` : '<p class="hint">此启动方式不支持指定工作区。</p>'}
-        <div style="display:flex;gap:8px;margin-top:8px"><button data-find="${c.id}">帮我找</button><button data-test-launch="${c.id}">试一下</button>${custom ? `<button data-reset-launch="${c.id}">恢复默认</button>` : ''}</div>
+        <div style="display:flex;gap:8px;margin-top:8px"><button data-find="${c.id}">帮我找</button><button data-test-launch="${c.id}">试一下</button></div>
+        ${custom ? `<div class="danger-row"><button class="danger" data-reset-launch="${c.id}">恢复默认</button></div>` : ''}
       </div>`;
     }).join('');
   }
