@@ -334,7 +334,17 @@
       if (!ln) { e.style.display = 'none'; e.textContent = ''; continue; }
       e.style.display = '';
       e.className = ({ A: 'label', B: 'amount', P: 'amount mid', S: 'amount small', C: 'hint' }[ln.s] || 'label') + (ln.w ? ' wrap' : '') + (ln.s === 'A' && ln.t.length > 11 ? ' tight' : '');
-      e.textContent = ln.t; e.style.color = ln.c || '';
+      e.style.color = ln.c || '';
+      // T-073：额度用尽提醒的「状态 + 恢复途径」拆成多行，状态加粗，恢复途径保持常规字重。
+      // 文本节点照旧写进 DOM，title / textContent / 无障碍朗读都拿到完整文案。
+      if (Array.isArray(ln.recoveryLines) && ln.recoveryLines.length) {
+        const copy = document.createElement('span');
+        copy.style.whiteSpace = 'pre-line';
+        const status = document.createElement('strong');
+        status.textContent = ln.t;
+        copy.append(status, '\n' + ln.recoveryLines.join('\n'));
+        e.replaceChildren(copy);
+      } else e.textContent = ln.t;
     }
     if (opts.fade) { textBox.classList.remove('fade'); void textBox.offsetWidth; textBox.classList.add('fade'); }
   }
@@ -352,6 +362,13 @@
   function sourceName(provider, label) {
     const badge = sourceBadgeText(sourceFamily(provider));
     return badge ? badge + ' · ' + label : label;
+  }
+  // T-073（T-034 移植）：中转站额度页与设置页同口径——
+  // 指标名（余额 / 累计已用 / 账户余额）与指标说明都直接取 window.PetUsage.relayMetric，
+  // 主机名只在「没有剩余余额、只能看累计已用」时出现，两处不再各写一套说法。
+  function relayHint(metric, provider, staleText) {
+    const host = metric.kind === 'used' ? quotaHostname(provider) : '';
+    return [host, metric.hint, staleText].filter(Boolean).join(' · ');
   }
   function currentHarness() {
     return data.currentHarness && typeof data.currentHarness === 'object' ? data.currentHarness : null;
@@ -430,22 +447,14 @@
       }
       if (current && (route.mode === 'matched' || window.PetUsage.isRelay(p, s))) {
         const metric = window.PetUsage.relayMetric(s, led);
-        const value = metric.value, used = metric.kind === 'used';
-        const t = Number.isFinite(value) ? fmtMoney(value, metric.currency) : '余额不可查询';
-        const hint = [
-          used ? metric.label : Number.isFinite(value) ? metric.hint : '',
-          quotaHostname(p),
-          used ? metric.hint : '',
-          staleText,
-        ].filter(Boolean).join(' · ');
-        out.push({ pid: p.id, lines: [{ t: name, s: 'A' }, { t, s: Number.isFinite(value) ? amountStyle(t) : 'S', roll: Number.isFinite(value) ? value : undefined, cur: metric.currency }, { t: hint || metric.hint, s: 'C', w: true }] });
+        const value = metric.value;
+        const t = Number.isFinite(value) ? fmtMoney(value, metric.currency) : metric.label + '不可查询';
+        out.push({ pid: p.id, lines: [{ t: name + ' ' + metric.label, s: 'A', w: true }, { t, s: Number.isFinite(value) ? amountStyle(t) : 'S', roll: Number.isFinite(value) ? value : undefined, cur: metric.currency }, { t: relayHint(metric, p, staleText), s: 'C', w: true }] });
         continue;
       }
       if (window.PetUsage.isRelay(p, s)) {
         const metric = window.PetUsage.relayMetric(s, led), t = fmtMoney(metric.value, metric.currency);
-        const used = metric.kind === 'used';
-        const note = used ? [quotaHostname(p), metric.hint].filter(Boolean).join(' · ') : metric.hint;
-        out.push({ pid: p.id, lines: [{ t: plain + ' ' + metric.label, s: 'A', w: true }, { t, s: amountStyle(t), roll: Number.isFinite(metric.value) ? metric.value : undefined, cur: metric.currency }, { t: staleText || note, s: 'C', w: true }] });
+        out.push({ pid: p.id, lines: [{ t: plain + ' ' + metric.label, s: 'A', w: true }, { t, s: amountStyle(t), roll: Number.isFinite(metric.value) ? metric.value : undefined, cur: metric.currency }, { t: staleText || relayHint(metric, p, ''), s: 'C', w: true }] });
       } else if (s.balance !== null && s.balance !== undefined) {
         const t = fmtMoney(s.balance, s.currency);
         out.push({ pid: p.id, lines: [{ t: plain + ' 余额', s: 'A' }, { t, s: amountStyle(t), roll: s.balance, cur: s.currency }, { t: staleText || (led && Number.isFinite(led.todayUsage) ? '今日已用 ' + fmtMoney(led.todayUsage, s.currency) : ''), s: 'C' }] });
@@ -497,7 +506,20 @@
     setLines(pg.lines, { fade });
     const roll = pg.lines[1]; if (roll && roll.roll !== undefined) {
       const key = pg.pid, target = roll.roll, from = Number.isFinite(lastBalance[key]) ? lastBalance[key] : target;
-      if (from !== target) { const version = rollVersion, t0 = performance.now(); const step = (t) => { if (version !== rollVersion || bubbleMode !== 'info') return; const k = Math.min(1, (t - t0) / 700), e = 1 - Math.pow(1 - k, 3); l2.textContent = fmtMoney(from + (target - from) * e, roll.cur); if (k < 1) requestAnimationFrame(step); }; setTimeout(() => requestAnimationFrame(step), 250); }
+      if (from !== target) {
+        const version = rollVersion, t0 = performance.now();
+        // T-073（C2）：滚动期间每帧改写 #l2 文本会让气泡每帧重排（fitCopy 最多 14 轮强制同步布局）。
+        // 滚动开始前已经由文本变更排过一次；滚动期间挂起，结束后补一次，中间帧不再排版。
+        const fit = window.PetBubbleFit;
+        if (fit) fit.suspend();
+        const step = (t) => {
+          if (version !== rollVersion || bubbleMode !== 'info') { if (fit) fit.resume(); return; }
+          const k = Math.min(1, (t - t0) / 700), e = 1 - Math.pow(1 - k, 3);
+          l2.textContent = fmtMoney(from + (target - from) * e, roll.cur);
+          if (k < 1) requestAnimationFrame(step); else if (fit) fit.resume();
+        };
+        setTimeout(() => requestAnimationFrame(step), 250);
+      }
       lastBalance[key] = target;
     }
   }
@@ -721,6 +743,40 @@
     if (bubbleMode === 'info' && data.config.appearance.quipsOn) { bubbleMode = 'random'; setLines(randomLines(), { fade: true }); armBubbleTimer(); return; }
     pages = buildPages(); pageIdx = 0; bubbleMode = 'info'; renderPage(true); armBubbleTimer();
   }
+  function quotaResetText(text) {
+    if (/^等下个周期自动重置[。]?$/.test(text)) return '下个周期自动重置';
+    const timed = text.match(/^((?:\d+天)?\d+h(?:\d+m)?|\d+m)后自动重置[。]?$/);
+    if (!timed) return text;
+    return timed[1].replace(/(\d+)(天|h|m)/g, (_, value, unit) => `${value} ${{ 天: '天', h: '小时', m: '分钟' }[unit]} `).trim() + '后重置';
+  }
+  // T-073（T-034 移植）：额度用尽提醒原来把来源、用尽状态、恢复途径和操作提示挤在一段里，
+  // 重复且强制断行。这里从已存通知的标题/正文还原三层：来源 / 状态 + 恢复途径 / 操作。
+  // 文案对不上（历史提醒、别的通知类型）时返回 null，调用方原样回退。
+  function quotaNoticeLines(title, body, action) {
+    const exhausted = body.trim().match(/^(.+?)用完了[，。]\s*([\s\S]+)$/);
+    if (!exhausted) return null;
+    const [, label, recovery] = exhausted;
+    const sourceTitle = title.replace(/^🍗\s*/u, '');
+    const suffix = ['又用完了', '用完了', '还没额度'].map((end) => ` ${label}${end}`).find((end) => sourceTitle.endsWith(end));
+    if (!suffix) return null;
+    const source = sourceTitle.slice(0, -suffix.length).trim();
+    if (!source) return null;
+
+    const windowName = label.replace(/(\d)(小时|分钟|天)/g, '$1 $2').replace(/(\d)分(?=额度|$)/g, '$1 分钟');
+    const quota = /(?:额度|限额|积分)$/.test(windowName) ? windowName : `${windowName}${/[a-z]$/i.test(windowName) ? ' ' : ''}额度`;
+    const status = `${quota}${suffix.endsWith('又用完了') ? '又用完了' : '已用完'}`;
+    const credits = recovery.match(/^还有 (\S+) credits 可以顶上（继续跑会消耗 credits）；或者(.+)$/);
+    const zcode = recovery.match(/^ZCode 端内闲时会发「重置机会」，留意输入框右下角的重置提示，点一下立即回满；没有的话(.+)$/);
+    let recoveryLines = [quotaResetText(recovery)];
+    if (credits) recoveryLines = [`可用 ${credits[1]} credits 继续运行`, quotaResetText(credits[2])];
+    if (zcode) recoveryLines = ['ZCode 闲时发重置机会', '点输入框右下角提示即回满', quotaResetText(zcode[1])];
+    return [
+      { t: source, s: 'A', w: true },
+      { t: status, recoveryLines, s: 'S', w: true },
+      { t: action, s: 'C', w: true },
+    ];
+  }
+
   function showNotice(n) {
     if (overlayOpen) { queueNotice(n, true); return; }
     activeNotice = n;
@@ -728,7 +784,12 @@
     bubble.classList.remove('compact'); bubble.classList.add('notice');
     const body = String(n.body || '');
     const title = String(n.title || '').replace(/^[🎁💰⏰⚠️⛔🆕📣📰]+\s*/u, '');
-    const lines = [{ t: title, s: 'A', w: true }, { t: body, s: 'S', w: true }, { t: n.claimKey ? (n.kind === 'stuck' ? '点一下气泡 = 知道了，停止提醒' : '点一下气泡 = 已领取，停止提醒') : n.link ? '点击查看 · 右键收起' : '点击收起 · 消息中心可回看', s: 'C', w: true }];
+    const isQuotaNotice = n.kind === 'stuck' && !!n.claimKey;
+    const action = n.claimKey
+      ? (isQuotaNotice ? '点击停止提醒' : '点一下气泡 = 已领取，停止提醒')
+      : n.link ? '点击查看 · 右键收起' : '点击收起 · 消息中心可回看';
+    const lines = (isQuotaNotice && quotaNoticeLines(title, body, action)) ||
+      [{ t: title, s: 'A', w: true }, { t: body, s: 'S', w: true }, { t: action, s: 'C', w: true }];
     setLines(lines, { fade: bubble.classList.contains('open') }); textBox.scrollTop = 0; noticeLink = n.link || null; noticeId = n.id || null; bubbleMode = 'notice';
     bubble.classList.add('open');
     root.classList.add('hop'); setTimeout(() => root.classList.remove('hop'), 520);
