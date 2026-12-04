@@ -46,16 +46,20 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
   .bubble.open { translate: 0 0; }
 }
 /* 悬停反馈：只在气泡上浮起一层柔和光晕，不改轮廓、不放大。
-   T-091：filter 不是合成器属性，过渡它会在光晕渐变期间每帧重栅格化整张 SVG；
-   改为无过渡的静态投影 —— 进/出 hover 各重算一次，光晕本体保留。 */
+   T-095：filter 不是合成器属性，过渡它会在光晕渐变期间每帧重栅格化整张 SVG；
+   改为叠层——halo 层静态带投影（filter 不参与过渡），默认 opacity: 0，
+   悬停打开时到 1，只过渡 opacity（合成器属性，淡入淡出都在 GPU 上跑，不重栅格化、不强制布局）。
+   halo 层 pointer-events: none、绝对定位，不参与布局；opacity: 0 时整层被合成器跳过，无空闲出帧成本。 */
+.bubble .halo { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: -1; opacity: 0; filter: drop-shadow(0 3px 8px var(--pet-halo)); transition: opacity var(--dur-quick) ease; }
+.bubble .halo-shape { fill: var(--pet-surface); pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) and (hover: hover) {
-  .bubble.open:hover > svg { filter: drop-shadow(0 3px 8px var(--pet-halo)); }
+  .bubble.open:hover .halo { opacity: 1; }
 }
 .bubble.open svg path, .bubble.open svg ellipse { pointer-events: visiblePainted; cursor: pointer; }
 .bubble.notice .bshape, .bubble.notice .b1, .bubble.notice .b2 { fill: var(--pet-surface); stroke: var(--line); }
 .text { position: absolute; left: 44.25%; top: 37%; width: 62%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--u) * 6); text-align: center; color: var(--pet-ink); line-height: 1.4; white-space: normal; pointer-events: none; opacity: 0; transition: opacity var(--dur-quick) ease, transform var(--dur-slow) ease; }
 /* 正文不做位移：字号适配按屏幕矩形回算 SVG 坐标，位移中的文字会让拟合偏小 */
-.bubble.open .text { opacity: 1; transition: opacity var(--dur-quick) ease .48s, transform var(--dur-slow) ease; }
+.bubble.open .text { opacity: 1; transition: opacity var(--dur-quick) ease var(--dur-base), transform var(--dur-slow) ease; }
 .root.left .text { transform: translate(-50%, -50%) scaleX(-1); }
 .text.fade { animation: tfade var(--dur-base) ease; }
 @keyframes tfade { from { opacity: 0 } to { opacity: 1 } }
