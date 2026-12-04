@@ -522,8 +522,10 @@ test('T-091: no transition targets the filter property anywhere in pet.css', () 
   // 过渡 filter 不是合成器属性，每一帧都要重栅格化整张 SVG（T-056 透明置顶窗的硬规矩的延伸）
   assert.doesNotMatch(petCss, /transition\s*:[^;{}]*[\s:]filter\b/, 'transitioning filter re-rasterizes the whole SVG every frame');
   // 光晕本体保留：只去掉过渡，hover 仍有一次静态 drop-shadow（观感主体不变）
-  assert.match(petCss, /\.bubble\.open:hover > svg \{ filter: drop-shadow\(0 3px 8px var\(--pet-halo\)\)/,
-    'the hover halo itself must survive the filter-transition removal');
+  assert.match(petCss, /\.bubble \.halo \{[^}]*filter: drop-shadow\(0 3px 8px var\(--pet-halo\)\)/,
+    'the hover halo must survive on the overlay layer, not on the svg');
+  assert.doesNotMatch(petCss, /\.bubble\.open:hover > svg \{[^}]*filter/,
+    'the svg itself must no longer carry the hover drop-shadow filter');
 });
 
 test('T-091: the reduced-motion block covers text, cloud parts, puff and menu button', () => {
