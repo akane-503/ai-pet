@@ -5,7 +5,7 @@
  * 用 vm 载入 src/renderer/pet.js 的真实代码块 + mock DOM 做行为断言：
  *   - 立绘档位解析（显示尺寸 / dpr / 尺寸变化后重新解析 / 自定义图片不被替换 / 档位失败回落原图）
  *   - 命中测试：新旧实现对 ≥200 个采样点结果逐像素一致，且 mousemove 不再触发同步布局
- *   - 呼吸：document.hidden / 非 idle / char-swap / 减动效时停止，任何时刻只有一个循环，写 transform ≤4fps
+ *   - 呼吸：document.hidden / 非 idle / char-swap / 减动效时停止，任何时刻只有一个循环，写 transform 8fps
  *   - 单击延后 250ms、双击取消单击
  */
 const { test } = require('node:test');
@@ -416,15 +416,15 @@ test('only one breath loop exists at any moment, including across mode switches'
   assert.ok(s.pending() <= 1, 'smooth must never stack loops, got ' + s.pending());
 });
 
-test('breathing writes the transform at no more than 4 frames per second but keeps its amplitude', async () => {
+test('breathing writes the transform at about 8 frames per second and keeps its amplitude', async () => {
   const h = breathContext();
   await flush();
   await flush();
   h.writes.length = 0;
   // 走满 1 秒（8 个 125ms 拍）
   for (let i = 0; i < 8; i++) { h.clock.advance(125); h.clock.runAllOnce(); }
-  assert.ok(h.writes.length <= 4, 'smooth must write at most 4 transforms per second, got ' + h.writes.length);
-  assert.ok(h.writes.length >= 2, 'breathing must stay visible, got ' + h.writes.length + ' writes');
+  assert.ok(h.writes.length <= 8, 'smooth must write at most 8 transforms per second, got ' + h.writes.length);
+  assert.ok(h.writes.length >= 7, 'smooth must write nearly once per 125ms tick (8fps), got ' + h.writes.length + ' writes');
   // 幅度不变：scaleX 峰值 1.012、scaleY 峰值 1.04
   const scaled = h.writes.filter((w) => w !== '');
   const ys = scaled.map((w) => Number(/,\s*([\d.]+)\)/.exec(w)[1]));
