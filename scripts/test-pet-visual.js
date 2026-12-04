@@ -393,3 +393,40 @@ test('handoff side actions follow the shared visible-action rule', () => {
   assert.ok(petJs.includes('window.PetHandoffView.actionsVisible(view)'), 'side actions must use the shared predicate');
   assert.ok(!petJs.includes('!!(view.canCopy || view.canMarkReturned || !view.done)'), 'old inline predicate must be gone');
 });
+
+/* ---------------------------------------------------------------------- *
+ * T-069 追加断言（只在本文件末尾追加；上面任何既有断言都未改动）
+ * ---------------------------------------------------------------------- */
+
+test('T-069: pet.css has no infinite animation and .img no longer transitions its filter', () => {
+  assert.doesNotMatch(pet, /\binfinite\b/, 'pet.css must not contain an infinite animation');
+  assert.doesNotMatch(pet, /@keyframes handoff-pulse/, 'the pulsing handoff step must be static');
+  const imgRule = /\.img \{[^}]*\}/.exec(pet)[0];
+  assert.doesNotMatch(imgRule, /transition\s*:/, '.img must not re-run a filter transition on every breathing frame');
+  assert.match(imgRule, /filter: drop-shadow\(0 2px 3px var\(--pet-figure-shadow\)\);/, 'the static shadow stays');
+  assert.match(pet, /\.root\.hover \.img \{ filter: drop-shadow\(0 3px 5px var\(--pet-figure-shadow\)\) brightness\(1\.03\); \}/);
+});
+
+test('T-069: the menu button is visible on keyboard focus and sized in relative units', () => {
+  const rule = /\.menu-btn \{[^}]*\}/.exec(pet)[0];
+  assert.equal((rule.match(/opacity: 0/g) || []).length, 1, 'the duplicated opacity:0 declaration is gone');
+  assert.match(pet, /\.menu-btn:focus-visible \{[^}]*opacity: 1/, 'a focusable button must be visible when focused');
+  assert.doesNotMatch(rule, /26px/, 'the button size must no longer be hard-coded to 26px');
+  assert.doesNotMatch(rule, /right: 4px/, 'the offset must no longer be hard-coded to 4px');
+  assert.match(rule, /width: max\(18px, calc\(var\(--u\) \* 102\)\)/);
+  assert.match(rule, /height: max\(18px, calc\(var\(--u\) \* 102\)\)/);
+  assert.match(rule, /top: calc\(40\.55% \+ var\(--u\) \* 16\)/);
+  assert.match(rule, /right: calc\(var\(--u\) \* 16\)/);
+});
+
+test('T-069: the pet window resolves portrait tiers and keeps no full-size alpha canvas', () => {
+  const tier = html.indexOf('../shared/portrait-tier.js'), petJs = html.indexOf('src="pet.js"');
+  assert.ok(tier >= 0 && petJs > tier, 'portrait-tier.js must load before pet.js');
+  const renderer = read('pet.js');
+  assert.match(renderer, /window\.PortraitTier/);
+  assert.match(renderer, /portraitTierUrl\(\{/);
+  assert.match(renderer, /function reapplyPortraitTier\(\)/);
+  assert.match(renderer, /window\.devicePixelRatio/);
+  assert.doesNotMatch(renderer, /alphaCanvas\.width = img\.naturalWidth/, 'the full-size alpha canvas must be gone');
+  assert.match(renderer, /const MASK_MAX = 512;/);
+});
