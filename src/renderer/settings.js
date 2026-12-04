@@ -15,6 +15,34 @@
     for (const key of Object.keys(before)) if (!(key in after)) patch[key] = null;
     return patch;
   }
+  // ---------- 保存模型：显式保存 + 完整脏标记 ----------
+  // #save-msg 三态 ok / dirty / error 各用一个文字色令牌（见 settings.css）；成功态自动消失，脏态与失败态常驻。
+  let dirty = false;
+  let saveMsgTimer = null;
+  function setSaveState(state, text) {
+    const msg = $('#save-msg');
+    if (saveMsgTimer) { clearTimeout(saveMsgTimer); saveMsgTimer = null; }
+    if (state) msg.dataset.state = state; else delete msg.dataset.state;
+    msg.textContent = text || '';
+    if (state === 'ok') saveMsgTimer = setTimeout(() => { saveMsgTimer = null; if (msg.dataset.state === 'ok') setSaveState('', ''); }, 2500);
+  }
+  // 每一个写 cfg 的入口都显式调这里，不再靠 main 上的 input 事件去推断。
+  function markDirty() { dirty = true; setSaveState('dirty', '有未保存的更改'); }
+  function markClean() { dirty = false; }
+  // 只写指定键：给「试一下」「现在生成」这类只依赖自己那组字段的动作用，别的 tab 的草稿留在内存里。
+  async function persistKeys(keys) {
+    const patch = configDiff(baseline, cfg);
+    const only = {};
+    for (const key of keys) if (Object.prototype.hasOwnProperty.call(patch, key)) only[key] = patch[key];
+    if (!Object.keys(only).length) return cfg;
+    const saved = await window.pet.invoke('config:set', only);
+    for (const key of Object.keys(only)) {
+      if (saved && key in saved) { baseline[key] = clone(saved[key]); cfg[key] = clone(saved[key]); }
+    }
+    // 只写盘了一部分：剩下的草稿若已归零，就把脏态一并清掉。
+    if (JSON.stringify(configDiff(baseline, cfg)) === '{}') { markClean(); setSaveState('ok', '✓ 已保存'); }
+    return cfg;
+  }
   async function persistSettings() {
     const patch = configDiff(baseline, cfg);
     cfg = await window.pet.invoke('config:set', patch);
@@ -26,6 +54,43 @@
     if (patch.agents) { meta = await window.pet.invoke('meta'); launchDefaults = await window.pet.invoke('launch:defaults'); renderProviders(); renderAgents(); }
     renderAppearance(); renderNotify(); renderLaunch(); renderEnvironment();
     return cfg;
+  }
+  // 关窗 / 离开前拦未保存改动：脏态才拦，干净态不拦。
+  window.addEventListener('beforeunload', (e) => {
+    if (!dirty) return;
+    e.preventDefault();
+    e.returnValue = '设置里有未保存的更改，确定关闭吗？';
+    return e.returnValue;
+  });
+  // 未保存改动与别的动作冲突时让用户三选一：先保存 / 放弃更改 / 取消。
+  function askUnsaved(what) {
+    return new Promise((resolve) => {
+      const host = document.createElement('div');
+      host.className = 'guard-overlay';
+      host.innerHTML = `<div class="guard" role="alertdialog" aria-modal="true" aria-labelledby="guard-title"><h3 id="guard-title">有未保存的更改</h3><p class="hint">${esc(what)}</p><div class="guard-actions"><button type="button" data-guard="save">先保存</button><button type="button" data-guard="discard">放弃更改</button><button type="button" data-guard="cancel">取消</button></div></div>`;
+      const close = (choice) => { host.remove(); resolve(choice); };
+      host.addEventListener('click', (e) => { const choice = e.target.dataset.guard; if (choice) close(choice); });
+      host.addEventListener('keydown', (e) => { if (e.key === 'Escape') close('cancel'); });
+      document.body.appendChild(host);
+      const first = host.querySelector('[data-guard="save"]');
+      if (first) first.focus();
+    });
+  }
+  async function resolveUnsaved(what, ask) {
+    if (!dirty) return 'proceed';
+    const choice = await (ask || askUnsaved)(what);
+    if (choice !== 'save') return choice;
+    await persistSettings();
+    markClean(); setSaveState('ok', '✓ 已保存');
+    return 'proceed';
+  }
+  // 向导完成：整体替换 cfg 之前必须先问过，不能静默吃掉设置页里未保存的改动。
+  async function applyGuidePatch(patch, ask) {
+    const choice = await resolveUnsaved('完成引导会用向导的结果覆盖设置页里尚未保存的更改。', ask);
+    if (choice === 'cancel') throw new Error('已取消，设置页的改动保持未保存');
+    cfg = await window.pet.invoke('config:set', patch);
+    baseline = clone(cfg); markClean(); setSaveState('ok', '✓ 已保存');
+    meta = await window.pet.invoke('meta'); renderComponents(); renderProviders();
   }
   function applyTheme(d) {
     const ch = meta && meta.characters.find((c) => c.id === d.character);
@@ -149,7 +214,7 @@
   $('#environment-list').addEventListener('click', e=> {
     const action=e.target.dataset.toolAction, row=e.target.closest('[data-tool]'); if(!action||!row) return;
     const t=environment.tools.find(t=>t.id===row.dataset.tool);
-    if(action==='add') { if(t.preset && !(cfg.agents||[]).some(a=>a.id===t.id)) { (cfg.agents=cfg.agents||[]).push({...t.preset}); renderAgents(); renderAgentPresets(); e.target.textContent='已添加，保存后生效'; e.target.disabled=true; } return; }
+    if(action==='add') { if(t.preset && !(cfg.agents||[]).some(a=>a.id===t.id)) { (cfg.agents=cfg.agents||[]).push({...t.preset}); renderAgents(); renderAgentPresets(); markDirty(); e.target.textContent='已添加，保存后生效'; e.target.disabled=true; } return; }
     location.hash=action; goto(action);
     if(action==='launch') { $('#launch-search').value=t.name; $('#launch-show-all').checked=true; renderLaunch(); }
     if(action==='activity') document.querySelector(`[data-act="${t.activityKey}"]`)?.focus();
@@ -182,7 +247,7 @@
   }
   document.querySelectorAll('[data-component]').forEach((input) => input.addEventListener('change', () => {
     cfg.components = { ...(cfg.components || {}), [input.dataset.component]: input.checked };
-    $('#save-msg').textContent = '有未保存的更改';
+    markDirty();
   }));
   $('#component-packs').addEventListener('click', () => window.pet.send('open-external', 'https://github.com/akane-503/ai-pet/releases'));
   $('#component-pm').addEventListener('click', () => window.pet.send('open-external', 'https://github.com/akane-503/project-team-pm/releases'));
@@ -321,12 +386,13 @@
     const p = cfg.providers[+card.dataset.i]; const f = e.target.dataset.f; if (!f) return;
     p[f] = e.target.type === 'checkbox' ? e.target.checked : (e.target.type === 'number' ? Number(e.target.value) : e.target.value);
     if (f === 'enabled') card.classList.toggle('off', !p.enabled);
+    markDirty();
   });
   $('#providers').addEventListener('click', async (e) => {
     if (e.target.classList.contains('eye')) { const inp = e.target.previousElementSibling; inp.type = inp.type === 'password' ? 'text' : 'password'; return; }
     const act = e.target.dataset.act; if (!act) return;
     const card = e.target.closest('.prov'); const i = +card.dataset.i; const p = cfg.providers[i];
-    if (act === 'del') { if (confirm(`删除数据源「${p.name}」？`)) { cfg.providers.splice(i, 1); renderProviders(); } return; }
+    if (act === 'del') { if (confirm(`删除数据源「${p.name}」？它的余额记录、提醒设置和关联角色会一起删掉，此操作无法撤销。`)) { cfg.providers.splice(i, 1); renderProviders(); markDirty(); } return; }
     if (act === 'test') {
       const out = card.querySelector('.test-result'); out.textContent = '测试中…'; out.className = 'test-result';
       const r = await window.pet.invoke('provider:test', p);
@@ -339,8 +405,12 @@
     const p = { id: type + '-' + Date.now().toString(36), type, name: m.label, enabled: true, character: m.defaultCharacter };
     if (type === 'zhipu') p.baseUrl = 'https://api.z.ai';
     if (m.kind === 'balance') p.lowBalance = 1; else p.warnPercent = 90;
-    cfg.providers.push(p); renderProviders();
-    window.scrollTo(0, document.body.scrollHeight);
+    cfg.providers.push(p); renderProviders(); markDirty();
+    // 滚动容器是 main 不是 window：滚 main 才能把新卡片带进视野。
+    const main = document.querySelector('main');
+    const card = document.querySelector('.prov[data-i="' + (cfg.providers.length - 1) + '"]');
+    if (card && card.scrollIntoView) card.scrollIntoView({ block: 'center' });
+    else if (main) main.scrollTop = main.scrollHeight;
   });
   $('#scan').addEventListener('click', async () => {
     const box = $('#scan-result'); box.classList.remove('hidden'); box.innerHTML = '扫描中…';
@@ -383,7 +453,7 @@
         if (p.auth === 'api' && p.lowBalance === 1) p.lowBalance = 5;
       }
       if (a.type === 'zhipu') p.baseUrl = a.baseUrl.replace(/\/api\/(anthropic|paas\/v4).*$/, '');
-      renderProviders(); e.target.textContent = '已填入';
+      renderProviders(); markDirty(); e.target.textContent = '已填入';
     };
   });
 
@@ -393,11 +463,11 @@
     renderRss();
     renderNewsStatus(data && data.newsStatus);
   }
-  document.querySelectorAll('[data-n]').forEach((el) => el.addEventListener('input', () => { cfg.notify[el.dataset.n] = el.type === 'checkbox' ? el.checked : el.value; }));
+  document.querySelectorAll('[data-n]').forEach((el) => el.addEventListener('input', () => { cfg.notify[el.dataset.n] = el.type === 'checkbox' ? el.checked : el.value; markDirty(); }));
   function renderRss() {
     $('#rss-list').innerHTML = (cfg.notify.rssFeeds || []).map((f, i) => `<div class="rss-row" data-i="${i}"><input type="checkbox" data-r="enabled" ${f.enabled !== false ? 'checked' : ''}><input type="text" data-r="name" value="${esc(f.name)}" placeholder="名称" style="max-width:140px"><input type="url" data-r="url" value="${esc(f.url)}" placeholder="https://.../feed.xml"><button data-r="del">×</button></div>`).join('');
   }
-  $('#rss-add').addEventListener('click', () => { (cfg.notify.rssFeeds = cfg.notify.rssFeeds || []).push({ name: '', url: '', enabled: true }); renderRss(); });
+  $('#rss-add').addEventListener('click', () => { (cfg.notify.rssFeeds = cfg.notify.rssFeeds || []).push({ name: '', url: '', enabled: true }); renderRss(); markDirty(); });
   function renderNewsStatus(status) {
     $('#news-status').textContent = Object.values(status || {}).map(s => `${s.ok ? '✓' : '×'} ${s.name}：${s.ok ? (s.stale ? '最近条目超过 7 天，请留意源是否停更' : '可读取') : s.error}${s.latest ? '\n最新条目：' + s.latest : ''}`).join('\n') || '尚未检查；启用并保存后会自动建立基线。';
   }
@@ -409,8 +479,13 @@
     } catch (err) { $('#news-status').textContent = '检查失败：' + err.message; }
     finally { e.target.disabled = false; }
   });
-  $('#rss-list').addEventListener('input', (e) => { const row = e.target.closest('.rss-row'); const f = cfg.notify.rssFeeds[+row.dataset.i]; const k = e.target.dataset.r; f[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; });
-  $('#rss-list').addEventListener('click', (e) => { if (e.target.dataset.r === 'del') { cfg.notify.rssFeeds.splice(+e.target.closest('.rss-row').dataset.i, 1); renderRss(); } });
+  $('#rss-list').addEventListener('input', (e) => { const row = e.target.closest('.rss-row'); const f = cfg.notify.rssFeeds[+row.dataset.i]; const k = e.target.dataset.r; f[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; markDirty(); });
+  $('#rss-list').addEventListener('click', (e) => {
+    if (e.target.dataset.r !== 'del') return;
+    const i = +e.target.closest('.rss-row').dataset.i; const f = cfg.notify.rssFeeds[i] || {};
+    if (!confirm(`删除订阅「${f.name || f.url || '未命名'}」？${f.url ? '地址 ' + f.url + ' ' : ''}会从更新消息来源里移除，此操作无法撤销。`)) return;
+    cfg.notify.rssFeeds.splice(i, 1); renderRss(); markDirty();
+  });
 
   // ---------- Appearance ----------
   function renderAppearance() {
@@ -437,17 +512,18 @@
     if (!card || !cfg) return;
     cfg.appearance.handoffActionStyle = card.dataset.style;
     renderHandoffStyleCards();
-    $('#save-msg').textContent = '有未保存的更改';
+    markDirty();
   });
   document.querySelectorAll('[data-a]').forEach((el) => el.addEventListener('input', () => {
     const k = el.dataset.a; cfg.appearance[k] = el.type === 'checkbox' ? el.checked : (el.type === 'number' || el.type === 'range' ? Number(el.value) : el.value);
     if (k === 'scale') $('#scale-val').textContent = Math.round(el.value * 100) + '%';
     if (k === 'deepseekSkin') renderPreview();
+    markDirty();
   }));
-  $('#autostart').addEventListener('input', (e) => { cfg.autostart = e.target.checked; });
+  $('#autostart').addEventListener('input', (e) => { cfg.autostart = e.target.checked; markDirty(); });
   $('#recover-pet').addEventListener('click', () => window.pet.send('pet:recover'));
-  $('#interval').addEventListener('input', (e) => { cfg.refresh.intervalSec = Number(e.target.value); });
-  $('#news-interval').addEventListener('input', (e) => { cfg.refresh.newsIntervalMin = Number(e.target.value); });
+  $('#interval').addEventListener('input', (e) => { cfg.refresh.intervalSec = Number(e.target.value); markDirty(); });
+  $('#news-interval').addEventListener('input', (e) => { cfg.refresh.newsIntervalMin = Number(e.target.value); markDirty(); });
 
   function imgFor(id) {
     const ap = cfg.appearance; const custom = (ap.customImages || {})[id];
@@ -528,8 +604,8 @@
   }
   $('#preview').addEventListener('click', async (e) => {
     const pick = e.target.dataset.pick, un = e.target.dataset.unpick;
-    if (pick) { const f = await window.pet.invoke('pick-file'); if (f) { cfg.appearance.customImages = cfg.appearance.customImages || {}; cfg.appearance.customImages[pick] = f; renderPreview(); } }
-    if (un) { delete cfg.appearance.customImages[un]; renderPreview(); }
+    if (pick) { const f = await window.pet.invoke('pick-file'); if (f) { cfg.appearance.customImages = cfg.appearance.customImages || {}; cfg.appearance.customImages[pick] = f; renderPreview(); markDirty(); } }
+    if (un) { delete cfg.appearance.customImages[un]; renderPreview(); markDirty(); }
   });
 
   // ---------- Quips ----------
@@ -539,20 +615,29 @@
     document.querySelectorAll('[data-q]').forEach((el) => { const k = el.dataset.q; if (el.type === 'checkbox') el.checked = !!cfg.quips[k]; else el.value = cfg.quips[k] ?? ''; });
     window.pet.invoke('quips:state').then((st) => { const n = Object.values(st.counts || {}).reduce((a, b) => a + b, 0); $('#quips-msg').textContent = (st.updatedAt ? `上次 ${new Date(st.updatedAt).toLocaleString()}，已有 ${n} 句` : '还没生成过') + (st.hasKey ? '' : '（没有 DeepSeek Key）') + (st.lastError ? ' · 上次有错误' : ''); });
   }
-  document.querySelectorAll('[data-q]').forEach((el) => el.addEventListener('input', () => { cfg.quips[el.dataset.q] = el.type === 'checkbox' ? el.checked : (el.type === 'number' ? Number(el.value) : el.value); }));
-  $('#quips-gen').addEventListener('click', async () => { $('#quips-msg').textContent = '保存并开始生成…'; await persistSettings(); const r = await window.pet.invoke('quips:generate'); $('#quips-msg').textContent = (r.ok ? '✓ ' : '✗ ') + r.message; setTimeout(renderQuips, 1500); });
+  document.querySelectorAll('[data-q]').forEach((el) => el.addEventListener('input', () => { cfg.quips[el.dataset.q] = el.type === 'checkbox' ? el.checked : (el.type === 'number' ? Number(el.value) : el.value); markDirty(); }));
+  // 「现在生成」只写台词这一组字段：别的 tab 里未保存的改动不能被它顺手存掉。
+  $('#quips-gen').addEventListener('click', async () => {
+    $('#quips-msg').textContent = '正在保存台词设置并生成…';
+    try {
+      await persistKeys(['quips']);
+      const r = await window.pet.invoke('quips:generate');
+      $('#quips-msg').textContent = (r.ok ? '✓ ' : '✗ ') + r.message;
+    } catch (e) { $('#quips-msg').textContent = '生成失败：' + e.message; }
+    setTimeout(renderQuips, 1500);
+  });
   window.pet.on('quips:progress', (p) => { $('#quips-msg').textContent = p.text; });
 
   // ---------- Activity ----------
   function renderActivity() {
     $('#activity-fields').innerHTML = (environment?.activityFields || []).map(f => `<label>${esc(f.label)}<input type="${f.type === 'number' ? 'number' : 'text'}" ${f.min ? `min="${f.min}"` : ''} data-act="${esc(f.key)}" value="${esc(cfg.activity[f.key] ?? '')}" placeholder="${esc(f.suggested || '')}">${f.type !== 'number' ? `<button data-pick-activity="${esc(f.key)}" data-path-kind="${esc(f.type)}">选择</button><button data-auto-activity="${esc(f.key)}">自动</button>` : ''}</label>`).join('');
   }
-  $('#activity-fields').addEventListener('input', e => { const key = e.target.dataset.act; if(key) cfg.activity[key] = e.target.type === 'number' ? Number(e.target.value) : e.target.value; });
+  $('#activity-fields').addEventListener('input', e => { const key = e.target.dataset.act; if(key) { cfg.activity[key] = e.target.type === 'number' ? Number(e.target.value) : e.target.value; markDirty(); } });
   $('#activity-fields').addEventListener('click', async e => {
-    if(e.target.dataset.autoActivity) { cfg.activity[e.target.dataset.autoActivity] = ''; renderActivity(); return; }
+    if(e.target.dataset.autoActivity) { cfg.activity[e.target.dataset.autoActivity] = ''; renderActivity(); markDirty(); return; }
     const key = e.target.dataset.pickActivity; if(!key) return;
     const file = await window.pet.invoke(e.target.dataset.pathKind === 'file' ? 'pick-file' : 'pick-directory');
-    if(file) { cfg.activity[key] = file; renderActivity(); }
+    if(file) { cfg.activity[key] = file; renderActivity(); markDirty(); }
   });
   $('#act-test').addEventListener('click', async () => { const r = await window.pet.invoke('activity:now'); $('#act-result').textContent = JSON.stringify({ active: r.active, at: r.at ? new Date(r.at).toLocaleString() : null, details: Object.fromEntries(Object.entries(r.details).map(([k, v]) => [k, v ? new Date(v).toLocaleString() : null])) }, null, 2); });
 
@@ -566,8 +651,8 @@
       <label>借用立绘 <select data-g="look">${looks.map((c) => `<option value="${c.id}" ${a.look === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
       <div><button class="danger" data-del-agent="${i}">删除</button></div></div>`).join('');
   }
-  $('#agents').addEventListener('input', (e) => { const card = e.target.closest('[data-agent]'); const k = e.target.dataset.g; if (card && k) cfg.agents[+card.dataset.agent][k] = e.target.value; });
-  $('#agents').addEventListener('click', (e) => { const i = e.target.dataset.delAgent; if (i !== undefined && confirm(`删除「${cfg.agents[+i].name}」？`)) { cfg.agents.splice(+i, 1); renderAgents(); renderAgentPresets(); } });
+  $('#agents').addEventListener('input', (e) => { const card = e.target.closest('[data-agent]'); const k = e.target.dataset.g; if (card && k) { cfg.agents[+card.dataset.agent][k] = e.target.value; markDirty(); } });
+  $('#agents').addEventListener('click', (e) => { const i = e.target.dataset.delAgent; if (i !== undefined && confirm(`删除「${cfg.agents[+i].name}」？它的识别规则、会话目录和立绘设置会一起删掉，此操作无法撤销。`)) { cfg.agents.splice(+i, 1); renderAgents(); renderAgentPresets(); markDirty(); } });
   let presets = [];
   function renderAgentPresets() {
     const left = presets.filter((p) => !(cfg?.agents || []).some((a) => a.id === p.id));
@@ -578,7 +663,7 @@
     const p = presets.find((x) => x.id === $('#agent-preset').value);
     const { installed, ...preset } = p || {};
     cfg.agents.push(p ? preset : { id: 'agent-' + Date.now().toString(36), name: '新 Agent', process: '', look: 'deepseek' });
-    renderAgents(); renderAgentPresets();
+    renderAgents(); renderAgentPresets(); markDirty();
   });
 
   // ---------- Launch ----------
@@ -630,6 +715,7 @@
       cfg.launch[id][k] = e.target.value;
       if (k === 'command' || k === 'target') card.querySelector('[data-launch-entry]').textContent = '当前启动：' + (e.target.value || '尚未配置，请填写启动入口');
     }
+    markDirty();
   });
   // 方式不用硬选：填的内容明确是另一类（网址 / 路径 / 命令）就在失焦时纠正过去
   $('#launch-list').addEventListener('change', (e) => {
@@ -640,27 +726,32 @@
     if (want && want !== u.kind) {
       const keep = { ...(u.cwd ? { cwd: u.cwd } : {}), ...(u.label ? { label: u.label } : {}) };
       cfg.launch[id] = { ...(launchDefaults[id] || {}), kind: want, ...(want === 'cli' || want === 'wsl-cli' ? { command: u.command || u.target || '' } : { target: u.target || u.command || '' }), ...keep };
-      renderLaunch();
+      renderLaunch(); markDirty();
     }
   });
   window.pet.invoke('wsl:distros').then((ds) => { $('#wsl-distro-list').innerHTML = (ds || []).map((d) => `<option value="${esc(d)}">`).join(''); }).catch(() => {});
   $('#launch-list').addEventListener('click', async (e) => {
     const t = e.target;
-    if (t.dataset.testLaunch) { await persistSettings(); window.pet.send('launch', t.dataset.testLaunch); }
-    if (t.dataset.resetLaunch) { delete cfg.launch[t.dataset.resetLaunch]; renderLaunch(); }
+    // 「试一下」只写启动覆盖这一组字段：别的 tab 里未保存的改动不能被它顺手存掉。
+    if (t.dataset.testLaunch) { await persistKeys(['launch']); window.pet.send('launch', t.dataset.testLaunch); }
+    if (t.dataset.resetLaunch) {
+      const id = t.dataset.resetLaunch; const name = meta.characters.find((c) => c.id === id)?.name || id;
+      if (!confirm(`把「${name}」的启动入口恢复成内置默认值？当前填写的路径 / 命令会被清掉，此操作无法撤销。`)) return;
+      delete cfg.launch[id]; renderLaunch(); markDirty();
+    }
     if (t.dataset.find) {
       const id = t.dataset.find;
       t.disabled = true; t.textContent = '找中…';
       const found = await window.pet.invoke('launch:find', id).catch(() => null);
       // 找到了且当前自定义是个空壳（没填入口）就撤掉覆盖，让自动检测接管；有自定义入口时不覆盖
       const u = cfg.launch[id];
-      if (found && (!u || (!u.target && !u.command))) delete cfg.launch[id];
+      if (found && (!u || (!u.target && !u.command))) { delete cfg.launch[id]; markDirty(); }
       launchFindMiss[id] = !found;
       launchDefaults = await window.pet.invoke('launch:defaults');
       renderLaunch();
     }
-    if (t.dataset.pickExe) { const f = await window.pet.invoke('pick-file'); if (f) { const id = t.dataset.pickExe; cfg.launch[id] = cfg.launch[id] || { ...(launchDefaults[id] || {}) }; cfg.launch[id].target = f; cfg.launch[id].kind = 'app'; renderLaunch(); } }
-    if (t.dataset.pickWorkspace) { const folder = await window.pet.invoke('pick-directory'); if (folder) { const id = t.dataset.pickWorkspace; cfg.launch[id] = cfg.launch[id] || { ...(launchDefaults[id] || {}) }; cfg.launch[id].cwd = folder; renderLaunch(); } }
+    if (t.dataset.pickExe) { const f = await window.pet.invoke('pick-file'); if (f) { const id = t.dataset.pickExe; cfg.launch[id] = cfg.launch[id] || { ...(launchDefaults[id] || {}) }; cfg.launch[id].target = f; cfg.launch[id].kind = 'app'; renderLaunch(); markDirty(); } }
+    if (t.dataset.pickWorkspace) { const folder = await window.pet.invoke('pick-directory'); if (folder) { const id = t.dataset.pickWorkspace; cfg.launch[id] = cfg.launch[id] || { ...(launchDefaults[id] || {}) }; cfg.launch[id].cwd = folder; renderLaunch(); markDirty(); } }
   });
 
   // ---------- Notifications ----------
@@ -758,16 +849,16 @@
   }
   $('#n-list').addEventListener('click', (e) => { const l = e.target.dataset.link; if (l) { e.preventDefault(); window.pet.send('open-external', l); } const ck = e.target.dataset.claim; if (ck) { e.preventDefault(); window.pet.send('gift:claim', ck); } });
   $('#n-read').addEventListener('click', () => window.pet.send('notifications:read'));
-  $('#n-clear').addEventListener('click', () => { if (confirm('清空全部消息？')) window.pet.send('notifications:clear'); });
+  $('#n-clear').addEventListener('click', () => { if (confirm('清空全部消息？已读和未读记录都会删掉，此操作无法撤销。')) window.pet.send('notifications:clear'); });
 
   // ---------- Save ----------
   document.querySelector('main').addEventListener('input', () => {
-    if(cfg && baseline && JSON.stringify(configDiff(baseline,cfg)) !== '{}') $('#save-msg').textContent = '有未保存的更改';
+    if(cfg && baseline && JSON.stringify(configDiff(baseline,cfg)) !== '{}') markDirty();
   });
   $('#save').addEventListener('click', async () => {
-    $('#save').disabled = true; $('#save-msg').textContent = '保存中…';
-    try { await persistSettings(); $('#save-msg').textContent = '✓ 已保存'; }
-    catch(e) { $('#save-msg').textContent = '保存失败：' + e.message; }
+    $('#save').disabled = true; setSaveState('', '保存中…');
+    try { await persistSettings(); markClean(); setSaveState('ok', '✓ 已保存'); }
+    catch(e) { setSaveState('error', '保存失败：' + e.message); }
     finally { $('#save').disabled = false; }
   });
 
@@ -775,7 +866,7 @@
   // 首启引导和「关于 → 重新打开引导」共用同一套保存/完成回调；是否自动弹由 onboarding.js 判定。
   const guideHooks = {
     invoke: (name, p) => window.pet.invoke(name, p),
-    apply: async (patch) => { cfg = await window.pet.invoke('config:set', patch); baseline = clone(cfg); meta = await window.pet.invoke('meta'); renderComponents(); renderProviders(); },
+    apply: (patch) => applyGuidePatch(patch),
     done: () => { renderProviders(); window.pet.send('refresh'); },
   };
   function openGuide(reopen) {

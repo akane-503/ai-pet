@@ -47,9 +47,14 @@
       <section id="wizard-provider" hidden></section>
       <p id="wizard-msg" class="hint" role="status"></p>
       <div class="guide-actions wizard-actions">
-        <button id="wizard-back" hidden>上一步</button>
-        <button id="wizard-skip">跳过引导</button>
-        <button id="wizard-next" class="primary">下一步</button>
+        <div class="wizard-main-row">
+          <button id="wizard-back" hidden>上一步</button>
+          <button id="wizard-next" class="primary">下一步</button>
+        </div>
+        <div class="wizard-discard-row">
+          <button id="wizard-skip">跳过引导</button>
+          <span class="hint">跳过后这次填写的额度来源和组件选择都不会保存。</span>
+        </div>
       </div>
     </div>`;
     document.body.append(host);
