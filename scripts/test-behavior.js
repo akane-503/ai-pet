@@ -639,3 +639,71 @@ test('MiniMax settings fields explain plan/api modes and manual credits', () => 
   assert.match(main, /const minimax = require\('\.\/providers\/minimax'\);/);
   assert.match(main, /if \(minimax\.seedProvider\(ps, detected\)\) config\.save\(\);/);
 });
+
+test('MiniMax plan page drops the source badge and M4 keeps only the weekly window', () => {
+  const pet = fs.readFileSync(path.join(__dirname, '../src/renderer/pet.js'), 'utf8');
+  const providers = [
+    { id: 'minimax-plan', type: 'minimax', auth: 'plan', name: 'MiniMax', enabled: true, warnPercent: 90 },
+    { id: 'minimax-api', type: 'minimax', auth: 'api', name: 'MiniMax API', enabled: true, warnPercent: 90 },
+  ];
+  const nowSec = Math.floor(Date.now() / 1000);
+  const ctx = vm.createContext({
+    data: {
+      config: { providers },
+      quotaProviderIds: ['minimax-plan', 'minimax-api'],
+      activeProviders: ['minimax-plan'],
+      // 当前路由是 api 源时，套餐源作为后台页展示窗口；反过来也一样。
+      quotaRoute: { tool: 'zcode', mode: 'matched', id: 'minimax-api', label: 'ZCode' },
+      snapshots: {
+        'minimax-plan': {
+          ok: true, at: Date.now(), plan: 'Explore',
+          windows: [
+            { key: '5h', label: '5小时', usedPercent: 0, resetsAt: nowSec + 3600, total: 0, remaining: null },
+            { key: 'weekly', label: '每周', usedPercent: 7, resetsAt: nowSec + 86400, total: 0, remaining: null },
+          ],
+        },
+        'minimax-api': { ok: true, at: Date.now(), balance: 26.86, currency: 'CNY' },
+      },
+      ledgers: {},
+      providerFamilyById: { 'minimax-plan': null, 'minimax-api': 'api' },
+      providerFamilies: { minimax: 'api' },
+      currentModelLabel: 'ZCode · MiniMax M4',
+    },
+    character: 'minimax',
+    window: { PetUsage: require('../src/shared/usage') },
+    fmtMoney: (v, cur) => (cur === 'USD' ? '$' : cur === 'CNY' ? '¥' : '') + Number(v).toFixed(2),
+    fmtLeft: () => '1h',
+  });
+  vm.runInContext(pet.slice(pet.indexOf('  function quotaProviders('), pet.indexOf('  function updatePortrait(')), ctx);
+  vm.runInContext(pet.slice(pet.indexOf('  function amountStyle('), pet.indexOf('  function randomLines(')), ctx);
+  const pages = () => JSON.parse(vm.runInContext(
+    'JSON.stringify(buildPages().map((p) => p.lines.map((l) => l.t)))', ctx));
+
+  // 套餐源不挂任何来源徽标；按量 API 源仍保留 API 前缀。
+  assert.equal(vm.runInContext('sourceFamily(data.config.providers[0])', ctx), null);
+  assert.equal(vm.runInContext("sourceName(data.config.providers[0], 'MiniMax')", ctx), 'MiniMax');
+  assert.equal(vm.runInContext('sourceFamily(data.config.providers[1])', ctx), 'api');
+  assert.equal(vm.runInContext("sourceName(data.config.providers[1], 'MiniMax API')", ctx), 'API · MiniMax API');
+
+  // M4 + 套餐：只剩每周窗口，百分比行不出现「剩 0」/「API ·」/「官方 ·」。
+  const m4 = pages();
+  assert.equal(m4.length, 1, JSON.stringify(m4));
+  assert.ok(m4.every((lines) => lines.every((line) => !line.includes('5小时'))), 'M4 不显示 5 小时窗口：' + JSON.stringify(m4));
+  assert.equal(m4[0][0], 'MiniMax 每周');
+  assert.equal(m4[0][1], '已用 7%');
+  const m4Text = JSON.stringify(m4);
+  assert.ok(!m4Text.includes('剩 0'), m4Text);
+  assert.ok(!m4Text.includes('API ·') && !m4Text.includes('官方 ·'), m4Text);
+
+  // 非 M4 文本模型仍同时显示 5 小时 + 每周。
+  ctx.data.currentModelLabel = 'ZCode · MiniMax M2';
+  const m2 = pages();
+  assert.deepEqual(m2.map((lines) => lines[0]), ['MiniMax 5小时', 'MiniMax 每周']);
+  assert.equal(m2[0][1], '已用 0%', '5 小时 100% 剩余时显示已用 0%，不是剩 0');
+  assert.equal(m2[1][1], '已用 7%');
+
+  // 普通 MiniMax API 源照旧显示钱包余额，并保留 API 徽标。
+  ctx.data.activeProviders = ['minimax-api'];
+  ctx.data.quotaRoute = { tool: 'zcode', mode: 'matched', id: 'minimax-api', label: 'ZCode' };
+  assert.deepEqual(pages(), [['API · ZCode', '¥26.86', '账户余额']]);
+});
