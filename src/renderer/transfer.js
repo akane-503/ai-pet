@@ -1,7 +1,7 @@
 'use strict';
 (() => {
   const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  let flow=window.TransferFlow.initial(),data=null,busy=false,polls=0,workspaceInfo=null,probing=false,probeSequence=0,pickModel='';
+  let flow=window.TransferFlow.initial(),data=null,busy=false,polls=0,workspaceInfo=null,probing=false,probeSequence=0,pickModel='',modelHtml='';
   // 状态行按语义分色：进度=中性、错误=危险、成功=完成。文案没变就不重复写 DOM。
   const STATUS_KINDS=['progress','error','ok'];
   function setStatus(text,kind){
@@ -30,8 +30,10 @@
   }
   function showRows(cache,match,emptyText){
     let shown=0;
-    for(const row of cache.rows){const hit=match(row.text);row.button.hidden=!hit;if(hit)shown++;}
-    if(cache.empty){if(cache.empty.textContent!==emptyText)cache.empty.textContent=emptyText;cache.empty.hidden=shown>0;}
+    // hidden 只在真的翻转时才写：连续打字时绝大多数行的命中结果没变，不必每键重写一遍
+    for(const row of cache.rows){const hit=match(row.text);if(row.button.hidden!==!hit)row.button.hidden=!hit;if(hit)shown++;}
+    cache.shown=shown;
+    if(cache.empty){if(cache.empty.textContent!==emptyText)cache.empty.textContent=emptyText;if(cache.empty.hidden!==(shown>0))cache.empty.hidden=shown>0;}
   }
   function render() {
     if(!data)return;
@@ -58,7 +60,9 @@
     const withModels=flow.view==='modes'?data.tools.find(t=>t.index===flow.target&&t.models&&t.models.length):null;
     $('#model-row').hidden=!withModels;
     if(withModels){if(!pickModel||!withModels.models.some(m=>m.id===pickModel))pickModel=withModels.currentModel||withModels.models[0].id;
-      $('#model-select').innerHTML=withModels.models.map(m=>`<option value="${esc(m.id)}" ${m.id===pickModel?'selected':''}>${esc(m.name)}${m.provider?' · '+esc(m.provider):''}</option>`).join('');}
+      // 选项与当前值都没变就不重建下拉：modes 视图里每次 render 都重建会打断原生下拉的展开态
+      const html=withModels.models.map(m=>`<option value="${esc(m.id)}" ${m.id===pickModel?'selected':''}>${esc(m.name)}${m.provider?' · '+esc(m.provider):''}</option>`).join('');
+      if(html!==modelHtml){modelHtml=html;$('#model-select').innerHTML=html;}}
     else pickModel='';
     const sessionQuery=$('#session-search').value.toLowerCase();
     syncList(sessionList,$('#session-list'),listHtml.sessions(data),data.sessions,s=>`${s.name} ${s.project}`.toLowerCase());
@@ -73,23 +77,44 @@
     // 用哪个交接文件要说出来：latest.txt 里最后一条可能来自别的项目
     $('#start-file').textContent=data.hasFile?`接手已有交接文件${data.fileDir?`（${data.fileDir}）`:''}`:'';
     $('#start-file').title=data.file?`用的是最近一次交接：${data.file}`:'';;
-    if(data.colors) ['--line','--text','--hint'].forEach((key,i)=>document.documentElement.style.setProperty(key,data.colors[i]));
+    applyColors(data.colors);
     requestSize();
   }
-  let resizeFrame=0,requestedSize=null;
-  function requestSize(){
+  // 根变量只在值真的变了才写：render() 每敲一个键就跑一次，无条件 setProperty 等于每键三次整文档样式失效
+  const COLOR_KEYS=['--line','--text','--hint'],appliedColors=[null,null,null];
+  function applyColors(colors){
+    if(!colors)return;
+    for(let i=0;i<COLOR_KEYS.length;i++){const v=colors[i];if(appliedColors[i]===v)continue;appliedColors[i]=v;document.documentElement.style.setProperty(COLOR_KEYS[i],v);}
+  }
+  // 决定菜单高度的全部输入：视图、可见行数、各段文案长度与折叠态、窗口高度。
+  // 这组值没变 ⇒ 高度不会变 ⇒ 不排 rAF、不读布局（scrollHeight/clientHeight 会强制同步布局）。
+  const SIZE_TEXT=['#intro','#source-name','#source-project','#workspace','#status','#summary-reason','#start-file'];
+  const SIZE_FLAGS=['#intro','#back','#targets','#sessions','#modes','#model-row','#start-file'];
+  function currentSizeKey(){
+    let key=flow.view+'|'+(targetList.shown??-1)+'|'+(sessionList.shown??-1)+'|'+$('#more').open+'|'+innerHeight;
+    for(const sel of SIZE_TEXT)key+='|'+$(sel).textContent.length;
+    for(const sel of SIZE_FLAGS)key+='|'+(($(sel).hidden)?0:1);
+    return key;
+  }
+  let resizeFrame=0,requestedSize=null,sizeKey=null;
+  function requestSize(force){
     if(!data)return;
+    const key=currentSizeKey();
+    if(!force&&key===sizeKey)return;
+    sizeKey=key;
     cancelAnimationFrame(resizeFrame);resizeFrame=requestAnimationFrame(()=>{
       const menu=$('.menu'),list=flow.view==='targets'?$('#target-list'):flow.view==='sessions'?$('#session-list'):null;
       let height=menu.scrollHeight;
       if(list){
         const overhead=height-list.clientHeight;
         height=overhead+Math.min(248,list.scrollHeight);
-        list.style.maxHeight=Math.max(40,Math.min(248,innerHeight-14-overhead))+'px';
+        const maxHeight=Math.max(40,Math.min(248,innerHeight-14-overhead))+'px';
+        if(list.style.maxHeight!==maxHeight)list.style.maxHeight=maxHeight;
       }else if(flow.view==='modes'){
         const mode=$('#modes'),overhead=height-mode.clientHeight;
         height=overhead+mode.scrollHeight;
-        mode.style.maxHeight=Math.max(60,innerHeight-14-overhead)+'px';
+        const modeMax=Math.max(60,innerHeight-14-overhead)+'px';
+        if(mode.style.maxHeight!==modeMax)mode.style.maxHeight=modeMax;
       }
       const size={height:Math.ceil(height)+14};
       // 只在真的变了才上报：主进程改窗口 → resize 事件 → 又测一次，量到同一个高度就不再发，
@@ -99,8 +124,9 @@
       window.pet.send('transfer:size',size);
     });
   }
-  $('#more').addEventListener('toggle',requestSize);
-  window.addEventListener('resize',requestSize);
+  // 折叠态与窗口尺寸变了必须重量：这两条路径不走 render()，不能只靠尺寸键判断
+  $('#more').addEventListener('toggle',()=>requestSize(true));
+  window.addEventListener('resize',()=>requestSize(true));
   async function locateWorkspace(){
     if(!data?.readable||probing)return;
     const sequence=++probeSequence,selection=flow.session?.file||null;probing=true;render();
