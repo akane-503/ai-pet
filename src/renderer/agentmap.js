@@ -156,6 +156,12 @@
     : ['blocked', 'failed'].includes(status) ? 'blocked' : status === 'ready' ? 'ready' : 'working';
   let lastLayout = null;
 
+  // ───────────── T-087：局部重排 ─────────────
+  // null = 下一次 measure() 全量重测；非 null = 只重测被标记的节点。
+  // 展开/收起一张卡片只改这一张卡片的高度，所以只重测它，其余节点沿用上次实测值。
+  let dirtyNodes = null;
+  function markDirtyNode(node) { if (!dirtyNodes) dirtyNodes = new Set(); dirtyNodes.add(node); }
+
   function mmChip(text, cls) { const s = document.createElement('span'); s.className = 'mm-chip' + (cls ? ' ' + cls : ''); s.textContent = text; return s; }
   function mmLine(parent, text, sub) { const p = document.createElement('p'); if (sub) p.className = 'mm-sub'; p.textContent = text; parent.append(p); }
 
@@ -231,10 +237,28 @@
         if (t.summary) mmLine(detail, '报告 · ' + t.summary.slice(0, 140), true);
       }
       card.append(detail);
-      card.addEventListener('click', () => {
+      // T-087：可点卡片必须是键盘可达的按钮语义（与同文件 .gn 的做法一致）。
+      // detail 里只有文本，没有可点子元素，所以不存在「按钮里嵌按钮」的交互嵌套。
+      card.className += ' mm-toggle';
+      card.setAttribute('role', 'button');
+      card.setAttribute('tabindex', '0');
+      const nodeName = node.data.sessionLabel || node.data.title || node.data.id;
+      const roleName = node.data.role ? (agentRoleLabels[node.data.role] || node.data.role) : '';
+      card.setAttribute('aria-label', nodeName + (roleName ? ' · ' + roleName : '')
+        + ` · ${tickets.length} 项任务 · 回车或空格展开或收起详情`);
+      card.setAttribute('aria-expanded', 'false');
+      const toggle = () => {
         detail.hidden = !detail.hidden;
         card.classList.toggle('open', !detail.hidden);
+        card.setAttribute('aria-expanded', detail.hidden ? 'false' : 'true');
+        markDirtyNode(node);   // 只重测这一张卡片，不再整图强制重排
         relayout();
+      };
+      card.addEventListener('click', toggle);
+      card.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        toggle();
       });
     }
     return card;

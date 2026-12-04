@@ -85,6 +85,9 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(-
 .mm-graph svg path.lk-idle { stroke: color-mix(in srgb, var(--color-hint) 30%, var(--color-surface)); }
 .mm-arrow-head { fill: var(--color-hint); }
 .mm-node { position: absolute; width: 280px; background: var(--color-surface); border: 1px solid var(--panel-line); border-radius: var(--radius-xl); padding: 11px 14px 11px 16px; box-shadow: var(--panel-shadow); cursor: default; transition: border-color var(--dur-panel), box-shadow var(--dur-panel), background-color var(--dur-panel); }
+/* T-087：只有可展开的卡片才提示可点，并给出键盘焦点环（走令牌，不新增裸色值）。 */
+.mm-node.mm-toggle { cursor: pointer; }
+.mm-node:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
 .mm-node:hover { border-color: var(--panel-line-strong); box-shadow: var(--panel-shadow-lift); }
 .mm-node.open { border-color: var(--panel-line-strong); box-shadow: var(--panel-shadow-lift); background: linear-gradient(180deg, var(--color-surface), color-mix(in srgb, var(--panel-tint) 38%, var(--color-surface))); }
 .mm-node::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 4px; border-radius: var(--radius-pill); background: transparent; }
