@@ -12,7 +12,7 @@
   "scripts": {
     "start": "electron .",
     "pack": "node scripts/pack.js",
-    "test": "node --test scripts/test-behavior.js scripts/test-data.js scripts/test-release.js scripts/test-geometry.js scripts/test-skills.js scripts/test-module-tree.js scripts/test-pet-visual.js scripts/test-panel-visual.js scripts/test-panel-motion.js scripts/test-transfer-ui.js scripts/test-portrait-tier.js scripts/test-panel-incremental.js scripts/test-settings-visual.js scripts/test-pet-window.js",
+    "test": "node --test scripts/test-behavior.js scripts/test-data.js scripts/test-release.js scripts/test-geometry.js scripts/test-skills.js scripts/test-module-tree.js scripts/test-pet-visual.js scripts/test-panel-visual.js scripts/test-panel-motion.js scripts/test-transfer-ui.js scripts/test-portrait-tier.js scripts/test-panel-incremental.js scripts/test-settings-visual.js scripts/test-pet-window.js scripts/test-pet-bubble.js",
     "dist": "node scripts/build-editions.js",
     "dist:editions": "node scripts/build-editions.js"
   },
