@@ -13,7 +13,7 @@
   let previewCharacter = '', previewHost = '';
   // T-069：alphaCanvas 只做命中测试的 alpha 蒙版，尺寸跟着当前档位图走（≤512²），
   // 不再长期驻留一张 1254² 的全尺寸 canvas；maskScaleX/Y 是蒙版坐标 → 原图坐标的放大倍数。
-  let alphaCanvas = null, alphaCtx = null, alphaBox = null, maskScaleX = 1, maskScaleY = 1;
+  let alphaCanvas = null, alphaCtx = null, alphaBox = null;
   let pages = [], pageIdx = 0, bubbleTimer = null, bubbleMode = null, noticeQueue = [], noticeLink = null, noticeId = null;
   const seenNotices = new Set();
   let activeNotice = null;
@@ -228,6 +228,8 @@
     const f = s && Number.isFinite(s.fraction) ? s.fraction : 0.6;
     // 额度只带来轻微体型变化，避免低额度时把立绘明显压瘦。
     document.documentElement.style.setProperty('--chub', (0.98 + Math.max(0, Math.min(1, f)) * 0.04).toFixed(3));
+    // --chub 变了 → 命中测试的横向缩放缓存必须跟着重算。
+    refreshHitGeometry();
   }
 
   // 图片在窗口内的实际可见区域（用于吸附）。只用布局值计算，不受镜像/压扁/上下浮动等 transform 影响，
@@ -250,6 +252,9 @@
   }
   function reportBox() {
     const flip = root.classList.contains('left');
+    // 吸附框重算的时机就是几何可能变了的时机（换图 / resize / 转身 / --chub）：
+    // 顺手把命中测试的布局缓存刷新掉，mousemove 上就不再需要同步布局。
+    refreshHitGeometry();
     const r = imgRect(flip);
     window.pet.send('pet:box', { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), flipped: flip });
   }
@@ -723,21 +728,39 @@
   // ---------- 鼠标穿透 ----------
   let pointerHit = false, pressing = false, rpress = false, dragging = false, start = null, pressAt = 0;
   let charRailHover = false, charRailSummonAt = 0;
+  // T-069：蒙版坐标 → 原图坐标的放大倍数（档位图 1:1，原图兜底时 ≤512 缩放）。
+  let maskScaleX = 1, maskScaleY = 1;
+  // T-069：命中测试的布局量缓存。getBoundingClientRect / getComputedStyle 只在
+  // 窗口 resize、数据变化、--chub 变化、换图、转身时重算（reportBox / applyMood 里刷新），
+  // mousemove 路径上不再触发同步布局；像素映射与阈值与改动前完全一致。
+  let hitGeom = null;
+  function computeHitGeometry() {
+    const r = img.getBoundingClientRect();
+    const chub = Number(getComputedStyle(document.documentElement).getPropertyValue('--chub')) || 1;
+    const nw = Number(img.naturalWidth) || 0, nh = Number(img.naturalHeight) || 0;
+    const s = nw && nh ? Math.min((r.width / chub) / nw, r.height / nh) : 0;
+    return {
+      left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height,
+      chub, nw, nh, s, dw: nw * s * chub, dh: nh * s,
+    };
+  }
+  function refreshHitGeometry() { hitGeom = computeHitGeometry(); return hitGeom; }
+  function hitGeometry() { return hitGeom || refreshHitGeometry(); }
   function hitTest(e) {
     const t = e.target; if (!t || !t.closest) return false;
     if (t.closest('#menu-btn')) return true;
     if (bubble.classList.contains('open') && t.closest('#bubble') && (t.tagName === 'path' || t.tagName === 'ellipse' || t.closest('#text') || t.closest('#handoff-content'))) return true;
-    const r = img.getBoundingClientRect();
-    if (e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom) return false;
-    if (!alphaCtx || !img.naturalWidth || !img.naturalHeight || !r.width || !r.height) return false;
-    const chub = Number(getComputedStyle(document.documentElement).getPropertyValue('--chub')) || 1;
-    const s = Math.min((r.width / chub) / img.naturalWidth, r.height / img.naturalHeight);
-    const dw = img.naturalWidth * s * chub, dh = img.naturalHeight * s;
-    let px = Math.floor((e.clientX - (r.left + (r.width - dw) / 2)) / (s * chub));
-    const py = Math.floor((e.clientY - (r.bottom - dh)) / s);
-    if (root.classList.contains('left')) px = img.naturalWidth - 1 - px;
-    if (px < 0 || py < 0 || px >= alphaCanvas.width || py >= alphaCanvas.height) return false;
-    try { return alphaCtx.getImageData(px, py, 1, 1).data[3] > 24; } catch (_) { return false; }
+    const g = hitGeometry();
+    if (e.clientX < g.left || e.clientX >= g.right || e.clientY < g.top || e.clientY >= g.bottom) return false;
+    if (!alphaCtx || !g.nw || !g.nh || !g.width || !g.height) return false;
+    let px = Math.floor((e.clientX - (g.left + (g.width - g.dw) / 2)) / (g.s * g.chub));
+    const py = Math.floor((e.clientY - (g.bottom - g.dh)) / g.s);
+    if (root.classList.contains('left')) px = g.nw - 1 - px;
+    if (px < 0 || py < 0 || px >= g.nw || py >= g.nh) return false;
+    // 只读小蒙版：把原图坐标映射到蒙版坐标，不再每次从大 canvas 回读。
+    const mx = Math.floor(px / maskScaleX), my = Math.floor(py / maskScaleY);
+    if (mx < 0 || my < 0 || mx >= alphaCanvas.width || my >= alphaCanvas.height) return false;
+    try { return alphaCtx.getImageData(mx, my, 1, 1).data[3] > 24; } catch (_) { return false; }
   }
   function updatePointerHit(hit, sync = false) {
     const changed = hit !== pointerHit;
@@ -780,19 +803,20 @@
 
   // 菜单固定贴在桌宠身体上 1/4 高度那一行的实际边缘；右边放不下由主进程改放左边
   const menuAnchor = () => {
-    const r = img.getBoundingClientRect();
-    if (!alphaBox || !img.naturalWidth) return { x: r.right, y: r.top + r.height / 4, left: r.left };
-    const chub = Number(getComputedStyle(document.documentElement).getPropertyValue('--chub')) || 1;
-    const s = Math.min((r.width / chub) / img.naturalWidth, r.height / img.naturalHeight), sx = s * chub;
-    const ox = r.left + (r.width - img.naturalWidth * sx) / 2, oy = r.bottom - img.naturalHeight * s;
-    const flip = root.classList.contains('left'), W = img.naturalWidth;
-    // 图片包围盒常常撑满整宽，取锚点那一行真实不透明像素的左右边
+    // 右键菜单是低频路径：直接重算一次布局量，保证锚点跟着最新几何走。
+    const g = refreshHitGeometry();
+    if (!alphaBox || !g.nw) return { x: g.right, y: g.top + g.height / 4, left: g.left };
+    const s = g.s, sx = s * g.chub;
+    const ox = g.left + (g.width - g.nw * sx) / 2, oy = g.bottom - g.nh * s;
+    const flip = root.classList.contains('left'), W = g.nw;
+    // 图片包围盒常常撑满整宽，取锚点那一行真实不透明像素的左右边（读蒙版那一行）
     const ay = Math.floor(alphaBox.y0 + (alphaBox.y1 - alphaBox.y0) / 4);
     let a0 = alphaBox.x0, a1 = alphaBox.x1;
     try {
-      const d = alphaCtx.getImageData(0, ay, W, 1).data; let l = -1, rr = -1;
-      for (let i = 0; i < W; i++) if (d[i * 4 + 3] > 24) { if (l < 0) l = i; rr = i + 1; }
-      if (l >= 0) { a0 = l; a1 = rr; }
+      const my = Math.min(alphaCanvas.height - 1, Math.max(0, Math.floor(ay / maskScaleY)));
+      const d = alphaCtx.getImageData(0, my, alphaCanvas.width, 1).data; let l = -1, rr = -1;
+      for (let i = 0; i < alphaCanvas.width; i++) if (d[i * 4 + 3] > 24) { if (l < 0) l = i; rr = i + 1; }
+      if (l >= 0) { a0 = l * maskScaleX; a1 = rr * maskScaleX; }
     } catch (_) {}
     const x0 = flip ? W - a1 : a0, x1 = flip ? W - a0 : a1;
     return { x: ox + x1 * sx, y: oy + ay * s, left: ox + x0 * sx };
