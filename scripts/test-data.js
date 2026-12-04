@@ -469,7 +469,7 @@ test('project progress panel and module progress menu stay side by side', () => 
   vm.runInContext(source.slice(source.indexOf('function buildMenuTemplate('), source.indexOf('function updateTrayMenu(')), ctx);
   for (const menu of ['buildMenuTemplate()', 'petMenuTemplate()']) {
     const items = vm.runInContext(menu, ctx);
-    const project = items.find((m) => m.label === '📊 项目');
+    const project = items.find((m) => m.label === '项目');
     assert.ok(project, menu + ' 有项目子菜单');
     const labels = (project.submenu || []).map((m) => m.label || '');
     assert.ok(labels.includes('项目进度…'), menu);
@@ -1913,7 +1913,7 @@ test('flat transfer selection returns from a chosen session to tools and retains
 
 test('flat transfer opens from the pet menu without nesting tools in native submenus', () => {
   const source=fs.readFileSync(path.join(__dirname,'../src/main/main.js'),'utf8');
-  assert.match(source,/label: '🔁 转接到其他工具…', click: \(\) => openHandoffPicker\(\)/);
+  assert.match(source,/label: '转接到其他工具…', click: \(\) => openHandoffPicker\(\)/);
   assert.ok(!source.includes('function handoffMenu('));assert.ok(!source.includes('function sessionMenu('));
   const html=fs.readFileSync(path.join(__dirname,'../src/renderer/transfer.html'),'utf8');
   assert.match(html,/<details id="more">[\s\S]*DS 总结后接手/);
@@ -2343,18 +2343,18 @@ test('tray and right-click menus only list tools that exist locally, three dead 
   currentAvailable = true;
   const trayPresent = vm.runInContext('buildMenuTemplate()', ctx);
   assert.equal(trayPresent.length - trayAbsent.length, 4, '装了工具后托盘多出 打开当前/打开其他/转接 三行，外加工具组与前一组之间的 1 条分隔线（工具缺失时该组为空、不占位）');
-  const current = trayPresent.find((m) => m.label === '🚀 打开 Codex');
+  const current = trayPresent.find((m) => m.label === '打开 Codex');
   assert.ok(current, '当前角色的入口带工具名');
   current.click(); assert.deepEqual(launches, ['current'], '「打开当前工具」点击仍走 launchCurrent');
-  const others = trayPresent.find((m) => m.label === '🚀 打开其他…');
+  const others = trayPresent.find((m) => m.label === '打开其他…');
   assert.deepEqual(others.submenu.map((m) => m.label), ['Codex', 'Claude Code'], '「打开其他」子菜单逐个列出本机存在的工具');
   others.submenu[1].click(); assert.deepEqual(launches, ['current', 'claude'], '子菜单点击启动对应工具');
-  const handoff = trayPresent.find((m) => m.label === '🔁 转接到其他工具…');
+  const handoff = trayPresent.find((m) => m.label === '转接到其他工具…');
   handoff.click(); assert.equal(pickers.length, 1, '「转接」点击仍打开转接面板');
   const trayHeadpat = trayPresent.find((m) => m.id === 'headpat');
   trayHeadpat.click(); assert.deepEqual(cmds, ['headpat'], '保留入口点击行为在册：摸摸头');
   const trayMsg = trayPresent.find((m) => m.id === 'notifications');
-  assert.match(trayMsg.label, /📨 消息记录/);
+  assert.match(trayMsg.label, /消息记录/);
   trayMsg.click(); assert.deepEqual(opened, ['notifications'], '保留入口点击行为在册：消息记录进设置的通知页');
   assert.equal(rows(trayPresent), 13, '工具齐全时托盘功能项数（外观与开关收进子菜单前为 22；少掉的 9 行是外观 10 行并成 1 行）');
 

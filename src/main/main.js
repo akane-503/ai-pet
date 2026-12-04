@@ -2150,21 +2150,21 @@ function buildMenuTemplate() {
   const toolItems = [];
   if (canUseHandoff() || canUsePm()) {
     const spec = launcher.resolve(launchCharacterFor(currentCharacter || resolveCharacter()), launchCfg());
-    if (launcher.menuAvailable(spec)) toolItems.push({ id: 'launch-current', label: `🚀 打开 ${spec.label || '对应工具'}`, click: () => launchCurrent() });
+    if (launcher.menuAvailable(spec)) toolItems.push({ id: 'launch-current', label: `打开 ${spec.label || '对应工具'}`, click: () => launchCurrent() });
     const targets = launchTargets();
     if (targets.length) {
-      toolItems.push({ id: 'launch-others', label: '🚀 打开其他…', submenu: targets.map((t) => ({ label: t.spec.label, click: () => launchFor(t.id, t.spec) })) });
-      if (canUseHandoff()) toolItems.push({ id: 'handoff', label: '🔁 转接到其他工具…', click: () => openHandoffPicker() });
+      toolItems.push({ id: 'launch-others', label: '打开其他…', submenu: targets.map((t) => ({ label: t.spec.label, click: () => launchFor(t.id, t.spec) })) });
+      if (canUseHandoff()) toolItems.push({ id: 'handoff', label: '转接到其他工具…', click: () => openHandoffPicker() });
     }
   }
   // 菜单可能被单独抽出来在无 Electron 的环境里测试；没有角标状态就不占行。
   const pulse = typeof teamPulse === 'object' && teamPulse ? teamPulse : { total: 0 };
   // 外观与开关共 10 行原样收进一个子菜单（顺序不变），托盘顶层只占一行；这些项在设置页「外观」tab 里都有
   const appearanceItems = [
-    { id: 'character', label: '🎭 角色', submenu: charItems },
-    { id: 'scale', label: '📐 大小', submenu: [0.7, 0.85, 1, 1.2, 1.5, 1.8, 2.2].map((s) => ({ label: `${Math.round(s * 100)}%`, type: 'radio', checked: Math.abs(ap.scale - s) < 0.01, click: () => setAppearance({ scale: s }) })) },
-    { id: 'sound', label: '🔊 音效', submenu: [['off', '关'], ['duck', '小黄鸭'], ['fx1', '音效1']].map(([v, l]) => ({ label: l, type: 'radio', checked: ap.sound === v, click: () => setAppearance({ sound: v }) })) },
-    { id: 'peak-mode', label: '⚡ 峰谷文案', submenu: [['default', '默认'], ['liang', '梁文峰谷'], ['strong', '!?强强?!'], ['off', '关闭']].map(([v, l]) => ({ label: l, type: 'radio', checked: ap.peakMode === v, click: () => setAppearance({ peakMode: v }) })) },
+    { id: 'character', label: '角色', submenu: charItems },
+    { id: 'scale', label: '大小', submenu: [0.7, 0.85, 1, 1.2, 1.5, 1.8, 2.2].map((s) => ({ label: `${Math.round(s * 100)}%`, type: 'radio', checked: Math.abs(ap.scale - s) < 0.01, click: () => setAppearance({ scale: s }) })) },
+    { id: 'sound', label: '音效', submenu: [['off', '关'], ['duck', '小黄鸭'], ['fx1', '音效1']].map(([v, l]) => ({ label: l, type: 'radio', checked: ap.sound === v, click: () => setAppearance({ sound: v }) })) },
+    { id: 'peak-mode', label: '峰谷文案', submenu: [['default', '默认'], ['liang', '梁文峰谷'], ['strong', '!?强强?!'], ['off', '关闭']].map(([v, l]) => ({ label: l, type: 'radio', checked: ap.peakMode === v, click: () => setAppearance({ peakMode: v }) })) },
     { type: 'separator' },
     { id: 'bubble-on', label: '启用气泡', type: 'checkbox', checked: !!ap.bubbleOn, click: (m) => setAppearance({ bubbleOn: m.checked }) },
     { id: 'quips-on', label: '随机台词', type: 'checkbox', checked: !!ap.quipsOn, click: (m) => setAppearance({ quipsOn: m.checked }) },
@@ -2183,20 +2183,20 @@ function buildMenuTemplate() {
     ] : [],
     toolItems,
     [
-      { label: '🔄 刷新额度', click: () => refreshAll({ force: true, reason: 'menu' }) },
-      { label: '💬 显示气泡', click: () => sendPet('cmd', { name: 'bubble' }) },
-      { label: '🎲 随便说句话', click: () => sendPet('cmd', { name: 'random' }) },
-      { id: 'headpat', label: '✋ 摸摸头', click: () => sendPet('cmd', { name: 'headpat' }) },
-      { id: 'notifications', label: `📨 消息记录${unread ? `（${unread} 条未读）` : ''}`, click: () => openSettings('notifications') },
+      { label: '刷新额度', click: () => refreshAll({ force: true, reason: 'menu' }) },
+      { label: '显示气泡', click: () => sendPet('cmd', { name: 'bubble' }) },
+      { label: '随便说句话', click: () => sendPet('cmd', { name: 'random' }) },
+      { id: 'headpat', label: '摸摸头', click: () => sendPet('cmd', { name: 'headpat' }) },
+      { id: 'notifications', label: `消息记录${unread ? `（${unread} 条未读）` : ''}`, click: () => openSettings('notifications') },
     ],
     [{ id: 'appearance', label: '外观与开关', submenu: appearanceItems }],
     [
       // 项目相关入口收进一个子菜单：托盘和右键都只占一行，两个页面按固定顺序排列
-      ...(canUsePm() ? [{ id: 'project-menu', label: '📊 项目', submenu: [
+      ...(canUsePm() ? [{ id: 'project-menu', label: '项目', submenu: [
         { label: '项目进度…', click: () => openProjectPanel() },
         { label: '模块进度…', click: () => openModuleTree() },
       ] }] : []),
-      { id: 'settings', label: '⚙️ 设置…', click: () => openSettings('tools') },
+      { id: 'settings', label: '设置…', click: () => openSettings('tools') },
       { label: petWin && petWin.isVisible() ? '隐藏桌宠' : '显示桌宠', click: () => { if (petWin) setPetVisible(!petWin.isVisible()); } },
       { label: '退出', click: () => { quitting = true; app.quit(); } },
     ],
@@ -2215,7 +2215,7 @@ function availableCharacters() {
   return list;
 }
 let charCache = null;
-// 托盘「🎭 角色」子菜单与快捷面板「角色」下拉共用同一份清单与安全回退：
+// 托盘「角色」子菜单与快捷面板「角色」下拉共用同一份清单与安全回退：
 // 手动指定的角色被隐藏时回退到「自动」，只改这一个字段，不丢其他配置；
 // pushData 在解析当前角色前先走这里，保证托盘、面板和实际角色一致回落。
 function menuCharacters() {
