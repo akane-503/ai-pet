@@ -825,3 +825,21 @@ test('T-096 first full measure happens after mount so leaf cards do not overlap'
   // 首帧量 0 + 挂载后补测：每个节点至少量了两次高度，证明补测真的发生了。
   assert.ok(run.counts.heightReads >= 2 * 3, '首帧与挂载后补测都要读 offsetHeight（节点数 × 2）');
 });
+
+// ═══════════ T-099：连线层定位只命中 .mm-graph 的直接子 svg，不误伤卡片内进度环 ═══════════
+
+test('T-099 link layer selector only targets the direct svg child so the root ring stays inline', () => {
+  // 连线的 svg 由 agentsGraph() 直接 append 到 .mm-graph；写成后代选择器会连卡片里
+  // rootRing() 的 <svg class="mm-ring"> 一起绝对定位到卡片左上角，压住头像。
+  assert.match(
+    agentHtml,
+    /\.mm-graph > svg \{ position: absolute; top: 0; left: 0; pointer-events: none; \}/,
+    '连线层定位必须收窄为直接子元素 .mm-graph > svg',
+  );
+  assert.doesNotMatch(
+    agentHtml,
+    /\.mm-graph svg \{/,
+    '不得再保留 .mm-graph svg { 定位规则（会误伤卡片内的 .mm-ring）',
+  );
+});
+
