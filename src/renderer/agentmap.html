@@ -10,6 +10,9 @@
 body { margin: 0; height: 100vh; display: flex; flex-direction: column; font-family: var(--font-sans); font-size: var(--font-size-md); line-height: 1.5; color: var(--panel-ink); background: linear-gradient(180deg, color-mix(in srgb, var(--color-page) 86%, var(--color-surface)), var(--color-page)); }
 header { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; padding: 10px 16px; background: color-mix(in srgb, var(--color-surface) 94%, var(--color-page)); border-bottom: 1px solid var(--panel-line); flex: none; }
 header b { font-size: var(--font-size-lg); letter-spacing: .3px; color: var(--line); white-space: nowrap; }
+/* T-087：主操作在视觉首位；禁用控件如实表达「现在点不动」。 */
+button:disabled { cursor: not-allowed; opacity: .55; box-shadow: none; }
+button:disabled:hover { background: var(--color-surface); border-color: var(--panel-line-strong); color: var(--panel-accent-ink); box-shadow: none; }
 header b::before { content: ''; display: inline-block; width: 4px; height: 16px; margin-right: 8px; border-radius: 2px; background: linear-gradient(180deg, var(--line), var(--color-primary-soft)); vertical-align: -2px; }
 #map-root { flex: 1 1 240px; min-width: 0; height: 34px; border: 1px solid var(--panel-line-strong); border-radius: var(--radius-md); padding: 0 12px; font: inherit; font-size: var(--font-size-sm); color: var(--panel-ink); background: var(--color-field); transition: border-color var(--dur-panel), box-shadow var(--dur-panel); }
 #map-root:hover { border-color: var(--color-text); }
@@ -22,7 +25,8 @@ button:active { background: var(--panel-tint-strong); }
 .meta { color: var(--panel-ink-soft); font-size: var(--font-size-xs); white-space: nowrap; }
 main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-3); padding: 14px 16px 12px; overflow-y: auto; overflow-x: hidden; }
 .hint { color: var(--panel-ink-soft); margin: 0; }
-#map-view { flex: 1 1 360px; min-height: 300px; min-width: 0; }
+/* T-087：思维导图区不再抢一个固定高度的内层竖向滚动条 —— 画布按内容撑开，整页只留 main 一个竖向滚动容器。 */
+#map-view { flex: none; min-height: 300px; min-width: 0; }
 #live-view, #graph-view { flex: none; min-width: 0; max-width: 100%; }
 /* T-077 新增两块：额度与转接、任务接收情况。追加规则，不改上面任何既有选择器。 */
 #quota-view, #reception-view { flex: none; min-width: 0; max-width: 100%; }
@@ -41,6 +45,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(-
 .sect-head { display: flex; align-items: center; gap: var(--space-2); }
 .sect-head h2 { margin: 0; font-size: var(--font-size-md); font-weight: 700; color: var(--panel-ink-strong); }
 .sect-head button { height: 26px; padding: 0 12px; }
+.sect-note { margin: 0; color: var(--panel-ink-soft); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
 .sect-desc { margin: 0; color: var(--panel-ink-soft); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
 .graph-scroll { max-width: 100%; max-height: 420px; overflow: auto; background: var(--color-surface); border-radius: var(--radius-xl); box-shadow: var(--panel-shadow), inset 0 0 0 1px var(--panel-line); scrollbar-width: thin; scrollbar-color: var(--panel-line-strong) transparent; }
 .git-graph { display: block; }
@@ -81,6 +86,9 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(-
 .mm-graph svg path.lk-idle { stroke: color-mix(in srgb, var(--color-hint) 30%, var(--color-surface)); }
 .mm-arrow-head { fill: var(--color-hint); }
 .mm-node { position: absolute; width: 280px; background: var(--color-surface); border: 1px solid var(--panel-line); border-radius: var(--radius-xl); padding: 11px 14px 11px 16px; box-shadow: var(--panel-shadow); cursor: default; transition: border-color var(--dur-panel), box-shadow var(--dur-panel), background-color var(--dur-panel); }
+/* T-087：只有可展开的卡片才提示可点，并给出键盘焦点环（走令牌，不新增裸色值）。 */
+.mm-node.mm-toggle { cursor: pointer; }
+.mm-node:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
 .mm-node:hover { border-color: var(--panel-line-strong); box-shadow: var(--panel-shadow-lift); }
 .mm-node.open { border-color: var(--panel-line-strong); box-shadow: var(--panel-shadow-lift); background: linear-gradient(180deg, var(--color-surface), color-mix(in srgb, var(--panel-tint) 38%, var(--color-surface))); }
 .mm-node::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 4px; border-radius: var(--radius-pill); background: transparent; }
@@ -98,7 +106,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(-
 .mm-node.s-blocked .mm-avatar { border-color: var(--color-danger); }
 @keyframes mm-breathe { 0%, 100% { opacity: .9; } 50% { opacity: .1; } }
 .mm-ring { flex: none; }
-.mm-ring text { font: 700 10px var(--font-sans); fill: var(--color-surface); }
+.mm-ring text { font: 700 var(--font-size-2xs) var(--font-sans); fill: var(--color-surface); }
 .mm-ring-track { stroke: color-mix(in srgb, var(--color-surface) 26%, transparent); }
 .mm-ring-fill { stroke: color-mix(in srgb, var(--color-ok) 58%, var(--color-surface)); }
 .mm-node.root { border-color: color-mix(in srgb, var(--line) 70%, var(--color-primary-soft)); background: linear-gradient(135deg, var(--line), var(--panel-grad-to)); box-shadow: var(--panel-shadow), inset 0 1px 0 var(--panel-sheen); }
@@ -127,10 +135,10 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(-
 <body>
 <header>
   <b>Agent 架构</b>
-  <input id="map-root" type="text" placeholder="项目目录的完整路径">
-  <button id="map-detect">自动识别当前项目</button>
-  <button id="map-read">读取</button>
-  <span id="map-meta" class="meta"></span>
+  <input id="map-root" type="text" placeholder="项目目录的完整路径" aria-label="项目目录的完整路径">
+  <button id="map-read" type="button">读取</button>
+  <button id="map-detect" type="button">自动识别当前项目</button>
+  <span id="map-meta" class="meta" role="status"></span>
 </header>
 <main>
   <div id="map-view"><p class="hint">填项目目录后读取，或点「自动识别当前项目」。<br>决策者 → 工作线 → 执行，点节点展开该 agent 的任务、工作树、租约和最近报告。<br>与快捷面板共用最近使用的项目。只读，数据不出本机。</p></div>

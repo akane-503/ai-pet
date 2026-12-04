@@ -2763,7 +2763,9 @@ test('T-076 agent map adds graph and live sections without polling or infinite a
   assert.match(agentJs, /host\.replaceChildren\(agentsGraph\(view\)\)/);
   assert.match(agentJs, /liveHost\.replaceChildren\(liveSection\(view\)\)/);
   assert.match(agentJs, /graphHost\.replaceChildren\(gitGraphSection\(view\)\)/);
-  assert.match(agentJs, /refresh\.id = 'graph-refresh'/);
+  // T-087 A1（owner 授权的写集外一行同步修改，2026-12-04）：图谱区块头的重复「刷新」按钮
+  // 已删（与标题栏「读取」调同一 renderMap，改为说明文字），不再断言按钮存在，改为断言不存在。
+  assert.doesNotMatch(agentJs, /graph-refresh/);
   // 泳道布局是可单测的纯函数。
   assert.match(agentJs, /module\.exports = \{ buildGraph \}/);
   // 节点可聚焦、可复制短哈希。

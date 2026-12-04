@@ -156,6 +156,12 @@
     : ['blocked', 'failed'].includes(status) ? 'blocked' : status === 'ready' ? 'ready' : 'working';
   let lastLayout = null;
 
+  // ───────────── T-087：局部重排 ─────────────
+  // null = 下一次 measure() 全量重测；非 null = 只重测被标记的节点。
+  // 展开/收起一张卡片只改这一张卡片的高度，所以只重测它，其余节点沿用上次实测值。
+  let dirtyNodes = null;
+  function markDirtyNode(node) { if (!dirtyNodes) dirtyNodes = new Set(); dirtyNodes.add(node); }
+
   function mmChip(text, cls) { const s = document.createElement('span'); s.className = 'mm-chip' + (cls ? ' ' + cls : ''); s.textContent = text; return s; }
   function mmLine(parent, text, sub) { const p = document.createElement('p'); if (sub) p.className = 'mm-sub'; p.textContent = text; parent.append(p); }
 
@@ -231,10 +237,28 @@
         if (t.summary) mmLine(detail, '报告 · ' + t.summary.slice(0, 140), true);
       }
       card.append(detail);
-      card.addEventListener('click', () => {
+      // T-087：可点卡片必须是键盘可达的按钮语义（与同文件 .gn 的做法一致）。
+      // detail 里只有文本，没有可点子元素，所以不存在「按钮里嵌按钮」的交互嵌套。
+      card.className += ' mm-toggle';
+      card.setAttribute('role', 'button');
+      card.setAttribute('tabindex', '0');
+      const nodeName = node.data.sessionLabel || node.data.title || node.data.id;
+      const roleName = node.data.role ? (agentRoleLabels[node.data.role] || node.data.role) : '';
+      card.setAttribute('aria-label', nodeName + (roleName ? ' · ' + roleName : '')
+        + ` · ${tickets.length} 项任务 · 回车或空格展开或收起详情`);
+      card.setAttribute('aria-expanded', 'false');
+      const toggle = () => {
         detail.hidden = !detail.hidden;
         card.classList.toggle('open', !detail.hidden);
+        card.setAttribute('aria-expanded', detail.hidden ? 'false' : 'true');
+        markDirtyNode(node);   // 只重测这一张卡片，不再整图强制重排
         relayout();
+      };
+      card.addEventListener('click', toggle);
+      card.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        toggle();
       });
     }
     return card;
@@ -285,13 +309,53 @@
 
     const NODE_W = 280, COL_GAP = 76, SIB_GAP = 18;
     // 量宽高会强制 reflow，所以只在必要时量一次：首次布局、节点展开/收起后、字体就绪后。
+    // T-087：展开/收起只量被标记的那一张卡片（markDirtyNode），不再整图读 offsetWidth/offsetHeight。
+    dirtyNodes = null;
     let measured = false;
     function measure() {
-      for (const n of all) {
+      const targets = dirtyNodes ? [...dirtyNodes] : all;
+      for (const n of targets) {
         n.w = n.el.offsetWidth || NODE_W;
         n.h = n.el.offsetHeight || 0;
       }
+      dirtyNodes = null;
       measured = true;
+    }
+    // 连线元素只建一次；之后每次 layout 只改真正变了的 d / class，不再整块 replaceChildren。
+    const linkEls = new Map();
+    let arrowReady = false;
+    function syncLinks(colX, colW) {
+      if (!arrowReady) {
+        // 箭头指向执行方向；有任务在跑的连线虚线、完成的连线实线变绿
+        const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+        const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
+        marker.setAttribute('id', 'mm-arrow'); marker.setAttribute('viewBox', '0 0 8 8');
+        marker.setAttribute('refX', 6.5); marker.setAttribute('refY', 4); marker.setAttribute('markerWidth', 7); marker.setAttribute('markerHeight', 7);
+        marker.setAttribute('orient', 'auto-start-reverse');
+        const arrowPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        arrowPath.setAttribute('d', 'M0,0.8 L7,4 L0,7.2 z'); arrowPath.setAttribute('class', 'mm-arrow-head');
+        marker.append(arrowPath); defs.append(marker); svg.append(defs);
+        arrowReady = true;
+      }
+      for (const n of all) {
+        if (!n.parent || !n.parent.el) continue;
+        // 起点用父节点实测宽度，终点用本列实测列宽，连线不会穿进节点里。
+        const px = colX.get(n.parent.depth) + (n.parent.w || colW.get(n.parent.depth)), py = n.parent.cy;
+        const cx = colX.get(n.depth) - 3, cy = n.cy, mid = (px + cx) / 2;
+        const d = `M ${px} ${py} C ${mid} ${py}, ${mid} ${cy}, ${cx} ${cy}`;
+        const st = n.state || 'idle';
+        const cls = st === 'working' || st === 'ready' ? 'lk-active'
+          : st === 'blocked' ? 'lk-blocked' : st === 'done' ? 'lk-done' : 'lk-idle';
+        let path = linkEls.get(n);
+        if (!path) {
+          path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          path.setAttribute('marker-end', 'url(#mm-arrow)');
+          linkEls.set(n, path);
+          svg.append(path);
+        }
+        if (path.getAttribute('d') !== d) path.setAttribute('d', d);
+        if (path.getAttribute('class') !== cls) path.setAttribute('class', cls);
+      }
     }
     function layout(remeasure) {
       if (!measured || remeasure) measure();
@@ -314,35 +378,17 @@
       for (const r of roots) place(r);
       for (const n of all) if (n.cy === undefined) { n.cy = cursor + n.h / 2; cursor += n.h + SIB_GAP; }
       for (const n of all) {
-        n.el.style.left = colX.get(n.depth) + 'px';
-        n.el.style.top = Math.max(8, n.cy - n.h / 2) + 'px';
+        const left = colX.get(n.depth) + 'px';
+        const top = Math.max(8, n.cy - n.h / 2) + 'px';
+        if (n.el.style.left !== left) n.el.style.left = left;
+        if (n.el.style.top !== top) n.el.style.top = top;
       }
-      graph.style.width = x + 'px';
-      graph.style.height = cursor + 'px';
-      svg.setAttribute('width', x); svg.setAttribute('height', cursor);
-      svg.replaceChildren();
-      // 箭头指向执行方向；有任务在跑的连线虚线、完成的连线实线变绿
-      const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
-      const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
-      marker.setAttribute('id', 'mm-arrow'); marker.setAttribute('viewBox', '0 0 8 8');
-      marker.setAttribute('refX', 6.5); marker.setAttribute('refY', 4); marker.setAttribute('markerWidth', 7); marker.setAttribute('markerHeight', 7);
-      marker.setAttribute('orient', 'auto-start-reverse');
-      const arrowPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      arrowPath.setAttribute('d', 'M0,0.8 L7,4 L0,7.2 z'); arrowPath.setAttribute('class', 'mm-arrow-head');
-      marker.append(arrowPath); defs.append(marker); svg.append(defs);
-      for (const n of all) {
-        if (!n.parent || !n.parent.el) continue;
-        // 起点用父节点实测宽度，终点用本列实测列宽，连线不会穿进节点里。
-        const px = colX.get(n.parent.depth) + (n.parent.w || colW.get(n.parent.depth)), py = n.parent.cy;
-        const cx = colX.get(n.depth) - 3, cy = n.cy, mid = (px + cx) / 2;
-        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        path.setAttribute('d', `M ${px} ${py} C ${mid} ${py}, ${mid} ${cy}, ${cx} ${cy}`);
-        path.setAttribute('marker-end', 'url(#mm-arrow)');
-        const st = n.state || 'idle';
-        path.setAttribute('class', st === 'working' || st === 'ready' ? 'lk-active'
-          : st === 'blocked' ? 'lk-blocked' : st === 'done' ? 'lk-done' : 'lk-idle');
-        svg.append(path);
-      }
+      const gw = x + 'px', gh = cursor + 'px';
+      if (graph.style.width !== gw) graph.style.width = gw;
+      if (graph.style.height !== gh) graph.style.height = gh;
+      if (svg.getAttribute('width') !== String(x)) svg.setAttribute('width', x);
+      if (svg.getAttribute('height') !== String(cursor)) svg.setAttribute('height', cursor);
+      syncLinks(colX, colW);
     }
     layout();
     lastLayout = layout;
@@ -439,15 +485,25 @@
     const sect = document.createElement('section'); sect.className = 'sect'; sect.id = 'git-graph';
     const head = document.createElement('div'); head.className = 'sect-head';
     const title = document.createElement('h2'); title.textContent = 'git 提交图谱';
-    const refresh = document.createElement('button');
-    refresh.type = 'button'; refresh.id = 'graph-refresh'; refresh.textContent = '刷新';
-    refresh.title = '手动重新读取一次控制面与 git（不轮询）';
-    refresh.setAttribute('aria-label', '手动刷新 git 提交图谱与在途智能体');
-    refresh.addEventListener('click', () => { renderMap(); });
-    head.append(title, refresh);
+    // T-087 A1：图谱与标题栏「读取」调同一个 renderMap，不再留第二个功能重复的按钮；
+    // 命中 60 秒缓存时把「这次读到的是缓存」写出来，并给出一个如实标注的「强制重读」入口
+    // （force 通道待主进程支持，本批只做 UI 与文案）。
+    head.append(title);
+    const note = document.createElement('span'); note.className = 'sect-note';
+    note.textContent = '随上方「读取」一起更新';
+    head.append(note);
+    const graph = view.gitGraph;
+    if (graph && graph.cached) {
+      const force = document.createElement('button');
+      force.type = 'button'; force.id = 'graph-force'; force.textContent = '强制重读';
+      force.disabled = true;
+      force.setAttribute('aria-disabled', 'true');
+      force.title = '强制重读待主进程加 force 通道（后续批次）；现在仍走 60 秒缓存';
+      force.setAttribute('aria-label', '强制重读 git（待主进程支持，当前不可用）');
+      head.append(force);
+    }
     const desc = document.createElement('p'); desc.className = 'sect-desc';
     sect.append(head, desc);
-    const graph = view.gitGraph;
     if (!graph) {
       desc.textContent = '拿不到 git 图谱：这个目录不是 git 仓库、没有登记的工作树，或 .team 控制面读不到。';
       return sect;
@@ -457,8 +513,9 @@
       + (graph.truncated ? `，在途分支共 ${graph.totalBranches} 个，按最近活动只取前 12` : '')
       + ` · ${graph.commitCount} 个提交` + (graph.commitTruncated ? `（已到 ${graph.maxCount} 条上限）` : '')
       + (lines.length ? ' · 在途分支：' + lines.join('、') : ' · 没有在途任务分支')
-      + ` · 读取于 ${new Date(graph.generatedAt).toLocaleTimeString()}` + (graph.cached ? '（60 秒缓存）' : '')
-      + ' · 手动刷新，不轮询。';
+      + ` · 读取于 ${new Date(graph.generatedAt).toLocaleTimeString()}`
+      + (graph.cached ? ' · 图谱为 60 秒内缓存，未重新读取 git' : '')
+      + ' · 手动读取，不轮询。';
     const scroller = document.createElement('div'); scroller.className = 'graph-scroll';
     const inspector = document.createElement('p'); inspector.className = 'graph-inspect'; inspector.id = 'graph-inspect';
     inspector.textContent = '悬停或用 Tab 聚焦任一提交，看完整标题、时间与短哈希；点击或回车复制短哈希。';
@@ -478,10 +535,10 @@
     sect.append(head, desc);
     const rows = Array.isArray(view.inFlight) ? view.inFlight : [];
     if (!rows.length) {
-      desc.textContent = '现在没有在途任务：没有租约，也没有进行中或已分派的任务。点上面的「刷新」再读一次。';
+      desc.textContent = '现在没有在途任务：没有租约，也没有进行中或已分派的任务。点上面的「读取」再读一次。';
       return sect;
     }
-    desc.textContent = `${rows.length} 个在途任务 · 随「刷新」手动更新，不轮询 · 读取于 ${new Date().toLocaleTimeString()}`;
+    desc.textContent = `${rows.length} 个在途任务 · 随「读取」手动更新，不轮询 · 读取于 ${new Date().toLocaleTimeString()}`;
     const list = document.createElement('ul'); list.className = 'live-list';
     for (const row of rows) {
       const li = document.createElement('li'); li.className = 'live-row';
@@ -508,7 +565,7 @@
   }
 
   // ───────────── T-077：额度与转接 ─────────────
-  // 纯展示：数据来自 project:read 的 quota / hosts / reroutes，不轮询，随「刷新」手动更新。
+  // 纯展示：数据来自 project:read 的 quota / hosts / reroutes，不轮询，随「读取」手动更新。
   const quotaTime = (value) => { const d = new Date(value); return Number.isNaN(d.getTime()) ? '时间未知' : d.toLocaleString(); };
   const money = (value, currency) => (value === null || value === undefined ? '余额未知' : value + (currency ? ' ' + currency : ''));
   // 旧板用中文状态；新控制面用英文键。两种都要能读。
@@ -531,12 +588,12 @@
     const hosts = Array.isArray(view.hosts) ? view.hosts : [];
     const reroutes = Array.isArray(view.reroutes) ? view.reroutes : [];
     if (!sources.length && !hosts.length && !reroutes.length) {
-      desc.textContent = '没有读到额度与转接：.team/quota-history.json、.team/hosts.json 与 .team/engagements.json 都不存在或读不到。点上面的「刷新」再读一次。';
+      desc.textContent = '没有读到额度与转接：.team/quota-history.json、.team/hosts.json 与 .team/engagements.json 都不存在或读不到。点上面的「读取」再读一次。';
       return sect;
     }
     const exhausted = sources.filter((item) => item.exhausted);
     desc.textContent = `${sources.length} 个额度源` + (exhausted.length ? `，${exhausted.length} 个已用尽（${exhausted.map((item) => item.source).join('、')}）` : '，没有用尽的源')
-      + ` · ${reroutes.length} 条转接记录 · 采样于 ${quota.at ? quotaTime(quota.at) : '时间未知'} · 随「刷新」手动更新，不轮询。`;
+      + ` · ${reroutes.length} 条转接记录 · 采样于 ${quota.at ? quotaTime(quota.at) : '时间未知'} · 随「读取」手动更新，不轮询。`;
     const list = document.createElement('ul'); list.className = 'q-list';
     for (const item of sources) {
       const li = document.createElement('li'); li.className = 'q-row' + (item.exhausted ? ' q-out' : '');
@@ -597,13 +654,13 @@
     sect.append(head, desc);
     const rows = Array.isArray(view.reception) ? view.reception : [];
     if (!rows.length) {
-      desc.textContent = '没有读到任务接收情况：.team/local/board.json 不存在或读不到。点上面的「刷新」再读一次。';
+      desc.textContent = '没有读到任务接收情况：.team/local/board.json 不存在或读不到。点上面的「读取」再读一次。';
       return sect;
     }
     const attention = rows.filter((row) => row.attention);
     const waiting = attention.filter((row) => row.waiting);
     desc.textContent = `${rows.length} 项任务 · ${attention.length} 项需要人处理 · 其中 ${waiting.length} 项在等人确认`
-      + ' · 需要人处理的排在最前，其余按任务号 · 随「刷新」手动更新，不轮询。';
+      + ' · 需要人处理的排在最前，其余按任务号 · 随「读取」手动更新，不轮询。';
     const list = document.createElement('ul'); list.className = 'rc-list';
     for (const row of rows) {
       const li = document.createElement('li'); li.className = 'rc-row' + (row.attention ? ' rc-attention' : '');
@@ -629,12 +686,18 @@
     return sect;
   }
 
+  // ───────────── T-087：读取防串 + 不闪白 ─────────────
+  // 连点「读取」时只有最后一次请求的结果会被采纳；过期响应直接丢弃（与 moduletree.js 一致）。
+  let readSeq = 0;
+
   async function renderMap() {
+    const request = ++readSeq;
     const host = $('#map-view');
     const liveHost = $('#live-view');
     const graphHost = $('#graph-view');
     const quotaHost = $('#quota-view');
     const receptionHost = $('#reception-view');
+    const meta = $('#map-meta');
     const root = $('#map-root').value.trim();
     if (!root) {
       host.replaceChildren();
@@ -643,11 +706,17 @@
       quotaHost.replaceChildren();
       receptionHost.replaceChildren();
       const p = document.createElement('p'); p.className = 'hint';
-      p.textContent = '填项目目录后读取，或点「自动识别当前项目」。'; host.append(p); return;
+      p.textContent = '填项目目录后读取，或点「自动识别当前项目」。'; host.append(p);
+      if (meta) meta.textContent = '';
+      return;
     }
-    host.textContent = '正在读取控制面…';
+    // 读取期间保留上一帧内容：不先清空容器（不再「空白然后填充」），只标 aria-busy，
+    // 进度写进 role="status" 的 #map-meta，读屏能播报。
+    host.setAttribute('aria-busy', 'true');
+    if (meta) meta.textContent = '正在读取控制面…';
     try {
       const view = await window.projectPanel.read(root);
+      if (request !== readSeq) return;
       try { localStorage.setItem(agentsKey, root); } catch {}
       // 思维导图区保持原样；图谱区、在途区与 T-077 的两个新区都是新增块，与它并存。
       host.replaceChildren(agentsGraph(view));
@@ -655,9 +724,18 @@
       graphHost.replaceChildren(gitGraphSection(view));
       quotaHost.replaceChildren(quotaSection(view));
       receptionHost.replaceChildren(receptionSection(view));
-      const meta = $('#map-meta');
-      if (meta) meta.textContent = `${view.name || ''} · 读取于 ${new Date().toLocaleTimeString()}`;
-    } catch (e) { host.textContent = '读取失败：' + e.message; }
+      if (meta) {
+        const graph = view.gitGraph;
+        meta.textContent = `${view.name || ''} · 读取于 ${new Date().toLocaleTimeString()}`
+          + (graph && graph.cached ? ' · 图谱为 60 秒内缓存，未重新读取 git' : '');
+      }
+    } catch (e) {
+      if (request !== readSeq) return;
+      host.textContent = '读取失败：' + e.message;
+      if (meta) meta.textContent = '读取失败';
+    } finally {
+      if (request === readSeq) host.setAttribute('aria-busy', 'false');
+    }
   }
 
   $('#map-read').addEventListener('click', renderMap);

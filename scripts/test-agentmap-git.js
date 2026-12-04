@@ -420,5 +420,270 @@ test('agent map page exposes buildGraph to node and keeps the graph manual-only'
   assert.match(agentJs, /host\.replaceChildren\(agentsGraph\(view\)\)/);
   assert.match(agentJs, /liveHost\.replaceChildren\(liveSection\(view\)\)/);
   assert.match(agentJs, /graphHost\.replaceChildren\(gitGraphSection\(view\)\)/);
-  assert.match(agentJs, /refresh\.addEventListener\('click', \(\) => \{ renderMap\(\); \}\)/);
+  // T-087 A1：图谱区块头与标题栏「读取」调同一个 renderMap，重复的「刷新」按钮已删，
+  // 改为说明文字（此断言随 A1 的授权改动同步修改，不是静默放宽）。
+  assert.doesNotMatch(agentJs, /graph-refresh/);
+  assert.match(agentJs, /随上方「读取」一起更新/);
+});
+
+// ═══════════ T-087：按钮去重、键盘可达、读取防串与局部重排（按任务书只允许末尾追加）═══════════
+
+const agentHtml = fs.readFileSync(path.join(repoRoot, 'src', 'renderer', 'agentmap.html'), 'utf8');
+
+/*
+ * T-087 的 mock DOM：与 test-agentmap-quota.js 同一套骨架，另外加两样：
+ *   - classList：展开卡片要 toggle 'open'（quota 的卡片没有 detail，走不到这行）；
+ *   - offsetWidth / offsetHeight 读取计数：局部重排断言要数 measure() 量了几个节点。
+ * measure() 是全文件唯一读 offsetWidth / offsetHeight 的地方，计数即测量数。
+ */
+function makeAgentMapCounts() {
+  return { widthReads: 0, heightReads: 0 };
+}
+
+function agentMapElement(counts, tag) {
+  const el = {
+    tagName: tag, value: '', id: '', type: '', className: '', title: '', textContent: '', hidden: false,
+    disabled: false, children: [], listeners: {}, attrs: {}, style: {},
+    addEventListener(name, callback) { (this.listeners[name] = this.listeners[name] || []).push(callback); },
+    append(...kids) { for (const kid of kids) this.children.push(kid); },
+    replaceChildren(...kids) { this.children = kids; },
+    setAttribute(name, value) { this.attrs[name] = String(value); },
+    getAttribute(name) { return this.attrs[name]; },
+    remove() {}, select() {}, focus() {},
+    classList: {
+      add(...names) { for (const name of names) if (!el.className.split(/\s+/).includes(name)) el.className += ' ' + name; },
+      remove(...names) { el.className = el.className.split(/\s+/).filter((name) => !names.includes(name)).join(' '); },
+      toggle(name, force) {
+        const has = el.className.split(/\s+/).includes(name);
+        const want = force === undefined ? !has : !!force;
+        if (want && !has) el.className += ' ' + name;
+        if (!want && has) el.className = el.className.split(/\s+/).filter((part) => part !== name).join(' ');
+      },
+    },
+  };
+  Object.defineProperty(el, 'offsetWidth', { get() { counts.widthReads++; return 280; } });
+  Object.defineProperty(el, 'offsetHeight', { get() { counts.heightReads++; return 60; } });
+  return el;
+}
+
+// 跑真实的 agentmap.js：view 由调用方给定，read 可注入（请求序号守卫用）。
+async function runAgentMap(view, options = {}) {
+  const counts = options.counts || makeAgentMapCounts();
+  const nodes = new Map();
+  const query = (selector) => {
+    if (!nodes.has(selector)) { const node = agentMapElement(counts, 'div'); node.id = selector.replace('#', ''); nodes.set(selector, node); }
+    return nodes.get(selector);
+  };
+  const ctx = vm.createContext({
+    document: {
+      querySelector: query,
+      createElement: (tag) => agentMapElement(counts, tag),
+      createElementNS: (_ns, tag) => agentMapElement(counts, tag),
+      addEventListener() {}, body: { append() {} }, fonts: { ready: Promise.resolve() },
+    },
+    localStorage: { getItem: () => '', setItem() {} },
+    navigator: {},
+    console,
+    window: {
+      pet: { invoke: async () => ({ project: '' }), on() {}, send() {} },
+      addEventListener() {},
+      projectPanel: { read: options.read || (async () => view) },
+    },
+  });
+  vm.runInContext(agentJs, ctx);
+  const walk = (node, out = []) => { out.push(node); for (const child of node.children || []) walk(child, out); return out; };
+  return { nodes, walk, counts, ensure: query };
+}
+
+// 带一张可展开卡片的固定视图：root + 一个执行者，执行者名下两笔任务。
+function t087View(extra) {
+  return {
+    name: 'Fixture',
+    org: [
+      { id: 'pm', title: 'Project manager', role: 'L1_pm', parentId: null },
+      { id: 'ex1', title: 'Executor A', role: 'L3_executor', parentId: 'pm' },
+    ],
+    tickets: [
+      { id: 'T-1', title: 'Task one', status: 'working', nodeId: 'ex1', assignment: { workerId: 'w1' } },
+      { id: 'T-2', title: 'Task two', status: 'done', nodeId: 'ex1', assignment: null },
+    ],
+    attention: [], engagements: [], inFlight: [],
+    quota: { sources: [], at: null }, hosts: [], reroutes: [], reception: [],
+    ...(extra || {}),
+  };
+}
+
+test('T-087 buttons: one read action first, no duplicate graph refresh, labelled root and status meta', () => {
+  // E1 按钮去重：#graph-refresh 在源码与页面里都不存在；主操作两个按钮都在且「读取」在前。
+  assert.doesNotMatch(agentJs, /graph-refresh/);
+  assert.doesNotMatch(agentHtml, /graph-refresh/);
+  assert.match(agentHtml, /<button id="map-read" type="button">读取<\/button>/);
+  assert.match(agentHtml, /<button id="map-detect" type="button">自动识别当前项目<\/button>/);
+  const readPos = agentHtml.indexOf('id="map-read"');
+  const detectPos = agentHtml.indexOf('id="map-detect"');
+  assert.ok(readPos >= 0 && detectPos > readPos, '主操作「读取」必须在「自动识别当前项目」之前（DOM 顺序）');
+  // 删除后区块头放说明文字，不留第二个按钮。
+  assert.match(agentJs, /sect-note/);
+  assert.match(agentJs, /随上方「读取」一起更新/);
+  // E2 主操作唯一：强调样式（实底主色）只出现在 #map-read 一处，#map-detect 没有专属规则。
+  assert.match(agentHtml, /#map-read \{ background: var\(--line\); border-color: var\(--line\); color: var\(--color-surface\); font-weight: 700; \}/);
+  assert.doesNotMatch(agentHtml, /#map-detect\s*\{/);
+  assert.equal((agentHtml.match(/background: var\(--line\)/g) || []).length, 1, '强调背景全页只此一处');
+  // E5 可访问名称：根目录输入框有 label，读取结果区是 live region。
+  assert.match(agentHtml, /id="map-root"[^>]*aria-label="项目目录的完整路径"/);
+  assert.match(agentHtml, /id="map-meta"[^>]*role="status"/);
+});
+
+test('T-087 cached graph is announced in meta and section head, with an inert force-reload affordance', async () => {
+  // E3 缓存可见：cached: true 时 #map-meta 与图谱区块头都要写明「缓存、未重新读取 git」。
+  const gitGraph = {
+    branches: [{ name: 'main', taskId: null }, { name: 'task/T-087', taskId: 'T-087' }],
+    branchCount: 2, truncated: false, totalBranches: 2,
+    commits: [commit('g1', ['g2']), commit('g2', [])],
+    commitCount: 2, commitTruncated: false, maxCount: 500,
+    generatedAt: Date.now(), cached: true,
+  };
+  const cached = await runAgentMap(t087View({ gitGraph }));
+  cached.nodes.get('#map-root').value = 'D:/fixture';
+  await cached.nodes.get('#map-read').listeners.click[0]();
+  assert.match(cached.nodes.get('#map-meta').textContent, /图谱为 60 秒内缓存，未重新读取 git/, '#map-meta 必须写明读到的是缓存');
+  const graphNodes = cached.walk(cached.nodes.get('#graph-view'));
+  assert.ok(graphNodes.some((node) => /图谱为 60 秒内缓存，未重新读取 git/.test(node.textContent)), '图谱区块头也必须写明缓存');
+  const force = graphNodes.find((node) => node.id === 'graph-force');
+  assert.ok(force, '缓存命中时要有「强制重读」的可见入口');
+  assert.equal(force.disabled, true, '强制重读本批只做 UI：force 通道待主进程支持，按钮必须如实禁用');
+  assert.match(String(force.attrs['aria-label']), /待主进程支持/);
+  // 未命中缓存：不写缓存文案，也不出「强制重读」。
+  const fresh = await runAgentMap(t087View({ gitGraph: { ...gitGraph, cached: false } }));
+  fresh.nodes.get('#map-root').value = 'D:/fixture';
+  await fresh.nodes.get('#map-read').listeners.click[0]();
+  const freshText = fresh.walk(fresh.nodes.get('#graph-view')).map((node) => node.textContent).join('|');
+  assert.doesNotMatch(freshText, /未重新读取 git/);
+  assert.ok(!fresh.walk(fresh.nodes.get('#graph-view')).some((node) => node.id === 'graph-force'), '非缓存态不得出现强制重读入口');
+  assert.doesNotMatch(fresh.nodes.get('#map-meta').textContent, /未重新读取 git/);
+});
+
+test('T-087 agent node cards are keyboard-reachable buttons with a name and Enter/Space parity', async () => {
+  // E4 + B 节：.mm-node 补 role/tabindex/可访问名称，Enter、Space 与 click 行为一致。
+  const run = await runAgentMap(t087View());
+  run.nodes.get('#map-root').value = 'D:/fixture';
+  await run.nodes.get('#map-read').listeners.click[0]();
+  const cards = run.walk(run.nodes.get('#map-view')).filter((node) => String(node.className).split(/\s+/).includes('mm-node'));
+  assert.ok(cards.length >= 2, 'root 与执行者两张卡片都要渲染');
+  const toggleCards = cards.filter((node) => String(node.className).split(/\s+/).includes('mm-toggle'));
+  assert.equal(toggleCards.length, 1, '只有带任务详情的卡片是可展开按钮，root 空卡片不抢键盘焦点');
+  const card = toggleCards[0];
+  assert.equal(card.attrs.role, 'button', '.mm-node 必须是按钮语义');
+  assert.equal(card.attrs.tabindex, '0', '.mm-node 必须可被 Tab 走到');
+  assert.match(String(card.attrs['aria-label']), /Executor A/, '可访问名称来自卡片标题');
+  assert.match(String(card.attrs['aria-label']), /2 项任务/, '可访问名称带任务数');
+  assert.match(String(card.attrs['aria-label']), /回车或空格/, '可访问名称说明键盘操作');
+  assert.equal(card.attrs['aria-expanded'], 'false');
+  const detail = card.children.find((node) => String(node.className).split(/\s+/).includes('mm-detail'));
+  assert.ok(detail, '卡片里要有可展开的任务详情');
+  assert.equal(detail.hidden, true);
+  const click = () => { for (const callback of card.listeners.click || []) callback(); };
+  const press = (key) => { for (const callback of card.listeners.keydown || []) callback({ key, preventDefault() {} }); };
+  click();
+  assert.equal(detail.hidden, false, 'click 展开');
+  assert.equal(card.attrs['aria-expanded'], 'true');
+  click();
+  assert.equal(detail.hidden, true, 'click 收起');
+  assert.equal(card.attrs['aria-expanded'], 'false');
+  for (const key of ['Enter', ' ']) {
+    press(key);
+    assert.equal(detail.hidden, false, `${key === ' ' ? 'Space' : key} 与 click 一样展开`);
+    assert.equal(card.attrs['aria-expanded'], 'true');
+    press(key);
+    assert.equal(detail.hidden, true, `${key === ' ' ? 'Space' : key} 与 click 一样收起`);
+    assert.equal(card.attrs['aria-expanded'], 'false');
+  }
+  press('a');
+  assert.equal(detail.hidden, true, '非 Enter/Space 的按键不触发展开');
+});
+
+test('T-087 rapid reads: stale response never overwrites the newer one and hosts stay non-blank mid-read', async () => {
+  // E6 请求序号守卫 + E7 不清空闪烁：第一次读取挂起、第二次立即返回，旧响应落地时必须被丢弃。
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  let releaseFirst;
+  const firstRead = new Promise((resolve) => { releaseFirst = () => resolve(t087View({ name: 'OLD' })); });
+  let calls = 0;
+  const read = async () => { calls++; return calls === 1 ? firstRead : t087View({ name: 'NEW' }); };
+  const run = await runAgentMap(null, { read });
+  const meta = run.ensure('#map-meta');
+  run.nodes.get('#map-root').value = 'D:/fixture';
+  for (const selector of ['#map-view', '#live-view', '#graph-view', '#quota-view', '#reception-view']) {
+    const sentinel = agentMapElement(makeAgentMapCounts(), 'p');
+    sentinel.textContent = 'sentinel';
+    run.ensure(selector).append(sentinel);
+  }
+  const first = run.nodes.get('#map-read').listeners.click[0]();
+  await flush();
+  assert.match(meta.textContent, /正在读取控制面/, '读取进度写进 role=status 的 #map-meta');
+  assert.equal(run.nodes.get('#map-view').attrs['aria-busy'], 'true', '读取期间容器要标 aria-busy');
+  for (const selector of ['#map-view', '#live-view', '#graph-view', '#quota-view', '#reception-view']) {
+    assert.ok(run.nodes.get(selector).children.length > 0, `读取挂起期间 ${selector} 不得被清空（不闪白）`);
+  }
+  await run.nodes.get('#map-read').listeners.click[0]();
+  await flush();
+  assert.match(meta.textContent, /NEW/, '第二次（新）请求的结果先落地');
+  assert.equal(run.nodes.get('#map-view').attrs['aria-busy'], 'false', '最新请求完成后解除 aria-busy');
+  releaseFirst();
+  await firstRead;
+  await flush();
+  assert.match(meta.textContent, /NEW/, '先发后到的旧响应不得覆盖新结果');
+  assert.doesNotMatch(meta.textContent, /OLD/);
+  assert.ok(!run.walk(run.nodes.get('#map-view')).some((node) => node.textContent === 'OLD'), '旧视图不得被渲染进任何容器');
+});
+
+test('T-087 expanding one card remeasures only that card, links are updated in place', async () => {
+  // E8 + C 节：展开只重测被标记的卡片（measure 读取节点数 < 全部节点数），连线不再整块重建。
+  const counts = makeAgentMapCounts();
+  const run = await runAgentMap(t087View(), { counts });
+  run.nodes.get('#map-root').value = 'D:/fixture';
+  await run.nodes.get('#map-read').listeners.click[0]();
+  const totalNodes = 2; // root + ex1（无 stray）
+  assert.equal(counts.widthReads, totalNodes, '首次渲染全量测量一遍（每节点一次 offsetWidth）');
+  const card = run.walk(run.nodes.get('#map-view'))
+    .find((node) => String(node.className).split(/\s+/).includes('mm-toggle'));
+  assert.ok(card, '要有可展开卡片');
+  const before = counts.widthReads;
+  for (const callback of card.listeners.click || []) callback();
+  const delta = counts.widthReads - before;
+  assert.ok(delta >= 1, '展开后至少要重测被展开的那张卡片');
+  assert.ok(delta < totalNodes, `局部重排：展开只重测被标记的卡片（实测 ${delta} < 全部 ${totalNodes}）`);
+  assert.doesNotMatch(agentJs, /svg\.replaceChildren\(\)/, '连线不再整块 replaceChildren 重建');
+  assert.match(agentJs, /function syncLinks/, '连线走增量同步');
+});
+
+test('T-087 scrolling collapses to at most two nested containers and never overflows horizontally', () => {
+  // E9：整页滚动声明只有 4 处 —— main（第 1 层，y 滚 + x 隐藏）与 .mm-graph / .graph-scroll
+  // （各是不同子树里的第 2 层）。mm-graph 在 #map-view、graph-scroll 在 #graph-view，互不嵌套，
+  // 所以任何一条 DOM 路径上滚动容器最多两层。
+  const decls = agentHtml.match(/overflow(?:-x|-y)?:\s*(?:auto|scroll)/g) || [];
+  assert.equal(decls.length, 3, '会产生滚动的声明只有 main(y) / .mm-graph / .graph-scroll 三处');
+  assert.match(agentHtml, /main \{[^}]*overflow-y: auto; overflow-x: hidden/);
+  assert.match(agentHtml, /\.mm-graph \{[^}]*overflow: auto/);
+  assert.match(agentHtml, /\.graph-scroll \{[^}]*overflow: auto/);
+  assert.doesNotMatch(agentHtml, /#map-view \{[^}]*overflow/, '思维导图区不得再抢一层内嵌滚动');
+  assert.doesNotMatch(agentHtml, /\.mm-wrap \{[^}]*overflow/, '思维导图包裹层不得再滚');
+  // 横向不溢出：内层容器都限宽 100%，main 直接隐藏横向滚动（T-077 的断言也在守这条）。
+  assert.match(agentHtml, /\.mm-graph \{[^}]*max-width: 100%/);
+  assert.match(agentHtml, /\.graph-scroll \{[^}]*max-width: 100%/);
+});
+
+test('T-087 adds no infinite animations, no bare colors and no timers beyond the manual-read page', () => {
+  // E10 零回退：常驻定时器由既有断言守住（agentJs 不含 setInterval / setTimeout）；这里守视觉与占用。
+  assert.doesNotMatch(agentHtml, /infinite/);
+  assert.doesNotMatch(agentJs, /infinite/);
+  assert.doesNotMatch(agentHtml, /backdrop-filter|will-change/);
+  // 零裸色值：全页无十六进制色值、无 rgba()/rgb() 字面量（全部走 tokens.css 令牌或 color-mix 令牌）。
+  assert.doesNotMatch(agentHtml, /#[0-9a-fA-F]{3,8}\b/);
+  assert.doesNotMatch(agentHtml, /\brgba?\(/);
+  // 本轮新增的键盘可达样式走令牌焦点环，不另起炉灶。
+  assert.match(agentHtml, /\.mm-node:focus-visible \{ outline: 2px solid var\(--color-text\); outline-offset: 2px; \}/);
+  assert.match(agentHtml, /\.mm-node\.mm-toggle \{ cursor: pointer; \}/);
+  // 字号令牌：能走令牌的都走了（10px → --font-size-2xs）；14px / 15px 令牌缺失，
+  // 按任务书「令牌缺失时先报告，不要新造令牌」保持字面量并已在回报中说明。
+  assert.match(agentHtml, /\.mm-ring text \{ font: 700 var\(--font-size-2xs\) var\(--font-sans\);/);
 });
