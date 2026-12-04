@@ -213,25 +213,11 @@
   function workerCard(doc, worker, options) {
     const card = el(doc, 'article', 'tb-card tb-tone-' + worker.heartbeat.tone);
     card.setAttribute('data-k', 'worker:' + worker.title);
-    card.tabIndex = 0;
-    card.setAttribute('role', 'button');
+    // T-088：卡片不再是 role="button"。卡内还有「打开日志」「工作树」两个 <button>，
+    // 交互内容嵌在 role="button" 里是非法 ARIA；而且整块点击与「工作树」按钮指向同一个
+    // cwd，同一动作不该有两个入口。现在打开动作只由卡内按钮提供（命中区明确、键盘可达），
+    // 卡片本身是普通容器，aria-label 留下来给这组动作当分组名。
     card.setAttribute('aria-label', '打开「' + worker.title + '」的日志或工作树');
-    const openDefault = () => {
-      if (!options || typeof options.onOpen !== 'function' || !worker.run) return;
-      if (worker.run.cwd) options.onOpen('dir', worker.run.cwd);
-      else if (worker.run.log) options.onOpen('log', worker.run.log);
-    };
-    card.addEventListener('click', (event) => {
-      const target = event.target;
-      if (target && target.closest && target.closest('button')) return;
-      openDefault();
-    });
-    card.addEventListener('keydown', (event) => {
-      if (event.target !== card) return;
-      if (event.key !== 'Enter' && event.key !== ' ') return;
-      event.preventDefault();
-      openDefault();
-    });
     const head = el(doc, 'div', 'tb-card-head');
     head.setAttribute('data-k', 'head');
     head.append(avatar(doc, worker.character, 'tb-avatar-lg', { key: 'av', customImages: options && options.customImages, deferImages: options && options.deferImages }));

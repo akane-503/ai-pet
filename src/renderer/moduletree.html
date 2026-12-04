@@ -83,9 +83,8 @@ main { flex: 1; overflow: auto; padding: var(--space-4); scrollbar-width: thin; 
 .tb-bar-fill { display: block; height: 100%; width: var(--tb-fill, 0%); border-radius: inherit; background: var(--panel-fill); transition: width var(--dur-slow) var(--ease-out-soft); }
 .tb-h2 { margin: 0 0 var(--space-2); font-size: var(--font-size-sm); font-weight: 700; color: var(--panel-ink-soft); }
 .tb-list { display: flex; flex-direction: column; gap: var(--space-2); }
-.tb-card { border: 1px solid var(--panel-line); border-left: 3px solid var(--panel-idle-ink); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--panel-shadow); cursor: pointer; transition: border-color var(--dur-panel), box-shadow var(--dur-panel), background-color var(--dur-panel); }
-.tb-card:hover, .tb-card:focus-visible { box-shadow: var(--panel-shadow-lift); background: linear-gradient(180deg, var(--color-surface), color-mix(in srgb, var(--panel-tint) 42%, var(--color-surface))); }
-.tb-card:focus-visible { outline: 2px solid var(--color-text); outline-offset: 1px; }
+.tb-card { border: 1px solid var(--panel-line); border-left: 3px solid var(--panel-idle-ink); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--panel-shadow); transition: border-color var(--dur-panel), box-shadow var(--dur-panel), background-color var(--dur-panel); }
+.tb-card:hover { box-shadow: var(--panel-shadow-lift); background: linear-gradient(180deg, var(--color-surface), color-mix(in srgb, var(--panel-tint) 42%, var(--color-surface))); }
 .tb-tone-active { border-left-color: var(--color-ok); }
 .tb-tone-idle { border-left-color: var(--color-warn); }
 .tb-tone-stuck { border-left-color: var(--color-danger); }
