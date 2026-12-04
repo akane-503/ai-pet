@@ -14,13 +14,13 @@
 
 刷新本仓 CLI/模板（不改业务代码）：
 
-> ⚠️ **本仓 `.team/tools/team.mjs` 带本地补丁，refresh 会覆盖掉它。**
-> 补丁内容（2026-12-04，提交 `8984928`，决策 D-024）：`link` / `claim` 的 `--host` 写入端
-> （`HOST_IDS` 白名单 + `normalizeHost()` + `t.host` 落盘 + help 文案）。
-> 这是看板任务能归属到宿主的前提——没有它，值守条按 `item.host` 分组时工单全部落空。
-> **refresh 之后必须确认 `--host` 还在**：`node .team/tools/team.mjs link --id T-077 --session x --host bogus`
-> 应当报 `BAD_HOST: 未知宿主：bogus`；若不报，说明补丁已被覆盖，需要重打或把这段同步回控制面仓。
-> 长期方案：把这段补丁同步进 `project-team-pm/skill/scripts/team.mjs`，尚未做。
+> ⚠️ **本仓 `.team/tools/team.mjs` 带两处本地补丁，refresh 会覆盖掉它们。**
+> 1. **D-024**（提交 `8984928`）：`link` / `claim` 的 `--host` 写入端（`HOST_IDS` 白名单 + `normalizeHost()` + `t.host` 落盘 + help 文案）。这是看板任务能归属到宿主的前提——没有它，值守条按 `item.host` 分组时工单全部落空。
+> 2. **D-025**（提交 `8bfb338`）：`allChangedFiles()` 的 submit 基线改用 `git merge-base <baseBranch> HEAD`。没有它，任务 rebase 到前进后的 main 之后 `submit` 会报 `WRITE_VIOLATION`（把 main 期间新增的文件算成执行者的改动；T-056 / T-074 / T-077 三次踩到）。
+> **refresh 之后必须确认两处都还在**：
+> - `node .team/tools/team.mjs link --id T-077 --session x --host bogus` 应当报 `BAD_HOST: 未知宿主：bogus`；
+> - `grep -n "merge-base', baseTip" .team/tools/team.mjs` 应当有命中（`allChangedFiles` 里的分叉点基线）。
+> 长期方案：把这两段补丁同步进 `project-team-pm/skill/scripts/team.mjs`，尚未做。
 
 ```powershell
 node .team/tools/team.mjs init --tools-only
