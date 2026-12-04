@@ -2176,10 +2176,10 @@ function buildMenuTemplate() {
   // 分组交给 joinMenuGroups 拼装：空组不占位，分隔线只出现在相邻两个非空组之间
   return joinMenuGroups([
     canUsePm() && pulse.total ? [
-      { id: 'team-confirm', label: '📊 ' + pulse.label, click: () => openProjectPanel() },
+      { id: 'team-confirm', label: pulse.label, click: () => openProjectPanel() },
     ] : [],
     quotaUnread ? [
-      { id: 'quota-reminder', label: `⚠️ 额度提醒（${quotaUnread}）`, click: () => openSettings('providers') },
+      { id: 'quota-reminder', label: `额度提醒（${quotaUnread}）`, click: () => openSettings('providers') },
     ] : [],
     toolItems,
     [
@@ -2236,13 +2236,13 @@ function petMenuTemplate() {
   const launchOthers = pick('launch-others'), handoffEntry = pick('handoff');
   return joinMenuGroups([
     job && job.text ? [
-      { label: '📋 复制交接指令', click: () => handoffAction({ action: 'copy', id: job.id }) },
-      ...(job.canMarkReturned ? [{ label: '✅ 已交回', click: () => handoffAction({ action: 'mark-returned', id: job.id }) }] : []),
+      { label: '复制交接指令', click: () => handoffAction({ action: 'copy', id: job.id }) },
+      ...(job.canMarkReturned ? [{ label: '已交回', click: () => handoffAction({ action: 'mark-returned', id: job.id }) }] : []),
       { label: '收起交接提示', click: () => handoffAction({ action: 'close', id: job.id }) },
-      { label: '⏹ 取消交接', click: () => handoffAction({ action: 'cancel', id: job.id }) },
+      { label: '取消交接', click: () => handoffAction({ action: 'cancel', id: job.id }) },
     ] : [],
     parked ? [
-      { label: '✅ 已交回', click: () => handoffAction({ action: 'mark-returned', id: parked.id }) },
+      { label: '已交回', click: () => handoffAction({ action: 'mark-returned', id: parked.id }) },
     ] : [],
     [
       ...(launchOthers ? [launchOthers] : []),

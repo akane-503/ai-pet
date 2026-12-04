@@ -846,7 +846,8 @@ test('cockpit tray badge shows confirm plus blocked and the menu item opens the 
   assert.match(mainSource, /const pulse = typeof teamPulse/);
   assert.match(mainSource, /pulse\.total/);
   assert.match(mainSource, /teamPulse\?\.tooltip/);
-  assert.match(mainSource, /label: '📊 ' \+ pulse\.label/);
+  assert.match(mainSource, /id: 'team-confirm', label: pulse\.label/);
+  assert.doesNotMatch(mainSource, /'📊 ' \+ pulse\.label/);
   assert.match(mainSource, /ipcMain\.handle\('cockpit:read'/);
   assert.match(mainSource, /ipcMain\.handle\('cockpit:ack'/);
   assert.match(mainSource, /cockpit\.writeAck\(userData/);
