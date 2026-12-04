@@ -1059,11 +1059,15 @@
   });
 
   // T-071 命中测试降耗：不再每次 move 都调 document.elementFromPoint（整棵树命中测试 + 强制样式计算）。
-  // mousemove 自带 target（浏览器已经做过同一套命中测试），直接在它上面 closest 即可，
+  // 真实鼠标事件自带 target（浏览器已经做过同一套命中测试），直接在它上面 closest 即可，
   // 判定结果与改动前逐点一致；ignoreMouse 仍然只在结果变化时发。
   // 不用 requestAnimationFrame 节流：隐藏窗口里 rAF 不跑，而值守条必须能同步回报尺寸。
+  // target 不是 Element 时（脚本直接 document.dispatchEvent 的自造事件）退回 elementFromPoint，
+  // 否则 document.closest 不存在会抛错，把整条命中链静默吞掉。
   document.addEventListener('mousemove', (event) => {
-    const target = event.target || document.elementFromPoint(event.clientX, event.clientY);
+    const target = event.target && typeof event.target.closest === 'function'
+      ? event.target
+      : document.elementFromPoint(event.clientX, event.clientY);
     const overTip = !!(target && target.closest('#tip'));
     if (overTip) {
       // 卡片本身可悬停：从头像移到卡片上不收起，方便读完详情。

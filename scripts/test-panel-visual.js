@@ -2251,6 +2251,14 @@ test('T-071 命中测试降耗：mousemove 只认 event.target，结论与逐 mo
   const settled = h.sent.ignore.length;
   for (let i = 0; i < 20; i += 1) h.doc.emit('mousemove', { target: at(10, 70), clientX: 10, clientY: 70 });
   assert.equal(h.sent.ignore.length, settled, '结果没变就不重复发 ignoreMouse');
-  // event.target 缺失时仍然有兜底，不静默丢事件。
-  assert.match(charRailJs, /event\.target \|\| document\.elementFromPoint/);
+  // event.target 不是 Element 时（脚本直接 document.dispatchEvent 的自造事件）仍然有兜底：
+  // document 没有 closest，缺了这一层会抛错并把整条命中链静默吞掉。
+  assert.match(charRailJs, /typeof event\.target\.closest === 'function'/);
+  assert.match(charRailJs, /: document\.elementFromPoint\(event\.clientX, event\.clientY\);/);
+  // 兜底真的生效：target 是 document（没有 closest）时退回 elementFromPoint。
+  h.doc.elementFromPoint = () => background;
+  const before = h.sent.ignore.length;
+  h.doc.emit('mousemove', { target: h.doc, clientX: 10, clientY: 70 });
+  assert.equal(h.sent.ignore.length, before + 1, 'target 不是 Element 时退回 elementFromPoint');
+  assert.equal(h.sent.ignore.at(-1), true, '兜底按 elementFromPoint 的结果判定：空白处不命中');
 });
