@@ -209,3 +209,182 @@ test('pickTier 边界', () => {
   assert.equal(pickTier(-5), null);
   assert.equal(pickTier(NaN), null);
 });
+
+
+/* ------------------------------------------------------------------ *
+ * B. 产物完整性（读磁盘；纯 node，不依赖 Python / Electron）
+ * ------------------------------------------------------------------ */
+
+const MANIFEST_PATH = path.join(TIER_DIR, 'manifest.json');
+
+function readPngSize(file) {
+  const buf = fs.readFileSync(file);
+  assert.equal(buf.toString('ascii', 1, 4), 'PNG', file + ' 不是 PNG');
+  assert.equal(buf.toString('ascii', 12, 16), 'IHDR', file + ' 缺少 IHDR');
+  return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
+}
+
+/** 只用 RIFF/VP8X/VP8/VP8L 头解析 WebP 画布尺寸（不引入图像库）。 */
+function readWebpSize(file) {
+  const buf = fs.readFileSync(file);
+  assert.ok(buf.length >= 30, file + ' 太短，不是合法 WebP');
+  assert.equal(buf.toString('ascii', 0, 4), 'RIFF', file + ' 缺少 RIFF');
+  assert.equal(buf.toString('ascii', 8, 12), 'WEBP', file + ' 缺少 WEBP');
+  const id = buf.toString('ascii', 12, 16);
+  if (id === 'VP8X') {
+    return {
+      w: 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16)),
+      h: 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16)),
+      alpha: (buf[20] & 0x10) !== 0
+    };
+  }
+  if (id === 'VP8 ') {
+    return { w: buf.readUInt16LE(26) & 0x3fff, h: buf.readUInt16LE(28) & 0x3fff, alpha: false };
+  }
+  if (id === 'VP8L') {
+    const bits = buf.readUInt32LE(21);
+    return { w: 1 + (bits & 0x3fff), h: 1 + ((bits >> 14) & 0x3fff), alpha: true };
+  }
+  throw new Error(file + ' 未知 WebP chunk: ' + id);
+}
+
+function sourcePngs() {
+  return fs
+    .readdirSync(SRC_DIR)
+    .filter((n) => n.toLowerCase().endsWith('.png'))
+    .filter((n) => fs.statSync(path.join(SRC_DIR, n)).isFile())
+    .sort();
+}
+
+function readManifest() {
+  assert.ok(fs.existsSync(MANIFEST_PATH), '缺少 assets/characters/tiers/manifest.json');
+  return JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+}
+
+test('manifest.json 覆盖 assets/characters 下全部 .png，且不多不少', () => {
+  const manifest = readManifest();
+  const pngs = sourcePngs();
+  assert.ok(pngs.length > 0, 'assets/characters 下没有 .png');
+  assert.deepEqual(Object.keys(manifest).sort(), pngs);
+});
+
+test('每个档位文件存在、字节数与 manifest 一致、尺寸等于档位且保持宽高比', () => {
+  const manifest = readManifest();
+  let checked = 0;
+  for (const [srcName, entry] of Object.entries(manifest)) {
+    const srcPath = path.join(SRC_DIR, srcName);
+    const src = readPngSize(srcPath);
+    assert.equal(entry.srcBytes, fs.statSync(srcPath).size, srcName + ' srcBytes 与磁盘不一致');
+    assert.deepEqual(Object.keys(entry.tiers).sort(), ['128', '256', '512'], srcName + ' 档位不全');
+
+    const longSrc = Math.max(src.w, src.h);
+    const shortSrc = Math.min(src.w, src.h);
+    for (const tier of TIERS) {
+      const info = entry.tiers[String(tier)];
+      const expectName = srcName.replace(/\.png$/i, '') + '@' + tier + '.webp';
+      assert.equal(info.file, expectName, srcName + ' 档位文件名不对');
+      const file = path.join(TIER_DIR, info.file);
+      assert.ok(fs.existsSync(file), info.file + ' 不存在');
+      const bytes = fs.statSync(file).size;
+      assert.ok(bytes > 0, info.file + ' 是空文件');
+      assert.equal(bytes, info.bytes, info.file + ' 字节数与 manifest 不一致');
+
+      const dim = readWebpSize(file);
+      assert.equal(dim.w, info.w, info.file + ' 宽度与 manifest 不一致');
+      assert.equal(dim.h, info.h, info.file + ' 高度与 manifest 不一致');
+      assert.equal(Math.max(dim.w, dim.h), tier, info.file + ' 长边不等于档位');
+      // 短边按比例（与生成脚本同一公式：四舍五入、下限 1）
+      const expectShort = Math.max(1, Math.round((shortSrc * tier) / longSrc));
+      assert.equal(Math.min(dim.w, dim.h), expectShort, info.file + ' 短边未按比例缩放');
+      assert.ok(dim.alpha, info.file + ' 没有 alpha 通道');
+      checked += 1;
+    }
+  }
+  assert.equal(checked, Object.keys(manifest).length * 3);
+});
+
+test('tiers/ 目录下没有 manifest 之外的陈旧产物', () => {
+  const manifest = readManifest();
+  const expected = new Set(['manifest.json']);
+  for (const entry of Object.values(manifest)) {
+    for (const info of Object.values(entry.tiers)) expected.add(info.file);
+  }
+  assert.deepEqual(fs.readdirSync(TIER_DIR).sort(), [...expected].sort());
+});
+
+test('解析器给出的路径确实落在已生成的档位文件上', () => {
+  const manifest = readManifest();
+  const probes = [
+    { displayPx: 44, tier: 128 },
+    { displayPx: 100, tier: 128 },
+    { displayPx: 200, tier: 256 },
+    { displayPx: 400, tier: 512 }
+  ];
+  for (const srcName of Object.keys(manifest)) {
+    const base = srcName.replace(/\.png$/i, '');
+    const absPosix = path.join(SRC_DIR, srcName).split(path.sep).join('/');
+    const absWin = path.join(SRC_DIR, srcName);
+    for (const { displayPx, tier } of probes) {
+      const expectFile = base + '@' + tier + '.webp';
+      assert.equal(manifest[srcName].tiers[String(tier)].file, expectFile);
+      assert.ok(fs.existsSync(path.join(TIER_DIR, expectFile)), expectFile + ' 不存在');
+      for (const input of [absPosix, absWin, 'file:///' + absPosix.replace(/^\//, '')]) {
+        const url = portraitTierUrl({ file: input, displayPx });
+        assert.ok(
+          url.endsWith('/' + expectFile) || url.endsWith('\\' + expectFile),
+          `${input} @${displayPx} → ${url}`
+        );
+        assert.ok(fs.existsSync(path.join(TIER_DIR, path.basename(url))), url + ' 不存在');
+      }
+    }
+  }
+});
+
+test('三档总字节数远小于源 PNG；解码后 RGBA 字节数逐档下降', () => {
+  const manifest = readManifest();
+  let srcBytes = 0;
+  let srcDecoded = 0;
+  const tierBytes = { 128: 0, 256: 0, 512: 0 };
+  const decoded = { 128: 0, 256: 0, 512: 0 };
+  for (const [srcName, entry] of Object.entries(manifest)) {
+    srcBytes += entry.srcBytes;
+    const src = readPngSize(path.join(SRC_DIR, srcName));
+    srcDecoded += src.w * src.h * 4;
+    for (const tier of TIERS) {
+      const info = entry.tiers[String(tier)];
+      tierBytes[tier] += info.bytes;
+      decoded[tier] += info.w * info.h * 4;
+    }
+  }
+  const totalTierBytes = tierBytes[128] + tierBytes[256] + tierBytes[512];
+  assert.ok(totalTierBytes < srcBytes / 4, `三档合计 ${totalTierBytes} 应远小于源 ${srcBytes}`);
+  assert.ok(tierBytes[128] < tierBytes[256] && tierBytes[256] < tierBytes[512], '档位字节数应递增');
+  assert.ok(decoded[128] < decoded[256] && decoded[256] < decoded[512], '解码字节数应递增');
+  assert.ok(decoded[512] < srcDecoded / 4, `512 档解码 ${decoded[512]} 应远小于源 ${srcDecoded}`);
+  assert.ok(decoded[128] < srcDecoded / 50, `128 档解码 ${decoded[128]} 相对源 ${srcDecoded} 过大`);
+});
+
+test('既有立绘未被改动（assets/characters 下除 tiers/ 外无新增/修改）', () => {
+  let out = '';
+  try {
+    out = execFileSync('git', ['status', '--porcelain', '--', 'assets/characters'], {
+      cwd: ROOT,
+      encoding: 'utf8'
+    });
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return; // 没有 git：跳过，不阻塞其余测试
+    throw err;
+  }
+  const offenders = out
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .filter((line) => line !== '')
+    .map((line) => {
+      const body = line.slice(3);
+      const arrow = body.indexOf(' -> ');
+      const target = arrow >= 0 ? body.slice(arrow + 4) : body;
+      return target.replace(/^"(.*)"$/, '$1').split('\\').join('/');
+    })
+    .filter((p) => p !== 'assets/characters/tiers/' && !p.startsWith('assets/characters/tiers/'));
+  assert.deepEqual(offenders, [], '既有美术资源被改动：' + offenders.join(', '));
+});
