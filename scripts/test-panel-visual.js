@@ -2846,3 +2846,64 @@ test('T-078 rail tip rows only get pointer cursor and hover feedback when they a
   assert.match(charRailJs, /row\.setAttribute\('tabindex', '0'\)/);
   assert.match(charRailJs, /if \(event\.key !== 'Enter' && event\.key !== ' '\) return;/);
 });
+
+/* ================================================================== *
+ * T-077 Agent 架构页：额度与转接、任务接收情况两个新区
+ *
+ * 本节只追加（D-022）：不改、不重排上面任何既有断言。
+ * 行为断言（exhausted 判定 / 空结构降级 / 排序 / 60 秒缓存 / 只读契约 / 真实渲染）
+ * 在 scripts/test-agentmap-quota.js；这里只锁排版引擎拿不到的源码契约：
+ * 两个新区的容器存在、零裸色值、无 infinite 动画、不横向溢出、无新增常驻定时器。
+ * ================================================================== */
+test('T-077 agent map exposes the quota/reroute and reception containers without overflowing', () => {
+  // 容器存在，且挂在 <main> 里（与思维导图区、在途区、图谱区并存）。
+  assert.match(agentHtml, /<div id="quota-view"><\/div>/);
+  assert.match(agentHtml, /<div id="reception-view"><\/div>/);
+  assert.ok(agentHtml.indexOf('id="quota-view"') > agentHtml.indexOf('<main>'), '额度区必须在 main 之后');
+  assert.ok(agentHtml.indexOf('id="reception-view"') > agentHtml.indexOf('id="quota-view"'), '接收情况区排在额度区之后');
+  // 既有三个区一个都没被替换。
+  assert.match(agentHtml, /<div id="live-view"><\/div>/);
+  assert.match(agentHtml, /<div id="graph-view"><\/div>/);
+  assert.match(agentHtml, /<div id="map-view">/);
+  // 追加的容器规则与既有规则同形：不得参与 flex 伸缩、不得横向溢出。
+  assert.match(agentCss, /#quota-view, #reception-view \{[^}]*flex: none;/);
+  assert.match(agentCss, /#quota-view, #reception-view \{[^}]*min-width: 0;/);
+  assert.match(agentCss, /#quota-view, #reception-view \{[^}]*max-width: 100%;/);
+  const main = (agentCss.match(/^main \{[^}]*\}/m) || [''])[0];
+  assert.match(main, /overflow-x: hidden;/, 'main 仍不得横向溢出');
+  // 行内容再长也不撑破窗口：行本身不写死宽度，段落必须能折行。
+  for (const rule of agentCss.match(/\.(?:q-row|rc-row)[^{]*\{[^}]*\}/g) || []) {
+    assert.doesNotMatch(rule, /(?:^|[\s;{])width\s*:\s*\d/, '行不得写死宽度：' + rule);
+  }
+  assert.match(agentCss, /\.q-row p, \.rc-row p \{[^}]*overflow-wrap: anywhere;/);
+  assert.match(agentCss, /\.q-name, \.rc-title \{[^}]*overflow-wrap: anywhere;/);
+});
+
+test('T-077 agent map new sections add no raw colors, no infinite animation and no timers', () => {
+  // 零裸色值：两个新区的规则只用 tokens.css 变量。
+  for (const rule of agentCss.match(/\.(?:q-list|q-row|q-top|q-dot|q-name|rc-list|rc-row|rc-top|rc-title|rc-sub)[^{]*\{[^}]*\}/g) || []) {
+    assert.doesNotMatch(rule, /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(/, '新增规则不得带裸色值：' + rule);
+  }
+  // 用尽 / 需要人处理的状态点走既有语义色，不新造颜色。
+  assert.match(agentCss, /\.q-dot \{[^}]*background: var\(--color-ok\);/);
+  assert.match(agentCss, /\.q-dot\.q-dot-out \{[^}]*background: var\(--color-danger\);/);
+  assert.match(agentCss, /\.q-row\.q-out \{[^}]*var\(--panel-danger-soft\)/);
+  assert.match(agentCss, /\.rc-row\.rc-attention \{[^}]*var\(--panel-warn-soft\)/);
+  // 整页仍无 infinite 动画 / backdrop-filter / will-change。
+  assert.equal((agentCss.match(/\binfinite\b/g) || []).length, 0, 'agentmap 不得出现 infinite 动画');
+  assert.equal((agentHtml.match(/\binfinite\b/g) || []).length, 0, 'agentmap 不得出现 infinite 动画');
+  assert.equal((agentCss.match(/\bbackdrop-filter\b/g) || []).length, 0);
+  assert.equal((agentCss.match(/\bwill-change\b/g) || []).length, 0);
+  // 不轮询：两个新区不新增常驻定时器。
+  assert.doesNotMatch(agentJs, /setInterval/);
+  assert.doesNotMatch(agentJs, /setTimeout/);
+  assert.match(agentJs, /quotaHost\.replaceChildren\(quotaSection\(view\)\)/);
+  assert.match(agentJs, /receptionHost\.replaceChildren\(receptionSection\(view\)\)/);
+  // 新增文案不得写死低于 --font-size-2xs 的字号。
+  const floor = Number((tokens.match(/--font-size-2xs:\s*(\d+)px/) || [])[1]);
+  for (const rule of agentCss.match(/\.(?:q-row|rc-row|q-sub|rc-sub)[^{]*\{[^}]*\}/g) || []) {
+    for (const match of rule.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)) {
+      assert.ok(Number(match[1]) >= floor, '新增规则写死了低于 --font-size-2xs 的字号：' + rule);
+    }
+  }
+});
