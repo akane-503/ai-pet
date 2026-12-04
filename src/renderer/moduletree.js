@@ -41,13 +41,9 @@
 
   // 轮询刷新：结构没变就原地补丁（保住 <details> 展开态、键盘焦点、hover、滚动位置、
   // 文本选区和已解码的头像），只有空态 ↔ 看板这类结构变化才整块替换。
+  // module-tree-view.js 一定先于本脚本加载，所以这里不再保留整树重建的兜底分支。
   function paint(view) {
-    const host = $('#view');
-    if (typeof window.syncTeamBoard === 'function') {
-      return window.syncTeamBoard(host, view, document, { onOpen: openTarget });
-    }
-    host.replaceChildren(window.renderTeamBoard(view, document, { onOpen: openTarget }));
-    return 'rebuilt';
+    return window.syncTeamBoard($('#view'), view, document, { onOpen: openTarget });
   }
 
   async function read(quiet) {
