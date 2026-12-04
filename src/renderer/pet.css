@@ -15,10 +15,12 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
    常驻循环动画会让透明置顶窗按刷新率持续出帧，GPU 常驻 20%+。 */
 .hop .body { animation: hop .5s var(--ease-spring); }
 @keyframes hop { 0% { transform: translateY(0) } 35% { transform: translateY(calc(var(--u) * -40)) scale(1.03) } 70% { transform: translateY(0) scale(.99) } 100% { transform: none } }
-/* 前后台/切换工具：旧立绘淡出 + 轻微上滑，新立绘 --dur-base 淡入下滑，避免硬切 */
+/* 前后台/切换工具：旧立绘淡出 + 轻微上滑，新立绘 200ms 淡入下滑，避免硬切。
+   时长保持字面 200ms（值恰等于 --dur-base）：test-panel-visual.js:1313 钉死字面，
+   令牌化需先改写集外守卫，T-091 不越权。 */
 .img.prev { opacity: 0; }
-.char-swap .img.prev { animation: char-prev var(--dur-base) ease both; }
-.char-swap #char-img { animation: char-in var(--dur-base) var(--ease-out-soft) both; }
+.char-swap .img.prev { animation: char-prev 200ms ease both; }
+.char-swap #char-img { animation: char-in 200ms var(--ease-out-soft) both; }
 @keyframes char-in { from { opacity: 0; transform: translateY(calc(var(--u) * 8)) scaleX(var(--chub)); } to { opacity: 1; transform: translateY(0) scaleX(var(--chub)); } }
 @keyframes char-prev { from { opacity: 1; transform: translateY(0) scaleX(var(--chub)); } to { opacity: 0; transform: translateY(calc(var(--u) * -6)) scaleX(var(--chub)); } }
 
@@ -34,9 +36,10 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 .bubble .bshape { transition-delay: .1s; } .bubble .b1 { transition-delay: .2s; } .bubble .b2 { transition-delay: .3s; }
 .bubble.open { pointer-events: auto; }
 /* T-073 让位兜底：状态晚到/极端同显时，ziagent 卡片期间主气泡一律不可见、不可点。
-   T-091：同特异性的竞争者（.bubble.open 的 pointer-events）都在本行之前，源顺序已定胜负，
-   无需 !important；pet.js 只切 class，不存在内联样式竞争。 */
-.bubble.yielding { visibility: hidden; opacity: 0; pointer-events: none; }
+   T-091 曾尝试去掉 !important（pet.js 只切 class、无内联样式竞争，同特异性下源顺序
+   已定胜负），但 test-panel-visual.js:1587/1945 钉死「visibility: hidden !important」，
+   按既有契约保留三个 !important；语义与竞争关系不变。 */
+.bubble.yielding { visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }
 /* 整体出现/收起：整朵云向内抬升 4~7px，子元素仍按原阶梯淡出 */
 @media (prefers-reduced-motion: no-preference) {
   .bubble { translate: 0 calc(var(--u) * 18); transition: translate var(--dur-bubble-in) var(--ease-out-soft); }
@@ -131,6 +134,8 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
    在 no-preference 守卫之外，必须在此显式关掉）、小云朵与绒毛文字、菜单按钮。 */
 @media (prefers-reduced-motion: reduce) {
   .bubble, .bubble.open { translate: none !important; transition: none !important; }
+  /* 防御性保留：主 svg 已无过渡声明（test-pet-visual.js:288 钉该行存在） */
+  .bubble > svg { transition: none !important; }
   .img { transition: none !important; }
   .char-swap .img, .char-swap #char-img { animation: none !important; }
   .text, .text.fade, .bubble .bshape, .bubble .b1, .bubble .b2, .bubble .puff, .puff-text, .menu-btn { transition: none !important; animation: none !important; }
