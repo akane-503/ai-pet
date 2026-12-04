@@ -68,7 +68,7 @@ test('project panel reads a selected workspace through the trusted CLI', async (
 
 test('project panel resolves worktrees to their PM control checkout and identifies legacy state', async (t) => {
   const { execFileSync } = require('node:child_process');
-  const { readProjectStatus } = require('../src/main/project-status');
+  const { readProjectStatus, clearProjectStatusCache } = require('../src/main/project-status');
   try { execFileSync('git', ['--version'], { stdio: 'ignore', windowsHide: true }); }
   catch { t.skip('Git is unavailable'); return; }
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-worktrees-'));
@@ -113,6 +113,9 @@ test('project panel resolves worktrees to their PM control checkout and identifi
   } } }));
   fs.writeFileSync(cli, 'throw new Error("Legacy data must not be read by the modern CLI")');
   fs.writeFileSync(path.join(tree, 'leftover.txt'), 'uncommitted');
+  // T-079：per-tree 事实有 5 分钟缓存；上一轮 readProjectStatus 已经缓存过这两棵树，
+  // 这里要看刚写进去的未提交改动，按新契约先清缓存（断言本身不变）。
+  clearProjectStatusCache();
   const legacy = await readProjectStatus(tree);
   assert.equal(legacy.compatibility, 'legacy');
   assert.equal(legacy.worktrees.length, 2);

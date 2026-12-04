@@ -140,8 +140,53 @@ function leaseOf(status, worker, id) {
 // 其余保持与「git 拿不到」完全一致的取值，输出字段一个都不改。
 const TREE_GIT_BASE = ['--no-optional-locks', '--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath='];
 const TREE_GIT_OPTS = { encoding: 'utf8', timeout: 4000, maxBuffer: 1024 * 1024, windowsHide: true };
+const TREE_FACT_TTL_MS = 5 * 60 * 1000;   // per-tree head/dirty 事实 5 分钟内不重复 spawn
+const TREE_FACT_MAX = 128;                 // 条目上限，超限丢最旧
+const TREE_GIT_CONCURRENCY = 8;            // 同时在跑的 per-tree git 上限
 // 「拿不到」态：与改动前 rev-parse / status 失败时的取值逐字一致（head ''、dirty 0、dirtyUnknown true）。
 const TREE_FACTS_UNKNOWN = Object.freeze({ head: '', dirty: -1 });
+
+// head 与 dirty 分开缓存：dirty 只有在 head 没变时才复用，head 一变旧脏状态立刻作废。
+const treeHeadCache = new Map();
+const treeDirtyCache = new Map();
+let treeExec = exec;
+let treeClock = () => Date.now();
+
+/** 命中即返回值，未命中或已过期返回 null（过期顺手删掉）。 */
+function treeCacheRead(map, key, now) {
+  const hit = map.get(key);
+  if (!hit) return null;
+  if (now - hit.at >= TREE_FACT_TTL_MS) { map.delete(key); return null; }
+  return hit.value;
+}
+
+/** 超过上限丢最旧（Map 插入序）；命中后重新写入会顺带续期顺序。 */
+function treeCacheWrite(map, key, value, now) {
+  map.delete(key);
+  map.set(key, { at: now, value });
+  while (map.size > TREE_FACT_MAX) map.delete(map.keys().next().value);
+}
+
+/** 测试注入点：换成计数 spy 就能断言「wanted 之外零 spawn」「缓存命中不重复 spawn」。 */
+function setProjectStatusDeps(deps) {
+  if (!deps) {
+    treeExec = exec;
+    treeClock = () => Date.now();
+    treeHeadCache.clear();
+    treeDirtyCache.clear();
+    return;
+  }
+  if (typeof deps.exec === 'function') treeExec = deps.exec;
+  if (typeof deps.now === 'function') treeClock = deps.now;
+  if (deps.reset) { treeHeadCache.clear(); treeDirtyCache.clear(); }
+}
+
+/** 清空 per-tree 事实缓存（图谱缓存一并清），供测试与「强制重读」使用。 */
+function clearProjectStatusCache() {
+  treeHeadCache.clear();
+  treeDirtyCache.clear();
+  gitGraphCache.clear();
+}
 
 /** 引用路径的缓存键：与 samePath 同一套 canonical 归一化，再小写（Windows 上路径不分大小写）。 */
 function wantedKey(value) {
@@ -185,15 +230,33 @@ function wantedWorktreeKeys(location, tickets, rows) {
   return wanted;
 }
 
-/** 单棵树的 head / dirty 两条事实；失败只降级成「拿不到」，不影响其他树。 */
-async function readTreeFacts(treePath) {
+/**
+ * 单棵树的 head / dirty 两条事实；失败只降级成「拿不到」，不影响其他树。
+ * head 与 dirty 各自 5 分钟缓存；dirty 命中前要核对 head，head 变了就重跑 status。
+ * 失败结果同样只缓存一个 TTL，不会被永久钉死。
+ */
+async function readTreeFacts(treePath, now = treeClock()) {
+  const key = wantedKey(treePath);
   const opts = { ...TREE_GIT_OPTS, cwd: treePath };
-  const [head, status] = await Promise.all([
-    exec('git', [...TREE_GIT_BASE, 'rev-parse', '--short', 'HEAD'], opts).then((r) => r.stdout.trim()).catch(() => ''),
-    exec('git', [...TREE_GIT_BASE, 'status', '--porcelain', '-z'], opts)
-      .then((r) => r.stdout.split('\0').filter(Boolean).length).catch(() => -1),
-  ]);
-  return { head, dirty: status };
+  const readHead = () => treeExec('git', [...TREE_GIT_BASE, 'rev-parse', '--short', 'HEAD'], opts)
+    .then((r) => r.stdout.trim()).catch(() => '');
+  const readDirty = () => treeExec('git', [...TREE_GIT_BASE, 'status', '--porcelain', '-z'], opts)
+    .then((r) => r.stdout.split('\0').filter(Boolean).length).catch(() => -1);
+  const headEntry = treeCacheRead(treeHeadCache, key, now);
+  const dirtyEntry = treeCacheRead(treeDirtyCache, key, now);
+  // 两条都没缓存：并行跑（与改动前一致），拿到后一起落缓存。
+  if (!headEntry && !dirtyEntry) {
+    const [head, dirty] = await Promise.all([readHead(), readDirty()]);
+    treeCacheWrite(treeHeadCache, key, { head }, now);
+    treeCacheWrite(treeDirtyCache, key, { head, dirty }, now);
+    return { head, dirty };
+  }
+  let head = headEntry ? headEntry.head : await readHead();
+  if (!headEntry) treeCacheWrite(treeHeadCache, key, { head }, now);
+  if (dirtyEntry && dirtyEntry.head === head) return { head, dirty: dirtyEntry.dirty };
+  const dirty = await readDirty();
+  treeCacheWrite(treeDirtyCache, key, { head, dirty }, now);
+  return { head, dirty };
 }
 
 /**
@@ -204,6 +267,7 @@ async function readTreeFacts(treePath) {
 async function describeWorktrees(location, tickets, options = {}) {
   const wanted = options.wanted instanceof Set ? options.wanted : null;
   const enrich = options.enrich !== false;
+  const now = treeClock();
   // 任务匹配：先建一次 Map<小写路径, ticket>，消除 O(工作树 × 工单) 的 find。
   const taskByPath = new Map();
   for (const ticket of toArray(tickets)) {
@@ -213,7 +277,7 @@ async function describeWorktrees(location, tickets, options = {}) {
   await Promise.all(location.worktrees.map(async (tree) => {
     const key = wantedKey(tree.path);
     const facts = enrich && (!wanted || wanted.has(key))
-      ? await readTreeFacts(tree.path)
+      ? await readTreeFacts(tree.path, now)
       : TREE_FACTS_UNKNOWN;
     tree.head = facts.head;
     tree.dirty = Math.max(facts.dirty, 0);
@@ -662,4 +726,6 @@ module.exports = {
   GRAPH_BRANCH_LIMIT, GRAPH_COMMIT_LIMIT, GRAPH_CACHE_MS,
   // T-079：工作树枚举（只增不改，供单测使用）
   describeWorktrees, wantedWorktreeKeys, wantedKey,
+  clearProjectStatusCache, setProjectStatusDeps,
+  TREE_FACT_TTL_MS, TREE_FACT_MAX, TREE_GIT_CONCURRENCY,
 };
