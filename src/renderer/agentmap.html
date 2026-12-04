@@ -24,6 +24,18 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(-
 .hint { color: var(--panel-ink-soft); margin: 0; }
 #map-view { flex: 1 1 360px; min-height: 300px; min-width: 0; }
 #live-view, #graph-view { flex: none; min-width: 0; max-width: 100%; }
+/* T-077 新增两块：额度与转接、任务接收情况。追加规则，不改上面任何既有选择器。 */
+#quota-view, #reception-view { flex: none; min-width: 0; max-width: 100%; }
+.q-list, .rc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.q-row, .rc-row { background: var(--color-surface); border: 1px solid var(--panel-line); border-radius: var(--radius-xl); padding: 9px 12px; box-shadow: var(--panel-shadow); }
+.q-row.q-out { border-color: color-mix(in srgb, var(--color-danger) 42%, var(--panel-line)); background: linear-gradient(180deg, var(--color-surface), var(--panel-danger-soft)); }
+.rc-row.rc-attention { border-color: color-mix(in srgb, var(--color-warn) 52%, var(--panel-line)); background: linear-gradient(180deg, var(--color-surface), var(--panel-warn-soft)); }
+.q-top, .rc-top { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin: 0; }
+.q-dot { flex: none; width: 9px; height: 9px; border-radius: var(--radius-pill); background: var(--color-ok); }
+.q-dot.q-dot-out { background: var(--color-danger); }
+.q-name, .rc-title { font-weight: 700; color: var(--panel-ink); overflow-wrap: anywhere; }
+.q-row p, .rc-row p { margin: 3px 0; overflow-wrap: anywhere; }
+.q-row p.q-sub, .rc-row p.rc-sub { padding-left: 10px; color: var(--panel-ink-faint); font-size: var(--font-size-xs); }
 /* 新增两块：与思维导图区并存，不替换它。 */
 .sect { display: flex; flex-direction: column; gap: var(--space-2); max-width: 100%; }
 .sect-head { display: flex; align-items: center; gap: var(--space-2); }
@@ -124,6 +136,8 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(-
   <div id="map-view"><p class="hint">填项目目录后读取，或点「自动识别当前项目」。<br>决策者 → 工作线 → 执行，点节点展开该 agent 的任务、工作树、租约和最近报告。<br>与快捷面板共用最近使用的项目。只读，数据不出本机。</p></div>
   <div id="live-view"></div>
   <div id="graph-view"></div>
+  <div id="quota-view"></div>
+  <div id="reception-view"></div>
 </main>
 <script src="agentmap.js"></script>
 </body>
