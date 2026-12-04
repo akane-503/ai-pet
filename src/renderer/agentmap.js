@@ -507,15 +507,141 @@
     return sect;
   }
 
+  // ───────────── T-077：额度与转接 ─────────────
+  // 纯展示：数据来自 project:read 的 quota / hosts / reroutes，不轮询，随「刷新」手动更新。
+  const quotaTime = (value) => { const d = new Date(value); return Number.isNaN(d.getTime()) ? '时间未知' : d.toLocaleString(); };
+  const money = (value, currency) => (value === null || value === undefined ? '余额未知' : value + (currency ? ' ' + currency : ''));
+  // 旧板用中文状态；新控制面用英文键。两种都要能读。
+  const receptionStatusLabels = { 待认领: '待认领', 进行中: '进行中', 待验收: '待验收', 已集成: '已集成',
+    已完成: '已完成', 关闭: '关闭', 阻塞: '阻塞', 等人: '等人', 待仲裁: '待仲裁', 驳回: '驳回' };
+  const receptionTone = (status) => ['已完成', '关闭', '已集成'].includes(status) ? 'done'
+    : ['阻塞', '待仲裁', '驳回', '等人'].includes(status) ? 'blocked' : status === '待验收' ? 'ready' : 'working';
+
+  function subLine(parent, text) { const p = document.createElement('p'); p.className = 'rc-sub'; p.textContent = text; parent.append(p); }
+
+  function quotaSection(view) {
+    const sect = document.createElement('section'); sect.className = 'sect'; sect.id = 'quota-reroute';
+    const head = document.createElement('div'); head.className = 'sect-head';
+    const title = document.createElement('h2'); title.textContent = '额度与转接';
+    head.append(title);
+    const desc = document.createElement('p'); desc.className = 'sect-desc';
+    sect.append(head, desc);
+    const quota = view.quota && typeof view.quota === 'object' ? view.quota : { sources: [], at: null };
+    const sources = Array.isArray(quota.sources) ? quota.sources : [];
+    const hosts = Array.isArray(view.hosts) ? view.hosts : [];
+    const reroutes = Array.isArray(view.reroutes) ? view.reroutes : [];
+    if (!sources.length && !hosts.length && !reroutes.length) {
+      desc.textContent = '没有读到额度与转接：.team/quota-history.json、.team/hosts.json 与 .team/engagements.json 都不存在或读不到。点上面的「刷新」再读一次。';
+      return sect;
+    }
+    const exhausted = sources.filter((item) => item.exhausted);
+    desc.textContent = `${sources.length} 个额度源` + (exhausted.length ? `，${exhausted.length} 个已用尽（${exhausted.map((item) => item.source).join('、')}）` : '，没有用尽的源')
+      + ` · ${reroutes.length} 条转接记录 · 采样于 ${quota.at ? quotaTime(quota.at) : '时间未知'} · 随「刷新」手动更新，不轮询。`;
+    const list = document.createElement('ul'); list.className = 'q-list';
+    for (const item of sources) {
+      const li = document.createElement('li'); li.className = 'q-row' + (item.exhausted ? ' q-out' : '');
+      const top = document.createElement('p'); top.className = 'q-top';
+      const dot = document.createElement('span'); dot.className = 'q-dot' + (item.exhausted ? ' q-dot-out' : '');
+      const name = document.createElement('span'); name.className = 'q-name'; name.textContent = item.source || '（未命名源）';
+      top.append(dot, name, mmChip(item.exhausted ? '已用尽' : '可用', item.exhausted ? 'st-blocked' : 'ok'));
+      li.append(top);
+      subLine(li, item.exhausted
+        ? '已用尽 · 重置 ' + quotaTime(item.resetAt)
+        : (item.usedPercent === null || item.usedPercent === undefined
+          ? '窗口用量未知' + (item.resetAt ? ' · 重置 ' + quotaTime(item.resetAt) : '')
+          : `已用 ${item.usedPercent}% · 重置 ${item.resetAt ? quotaTime(item.resetAt) : '时间未知'}`));
+      subLine(li, '余额 · ' + money(item.balance, item.currency));
+      list.append(li);
+    }
+    for (const host of hosts) {
+      const li = document.createElement('li'); li.className = 'q-row' + (host.exhausted ? ' q-out' : '');
+      const top = document.createElement('p'); top.className = 'q-top';
+      const dot = document.createElement('span'); dot.className = 'q-dot' + (host.exhausted ? ' q-dot-out' : '');
+      const name = document.createElement('span'); name.className = 'q-name'; name.textContent = host.label || host.id;
+      top.append(dot, name, mmChip(host.exhausted ? '额度源已用尽' : '额度源可用', host.exhausted ? 'st-blocked' : 'ok'));
+      if (host.parallel !== null && host.parallel !== undefined) top.append(mmChip('并行 ' + host.parallel, 'mm-task'));
+      li.append(top);
+      subLine(li, `宿主 · ${host.id} · 额度源 ${host.quotaSource || host.provider || '未知'}`);
+      if (host.price) {
+        const price = host.price;
+        subLine(li, '单价 · ' + (price.model ? price.model + ' · ' : '')
+          + `入 ${price.inPrice === null ? '未知' : price.inPrice} / 出 ${price.outPrice === null ? '未知' : price.outPrice}`
+          + (price.currency ? ' ' + price.currency : '') + (price.unit ? ' / ' + price.unit : ''));
+      }
+      list.append(li);
+    }
+    for (const item of reroutes) {
+      const li = document.createElement('li'); li.className = 'q-row';
+      const top = document.createElement('p'); top.className = 'q-top';
+      if (item.id) top.append(mmChip(item.id, 'mm-task'));
+      if (item.taskId) top.append(mmChip(item.taskId, 'mm-task'));
+      const name = document.createElement('span'); name.className = 'q-name'; name.textContent = item.title || '（无标题）';
+      top.append(name, mmChip(item.status || '状态未知', 'st-working'));
+      li.append(top);
+      subLine(li, `转接 · ${item.fromLabel || item.fromHost || '未知来源'} → ${item.toLabel || item.toHost || '未知目标'}`);
+      subLine(li, '开始 · ' + (item.startedAt ? quotaTime(item.startedAt) : '时间未知')
+        + ' · 交回 · ' + (item.returnedAt ? quotaTime(item.returnedAt) : '未交回'));
+      list.append(li);
+    }
+    sect.append(list);
+    return sect;
+  }
+
+  // ───────────── T-077：任务接收情况 ─────────────
+  function receptionSection(view) {
+    const sect = document.createElement('section'); sect.className = 'sect'; sect.id = 'task-reception';
+    const head = document.createElement('div'); head.className = 'sect-head';
+    const title = document.createElement('h2'); title.textContent = '任务接收情况';
+    head.append(title);
+    const desc = document.createElement('p'); desc.className = 'sect-desc';
+    sect.append(head, desc);
+    const rows = Array.isArray(view.reception) ? view.reception : [];
+    if (!rows.length) {
+      desc.textContent = '没有读到任务接收情况：.team/local/board.json 不存在或读不到。点上面的「刷新」再读一次。';
+      return sect;
+    }
+    const attention = rows.filter((row) => row.attention);
+    const waiting = attention.filter((row) => row.waiting);
+    desc.textContent = `${rows.length} 项任务 · ${attention.length} 项需要人处理 · 其中 ${waiting.length} 项在等人确认`
+      + ' · 需要人处理的排在最前，其余按任务号 · 随「刷新」手动更新，不轮询。';
+    const list = document.createElement('ul'); list.className = 'rc-list';
+    for (const row of rows) {
+      const li = document.createElement('li'); li.className = 'rc-row' + (row.attention ? ' rc-attention' : '');
+      const top = document.createElement('p'); top.className = 'rc-top';
+      top.append(mmChip(row.id, 'mm-task'));
+      const name = document.createElement('span'); name.className = 'rc-title'; name.textContent = row.title || '（无标题）';
+      top.append(name, mmChip(receptionStatusLabels[row.status] || row.status || '状态未知', 'st-' + receptionTone(row.status)));
+      if (row.needsHuman) top.append(mmChip(row.accepted ? '人工已确认' : '等人确认', row.accepted ? 'ok' : 'st-ready'));
+      else top.append(mmChip('不需人工验收', 'mm-task'));
+      if (row.arb) top.append(mmChip(row.arb, 'mm-task'));
+      li.append(top);
+      subLine(li, row.evidence
+        ? `证据 · ${row.evidence.short || '无提交号'} · ${row.evidence.files} 个文件 · ${row.evidence.exit === 0 ? '门禁通过' : (row.evidence.exit === null ? '门禁未知' : '门禁退出码 ' + row.evidence.exit)}`
+        : '证据 · 还没有提交');
+      if (row.integration) {
+        subLine(li, `集成 · ${row.integration.short || '无合并号'} · 门禁退出码 ${row.integration.gateExit === null ? '未知' : row.integration.gateExit}`);
+      }
+      if (row.acceptedAt) subLine(li, `人工确认于 ${quotaTime(row.acceptedAt)}` + (row.acceptedBy ? ' · ' + row.acceptedBy : ''));
+      if (row.blockedReason) subLine(li, '阻塞 · ' + row.blockedReason);
+      list.append(li);
+    }
+    sect.append(list);
+    return sect;
+  }
+
   async function renderMap() {
     const host = $('#map-view');
     const liveHost = $('#live-view');
     const graphHost = $('#graph-view');
+    const quotaHost = $('#quota-view');
+    const receptionHost = $('#reception-view');
     const root = $('#map-root').value.trim();
     if (!root) {
       host.replaceChildren();
       liveHost.replaceChildren();
       graphHost.replaceChildren();
+      quotaHost.replaceChildren();
+      receptionHost.replaceChildren();
       const p = document.createElement('p'); p.className = 'hint';
       p.textContent = '填项目目录后读取，或点「自动识别当前项目」。'; host.append(p); return;
     }
@@ -523,10 +649,12 @@
     try {
       const view = await window.projectPanel.read(root);
       try { localStorage.setItem(agentsKey, root); } catch {}
-      // 思维导图区保持原样；图谱区与在途区是新增的两块，与它并存。
+      // 思维导图区保持原样；图谱区、在途区与 T-077 的两个新区都是新增块，与它并存。
       host.replaceChildren(agentsGraph(view));
       liveHost.replaceChildren(liveSection(view));
       graphHost.replaceChildren(gitGraphSection(view));
+      quotaHost.replaceChildren(quotaSection(view));
+      receptionHost.replaceChildren(receptionSection(view));
       const meta = $('#map-meta');
       if (meta) meta.textContent = `${view.name || ''} · 读取于 ${new Date().toLocaleTimeString()}`;
     } catch (e) { host.textContent = '读取失败：' + e.message; }
