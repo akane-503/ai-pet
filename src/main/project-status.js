@@ -134,20 +134,91 @@ function leaseOf(status, worker, id) {
   return leases.find((item) => item && (item.ownerId === exact || item.ownerId === worker)) || null;
 }
 
-// 工作树可视化需要每棵树的落点证据：HEAD、未提交改动数和挂载其上的任务；单个树读失败不影响整体。
-async function describeWorktrees(location, tickets) {
-  const base = ['--no-optional-locks', '--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath='];
+// ───────────────────────── T-079：工作树枚举收敛（有界 + 缓存） ─────────────────────────
+// 原来对全部工作树各跑 2 条 git（本仓 130+ 棵 = 260 次 spawn、7–9 秒）。现在只给
+// 「真的会被显示」的树补事实：wanted（被票据/在途任务引用，或就是当前/主工作树），
+// 其余保持与「git 拿不到」完全一致的取值，输出字段一个都不改。
+const TREE_GIT_BASE = ['--no-optional-locks', '--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath='];
+const TREE_GIT_OPTS = { encoding: 'utf8', timeout: 4000, maxBuffer: 1024 * 1024, windowsHide: true };
+// 「拿不到」态：与改动前 rev-parse / status 失败时的取值逐字一致（head ''、dirty 0、dirtyUnknown true）。
+const TREE_FACTS_UNKNOWN = Object.freeze({ head: '', dirty: -1 });
+
+/** 引用路径的缓存键：与 samePath 同一套 canonical 归一化，再小写（Windows 上路径不分大小写）。 */
+function wantedKey(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text) return '';
+  return canonical(text).toLowerCase();
+}
+
+/**
+ * 值得补 per-tree git 事实的工作树（小写绝对路径 Set）：
+ * 当前工作树与主工作树（图谱基线要用它们的 HEAD）、票据引用的工作树、在途任务引用的工作树。
+ * 票据里的路径常写成相对仓库根的写法，所以相对路径再按 location.root 解析一次。
+ */
+function wantedWorktreeKeys(location, tickets, rows) {
+  const wanted = new Set();
+  const trees = toArray(location?.worktrees);
+  const root = typeof location?.root === 'string' ? location.root : '';
+  const add = (value) => {
+    const text = typeof value === 'string' ? value.trim() : '';
+    if (!text) return;
+    wanted.add(wantedKey(text));
+    if (!path.isAbsolute(text) && root) wanted.add(wantedKey(path.resolve(root, text)));
+  };
+  if (trees[0]?.path) add(trees[0].path);
+  for (const tree of trees) if (tree?.current) add(tree.path);
+  for (const ticket of toArray(tickets)) {
+    if (!ticket || typeof ticket !== 'object') continue;
+    add(ticket.assignment?.worktree);
+    add(ticket.worktree);
+    add(ticket.dispatch?.worktree);
+  }
+  const byBranch = new Map();
+  for (const tree of trees) if (tree?.branch && !byBranch.has(tree.branch)) byBranch.set(tree.branch, tree);
+  for (const row of toArray(rows)) {
+    if (!row || typeof row !== 'object') continue;
+    add(row.worktree);
+    const registered = byBranch.get(row.branch);
+    if (registered?.path) add(registered.path);
+  }
+  wanted.delete('');
+  return wanted;
+}
+
+/** 单棵树的 head / dirty 两条事实；失败只降级成「拿不到」，不影响其他树。 */
+async function readTreeFacts(treePath) {
+  const opts = { ...TREE_GIT_OPTS, cwd: treePath };
+  const [head, status] = await Promise.all([
+    exec('git', [...TREE_GIT_BASE, 'rev-parse', '--short', 'HEAD'], opts).then((r) => r.stdout.trim()).catch(() => ''),
+    exec('git', [...TREE_GIT_BASE, 'status', '--porcelain', '-z'], opts)
+      .then((r) => r.stdout.split('\0').filter(Boolean).length).catch(() => -1),
+  ]);
+  return { head, dirty: status };
+}
+
+/**
+ * 工作树可视化需要每棵树的落点证据：HEAD、未提交改动数和挂载其上的任务；单个树读失败不影响整体。
+ * options.wanted（Set<小写绝对路径>）之外的树一条 git 都不跑，取值与「拿不到」时一致；
+ * options.enrich === false 时整块不跑；未给 wanted 的调试调用保留全量行为。
+ */
+async function describeWorktrees(location, tickets, options = {}) {
+  const wanted = options.wanted instanceof Set ? options.wanted : null;
+  const enrich = options.enrich !== false;
+  // 任务匹配：先建一次 Map<小写路径, ticket>，消除 O(工作树 × 工单) 的 find。
+  const taskByPath = new Map();
+  for (const ticket of toArray(tickets)) {
+    const key = wantedKey(ticket?.assignment?.worktree);
+    if (key && !taskByPath.has(key)) taskByPath.set(key, ticket);
+  }
   await Promise.all(location.worktrees.map(async (tree) => {
-    const opts = { cwd: tree.path, encoding: 'utf8', timeout: 4000, maxBuffer: 1024 * 1024, windowsHide: true };
-    const [head, status] = await Promise.all([
-      exec('git', [...base, 'rev-parse', '--short', 'HEAD'], opts).then((r) => r.stdout.trim()).catch(() => ''),
-      exec('git', [...base, 'status', '--porcelain', '-z'], opts)
-        .then((r) => r.stdout.split('\0').filter(Boolean).length).catch(() => -1),
-    ]);
-    tree.head = head;
-    tree.dirty = Math.max(status, 0);
-    tree.dirtyUnknown = status < 0;
-    const task = tickets.find((ticket) => samePath(ticket.assignment?.worktree, tree.path));
+    const key = wantedKey(tree.path);
+    const facts = enrich && (!wanted || wanted.has(key))
+      ? await readTreeFacts(tree.path)
+      : TREE_FACTS_UNKNOWN;
+    tree.head = facts.head;
+    tree.dirty = Math.max(facts.dirty, 0);
+    tree.dirtyUnknown = facts.dirty < 0;
+    const task = taskByPath.get(key);
     tree.task = task ? { id: task.id, title: task.title, status: task.status } : null;
   }));
   return location.worktrees;
@@ -495,13 +566,14 @@ function decorateInFlight(rows, tickets, graph) {
 }
 
 // 整块降级：任何一步失败都只把 gitGraph 置 null，project:read 照常返回。
-async function attachGitGraph(root, location, view) {
+// prepared（{ control, rows }）由调用方先读好控制面时传入，省掉重复读盘。
+async function attachGitGraph(root, location, view, prepared) {
   view.gitGraph = null;
   view.inFlight = [];
   try {
-    const control = await readControlBoard(root);
+    const control = prepared ? prepared.control : await readControlBoard(root);
     if (!control) return;
-    const rows = collectInFlight(control.records, control.leases, location.worktrees);
+    const rows = prepared?.rows || collectInFlight(control.records, control.leases, location.worktrees);
     const mainTree = location.worktrees.find((tree) => tree.current) || location.worktrees[0];
     const base = location.worktrees[0]?.branch || mainTree?.branch || 'main';
     const plan = selectGraphBranches(rows, base);
@@ -513,6 +585,20 @@ async function attachGitGraph(root, location, view) {
   } catch { /* 图谱是加分项，读不到就整块留空。 */ }
 }
 
+/**
+ * 控制面只读一次：在途任务决定哪些工作树值得补 git 事实，图谱随后复用同一份快照。
+ * 读不到就返回 null —— 与 attachGitGraph 内部读不到时一样，整块降级。
+ */
+async function prepareControl(root, location) {
+  try {
+    const control = await readControlBoard(root);
+    if (!control) return null;
+    return { control, rows: collectInFlight(control.records, control.leases, location.worktrees) };
+  } catch {
+    return null;
+  }
+}
+
 async function readProjectStatus(directory) {
   const location = await locateProject(directory);
   const { root } = location;
@@ -520,8 +606,10 @@ async function readProjectStatus(directory) {
   const current = await fs.stat(path.join(root, '.team', 'board.json')).catch(() => null);
   if (legacy?.isFile() && !current?.isFile()) {
     const view = await readLegacyProject(location);
-    await describeWorktrees(view, view.tickets);
-    await attachGitGraph(root, location, view);
+    // 旧板路径：view.tickets 已经带 assignment.worktree（taskAssignment 归一化过）。
+    const prepared = await prepareControl(root, location);
+    await describeWorktrees(view, view.tickets, { wanted: wantedWorktreeKeys(location, view.tickets, prepared?.rows) });
+    await attachGitGraph(root, location, view, prepared);
     return view;
   }
   const cli = cliPath();
@@ -559,8 +647,10 @@ async function readProjectStatus(directory) {
       .filter(({ state }) => ['out', 'in_progress', 'delivered'].includes(state))
       .map(({ id, title, host, state, returnedAt }) => ({ id, title, host, state, returnedAt })),
   };
-  await describeWorktrees(view, view.tickets);
-  await attachGitGraph(root, location, view);
+  // 新版路径：view.tickets 同样是 taskAssignment 归一化后的票据（assignment.worktree 已合并 dispatch.worktree）。
+  const prepared = await prepareControl(root, location);
+  await describeWorktrees(view, view.tickets, { wanted: wantedWorktreeKeys(location, view.tickets, prepared?.rows) });
+  await attachGitGraph(root, location, view, prepared);
   return view;
 }
 
@@ -570,4 +660,6 @@ module.exports = {
   readGitGraph, selectGraphBranches, collectInFlight, decorateInFlight, parseGitLog,
   setGitGraphDeps, resetGitGraphCache,
   GRAPH_BRANCH_LIMIT, GRAPH_COMMIT_LIMIT, GRAPH_CACHE_MS,
+  // T-079：工作树枚举（只增不改，供单测使用）
+  describeWorktrees, wantedWorktreeKeys, wantedKey,
 };
