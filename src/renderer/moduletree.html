@@ -54,7 +54,8 @@ main { flex: 1; overflow: auto; padding: var(--space-4); scrollbar-width: thin; 
 .st-review .mod-dot { background: var(--color-warn); box-shadow: 0 0 0 3px var(--panel-warn-soft); }
 .st-gap .mod-dot { background: var(--color-danger); box-shadow: 0 0 0 3px var(--panel-danger-soft); }
 .st-done .mod-dot { background: var(--color-ok); box-shadow: 0 0 0 3px var(--panel-ok-soft); }
-@keyframes mod-pulse { 0%, 100% { transform: scale(.8); opacity: .9; } 50% { transform: scale(1.35); opacity: .15; } }
+/* 只动 opacity（合成器可处理）；不缩放，避免超出现有「不向外放大」的布局约束。 */
+@keyframes mod-pulse { 0%, 100% { opacity: .9; } 50% { opacity: .15; } }
 .mod-name { flex: 1 1 auto; min-width: 0; color: var(--panel-ink); font-size: var(--font-size-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mod-card .mod-label { flex: none; border-radius: var(--radius-pill); padding: 1px 8px; background: var(--panel-idle-soft); color: var(--panel-idle-ink); }
 .st-doing .mod-label { background: color-mix(in srgb, var(--line) 12%, var(--color-surface)); color: var(--panel-accent-ink); }
@@ -156,7 +157,6 @@ main { flex: 1; overflow: auto; padding: var(--space-4); scrollbar-width: thin; 
 .tb-modules-hint { color: var(--panel-ink-faint); font-size: var(--font-size-xs); }
 .tb-modules-body { padding: 0 12px 12px; }
 #source.is-error { color: var(--panel-danger-ink); }
-@keyframes tb-pulse { 0%, 100% { box-shadow: 0 0 0 0 var(--panel-ok-soft); } 50% { box-shadow: 0 0 0 4px var(--panel-ok-soft); } }
 @media (prefers-reduced-motion: reduce) {
   body, body * { animation: none !important; transition: none !important; }
 }
