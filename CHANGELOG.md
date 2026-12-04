@@ -1,5 +1,14 @@
 # 更新记录
 
+## 2.0.6 · 2026-12-04
+
+MiniMax 接入与项目智能识别。
+
+- MiniMax：新增 `minimax` 源，同时支持 **M Plan 订阅**（5 小时/每周窗口）和 **普通按量 API**（钱包余额）；从 ZCode 的 `minimax-m-plan-cn` / `minimax` 规则自动补种两个源。无活跃订阅时显示「该 Key 没有活跃的 M Plan 订阅；积分余额需在 MiniMax 控制台查看」，并支持手填积分余额；普通 API Key 直接显示钱包余额。
+- ZCode 归源：`minimax-m-plan-cn` → M Plan 源，普通 `minimax` → API 源；两个 Key 同时存在时不再二义；MiniMax 模型映射到 MiniMax 娘。
+- 项目识别：改为优先读取 ZCode `setting.json` 的 `lastActiveWorkspace`（当前激活工作区），面板来源显示「ZCode 当前工作区」；在 ZCode 里切标签/工作区即使不打字也会跟随；ZCode 未运行或设置读不到时回退到最近真实输入；当前工作区不是 PM 项目时不会误切到别的项目。
+- 发布校验：500 项回归测试通过。
+
 ## 2.0.5 · 2026-12-04
 
 项目跟随的可控性：新增「锁定当前项目」，明确区分自动跟随与锁定。
