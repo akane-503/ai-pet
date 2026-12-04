@@ -715,3 +715,113 @@ test('T-095 agent map read and force-reload entries pass force: true', async () 
   assert.ok(last.options, '强制重读要传 options');
   assert.equal(last.options.force, true, '强制重读传 force: true');
 });
+
+// ═══════════ T-096：思维导图首帧在挂载前量尺寸 → 叶子节点重叠回归 ═══════════
+
+/*
+ * 回归桩：offsetWidth / offsetHeight 只在元素「已连入文档」（isConnected）时返回非零值，
+ * 模拟真实浏览器里「挂载前 offsetHeight 恒为 0」的行为。挂载 = 祖先链最终被塞进 #map-view。
+ * 用同一套真实 agentmap.js 渲染代码驱动，断言叶子节点的纵向间距 = 实测高度 + SIB_GAP（18px）。
+ * 修复前的代码首帧量到 0 高，间距只剩 18px（节点两两重叠），此断言必红。
+ */
+function agentMapConnectedElement(tag, counts) {
+  const el = {
+    tagName: tag, value: '', id: '', type: '', className: '', title: '', textContent: '', hidden: false,
+    disabled: false, isConnected: false, children: [], listeners: {}, attrs: {}, style: {},
+    addEventListener(name, callback) { (this.listeners[name] = this.listeners[name] || []).push(callback); },
+    append(...kids) { for (const kid of kids) this.children.push(kid); this.syncConnected(); },
+    replaceChildren(...kids) { this.children = kids; this.syncConnected(); },
+    setAttribute(name, value) { this.attrs[name] = String(value); },
+    getAttribute(name) { return this.attrs[name]; },
+    remove() {}, select() {}, focus() {},
+    classList: {
+      add(...names) { for (const name of names) if (!el.className.split(/\s+/).includes(name)) el.className += ' ' + name; },
+      remove(...names) { el.className = el.className.split(/\s+/).filter((name) => !names.includes(name)).join(' '); },
+      toggle(name, force) {
+        const has = el.className.split(/\s+/).includes(name);
+        const want = force === undefined ? !has : !!force;
+        if (want && !has) el.className += ' ' + name;
+        if (!want && has) el.className = el.className.split(/\s+/).filter((part) => part !== name).join(' ');
+      },
+    },
+    syncConnected() {
+      for (const kid of this.children || []) {
+        if (!kid || typeof kid !== 'object') continue;   // 文本节点（如「图例 · 」）没有 isConnected
+        kid.isConnected = this.isConnected;
+        if (typeof kid.syncConnected === 'function') kid.syncConnected();
+      }
+    },
+  };
+  Object.defineProperty(el, 'offsetWidth', { get() { counts.widthReads++; return el.isConnected ? 280 : 0; } });
+  Object.defineProperty(el, 'offsetHeight', { get() { counts.heightReads++; return el.isConnected ? 60 : 0; } });
+  return el;
+}
+
+async function runAgentMapConnected(view) {
+  const counts = { widthReads: 0, heightReads: 0 };
+  const nodes = new Map();
+  const query = (selector) => {
+    if (!nodes.has(selector)) {
+      const node = agentMapConnectedElement('div', counts);
+      node.id = selector.replace('#', '');
+      node.isConnected = true;   // 页面里已存在的容器元素，视为已连入文档
+      nodes.set(selector, node);
+    }
+    return nodes.get(selector);
+  };
+  const ctx = vm.createContext({
+    document: {
+      querySelector: query,
+      createElement: (tag) => agentMapConnectedElement(tag, counts),
+      createElementNS: (_ns, tag) => agentMapConnectedElement(tag, counts),
+      addEventListener() {}, body: { append() {} }, fonts: { ready: Promise.resolve() },
+    },
+    localStorage: { getItem: () => '', setItem() {} },
+    navigator: {},
+    console,
+    window: {
+      pet: { invoke: async () => ({ project: '' }), on() {}, send() {} },
+      addEventListener() {},
+      projectPanel: { read: async () => view },
+    },
+  });
+  vm.runInContext(agentJs, ctx);
+  const walk = (node, out = []) => { out.push(node); for (const child of node.children || []) walk(child, out); return out; };
+  return { nodes, walk, counts };
+}
+
+test('T-096 first full measure happens after mount so leaf cards do not overlap', async () => {
+  // root + 两个执行者叶子，都在同一列（depth 1），纵向依次摆放，能暴露「首帧 0 高 → 只隔 18px」的回归。
+  const view = t087View({
+    org: [
+      { id: 'pm', title: 'Project manager', role: 'L1_pm', parentId: null },
+      { id: 'ex1', title: 'Executor A', role: 'L3_executor', parentId: 'pm' },
+      { id: 'ex2', title: 'Executor B', role: 'L3_executor', parentId: 'pm' },
+    ],
+    tickets: [
+      { id: 'T-1', title: 'Task one', status: 'working', nodeId: 'ex1', assignment: { workerId: 'w1' } },
+      { id: 'T-2', title: 'Task two', status: 'done', nodeId: 'ex2', assignment: null },
+    ],
+  });
+  const run = await runAgentMapConnected(view);
+  run.nodes.get('#map-root').value = 'D:/fixture';
+  await run.nodes.get('#map-read').listeners.click[0]();
+  const cards = run.walk(run.nodes.get('#map-view'))
+    .filter((node) => String(node.className).split(/\s+/).includes('mm-node')
+      && !String(node.className).split(/\s+/).includes('root'));
+  const titleOf = (card) => {
+    const head = (card.children || []).find((child) => String(child.className).split(/\s+/).includes('mm-head'));
+    const title = (head?.children || []).find((child) => String(child.className).split(/\s+/).includes('mm-title'));
+    return title ? title.textContent : '';
+  };
+  const a = cards.find((card) => titleOf(card) === 'Executor A');
+  const b = cards.find((card) => titleOf(card) === 'Executor B');
+  assert.ok(a && b, '两个执行者叶子卡片都要渲染');
+  const topA = parseInt(a.style.top, 10);
+  const topB = parseInt(b.style.top, 10);
+  assert.ok(Number.isFinite(topA) && Number.isFinite(topB), '叶子卡片要有纵向位置');
+  // 叶子间距 = 实测高度(60) + SIB_GAP(18)；修复前首帧量到 0 高，这里只会是 18。
+  assert.equal(topB - topA, 60 + 18, '叶子节点间距必须是实测高度加兄弟间距，证明挂载后全量重测生效');
+  // 首帧量 0 + 挂载后补测：每个节点至少量了两次高度，证明补测真的发生了。
+  assert.ok(run.counts.heightReads >= 2 * 3, '首帧与挂载后补测都要读 offsetHeight（节点数 × 2）');
+});
