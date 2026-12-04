@@ -72,6 +72,19 @@
     color: var(--panel-ink-strong); line-height: 14px;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   }
+  /* T-078：「在干什么」行与项目行可点进项目面板。命中区用透明伪元素外扩到 ≥24px，
+     不改布局、不把卡片撑高（与 T-068 面板同一做法）；两个可点行上下相邻，
+     所以各自只往「不可点的邻居」那一侧外扩，互不抢命中区。
+     没有工单 / 没有项目时这两行不带 .clickable：纯文本、无 hover、无 cursor:pointer。 */
+  .tip-work, .tip-where { position: relative; }
+  .tip-work.clickable, .tip-where.clickable { cursor: pointer; }
+  .tip-where.clickable::after { content: ''; position: absolute; inset: -11px -2px 0 -2px; }
+  .tip-work.clickable::after { content: ''; position: absolute; inset: 0 -2px -10px -2px; }
+  .tip-work.clickable:hover .tip-task, .tip-where.clickable:hover { color: var(--panel-accent-ink); }
+  .tip-work.clickable:focus-visible, .tip-where.clickable:focus-visible {
+    outline: 2px solid var(--color-primary); outline-offset: 1px;
+  }
+  .tip-progress { color: var(--panel-ink-soft); font-size: var(--font-size-2xs); line-height: 13px; }
   .tip-reason {
     color: var(--panel-danger-ink); font-size: var(--font-size-2xs); line-height: 13px;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
