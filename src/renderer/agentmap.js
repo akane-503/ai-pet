@@ -445,9 +445,23 @@
     refresh.setAttribute('aria-label', '手动刷新 git 提交图谱与在途智能体');
     refresh.addEventListener('click', () => { renderMap(); });
     head.append(title, refresh);
+    // T-087：图谱随上方「读取」一起更新；命中 60 秒缓存时把「这次读到的是缓存」写出来，
+    // 并给出一个如实标注的「强制重读」入口（force 通道待主进程支持，本批只做 UI 与文案）。
+    const note = document.createElement('span'); note.className = 'sect-note';
+    note.textContent = '随上方「读取」一起更新';
+    head.append(note);
+    const graph = view.gitGraph;
+    if (graph && graph.cached) {
+      const force = document.createElement('button');
+      force.type = 'button'; force.id = 'graph-force'; force.textContent = '强制重读';
+      force.disabled = true;
+      force.setAttribute('aria-disabled', 'true');
+      force.title = '强制重读待主进程加 force 通道（后续批次）；现在仍走 60 秒缓存';
+      force.setAttribute('aria-label', '强制重读 git（待主进程支持，当前不可用）');
+      head.append(force);
+    }
     const desc = document.createElement('p'); desc.className = 'sect-desc';
     sect.append(head, desc);
-    const graph = view.gitGraph;
     if (!graph) {
       desc.textContent = '拿不到 git 图谱：这个目录不是 git 仓库、没有登记的工作树，或 .team 控制面读不到。';
       return sect;
@@ -457,7 +471,8 @@
       + (graph.truncated ? `，在途分支共 ${graph.totalBranches} 个，按最近活动只取前 12` : '')
       + ` · ${graph.commitCount} 个提交` + (graph.commitTruncated ? `（已到 ${graph.maxCount} 条上限）` : '')
       + (lines.length ? ' · 在途分支：' + lines.join('、') : ' · 没有在途任务分支')
-      + ` · 读取于 ${new Date(graph.generatedAt).toLocaleTimeString()}` + (graph.cached ? '（60 秒缓存）' : '')
+      + ` · 读取于 ${new Date(graph.generatedAt).toLocaleTimeString()}`
+      + (graph.cached ? ' · 图谱为 60 秒内缓存，未重新读取 git' : '')
       + ' · 手动刷新，不轮询。';
     const scroller = document.createElement('div'); scroller.className = 'graph-scroll';
     const inspector = document.createElement('p'); inspector.className = 'graph-inspect'; inspector.id = 'graph-inspect';
@@ -478,10 +493,10 @@
     sect.append(head, desc);
     const rows = Array.isArray(view.inFlight) ? view.inFlight : [];
     if (!rows.length) {
-      desc.textContent = '现在没有在途任务：没有租约，也没有进行中或已分派的任务。点上面的「刷新」再读一次。';
+      desc.textContent = '现在没有在途任务：没有租约，也没有进行中或已分派的任务。点上面的「读取」再读一次。';
       return sect;
     }
-    desc.textContent = `${rows.length} 个在途任务 · 随「刷新」手动更新，不轮询 · 读取于 ${new Date().toLocaleTimeString()}`;
+    desc.textContent = `${rows.length} 个在途任务 · 随「读取」手动更新，不轮询 · 读取于 ${new Date().toLocaleTimeString()}`;
     const list = document.createElement('ul'); list.className = 'live-list';
     for (const row of rows) {
       const li = document.createElement('li'); li.className = 'live-row';
@@ -508,7 +523,7 @@
   }
 
   // ───────────── T-077：额度与转接 ─────────────
-  // 纯展示：数据来自 project:read 的 quota / hosts / reroutes，不轮询，随「刷新」手动更新。
+  // 纯展示：数据来自 project:read 的 quota / hosts / reroutes，不轮询，随「读取」手动更新。
   const quotaTime = (value) => { const d = new Date(value); return Number.isNaN(d.getTime()) ? '时间未知' : d.toLocaleString(); };
   const money = (value, currency) => (value === null || value === undefined ? '余额未知' : value + (currency ? ' ' + currency : ''));
   // 旧板用中文状态；新控制面用英文键。两种都要能读。
@@ -531,12 +546,12 @@
     const hosts = Array.isArray(view.hosts) ? view.hosts : [];
     const reroutes = Array.isArray(view.reroutes) ? view.reroutes : [];
     if (!sources.length && !hosts.length && !reroutes.length) {
-      desc.textContent = '没有读到额度与转接：.team/quota-history.json、.team/hosts.json 与 .team/engagements.json 都不存在或读不到。点上面的「刷新」再读一次。';
+      desc.textContent = '没有读到额度与转接：.team/quota-history.json、.team/hosts.json 与 .team/engagements.json 都不存在或读不到。点上面的「读取」再读一次。';
       return sect;
     }
     const exhausted = sources.filter((item) => item.exhausted);
     desc.textContent = `${sources.length} 个额度源` + (exhausted.length ? `，${exhausted.length} 个已用尽（${exhausted.map((item) => item.source).join('、')}）` : '，没有用尽的源')
-      + ` · ${reroutes.length} 条转接记录 · 采样于 ${quota.at ? quotaTime(quota.at) : '时间未知'} · 随「刷新」手动更新，不轮询。`;
+      + ` · ${reroutes.length} 条转接记录 · 采样于 ${quota.at ? quotaTime(quota.at) : '时间未知'} · 随「读取」手动更新，不轮询。`;
     const list = document.createElement('ul'); list.className = 'q-list';
     for (const item of sources) {
       const li = document.createElement('li'); li.className = 'q-row' + (item.exhausted ? ' q-out' : '');
@@ -597,13 +612,13 @@
     sect.append(head, desc);
     const rows = Array.isArray(view.reception) ? view.reception : [];
     if (!rows.length) {
-      desc.textContent = '没有读到任务接收情况：.team/local/board.json 不存在或读不到。点上面的「刷新」再读一次。';
+      desc.textContent = '没有读到任务接收情况：.team/local/board.json 不存在或读不到。点上面的「读取」再读一次。';
       return sect;
     }
     const attention = rows.filter((row) => row.attention);
     const waiting = attention.filter((row) => row.waiting);
     desc.textContent = `${rows.length} 项任务 · ${attention.length} 项需要人处理 · 其中 ${waiting.length} 项在等人确认`
-      + ' · 需要人处理的排在最前，其余按任务号 · 随「刷新」手动更新，不轮询。';
+      + ' · 需要人处理的排在最前，其余按任务号 · 随「读取」手动更新，不轮询。';
     const list = document.createElement('ul'); list.className = 'rc-list';
     for (const row of rows) {
       const li = document.createElement('li'); li.className = 'rc-row' + (row.attention ? ' rc-attention' : '');
@@ -656,7 +671,8 @@
       quotaHost.replaceChildren(quotaSection(view));
       receptionHost.replaceChildren(receptionSection(view));
       const meta = $('#map-meta');
-      if (meta) meta.textContent = `${view.name || ''} · 读取于 ${new Date().toLocaleTimeString()}`;
+      if (meta) meta.textContent = `${view.name || ''} · 读取于 ${new Date().toLocaleTimeString()}`
+        + (view.gitGraph && view.gitGraph.cached ? ' · 图谱为 60 秒内缓存，未重新读取 git' : '');
     } catch (e) { host.textContent = '读取失败：' + e.message; }
   }
 
