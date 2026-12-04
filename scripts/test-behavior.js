@@ -532,6 +532,95 @@ test('project lock wins over recent input, persists through config and clears wh
   assert.match(source, /projectLocked: !!lockRoot,/);
 });
 
+test('current project follows the ZCode active workspace, keeps non-PM skipped and falls back when ZCode is closed', (t) => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const start = source.indexOf('const PROJECT_SOURCE_KINDS');
+  const end = source.indexOf('let transferDialog = null;');
+  assert.ok(start > 0 && end > start, '项目解析器应独立于交接来源');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-zcode-workspace-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const locked = path.join(root, 'locked'); fs.mkdirSync(path.join(locked, '.team'), { recursive: true });
+  const active = path.join(root, 'ai-pet'); fs.mkdirSync(path.join(active, '.team'), { recursive: true });
+  const plain = path.join(root, 'plain'); fs.mkdirSync(plain, { recursive: true });
+  const fallback = path.join(root, 'fallback'); fs.mkdirSync(path.join(fallback, '.team'), { recursive: true });
+  const zcodeDir = path.join(root, 'zcode');
+  const settingFile = path.join(zcodeDir, 'v2', 'setting.json');
+  fs.mkdirSync(path.dirname(settingFile), { recursive: true });
+  const now = Date.now();
+  let zcodeWindow = { hwnd: 'zcode-window', title: 'ZCode' };
+  let findCalls = 0;
+  const config = { data: { projectLock: '', activity: {}, providers: [] }, save() {} };
+  const ctx = vm.createContext({
+    fs, path, config,
+    lastAgentWin: { hwnd: 'codex-window', title: 'Codex', tool: 'codex', character: 'codex' },
+    winsnap: {
+      titledWindows: () => [],
+      findWindow: () => { findCalls++; return zcodeWindow; },
+    },
+    activity: { routeForWindow: () => 'codex' },
+    agents: () => [],
+    handoffApi: {
+      KINDS: { codex: 'codex', zcode: 'zcode' },
+      projectSessions: (kind) => kind === 'codex'
+        ? [{ ref: 'f1', project: fallback, at: now - 60e3, title: 'fallback' }]
+        : [],
+    },
+    projectTarget: require('../src/main/project-target'),
+    transcriptDirs: () => [zcodeDir],
+    log: () => {},
+  });
+  vm.runInContext(source.slice(start, end), ctx);
+  const pick = () => vm.runInContext('currentProjectWorkspace()', ctx);
+  const writeSetting = (value) => fs.writeFileSync(settingFile, JSON.stringify(value));
+  const local = (workspacePath) => ({ kind: 'local', workspacePath });
+
+  // 未锁定：ZCode 当前工作区有 .team，直接作为项目，来源是新的「ZCode 当前工作区」。
+  writeSetting({ lastActiveWorkspace: local(active), lastActiveTabIndex: 0, lastWorkspaceSession: [] });
+  const picked = pick();
+  assert.equal(picked.project, active);
+  assert.equal(picked.source, 'ZCode 当前工作区');
+  assert.equal(picked.active, true);
+  assert.equal(picked.tabIndex, 0);
+  assert.equal(picked.locked, false);
+
+  // 显式锁定仍高于当前工作区。
+  config.data.projectLock = locked;
+  const lockPick = pick();
+  assert.equal(lockPick.project, locked);
+  assert.equal(lockPick.source, 'locked');
+  config.data.projectLock = '';
+
+  // 当前工作区不是 PM 项目：skipped/no-team，不拿另一个项目的最近输入顶上。
+  writeSetting({ lastActiveWorkspace: local(plain) });
+  const skipped = pick();
+  assert.equal(skipped.project, '');
+  assert.equal(skipped.reason, 'no-team');
+  assert.equal(skipped.skipped.project, plain);
+  assert.equal(skipped.skipped.source, 'ZCode 当前工作区');
+
+  // 当前工作区目录不存在：当作没有信号，回退到最近真实输入。
+  writeSetting({ lastActiveWorkspace: local(path.join(root, 'missing')) });
+  const missing = pick();
+  assert.equal(missing.project, fallback);
+  assert.equal(missing.source, 'codex');
+
+  // ZCode 没运行（窗口消失）：忽略 setting.json，回退到最近真实输入。
+  zcodeWindow = null;
+  vm.runInContext('zcodeRunning(Date.now() + 60000)', ctx); // 让运行缓存的未来时间失效，下一次重新检查
+  const closed = pick();
+  assert.equal(closed.project, fallback);
+  assert.equal(closed.source, 'codex');
+
+  // 运行检查缓存 10 秒：同一窗口状态重复查询不重复枚举窗口。
+  zcodeWindow = { hwnd: 'zcode-window', title: 'ZCode' };
+  const before = findCalls;
+  assert.equal(vm.runInContext('zcodeRunning(1000)', ctx), true);
+  assert.equal(vm.runInContext('zcodeRunning(9000)', ctx), true);
+  assert.equal(findCalls, before + 1, '10 秒内沿用缓存');
+  assert.equal(vm.runInContext('zcodeRunning(11000)', ctx), true);
+  assert.equal(findCalls, before + 2, '缓存过期后重新检查');
+});
+
 test('MiniMax settings fields explain plan/api modes and manual credits', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/renderer/settings.js'), 'utf8');
   // 字段标签走类型覆盖表，不重写页面；通用 auth 仍是 Gemini 的 auto/relay/oauth。

@@ -5402,6 +5402,71 @@ test('ZCode project progress trusts the send ledger over live presence and drops
   assert.deepEqual(onlyDraft, [], 'draft 目录被过滤后不再退回后台刷新时间');
 });
 
+test('ZCode active workspace prefers lastActiveWorkspace, falls back to the active tab and rejects unusable paths', (t) => {
+  const { activeWorkspace, activeWorkspaceFile, activeWorkspaceFromSetting, ACTIVE_WORKSPACE_CACHE_MS } = require('../src/main/project-target');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-zcode-active-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const now = Date.now();
+  const current = path.join(root, 'ai-pet'); fs.mkdirSync(current, { recursive: true });
+  const other = path.join(root, 'other'); fs.mkdirSync(other, { recursive: true });
+  const caseFile = (name, value) => {
+    const file = path.join(root, 'cases', name + '.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value));
+    return file;
+  };
+  const local = (workspacePath) => ({ kind: 'local', workspacePath });
+
+  // 路径解析：默认 ~/.zcode/v2/setting.json；zcodeDir 可覆盖。
+  assert.equal(activeWorkspaceFile({ home: root }), path.join(root, '.zcode', 'v2', 'setting.json'));
+  assert.equal(activeWorkspaceFile({ zcodeDir: path.join(root, 'zcode') }), path.join(root, 'zcode', 'v2', 'setting.json'));
+
+  // lastActiveWorkspace 优先于标签页里的其它会话。
+  const activeFile = caseFile('active', {
+    lastActiveWorkspace: local(current), lastActiveTabIndex: 1, lastWorkspaceSession: [local(other)],
+  });
+  const first = activeWorkspace(activeFile, { now });
+  assert.equal(first.project, current);
+  assert.equal(first.tabIndex, 1);
+  assert.ok(Number.isFinite(first.at) && first.at > 0, 'at 取 setting.json mtime');
+
+  // 缺 lastActiveWorkspace：用 lastWorkspaceSession[lastActiveTabIndex]。
+  const tabFile = caseFile('tab', {
+    lastActiveTabIndex: 2, lastWorkspaceSession: [local(other), local(other), local(current)],
+  });
+  assert.equal(activeWorkspace(tabFile, { now }).project, current);
+  // index 越界 / null / 负数都不能用（Number(null)=0 会误取第 0 个会话）。
+  assert.equal(activeWorkspace(caseFile('tab-oob', { lastActiveTabIndex: 5, lastWorkspaceSession: [local(current)] }), { now }), null);
+  assert.equal(activeWorkspace(caseFile('tab-null', { lastActiveTabIndex: null, lastWorkspaceSession: [local(current)] }), { now }), null);
+  assert.equal(activeWorkspace(caseFile('tab-neg', { lastActiveTabIndex: -1, lastWorkspaceSession: [local(current)] }), { now }), null);
+  assert.equal(activeWorkspace(caseFile('last-null', { lastActiveWorkspace: null, lastActiveTabIndex: 0, lastWorkspaceSession: [local(current)] }), { now }).project, current);
+
+  // 非法 JSON、非绝对路径、remote 工作区、文件不存在都返回 null（调用方走 fallback）。
+  assert.equal(activeWorkspace(caseFile('broken', '{broken'), { now }), null);
+  assert.equal(activeWorkspace(caseFile('relative', { lastActiveWorkspace: local('relative/project') }), { now }), null);
+  assert.equal(activeWorkspace(caseFile('remote', { lastActiveWorkspace: { kind: 'remote', workspacePath: path.join(root, 'remote') } }), { now }), null);
+  assert.equal(activeWorkspace(path.join(root, 'missing', 'setting.json'), { now }), null);
+  // pure 解析：没有 lastActiveTabIndex 时 tabIndex 记 -1。
+  assert.deepEqual(activeWorkspaceFromSetting({ lastActiveWorkspace: local(current) }), { project: current, tabIndex: -1 });
+
+  // 缓存：mtime/size 不变时缓存期内不重复读盘，过期或 mtime 变化才重读。
+  const cacheFile = caseFile('cache', { lastActiveWorkspace: local(current) });
+  let reads = 0;
+  const readFile = (file) => { reads++; return fs.readFileSync(file, 'utf8'); };
+  const statFile = (file) => fs.statSync(file);
+  const t0 = 1000;
+  assert.equal(activeWorkspace(cacheFile, { now: t0, readFile, statFile }).project, current);
+  assert.equal(reads, 1);
+  assert.equal(activeWorkspace(cacheFile, { now: t0 + ACTIVE_WORKSPACE_CACHE_MS - 1, readFile, statFile }).project, current);
+  assert.equal(reads, 1, '缓存期内不重复读盘');
+  assert.equal(activeWorkspace(cacheFile, { now: t0 + ACTIVE_WORKSPACE_CACHE_MS, readFile, statFile }).project, current);
+  assert.equal(reads, 2, '缓存过期后重读');
+  fs.writeFileSync(cacheFile, JSON.stringify({ lastActiveWorkspace: local(other) }));
+  fs.utimesSync(cacheFile, new Date(), new Date(Date.now() + 5000));
+  assert.equal(activeWorkspace(cacheFile, { now: t0 + 1, readFile, statFile }).project, other);
+  assert.equal(reads, 3, 'mtime 变化立即失效缓存');
+});
+
 test('project progress keeps the last valid .team project when the active workspace is not PM', (t) => {
   const { resolveProject, MAX_AGE_MS } = require('../src/main/project-target');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-project-team-'));

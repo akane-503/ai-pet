@@ -2407,12 +2407,56 @@ function projectSourceCandidates() {
   } catch (_) { /* 窗口枚举失败时只用 lastAgentWin */ }
   return list;
 }
+// ZCode 当前工作区：setting.json 的 lastActiveWorkspace 在切标签/切项目时就更新，
+// 不要求用户先在新会话里发消息，比「最近真实输入」更接近用户此刻在看的项目。
+// 但 ZCode 关掉后不能继续钉在旧工作区：窗口存在性检查单独缓存 10 秒，避免面板刷新时反复枚举。
+const ZCODE_RUNNING_TTL = 10000;
+let zcodeRunningCache = { at: -Infinity, value: false };
+function zcodeRunning(now = Date.now()) {
+  if (now >= zcodeRunningCache.at && now - zcodeRunningCache.at < ZCODE_RUNNING_TTL) return zcodeRunningCache.value;
+  let value = false;
+  try {
+    if (typeof winsnap.findWindow === 'function') value = !!winsnap.findWindow(/^ZCode$/i, 'ZCode.exe');
+  } catch (_) { value = false; }
+  zcodeRunningCache = { at: now, value };
+  return value;
+}
+// 返回 { project, tabIndex, at, hasTeam } 或 null。
+// null = 没有可用信号（ZCode 没运行 / 设置读不到 / 工作区目录不存在），调用方走 fallback；
+// hasTeam=false = 当前工作区不是 PM 项目，面板应提示 skipped，不能退回另一个项目。
+function activeZcodeWorkspace(now = Date.now()) {
+  if (!zcodeRunning(now)) return null;
+  let info = null;
+  try {
+    const dirs = transcriptDirs('zcode');
+    info = projectTarget.activeWorkspace(projectTarget.activeWorkspaceFile({ zcodeDir: dirs[0] }), { now });
+  } catch (_) { return null; }
+  if (!info || !info.project) return null;
+  try { if (!fs.statSync(info.project).isDirectory()) return null; } catch (_) { return null; }
+  return { ...info, hasTeam: projectTarget.hasTeam(info.project) };
+}
 function currentProjectWorkspace() {
   const now = Date.now();
-  // 锁定优先于所有自动候选：ZCode 单窗口内切项目时焦点读不到，
+  // 显式锁定优先于所有自动信号：ZCode 单窗口内切项目时焦点读不到，
   // 用户锁定的项目必须一直代表「当前项目」，不能在别的项目打字后切走。
   const lockRoot = lockedProjectRoot();
   if (lockRoot) return { project: lockRoot, source: 'locked', locked: true, lockRoot, at: now };
+  // 未锁定时先看 ZCode 正在打开哪个工作区：切标签/切项目即时跟随，不用先输入。
+  const active = activeZcodeWorkspace(now);
+  if (active) {
+    if (active.hasTeam) {
+      return {
+        project: active.project, source: 'ZCode 当前工作区', active: true,
+        tabIndex: active.tabIndex, at: active.at, locked: false, lockRoot: '',
+      };
+    }
+    // 当前工作区不是 PM 项目：给出 skipped 让面板保留上次目录并提示，不拿另一个项目的最近输入顶上来。
+    return {
+      project: '', reason: 'no-team',
+      skipped: { project: active.project, source: 'ZCode 当前工作区', tabIndex: active.tabIndex },
+      locked: false, lockRoot: '',
+    };
+  }
   const candidates = [];
   const kinds = new Set();
   for (const { kind, src } of projectSourceCandidates()) {
