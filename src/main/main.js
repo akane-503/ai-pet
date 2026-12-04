@@ -3519,9 +3519,15 @@ function assertPmPanel(event) {
   }
 }
 
-ipcMain.handle('project:read', (e, directory) => {
+ipcMain.handle('project:read', (e, directory, options) => {
   const isProjectWindow = [panelWin, agentMapWin].some((window) => window && !window.isDestroyed() && e.sender === window.webContents);
   if (!canUsePm() || !isProjectWindow) throw new Error('请在设置中连接 Project Team PM');
+  // 「刷新」强制重读：只清缓存，不无条件失效；不传 force 的行为一字不变。
+  if (options && options.force) {
+    projectStatus.clearProjectStatusCache();
+    projectStatus.resetGitGraphCache();
+    teamRadar.clearRadarCache();
+  }
   return projectStatus.readProjectStatus(directory);
 });
 // Claude Code 会话候选：窗口不在前台也能从 transcript 认出项目/标题/最近真人输入。

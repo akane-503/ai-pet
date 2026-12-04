@@ -6767,3 +6767,47 @@ test('T-093 外观子菜单与快捷动作点击仍触发原副作用', () => {
   tray.find((m) => m.label === '随便说句话').click();
   assert.deepEqual(cmds.at(-1), 'random', '随便说句话仍走 sendPet random');
 });
+
+test('T-095 project:read force clears the three caches; non-force keeps them', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const start = source.indexOf("ipcMain.handle('project:read'");
+  const end = source.indexOf("ipcMain.handle('project:candidates'");
+  assert.ok(start >= 0 && end > start, 'project:read handler found');
+  const webContents = { id: 'panel' };
+  let handler = null;
+  const cleared = [];
+  const ctx = vm.createContext({
+    ipcMain: { handle: (ch, fn) => { if (ch === 'project:read') handler = fn; } },
+    canUsePm: () => true,
+    panelWin: { isDestroyed: () => false, webContents },
+    agentMapWin: null,
+    projectStatus: {
+      clearProjectStatusCache: () => cleared.push('clearProjectStatusCache'),
+      resetGitGraphCache: () => cleared.push('resetGitGraphCache'),
+      readProjectStatus: (dir) => ({ dir }),
+    },
+    teamRadar: { clearRadarCache: () => cleared.push('clearRadarCache') },
+  });
+  vm.runInContext(source.slice(start, end), ctx);
+  assert.ok(handler, 'handler registered');
+  const e = { sender: webContents };
+  assert.deepEqual(handler(e, 'D:/proj', { force: true }), { dir: 'D:/proj' });
+  assert.deepEqual(cleared, ['clearProjectStatusCache', 'resetGitGraphCache', 'clearRadarCache'], 'force 清三类缓存');
+  cleared.length = 0;
+  handler(e, 'D:/proj');
+  assert.deepEqual(cleared, [], '非 force 不清任何缓存');
+  handler(e, 'D:/proj', {});
+  assert.deepEqual(cleared, [], '空 options 不清任何缓存');
+});
+
+test('T-095 refresh entries pass force; polling and auto paths do not', () => {
+  const panelJs = fs.readFileSync(path.join(__dirname, '../src/renderer/panel.js'), 'utf8');
+  const agentJs = fs.readFileSync(path.join(__dirname, '../src/renderer/agentmap.js'), 'utf8');
+  // 面板「刷新」是唯一传 force 的 readProject 调用点；轮询/切视图/切 tab/锁定等自动路径一律不传。
+  assert.equal((panelJs.match(/readProject\(true\)/g) || []).length, 1, '面板只有刷新入口传 force');
+  assert.match(panelJs, /void readProject\(true\)/);
+  // Agent 架构页：读取按钮、目录回车、强制重读三处显式读都传 force；自动识别与首次自动出图不传。
+  assert.equal((agentJs.match(/renderMap\(true\)/g) || []).length, 3, '架构页读取/回车/强制重读传 force');
+  assert.ok(agentJs.includes("if (project) { $('#map-root').value = project; renderMap(); }"), '自动识别不传 force');
+  assert.ok(agentJs.includes("if ($('#map-root').value.trim()) renderMap();"), '首次自动出图不传 force');
+});

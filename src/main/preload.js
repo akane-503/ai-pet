@@ -15,7 +15,7 @@ const isAppPage = (file) => process.isMainFrame
   && window.location.href.startsWith(pathToFileURL(path.resolve(__dirname, '..', 'renderer', file)).href);
 if (isAppPage('panel.html') || isAppPage('agentmap.html')) {
   contextBridge.exposeInMainWorld('projectPanel', {
-    read: (directory) => ipcRenderer.invoke('project:read', directory),
+    read: (directory, options) => ipcRenderer.invoke('project:read', directory, options),
     candidates: () => ipcRenderer.invoke('project:candidates'),
     copyReference(id) {
       if (typeof id !== 'string' || !/^[TE]-[a-z0-9-]{1,48}$/i.test(id)) return false;

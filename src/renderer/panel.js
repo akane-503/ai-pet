@@ -1347,13 +1347,13 @@
     }
   }
 
-  async function readProject() {
+  async function readProject(force) {
     projectLoadFailed = false;
     if (projectMode === 'cockpit') return readCockpit();
-    return readProjectView();
+    return readProjectView(force);
   }
 
-  async function readProjectView() {
+  async function readProjectView(force) {
     if (projectRefresh.disabled) return;
     const root = projectRoot.value.trim();
     setText(projectSource, projectSourceText(root));
@@ -1372,7 +1372,7 @@
     markDirty();
     resize();
     try {
-      const project = await window.projectPanel.read(root);
+      const project = await window.projectPanel.read(root, force ? { force: true } : undefined);
       if (projectRoot.value.trim() !== root) return;
       try { localStorage.setItem(projectKey, root); } catch {}
       lastProjectData = project;
@@ -1609,7 +1609,7 @@
     event.preventDefault();
     projectSelection++;
     if (!projectRoot.readOnly) projectOrigin = '手选目录';
-    void readProject();
+    void readProject(true);
   });
   projectView.addEventListener('toggle', () => {
     // 打开项目管理就拉开：折叠上方、面板向右扩宽；收起还原
