@@ -173,7 +173,9 @@
     if (tab === 'appearance') renderPreview();
     if (tab === 'components' && cfg) renderComponents();
     if (tab === 'takeover' && cfg) loadSkills();
-    if (tab === 'tools' && !environment && cfg) scanEnvironment();
+    // 「检测规则」的字段来自 environment.activityFields：进这个 tab 时若还没扫过本机就先扫一次，
+    // 不再要求用户先去「工具与环境」或先点「重新检测」（重新检测已经收进「高级」折叠区）。
+    if ((tab === 'tools' || tab === 'activity') && !environment && cfg) scanEnvironment();
   }
   document.querySelectorAll('#nav a').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); location.hash = a.dataset.tab; goto(a.dataset.tab); }));
   window.pet.on('goto', goto);

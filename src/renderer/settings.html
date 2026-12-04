@@ -26,7 +26,7 @@
 </aside>
 <main>
   <section id="tab-tools" class="tab">
-    <div class="page-heading"><div><h1>这台机器上的 AI 工具</h1><p class="hint">启动入口、额度和模型跟随，放在一起核对。</p></div><button id="environment-scan">重新检测</button></div>
+    <div class="page-heading"><div><h1>这台机器上的 AI 工具</h1><p class="hint">启动入口、额度和模型跟随，放在一起核对。</p></div></div>
     <div id="environment-status" class="hint" role="status">正在读取本机环境…</div>
     <div class="tool-controls"><input id="tool-search" type="search" placeholder="搜索工具、路径或能力" aria-label="搜索工具"><select id="tool-filter" aria-label="工具范围"><option value="local">本机与已配置</option><option value="all">全部支持的工具</option><option value="attention">需要配置</option></select></div>
     <div id="environment-list"></div>
@@ -35,6 +35,10 @@
     <p class="hint">按进程名或窗口标题认出工具，桌宠就切过去；没有自己的立绘时借用一个内置角色。填了「会话目录」还会像内置工具一样参与活跃检测（按目录最近写入判断你正在用谁）。额度在「数据源」里加一个，对应角色选它。启动路径不用填，会从运行中的进程、安装记录、快捷方式和各盘目录里自动找 exe，找不到才开网页。</p>
     <div id="agents"></div>
     <div class="toolbar"><select id="agent-preset" aria-label="Agent 预设"><option value="">自定义…</option></select><button id="add-agent">＋ 添加 Agent</button></div>
+    </details>
+    <details class="advanced"><summary>高级</summary>
+      <p class="hint">重新扫描本机运行进程、安装入口、数据目录和读取能力。现有配置始终优先，重新检测不会替你改动它们。</p>
+      <button id="environment-scan">重新检测</button>
     </details>
   </section>
   <section id="tab-components" class="tab hidden">
@@ -63,8 +67,10 @@
     <h1>接手与转接</h1>
     <div class="card"><h3>接手技能</h3><p class="hint">把 handoff / takeover 两个技能装进本机 AI 工具的 skills 目录（例如 ~/.claude/skills）。只写这两个文件夹，不动其他技能；装完再装新工具，回来补一次即可，不用重装桌宠。</p><div id="skill-tools"><p class="hint">正在读取本机工具…</p></div><div class="toolbar"><button id="skills-all">全部部署到已检测到的工具</button><span id="skill-msg" class="hint"></span></div></div>
     <p class="hint">直接转接传递本地会话引用，目标 AI 只读取指定会话的尾部，再核对项目现场。读取器不调用模型，也不上传会话。</p>
-    <div class="card"><h3>接手来源校验</h3><label class="reference-field">来源会话<input id="takeover-ref" type="text" placeholder="粘贴 zcode:、cursor: 引用或会话文件绝对路径"></label><button id="takeover-check">只读校验</button><pre id="takeover-result" role="status">尚未校验。这里只显示会话信息，不展示聊天正文。</pre></div>
     <div class="card"><h3>转接前检查</h3><div id="takeover-capabilities"></div><p class="hint">有会话读取能力的工具可作为直接转接来源。目标工具还需支持本机工具操作；网页入口需要你自行粘贴指令。源会话定位有歧义时，在桌宠的来源会话菜单中明确选择。</p></div>
+    <details class="advanced"><summary>高级</summary>
+      <div class="card"><h3>接手来源校验</h3><label class="reference-field">来源会话<input id="takeover-ref" type="text" placeholder="粘贴 zcode:、cursor: 引用或会话文件绝对路径"></label><button id="takeover-check">只读校验</button><pre id="takeover-result" role="status">尚未校验。这里只显示会话信息，不展示聊天正文。</pre></div>
+    </details>
   </section>
 
   <section id="tab-providers" class="tab hidden">
@@ -72,10 +78,13 @@
     <p class="hint">每个数据源对应一个额度来源。余额类（DeepSeek / 中转站）显示金额，窗口类（Codex / GLM / Claude 订阅 / Gemini CLI）显示窗口用量。Gemini CLI 会自动读 ~/.gemini：有中转站地址就按中转站计费显示，没地址就按官方登录查配额。所有凭据只存在本机 <code id="userdata"></code>。</p>
     <div class="toolbar">
       <select id="add-type"></select><button id="add-provider">＋ 添加</button>
-      <button id="scan">扫描本机凭据</button>
     </div>
-    <div id="scan-result" class="card hidden"></div>
     <div id="providers"></div>
+    <details class="advanced"><summary>高级</summary>
+      <p class="hint">扫描本机已有的登录凭据，把找到的 Key 填成新的数据源。填入后仍需点左下角「保存设置」才写盘。</p>
+      <button id="scan">扫描本机凭据</button>
+      <div id="scan-result" class="card hidden"></div>
+    </details>
   </section>
   <section id="tab-notify" class="tab hidden">
     <h1>通知</h1>
@@ -103,16 +112,19 @@
     <div class="card">
       <h3>更新消息来源</h3>
       <p class="hint">启用后每 10 分钟检查 Codex、Claude Code、Gemini CLI 正式发布，以及 OpenAI 的 Tibo（@thsottiaux）。Tibo 使用第三方 X 转录，按内容分诊（加量/送额度、预告重置、故障、模型），转推与无关内容不推送；额度类提醒附上你自己账号的当前状态作对照，附原帖链接。预告不代表账号额度已重置。首次只记基线，不刷历史消息。桌宠退出时不会检查。</p>
-      <button id="news-test">检查已启用来源（不发送提醒）</button>
-      <pre id="news-status" aria-live="polite">尚未检查</pre>
       <h3>自定义 RSS / Atom（需勾选 RSS 资讯）</h3>
       <div id="rss-list"></div>
       <button id="rss-add">＋ 添加订阅</button>
     </div>
+    <details class="advanced"><summary>高级</summary>
+      <p class="hint">用当前设置检查一次来源（未保存的改动也算），只读取不发送提醒。</p>
+      <button id="news-test">检查已启用来源（不发送提醒）</button>
+      <pre id="news-status" aria-live="polite">尚未检查</pre>
+    </details>
   </section>
   <section id="tab-appearance" class="tab hidden">
     <h1>外观</h1>
-    <p class="hint">气泡边框、文字和菜单跟随角色立绘配色。<button id="recover-pet">把桌宠找回当前屏幕</button></p>
+    <p class="hint">气泡边框、文字和菜单跟随角色立绘配色。</p>
     <div class="card grid2">
       <label>角色 <select data-a="character"></select></label>
       <label>无活动时回落角色 <select data-a="favorite"></select></label>
@@ -165,12 +177,18 @@
       <p class="hint">鲸鱼娘保留原版；其他角色参考原娘化形象统一为大头半身画风。可为每个角色指定本机自定义图片（PNG 透明底最佳）。</p>
       <div id="preview" class="preview"></div>
     </div>
+    <details class="advanced"><summary>高级</summary>
+      <p class="hint">桌宠被拖出屏幕、跑到副屏或贴到看不见的位置时，把它叫回当前屏幕。</p>
+      <button id="recover-pet">把桌宠找回当前屏幕</button>
+    </details>
   </section>
   <section id="tab-activity" class="tab hidden">
     <h1>检测规则</h1>
     <p class="hint">优先识别前台工具，再参考近期会话写入。默认位置按当前用户环境解析；仅需调整装在其他位置的工具。留空恢复自动探测。</p>
     <div id="activity-fields" class="card grid2"></div>
-    <div class="card"><button id="act-test">立即检测</button><pre id="act-result"></pre></div>
+    <details class="advanced"><summary>高级</summary>
+      <div class="card"><div class="toolbar"><button id="act-test">立即检测</button><span class="hint" style="margin:0">用已保存的规则检测；改了规则要先保存，结果才会跟着变。</span></div><pre id="act-result"></pre></div>
+    </details>
   </section>
   <section id="tab-launch" class="tab hidden">
     <h1>启动覆盖</h1>
@@ -205,12 +223,14 @@
         <li>Claude 订阅：<code>api.anthropic.com/api/oauth/usage</code></li>
       </ul>
     </div>
-    <div class="card">
-      <h3>首次使用引导</h3>
-      <p class="hint">用三小步过一遍基础功能、可选组件和额度来源。跳过或看完都不会再自动弹出，随时可以在这里重开。</p>
-      <button type="button" id="restart-guide">重新打开引导</button>
-      <span id="restart-guide-msg" class="hint" role="status"></span>
-    </div>
+    <details class="advanced"><summary>高级</summary>
+      <div class="card">
+        <h3>首次使用引导</h3>
+        <p class="hint">用三小步过一遍基础功能、可选组件和额度来源。跳过或看完都不会再自动弹出，随时可以在这里重开。</p>
+        <button type="button" id="restart-guide">重新打开引导</button>
+        <span id="restart-guide-msg" class="hint" role="status"></span>
+      </div>
+    </details>
   </section>
 </main>
 <script src="../shared/usage.js"></script>

@@ -126,6 +126,14 @@ pre:empty { display: none; }
 /* 危险操作离开主行：卡片底部单独一行 */
 .danger-row{display:flex;margin-top:10px}
 
+/* 每个 tab 末尾的「高级」折叠区：低频按钮收在这里，默认收起，展开态切 tab 不重置 */
+details.advanced{margin-top:18px;border-top:1px dashed var(--border)}
+details.advanced > summary{list-style:none;padding:12px 2px 2px}
+details.advanced > summary::-webkit-details-marker{display:none}
+details.advanced > summary::before{content:'▸ '}
+details.advanced[open] > summary::before{content:'▾ '}
+details.advanced > .card:last-child{margin-bottom:0}
+
 /* 环境优先：工具状态为主，覆盖项按需展开。侧栏和页面底色跟当前桌宠的标志色走。 */
 body { background: var(--page); }
 #nav { width: 178px; background: var(--line); padding: 24px 12px 16px; }
