@@ -751,3 +751,304 @@ test('radar reads the local ack ledger and ignores unknown decisions', () => {
   assert.deepEqual(readAcks(path.join(folder, 'missing')), {});
   fs.rmSync(folder, { recursive: true, force: true });
 });
+
+/* ---------- T-072 模块树轮询：状态保持与头像分档（追加，不改动上面任何断言） ---------- */
+const t072vm = require('node:vm');
+const T072_RENDERER = path.join(__dirname, '..', 'src', 'renderer');
+const t072Read = (file) => fs.readFileSync(path.join(T072_RENDERER, file), 'utf8');
+const t072TierSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'shared', 'portrait-tier.js'), 'utf8');
+const t072ViewSource = t072Read('module-tree-view.js');
+const t072PageSource = t072Read('moduletree.js');
+
+function t072Style() {
+  const props = {};
+  return {
+    props,
+    get cssText() { return Object.entries(props).map(([key, value]) => key + ':' + value).join(';'); },
+    set cssText(value) {
+      for (const key of Object.keys(props)) delete props[key];
+      for (const part of String(value || '').split(';')) {
+        const at = part.indexOf(':');
+        if (at > 0) props[part.slice(0, at).trim()] = part.slice(at + 1).trim();
+      }
+    },
+    setProperty(key, value) { props[key] = String(value); },
+  };
+}
+
+function t072Sibling(node) {
+  const kids = node.parentNode ? node.parentNode.childNodes : [];
+  const at = kids.indexOf(node);
+  return at >= 0 ? (kids[at + 1] || null) : null;
+}
+
+function t072Text(value) {
+  return {
+    nodeType: 3, nodeValue: String(value), parentNode: null,
+    get nextSibling() { return t072Sibling(this); },
+  };
+}
+
+// 浏览器里 src / hidden / open / tabindex 都是反射属性，这里照同样的方式建模，
+// 增量补丁才能靠属性比对判断「未变化就不重设」。
+const T072_REFLECT = [['src', 'src'], ['alt', 'alt'], ['decoding', 'decoding'], ['title', 'title'],
+  ['type', 'type'], ['tabIndex', 'tabindex'], ['hidden', 'hidden'], ['open', 'open']];
+
+function t072Element(tag) {
+  const attrs = {};
+  const node = {
+    nodeType: 1,
+    tagName: String(tag).toUpperCase(),
+    className: '',
+    value: '',
+    childNodes: [],
+    parentNode: null,
+    listeners: {},
+    style: t072Style(),
+    srcWrites: 0,
+    replaceCount: 0,
+    get attributes() { return Object.entries(attrs).map(([name, value]) => ({ name, value })); },
+    get firstChild() { return this.childNodes[0] || null; },
+    get nextSibling() { return t072Sibling(this); },
+    get textContent() { return this.childNodes.map((kid) => (kid.nodeType === 3 ? kid.nodeValue : kid.textContent)).join(''); },
+    set textContent(value) {
+      for (const kid of this.childNodes) kid.parentNode = null;
+      this.childNodes = [];
+      this.append(t072Text(value));
+    },
+    setAttribute(name, value) { attrs[name] = String(value); },
+    getAttribute(name) { return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null; },
+    removeAttribute(name) { delete attrs[name]; },
+    append(...nodes) { for (const item of nodes) { item.parentNode = this; this.childNodes.push(item); } },
+    insertBefore(item, ref) {
+      if (item.parentNode) item.parentNode.removeChild(item);
+      const at = ref ? this.childNodes.indexOf(ref) : -1;
+      item.parentNode = this;
+      if (at < 0) this.childNodes.push(item); else this.childNodes.splice(at, 0, item);
+      return item;
+    },
+    removeChild(item) {
+      const at = this.childNodes.indexOf(item);
+      if (at >= 0) { this.childNodes.splice(at, 1); item.parentNode = null; }
+      return item;
+    },
+    replaceChildren(...nodes) {
+      this.replaceCount += 1;
+      for (const kid of this.childNodes) kid.parentNode = null;
+      this.childNodes = [];
+      this.append(...nodes);
+    },
+    addEventListener(name, handler) { (this.listeners[name] = this.listeners[name] || []).push(handler); },
+    classList: {
+      contains(name) { return String(node.className).split(/\s+/).includes(name); },
+      toggle(name, force) {
+        const list = String(node.className).split(/\s+/).filter(Boolean);
+        const on = force === undefined ? !list.includes(name) : !!force;
+        node.className = (on ? [...new Set([...list, name])] : list.filter((item) => item !== name)).join(' ');
+        return on;
+      },
+    },
+  };
+  for (const [prop, attr] of T072_REFLECT) {
+    Object.defineProperty(node, prop, {
+      configurable: true,
+      get() {
+        const value = attrs[attr];
+        if (prop === 'hidden' || prop === 'open') return value !== undefined;
+        return value === undefined ? '' : value;
+      },
+      set(value) {
+        if (prop === 'hidden' || prop === 'open') {
+          if (value) attrs[attr] = ''; else delete attrs[attr];
+          return;
+        }
+        if (prop === 'src') node.srcWrites += 1;
+        attrs[attr] = String(value);
+      },
+    });
+  }
+  return node;
+}
+
+function t072Walk(node, out = []) {
+  for (const kid of node.childNodes || []) {
+    out.push(kid);
+    if (kid.nodeType === 1) t072Walk(kid, out);
+  }
+  return out;
+}
+const t072HasClass = (node, name) => String(node.className).split(/\s+/).includes(name);
+const t072Find = (root, pred) => t072Walk(root).find((node) => node.nodeType === 1 && pred(node));
+const t072FindAll = (root, pred) => t072Walk(root).filter((node) => node.nodeType === 1 && pred(node));
+
+function t072View(progress) {
+  return {
+    teamboard: {
+      goal: '做出桌宠',
+      progress: { done: 1, total: 3, remaining: 2, activeWorkers: 1, estimatedMinutes: 30, percent: 33 },
+      workers: [{
+        title: '协作进度看板', stage: 'in-progress', stageLabel: '进行中', stageClass: 'doing',
+        host: 'zcode', hostLabel: 'Zcode', character: 'zcode',
+        history: [{ host: 'codex', character: 'codex', label: 'Codex' }, { host: 'zcode', character: 'zcode', label: 'Zcode' }],
+        rerouted: true, progress, gap: '',
+        heartbeat: { tone: 'active', text: '活跃 · 刚刚有进展' },
+        run: { log: 'C:/logs/a.log', cwd: 'C:/wt/a', running: true, idleSec: 5, changedFiles: 2 },
+      }],
+      hosts: [{
+        host: 'zcode', label: 'Zcode', character: 'zcode', state: 'ok', stateLabel: '额度充足',
+        percent: 80, note: '免费体验套餐', free: true, model: 'glm-5', costCny: 0,
+      }],
+    },
+    moduleTree: {
+      kind: 'goal', title: '做出桌宠', statusLabel: '进行中', completed: 1, total: 3,
+      children: [
+        { kind: 'module', id: 'm1', title: '气泡', status: 'doing', label: '进行中', deliverable: 'src/a.js', gap: '' },
+        { kind: 'module', id: 'm2', title: '安装', status: 'review', label: '待验收', deliverable: 'scripts/pack.js', gap: '差验收' },
+      ],
+    },
+  };
+}
+
+function t072Harness(views) {
+  const nodes = new Map();
+  const document = {
+    hidden: false,
+    activeElement: null,
+    createElement: (tag) => t072Element(tag),
+    createTextNode: (value) => t072Text(value),
+    querySelector(selector) {
+      if (!nodes.has(selector)) nodes.set(selector, t072Element('div'));
+      return nodes.get(selector);
+    },
+  };
+  const store = new Map();
+  let poll = null;
+  let reads = 0;
+  const context = {
+    document,
+    devicePixelRatio: 1,
+    localStorage: {
+      getItem: (key) => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => { store.set(key, String(value)); },
+    },
+    setInterval: (handler) => { poll = handler; return 1; },
+    clearInterval: () => {},
+    addEventListener: () => {},
+    pet: {
+      assetsDir: 'D:/app/assets',
+      invoke: async (channel) => {
+        if (channel === 'project:workspace') return { project: 'D:/proj' };
+        if (channel === 'module-tree:read') {
+          const view = views[Math.min(reads, views.length - 1)];
+          reads += 1;
+          return view;
+        }
+        return null;
+      },
+    },
+  };
+  context.window = context;
+  t072vm.createContext(context);
+  t072vm.runInContext(t072TierSource, context);
+  t072vm.runInContext(t072ViewSource, context);
+  t072vm.runInContext(t072PageSource, context);
+  return {
+    context, document, host: document.querySelector('#view'),
+    get poll() { return poll; },
+    get reads() { return reads; },
+  };
+}
+
+const t072Tick = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+
+test('T-072 轮询不整树重建：展开的分区、焦点卡片与已解码头像都保住', async () => {
+  const harness = t072Harness([t072View('第一版进展'), t072View('第二版进展')]);
+  const { host } = harness;
+  await t072Tick();
+  assert.equal(harness.reads, 1, '开场读取一次');
+  assert.equal(host.replaceCount, 1, '首次出图需要建一次树');
+
+  const board = t072Find(host, (node) => t072HasClass(node, 'tb-board'));
+  assert.ok(board, '看板已渲染');
+  const modules = t072Find(host, (node) => t072HasClass(node, 'tb-modules'));
+  const modCard = t072Find(host, (node) => t072HasClass(node, 'mod-card'));
+  const card = t072Find(host, (node) => t072HasClass(node, 'tb-card'));
+  const bubble = t072Find(host, (node) => t072HasClass(node, 'tb-bubble'));
+  assert.ok(modules && modCard && card && bubble, '分区、模块卡、看板卡都在');
+  assert.equal(bubble.textContent, '第一版进展');
+
+  // 用户操作：展开「模块明细」和一个模块卡，并把键盘焦点放在看板上。
+  modules.open = true;
+  modCard.open = true;
+  harness.document.activeElement = card;
+
+  const imgs = t072FindAll(host, (node) => node.tagName === 'IMG');
+  assert.ok(imgs.length >= 3, '头像 <img> 已生成');
+  for (const img of imgs) {
+    assert.match(img.getAttribute('src'), /\/assets\/characters\/tiers\/[a-z0-9_-]+@128\.webp$/i, '头像走 128 档');
+  }
+  const writesBefore = imgs.map((img) => img.srcWrites);
+
+  // 第二次轮询：数据变了（进展文案），但结构没变。
+  assert.ok(harness.poll, '轮询定时器已注册');
+  harness.poll();
+  await t072Tick();
+  assert.equal(harness.reads, 2, '轮询确实又读了一次');
+
+  assert.equal(host.replaceCount, 1, '轮询不得整树重建');
+  assert.equal(t072Find(host, (node) => t072HasClass(node, 'tb-board')), board, '看板根节点原地保留');
+  assert.equal(t072Find(host, (node) => t072HasClass(node, 'tb-modules')), modules, '「模块明细」节点原地保留');
+  assert.equal(modules.open, true, '展开的分区在两次轮询之间不会被合上');
+  assert.equal(modCard.open, true, '展开的模块卡在两次轮询之间不会被合上');
+  assert.equal(t072Find(host, (node) => t072HasClass(node, 'tb-card')), card, '焦点卡片仍是同一节点');
+  assert.equal(harness.document.activeElement, card, '键盘焦点没有丢');
+  assert.ok(t072Walk(host).includes(card), '焦点卡片仍在树里');
+  assert.equal(bubble.textContent, '第二版进展', '变化的字段确实被补丁了');
+  assert.equal(card.getAttribute('aria-label'), '打开「协作进度看板」的日志或工作树', '未变的属性保持原样');
+
+  const imgsAfter = t072FindAll(host, (node) => node.tagName === 'IMG');
+  assert.deepEqual(imgsAfter, imgs, '未变化的头像 <img> 原地保留');
+  assert.deepEqual(imgsAfter.map((img) => img.srcWrites), writesBefore, '未变化的 <img> 不重复赋同一个 src');
+
+  // 结构真的变了（清空项目目录）才允许整块替换。
+  harness.document.querySelector('#root').value = '';
+  harness.poll();
+  await t072Tick();
+  assert.equal(host.replaceCount, 2, '空态这种结构变化才重建');
+});
+
+test('T-072 头像按显示尺寸走分档，未接分档解析器时回退原图', () => {
+  const worker = (character) => ({
+    teamboard: {
+      goal: 'g', progress: { done: 0, total: 0 },
+      workers: [{
+        title: 't', stage: 'in-progress', stageLabel: '进行中', stageClass: 'doing', character,
+        hostLabel: 'h', history: [], rerouted: false, progress: 'p', gap: '',
+        heartbeat: { tone: 'active', text: 'a' }, run: null,
+      }],
+      hosts: [],
+    },
+  });
+  const doc = { createElement: (tag) => t072Element(tag), createTextNode: (value) => t072Text(value) };
+  const srcOf = (context, view) => {
+    const box = context.renderTeamBoard(view, doc);
+    const img = t072Find(box, (node) => node.tagName === 'IMG');
+    return img ? img.getAttribute('src') : '';
+  };
+
+  // 44px 头像在 2x 屏上需要 88px → 仍落 128 档；dsh 特例同样走分档。
+  const tiered = { devicePixelRatio: 2, pet: { assetsDir: 'D:/app/assets' } };
+  tiered.window = tiered;
+  t072vm.createContext(tiered);
+  t072vm.runInContext(t072TierSource, tiered);
+  t072vm.runInContext(t072ViewSource, tiered);
+  assert.match(srcOf(tiered, worker('zcode')), /\/characters\/tiers\/zcode@128\.webp$/, '44px 头像 → 128 档');
+  assert.match(srcOf(tiered, worker('dsh')), /\/characters\/tiers\/deepseek-classic@128\.webp$/, 'CHARS 特例同样走分档');
+
+  // 没有 PortraitTier 时原样回退原图，不抛错。
+  const bare = { devicePixelRatio: 1, pet: { assetsDir: 'D:/app/assets' } };
+  bare.window = bare;
+  t072vm.createContext(bare);
+  t072vm.runInContext(t072ViewSource, bare);
+  assert.equal(srcOf(bare, worker('zcode')), 'file:///D:/app/assets/characters/zcode.png', '没有分档解析器时用原图');
+});

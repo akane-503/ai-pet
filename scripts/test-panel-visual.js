@@ -2620,3 +2620,107 @@ test('T-071 命中测试降耗：mousemove 只认 event.target，结论与逐 mo
   assert.equal(h.sent.ignore.length, before + 1, 'target 不是 Element 时退回 elementFromPoint');
   assert.equal(h.sent.ignore.at(-1), true, '兜底按 elementFromPoint 的结果判定：空白处不命中');
 });
+
+/* ---------- T-072 模块树 / Agent 架构：动效收敛与定位回归（追加，不改动上面任何断言） ---------- */
+
+function t072KeyframeBodies(css) {
+  const out = [];
+  const pattern = /@keyframes\s+([\w-]+)\s*\{/g;
+  let match;
+  while ((match = pattern.exec(css))) {
+    let depth = 0;
+    let end = -1;
+    for (let i = match.index + match[0].length - 1; i < css.length; i += 1) {
+      if (css[i] === '{') depth += 1;
+      else if (css[i] === '}' && --depth === 0) { end = i; break; }
+    }
+    assert.ok(end > 0, 'unbalanced keyframes ' + match[1]);
+    out.push([match[1], css.slice(match.index, end + 1)]);
+  }
+  return out;
+}
+
+test('T-072 module tree and agent map pages run no infinite animation and no box-shadow animation', () => {
+  for (const [name, css, html] of [['moduletree', moduleCss, moduleHtml], ['agentmap', agentCss, agentHtml]]) {
+    assert.equal((css.match(/\binfinite\b/g) || []).length, 0, name + ' still has an infinite animation');
+    assert.equal((html.match(/\binfinite\b/g) || []).length, 0, name + ' still mentions infinite');
+    assert.equal((css.match(/\bbackdrop-filter\b/g) || []).length, 0, name + ' must not add backdrop-filter');
+    assert.equal((css.match(/\bwill-change\b/g) || []).length, 0, name + ' must not add will-change');
+    // box-shadow 不走合成器：关键帧里不许再动它，状态点只留静态柔环。
+    for (const [keyframe, body] of t072KeyframeBodies(css)) {
+      assert.doesNotMatch(body, /box-shadow/, name + ' keyframes ' + keyframe + ' animates box-shadow');
+    }
+    // 每个 animation 声明都必须是有限次数（跑完即停，不常驻重绘）；减动效块里的
+    // `animation: none` 除外。
+    for (const declaration of css.match(/animation:[^;}]*/g) || []) {
+      if (/^\s*animation:\s*none\b/.test(declaration)) continue;
+      assert.doesNotMatch(declaration, /\binfinite\b/, name + ' has a perpetual animation: ' + declaration);
+      assert.match(declaration, /^\s*animation:\s*[\w-]+\s+[\d.]+m?s\s+\S+\s+\d+\s*$/, name + ' animation is not finite: ' + declaration);
+    }
+    assert.ok(t072KeyframeBodies(css).length > 0, name + ' lost its keyframes');
+  }
+  // 进行中状态仍然看得出来：静态柔环 + 伪元素，颜色语义不变。
+  assert.match(moduleCss, /\.st-doing \.mod-dot \{[^}]*box-shadow: 0 0 0 3px/);
+  assert.match(moduleCss, /\.st-doing \.mod-dot::after \{[^}]*animation: mod-pulse/);
+  assert.match(moduleCss, /\.tb-heart-active \.tb-heart-dot \{[^}]*background: var\(--color-ok\);[^}]*box-shadow: 0 0 0 3px var\(--panel-ok-soft\);/);
+  assert.match(agentCss, /\.mm-node\.s-working \.mm-avatar \{[^}]*border-color: var\(--color-text\);[^}]*box-shadow: 0 0 0 3px/);
+  assert.match(agentCss, /\.mm-node\.s-working \.mm-avatar::after \{[^}]*animation: mm-breathe/);
+  // 进行中连线保留虚线语义，只是不再位移。
+  assert.match(agentCss, /\.lk-active \{[^}]*stroke-dasharray: 7 5;/);
+  assert.doesNotMatch(agentCss, /mm-flow/);
+});
+
+test('T-072 module tree and agent map pages keep every hard-coded font size at or above the 2xs token', () => {
+  const floor = Number((tokens.match(/--font-size-2xs:\s*(\d+)px/) || [])[1]);
+  assert.ok(Number.isFinite(floor) && floor > 0, 'font-size-2xs token missing');
+  for (const [name, css] of [['moduletree', moduleCss], ['agentmap', agentCss]]) {
+    const sizes = [
+      ...[...css.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)].map((match) => Number(match[1])),
+      ...[...css.matchAll(/font:\s*[^;}]*?(\d+(?:\.\d+)?)px/g)].map((match) => Number(match[1])),
+    ];
+    for (const size of sizes) {
+      assert.ok(size >= floor, name + ' hard-codes a font size below --font-size-2xs: ' + size + 'px');
+    }
+  }
+});
+
+test('T-072 agent map positions nodes by measured width, not by the constant NODE_W', () => {
+  assert.match(agentJs, /const NODE_W = 280, COL_GAP = 76, SIB_GAP = 18/);
+  // 列宽取该层实测最大宽度；连线起点用父节点实测宽度。
+  assert.match(agentJs, /const colW = new Map\(\)/);
+  assert.match(agentJs, /colX\.set\(d, x\); x \+= colW\.get\(d\) \+ COL_GAP;/);
+  assert.match(agentJs, /const px = colX\.get\(n\.parent\.depth\) \+ \(n\.parent\.w \|\| colW\.get\(n\.parent\.depth\)\)/);
+  assert.doesNotMatch(agentJs, /colX\.get\(n\.parent\.depth\) \+ NODE_W/);
+  assert.doesNotMatch(agentJs, /x \+= NODE_W \+ COL_GAP/);
+  // 测量只在首次、展开/收起、字体就绪后发生，不是每次 layout 都强制 reflow。
+  assert.match(agentJs, /let measured = false;/);
+  assert.match(agentJs, /if \(!measured \|\| remeasure\) measure\(\);/);
+  assert.match(agentJs, /n\.el = agentsNodeEl\(n, own, \(\) => layout\(true\)\);/);
+  assert.match(agentJs, /lastLayout\(true\)/);
+  // 横向滚动与画布宽度约束保留，窗口不得横向溢出。
+  assert.match(agentCss, /\.mm-graph \{[^}]*max-width: 100%;/);
+  assert.match(agentCss, /\.mm-graph \{[^}]*overflow: auto;/);
+  assert.match(agentCss, /\.mm-node \{[^}]*width: 280px;/);
+});
+
+test('T-072 module tree polls through the in-place sync and tiers avatars', () => {
+  assert.match(moduleJs, /window\.syncTeamBoard/);
+  assert.doesNotMatch(moduleJs, /host\.replaceChildren\(window\.renderTeamBoard/);
+  assert.match(moduleJs, /15000/);
+  assert.match(moduleView, /portraitTierUrl/);
+  assert.match(moduleView, /syncTeamBoard/);
+  assert.match(moduleView, /open/);
+  // 头像按显示尺寸挑档；分档解析器要先于看板脚本加载。
+  assert.ok(moduleHtml.indexOf('../shared/portrait-tier.js') >= 0, 'moduletree.html does not load portrait-tier.js');
+  assert.ok(moduleHtml.indexOf('../shared/portrait-tier.js') < moduleHtml.indexOf('module-tree-view.js'),
+    'portrait-tier.js must load before module-tree-view.js');
+  // 减动效下两页仍然全量关闭动画与过渡。
+  for (const [name, css] of [['moduletree', moduleCss], ['agentmap', agentCss]]) {
+    const ranges = mediaRanges(css, REDUCE);
+    assert.ok(ranges.length > 0, name + ' lost its prefer-reduced-motion block');
+    const body = ranges.map(([start, end]) => css.slice(start, end)).join('\n');
+    assert.match(body, /animation: none !important;/, name + ' does not stop animations');
+    assert.match(body, /transition: none !important;/, name + ' does not stop transitions');
+    assert.match(body, /body, body \*/, name + ' reduced-motion scope is not universal');
+  }
+});

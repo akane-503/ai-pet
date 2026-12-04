@@ -47,12 +47,15 @@ main { flex: 1; overflow: auto; padding: var(--space-4); scrollbar-width: thin; 
 .st-review .mod-card { border-left-color: var(--color-warn); }
 .st-gap .mod-card { border-left-color: var(--color-danger); }
 .st-done .mod-card { border-left-color: var(--color-ok); }
-.mod-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--panel-idle-ink); box-shadow: 0 0 0 3px var(--panel-idle-soft); flex: none; }
-.st-doing .mod-dot { background: var(--color-text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-text) 16%, transparent); animation: mod-pulse 2.2s ease-in-out infinite; }
+.mod-dot { position: relative; width: 10px; height: 10px; border-radius: 50%; background: var(--panel-idle-ink); box-shadow: 0 0 0 3px var(--panel-idle-soft); flex: none; }
+/* 进行中：静态柔环 + 只动 transform/opacity 的伪元素，跑完 3 次就停（不常驻重绘）。 */
+.st-doing .mod-dot { background: var(--color-text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-text) 16%, transparent); }
+.st-doing .mod-dot::after { content: ''; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--color-text) 34%, transparent); animation: mod-pulse 2.2s ease-in-out 3; }
 .st-review .mod-dot { background: var(--color-warn); box-shadow: 0 0 0 3px var(--panel-warn-soft); }
 .st-gap .mod-dot { background: var(--color-danger); box-shadow: 0 0 0 3px var(--panel-danger-soft); }
 .st-done .mod-dot { background: var(--color-ok); box-shadow: 0 0 0 3px var(--panel-ok-soft); }
-@keyframes mod-pulse { 0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-text) 16%, transparent), 0 0 0 3px transparent; } 50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-text) 16%, transparent), 0 0 0 6px transparent; } }
+/* 只动 opacity（合成器可处理）；不缩放，避免超出现有「不向外放大」的布局约束。 */
+@keyframes mod-pulse { 0%, 100% { opacity: .9; } 50% { opacity: .15; } }
 .mod-name { flex: 1 1 auto; min-width: 0; color: var(--panel-ink); font-size: var(--font-size-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mod-card .mod-label { flex: none; border-radius: var(--radius-pill); padding: 1px 8px; background: var(--panel-idle-soft); color: var(--panel-idle-ink); }
 .st-doing .mod-label { background: color-mix(in srgb, var(--line) 12%, var(--color-surface)); color: var(--panel-accent-ink); }
@@ -103,7 +106,8 @@ main { flex: 1; overflow: auto; padding: var(--space-4); scrollbar-width: thin; 
 .tb-heart { display: inline-flex; align-items: center; gap: 5px; color: var(--panel-ink-soft); font-size: var(--font-size-xs); }
 .tb-heart-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--panel-idle-ink); flex: none; }
 .tb-heart-active { color: var(--panel-ok-ink); }
-.tb-heart-active .tb-heart-dot { background: var(--color-ok); animation: tb-pulse 1.8s ease-in-out infinite; }
+/* 活跃心跳：静态柔环，不再跑 box-shadow 动画（box-shadow 不走合成器，会持续重绘）。 */
+.tb-heart-active .tb-heart-dot { background: var(--color-ok); box-shadow: 0 0 0 3px var(--panel-ok-soft); }
 .tb-heart-idle { color: var(--panel-warn-ink); }
 .tb-heart-idle .tb-heart-dot { background: var(--color-warn); }
 .tb-heart-stuck { color: var(--panel-danger-ink); }
@@ -153,7 +157,6 @@ main { flex: 1; overflow: auto; padding: var(--space-4); scrollbar-width: thin; 
 .tb-modules-hint { color: var(--panel-ink-faint); font-size: var(--font-size-xs); }
 .tb-modules-body { padding: 0 12px 12px; }
 #source.is-error { color: var(--panel-danger-ink); }
-@keyframes tb-pulse { 0%, 100% { box-shadow: 0 0 0 0 var(--panel-ok-soft); } 50% { box-shadow: 0 0 0 4px var(--panel-ok-soft); } }
 @media (prefers-reduced-motion: reduce) {
   body, body * { animation: none !important; transition: none !important; }
 }
@@ -170,6 +173,7 @@ main { flex: 1; overflow: auto; padding: var(--space-4); scrollbar-width: thin; 
   <p id="source" class="hint" role="status"></p>
   <div id="view"><p class="hint">选一个项目，就能看到 AI 在做什么、做到哪、额度还剩多少。</p></div>
 </main>
+<script src="../shared/portrait-tier.js"></script>
 <script src="module-tree-view.js"></script>
 <script src="moduletree.js"></script>
 </body>
