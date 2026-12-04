@@ -1886,3 +1886,737 @@ test('settings page consumes the shared token sheet instead of its own shadow :r
   assert.match(settingsCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
   assert.match(settingsCss, /transition:\s*none\s*!important/);
 });
+
+/* ---------- T-073：ziagent 小气泡/悬停卡显示时主气泡让位 ---------- */
+
+test('bubble yield state machine queues events and restores after cards collapse', () => {
+  const bubbleYield = require('../src/shared/bubble-yield');
+  const empty = bubbleYield.overlayState(null);
+  assert.deepEqual([empty.open, empty.cards, empty.event], [false, false, false]);
+
+  const tip = bubbleYield.overlayState({ tip: true });
+  assert.deepEqual([tip.open, tip.cards, tip.event, tip.kinds.join(',')], [true, true, false, 'tip']);
+  const list = bubbleYield.overlayState({ list: true });
+  assert.deepEqual([list.open, list.cards, list.event], [true, true, false]);
+  const event = bubbleYield.overlayState({ event: true });
+  assert.deepEqual([event.open, event.cards, event.event], [true, false, true]);
+  assert.equal(bubbleYield.sameOverlay(tip, { tip: true }), true);
+  assert.equal(bubbleYield.sameOverlay(tip, event), false);
+
+  const queue = [];
+  bubbleYield.enqueueNotice(queue, { id: 'a' });
+  bubbleYield.enqueueNotice(queue, { id: 'b' });
+  bubbleYield.enqueueNotice(queue, { id: 'a' }); // 同一条事件不重复排队
+  assert.deepEqual(queue.map((item) => item.id), ['a', 'b']);
+  bubbleYield.enqueueNotice(queue, { id: 'c' }, true); // 正在显示的通知插回队首
+  assert.deepEqual(queue.map((item) => item.id), ['c', 'a', 'b']);
+
+  assert.equal(bubbleYield.restorePlan({ overlay: { mode: 'info' }, queue: [{ id: 'n' }] }).kind, 'notice');
+  assert.equal(bubbleYield.restorePlan({ overlay: { mode: 'info' }, queue: [] }).kind, 'info');
+  assert.equal(bubbleYield.restorePlan({ overlay: { mode: 'usage-rate' }, queue: [], rateValid: false }).kind, 'none');
+  assert.equal(bubbleYield.restorePlan({ overlay: { mode: 'usage-rate' }, queue: [], rateValid: true }).kind, 'usage-rate');
+  assert.equal(bubbleYield.restorePlan({ overlay: { mode: 'handoff', handoff: { id: 'h' } }, queue: [] }).kind, 'handoff');
+  assert.equal(bubbleYield.restorePlan({ overlay: { mode: 'info' }, queue: [], bubbleOn: false }).kind, 'none');
+  assert.equal(bubbleYield.restorePlan({ overlay: null, queue: [] }).kind, 'none');
+});
+
+test('main, preload and renderers wire card visibility to main-bubble yielding', () => {
+  // 渲染层上报 -> 主进程转发 -> 桌宠让位/恢复。
+  assert.match(charRailJs, /function overlaySnapshot\(\)/);
+  assert.match(charRailJs, /api\.overlay\(state\)/);
+  assert.match(preloadSource, /overlay: \(state\) => ipcRenderer\.send\('charrail:overlay'/);
+  assert.match(mainSource, /ipcMain\.on\('charrail:overlay'[\s\S]*?setCharRailOverlay\(state\)/);
+  assert.match(mainSource, /function sendPetOverlay\(force = false\) \{[\s\S]*?sendPet\('charrail-overlay'/);
+  assert.match(read('pet.js'), /window\.pet\.on\('charrail-overlay', applyOverlay\)/);
+  assert.match(read('pet.js'), /window\.pet\.send\('pet:bubble'/);
+  assert.match(mainSource, /ipcMain\.on\('pet:bubble'[\s\S]*?petBubbleState = next;[\s\S]*?armPetYieldFallback\(\)/);
+
+  // 卡片期间事件气泡不渲染；主进程把事件气泡 deferred，卡片收起后按顺序补显。
+  assert.match(charRailJs, /if \(!bubble \|\| cardVisible\(\)\) \{/);
+  assert.match(charRailJs, /renderBubble\(\);\s*\n\s*reportOverlay\(\);/);
+  assert.match(mainSource, /if \(charRailOverlay\.cards\) \{[\s\S]*?deferCharRailBubbles\(planned\.active\)/);
+  assert.match(mainSource, /function showNextCharRailDeferredBubble\(delay = 0\)/);
+
+  // 桌宠：通知排队、卡片收起后补显或恢复原模式；极端同显时 CSS 兜底不可见。
+  assert.match(read('pet.js'), /function concealForOverlay\(\)/);
+  assert.match(read('pet.js'), /function resumeFromOverlay\(\)/);
+  assert.match(read('pet.js'), /if \(overlayOpen\) \{ queueNotice\(n, true\); return; \}/);
+  assert.match(read('pet.js'), /if \(overlayOpen\) \{ shownRate = null; return; \}/);
+  assert.match(read('pet.css'), /\.bubble\.yielding \{[^}]*visibility: hidden !important/);
+  assert.match(mainSource, /charrail overlay fallback: hide main bubble/);
+
+  // 悬停卡信息层级压缩：任务标题最多两行，Harness/模型/额度源合并为一行，关键字段仍在；
+  // T-058：宿主与额度源各带一个小徽标，不能只写一个「额度源」。
+  assert.match(charRailCss, /\.tip-task \{[^}]*-webkit-line-clamp: 2/);
+  assert.match(charRailCss, /\.tip-reason \{[^}]*-webkit-line-clamp: 2/);
+  assert.match(charRailJs, /modelLine\(harness, entry\.harnessKind, modelText[\s\S]*?source, entry\.quotaSourceKind\)/);
+  assert.match(charRailJs, /badgeNode\(harnessKindValue === 'exclusive' \? 'official'/);
+  assert.match(charRailJs, /badgeNode\(sourceKind\)/);
+  assert.match(charRailJs, /tipPart\('div', 'tip-task', \[entry\.chip\.id, entry\.chip\.title\]/);
+});
+
+test('rail entries carry harness kind and quota source badge kind', () => {
+  const radar = railRadar([
+    ['working', [railItem({ id: 'T-058', host: 'kimi', character: 'kimi' })]],
+  ], [hostFact({ host: 'kimi', label: 'Kimi Work', character: 'kimi', provider: 'kimi-local', state: 'unknown', headroom: null, percent: null })]);
+  const model = charrail.buildRail({
+    radar, currentHost: 'kimi', now: NOW,
+    sourceKinds: { 'kimi-local': 'harness', 'kimi-api': 'api', relay: 'relay' },
+  });
+  const kimi = model.entries.find((entry) => entry.host === 'kimi');
+  assert.equal(kimi.harnessKind, 'exclusive');
+  assert.equal(kimi.quotaSourceKind, 'official');
+  assert.equal(kimi.quota.sourceKind, 'official');
+
+  const zcodeRadar = railRadar([
+    ['working', [railItem({ id: 'T-059', host: 'zcode', character: 'deepseek' })]],
+  ], [hostFact({ host: 'zcode', label: 'ZCode', character: 'deepseek', provider: 'zhipu', state: 'ok', headroom: 0.7, percent: 70 })]);
+  const zmodel = charrail.buildRail({
+    radar: zcodeRadar, currentHost: 'zcode', now: NOW, sourceKinds: { zhipu: 'harness' },
+  });
+  const zcode = zmodel.entries.find((entry) => entry.host === 'zcode');
+  assert.equal(zcode.harnessKind, 'open');
+  assert.equal(zcode.quotaSourceKind, 'official');
+
+  // 未知/缺失的源不编徽标；没有 sourceKinds 也不误判。
+  radar.hosts[0].quotaSource = 'unknown-src';
+  const unknown = charrail.buildRail({ radar, currentHost: 'kimi', now: NOW });
+  assert.equal(unknown.entries.find((entry) => entry.host === 'kimi').quotaSourceKind, null);
+});
+
+test('quota source badges are static chips in the rail and panel', () => {
+  for (const [name, css] of [['charrail', charRailCss], ['panel', panelCss]]) {
+    for (const kind of ['official', 'api', 'relay']) {
+      assert.match(css, new RegExp('\\.src-badge\\[data-kind="' + kind + '"\\]'), name + ' ' + kind + ' badge style missing');
+    }
+    assert.doesNotMatch(css, /@keyframes\s+src-badge/, name + ' badge must not animate');
+    // 只约束新徽标：页面既有动画不受影响，但徽标规则里不能出现 animation/infinite。
+    const badgeRules = css.match(/\.src-badge[^{]*\{[^}]*\}/g) || [];
+    assert.ok(badgeRules.length >= 3, name + ' badge rules missing');
+    for (const rule of badgeRules) assert.doesNotMatch(rule, /animation|\binfinite\b/, name + ' badge must stay static');
+  }
+  assert.match(charRailJs, /BADGE_LABEL = \{ official: '官方', api: 'API', relay: '中转', open: '通用' \}/);
+  assert.match(charRailJs, /entry\.harnessKind === 'exclusive' \? '仅官方' : '可接 API'/);
+  assert.match(panelJs, /const familyKind = \(family\) =>/);
+  assert.match(panelJs, /const badgeFor = \(p\) => srcBadge\(familyKind\(families\[p\.type\]\)\)/);
+  assert.match(read('pet.js'), /function sourceBadgeText\(family\)/);
+  assert.match(read('pet.js'), /官方额度不可读/);
+  assert.match(read('settings.js'), /data-harness-kind=/);
+  assert.match(read('settings.js'), /class="type src-badge" data-kind="\$\{family\.kind\}"/);
+});
+
+test('current host live route overrides PM radar quota source and harness label', () => {
+  const radar = railRadar([
+    ['working', [railItem({ id: 'T-058', host: 'zcode', character: 'kimi' })]],
+    ['working', [railItem({ id: 'T-058b', host: 'kimi', character: 'kimi' })]],
+  ], [
+    hostFact({
+      host: 'zcode', label: 'Zcode（智谱 GLM）', harnessLabel: 'Zcode（智谱 GLM）', character: 'kimi',
+      provider: 'zhipu', quotaSource: 'zhipu', state: 'unknown', headroom: null, percent: null,
+      note: '', free: false, observedModel: 'deepseek-flash', observedModelLabel: 'DeepSeek',
+    }),
+    hostFact({
+      host: 'kimi', label: 'Kimi', harnessLabel: 'Kimi', character: 'kimi',
+      provider: 'kimi-local', quotaSource: 'kimi-local', state: 'unknown', headroom: null, percent: null,
+      observedModel: 'kimi-k2', observedModelLabel: 'Kimi K2',
+    }),
+  ]);
+  const model = charrail.buildRail({
+    radar, currentHost: 'zcode', now: NOW,
+    sourceKinds: { zhipu: 'harness', 'kimi-api': 'api', 'kimi-local': 'harness' },
+    live: {
+      host: 'zcode', harnessLabel: 'ZCode', modelLabel: 'ZCode · Kimi K3', modelId: 'kimi-k3',
+      providerId: 'kimi-api', sourceLabel: 'Kimi API', sourceKind: 'api',
+      snapshot: { ok: true, balance: 56, currency: 'CNY' }, lowBalance: 5, warnPercent: 90,
+    },
+  });
+  const zcode = model.entries.find((entry) => entry.host === 'zcode');
+  assert.equal(zcode.harnessLabel, 'ZCode', '当前宿主用 registry 身份，不带 PM 的旧模型说明');
+  assert.equal(zcode.observedModelLabel, 'Kimi K3');
+  // 实时模型 label 与 id 必须来自同一份记录：不能拼成「Kimi K3（deepseek-flash）」。
+  assert.equal(zcode.observedModel, 'kimi-k3');
+  assert.equal(zcode.quota.observedModel, 'kimi-k3');
+  assert.doesNotMatch(`${zcode.observedModelLabel}（${zcode.observedModel}）`, /deepseek-flash|DeepSeek/);
+  assert.equal(zcode.quotaSource, 'kimi-api');
+  assert.equal(zcode.quotaSourceLabel, 'Kimi API');
+  assert.equal(zcode.quotaSourceKind, 'api');
+  assert.equal(zcode.quota.source, 'kimi-api');
+  assert.equal(zcode.quota.sourceKind, 'api');
+  assert.equal(zcode.quota.amountLabel, '¥56.00');
+  assert.equal(zcode.quota.state, 'ok');
+  assert.equal(zcode.quota.availability, '', 'matched 源不得再写「未绑定额度源」');
+  assert.doesNotMatch(JSON.stringify(zcode.quota), /未绑定额度源/);
+  assert.doesNotMatch(zcode.harnessLabel, /智谱 GLM/, 'Harness 行不再用 PM 的旧模型说明');
+
+  // 非当前宿主保持 PM radar 的额度源不变。
+  const kimi = model.entries.find((entry) => entry.host === 'kimi');
+  assert.equal(kimi.harnessLabel, 'Kimi');
+  assert.equal(kimi.quotaSource, 'kimi-local');
+  assert.equal(kimi.quotaSourceKind, 'official');
+  assert.equal(kimi.quota.state, 'unknown');
+  assert.equal(kimi.observedModel, 'kimi-k2', '非当前宿主的观察模型不能被 live 覆盖');
+  assert.equal(kimi.observedModelLabel, 'Kimi K2');
+
+  // 同角色合并组的主条目必须是当前宿主，live 信息不能被并到别的 Harness 上。
+  const merged = model.roster.find((entry) => entry.character === 'kimi');
+  assert.equal(merged.host, 'zcode');
+  assert.equal(merged.harnessLabel, 'ZCode');
+  assert.equal(merged.quotaSourceKind, 'api');
+  assert.equal(merged.quota.amountLabel, '¥56.00');
+});
+
+test('live model label without a model id clears the stale radar id instead of mixing', () => {
+  const radar = railRadar([
+    ['working', [railItem({ id: 'T-059', host: 'zcode', character: 'kimi' })]],
+  ], [
+    hostFact({
+      host: 'zcode', label: 'Zcode（智谱 GLM）', harnessLabel: 'Zcode（智谱 GLM）', character: 'kimi',
+      provider: 'zhipu', quotaSource: 'zhipu', state: 'unknown', headroom: null, percent: null,
+      note: '', free: false, observedModel: 'deepseek-flash', observedModelLabel: 'DeepSeek',
+    }),
+  ]);
+  const model = charrail.buildRail({
+    radar, currentHost: 'zcode', now: NOW,
+    sourceKinds: { zhipu: 'harness', 'kimi-api': 'api' },
+    live: {
+      host: 'zcode', harnessLabel: 'ZCode', modelLabel: 'ZCode · Kimi K3',
+      providerId: 'kimi-api', sourceLabel: 'Kimi API', sourceKind: 'api',
+      snapshot: { ok: true, balance: 72.51, currency: 'CNY' }, lowBalance: 5, warnPercent: 90,
+    },
+  });
+  const entry = model.entries.find((item) => item.host === 'zcode');
+  assert.equal(entry.observedModelLabel, 'Kimi K3', 'live label 仍是实时模型名');
+  assert.equal(entry.observedModel, '', '拿不到实时 id 时置空，不能回退雷达旧 id');
+  assert.equal(entry.quota.model, '未知');
+  assert.equal(entry.quota.observedModel, '');
+  assert.doesNotMatch(`${entry.observedModelLabel}（${entry.observedModel}）`, /deepseek-flash/);
+});
+
+test('project lock control and rail source badge stay static and visible', () => {
+  // 面板：来源行旁有锁定按钮，文案与样式使用既有令牌。
+  assert.match(panelHtml, /id="project-lock"/);
+  assert.match(panelHtml, /class="project-lock"/);
+  assert.match(panelCss, /\.project-view \.project-lock/);
+  assert.match(panelCss, /\.project-view \.project-lock\[data-locked="1"\]/);
+  for (const text of ['已锁定当前项目', '跟随最近输入', '锁定当前项目', '解除锁定']) {
+    assert.match(panelJs, new RegExp(text), 'panel source missing ' + text);
+  }
+  assert.match(panelJs, /window\.pet\.invoke\('project:lock'/);
+  // 锁定来源参与 30 秒刷新；同 root 静默跳过，不覆盖锁定。
+  assert.match(panelJs, /projectOrigin\.startsWith\('已锁定'\)/);
+  assert.match(panelJs, /const locked = current\?\.locked === true;/);
+  assert.match(panelJs, /projectOrigin = '已锁定当前项目';/);
+  assert.match(panelJs, /projectSource\.textContent = '已锁定：' \+ nextRoot;/);
+
+  // 值守条模型：缺省 auto，锁定模式写入 projectMode/projectLocked。
+  const auto = charrail.buildRail({ radar: railRadar([], []), now: NOW });
+  assert.equal(auto.projectMode, 'auto');
+  assert.equal(auto.projectLocked, false);
+  const locked = charrail.buildRail({ radar: railRadar([], []), now: NOW, projectMode: 'locked' });
+  assert.equal(locked.projectMode, 'locked');
+  assert.equal(locked.projectLocked, true, '锁定模式必须同时标记 projectLocked');
+  assert.equal(charrail.buildRail({ radar: railRadar([], []), now: NOW, projectLocked: true }).projectLocked, true);
+
+  // 悬停卡来源行：两态都有样式，且不引入动画/infinite。
+  assert.match(charRailCss, /\.project-mode\[data-mode="locked"\]/);
+  assert.match(charRailCss, /\.project-mode\[data-mode="auto"\]/);
+  const modeRules = charRailCss.match(/\.project-mode[^{]*\{[^}]*\}/g) || [];
+  assert.ok(modeRules.length >= 3, 'project-mode 基础与两态样式缺失');
+  for (const rule of modeRules) assert.doesNotMatch(rule, /animation|\binfinite\b/, '项目模式徽标必须静态');
+  assert.doesNotMatch(charRailCss, /@keyframes\s+project-mode/);
+  assert.match(charRailJs, /mode\.className = 'project-mode'/);
+  assert.match(charRailJs, /mode\.dataset\.mode = projectMode/);
+  assert.match(charRailJs, /已锁定/);
+  assert.match(charRailJs, /跟随最近输入/);
+});
+
+/* ================================================================== *
+ * T-071 值守条节点复用 / 头像分档 / 命中测试降耗 / 字号下限
+ *
+ * 本节只追加（D-022）：不改、不重排上面任何既有断言。
+ * 行为断言用 vm 载入真实的 src/renderer/charrail.js + 一套够用的 mock DOM；
+ * 拿不到排版引擎的地方（字号、infinite 动画）退回源码契约断言。
+ * ================================================================== */
+const vm = require('node:vm');
+const portraitTier = require('../src/shared/portrait-tier.js');
+
+class RailText {
+  constructor(data, doc) { this.data = String(data); this.ownerDocument = doc; this.parentNode = null; }
+  get textContent() { return this.data; }
+}
+
+class RailNode {
+  constructor(tag, doc) {
+    this.tagName = String(tag).toUpperCase();
+    this.ownerDocument = doc;
+    this.parentNode = null;
+    this.childNodes = [];
+    this.attrs = {};
+    this.dataset = {};
+    this._class = '';
+    this._src = '';
+    this.hidden = false;
+    this.listeners = {};
+    this.srcWrites = [];
+    this.replaceChildrenCalls = 0;
+    this.offsetWidth = 100;
+    this.offsetHeight = 20;
+    this.offsetLeft = 0;
+    this.style = {
+      props: {},
+      setProperty(key, value) { this.props[key] = value; },
+      getPropertyValue(key) { return this.props[key] || ''; },
+      removeProperty(key) { delete this.props[key]; },
+    };
+  }
+  get className() { return this._class; }
+  set className(value) { this._class = String(value); }
+  get classList() {
+    const self = this;
+    const list = () => self._class.split(/\s+/).filter(Boolean);
+    return {
+      contains: (name) => list().includes(name),
+      add(...names) { const next = list(); for (const n of names) if (!next.includes(n)) next.push(n); self._class = next.join(' '); },
+      remove(...names) { self._class = list().filter((x) => !names.includes(x)).join(' '); },
+      toggle(name, force) {
+        const want = force === undefined ? !list().includes(name) : !!force;
+        if (want) this.add(name); else this.remove(name);
+        return want;
+      },
+    };
+  }
+  get src() { return this._src; }
+  set src(value) { this._src = String(value); this.srcWrites.push(String(value)); }
+  get textContent() {
+    return this.childNodes.map((n) => (n instanceof RailNode ? n.textContent : n.data)).join('');
+  }
+  set textContent(value) {
+    this.childNodes = [];
+    if (value !== '' && value !== null && value !== undefined) this.childNodes.push(new RailText(value, this.ownerDocument));
+  }
+  get children() { return this.childNodes.filter((n) => n instanceof RailNode); }
+  get firstElementChild() { return this.children[0] || null; }
+  get nextElementSibling() {
+    if (!this.parentNode) return null;
+    const siblings = this.parentNode.children;
+    return siblings[siblings.indexOf(this) + 1] || null;
+  }
+  get parentElement() { return this.parentNode instanceof RailNode ? this.parentNode : null; }
+  append(...nodes) { for (const n of nodes) { n.parentNode = this; this.childNodes.push(n); } }
+  appendChild(node) { node.parentNode = this; this.childNodes.push(node); return node; }
+  insertBefore(node, ref) {
+    if (node.parentNode) {
+      const at = node.parentNode.childNodes.indexOf(node);
+      if (at >= 0) node.parentNode.childNodes.splice(at, 1);
+    }
+    node.parentNode = this;
+    if (!ref) { this.childNodes.push(node); return node; }
+    const index = this.childNodes.indexOf(ref);
+    this.childNodes.splice(index < 0 ? this.childNodes.length : index, 0, node);
+    return node;
+  }
+  remove() {
+    if (!this.parentNode) return;
+    const at = this.parentNode.childNodes.indexOf(this);
+    if (at >= 0) this.parentNode.childNodes.splice(at, 1);
+    this.parentNode = null;
+  }
+  replaceChildren(...nodes) {
+    this.replaceChildrenCalls += 1;
+    for (const child of this.childNodes) child.parentNode = null;
+    this.childNodes = [];
+    this.append(...nodes);
+  }
+  contains(other) {
+    let node = other;
+    while (node) { if (node === this) return true; node = node.parentNode; }
+    return false;
+  }
+  setAttribute(name, value) { this.attrs[name] = String(value); }
+  getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null; }
+  removeAttribute(name) { delete this.attrs[name]; }
+  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  emit(type, props = {}) {
+    const event = { type, target: this, stopPropagation() {}, preventDefault() {}, ...props };
+    for (const fn of this.listeners[type] || []) fn(event);
+  }
+  matches(selector) { return railMatches(this, selector); }
+  closest(selector) {
+    let node = this;
+    while (node instanceof RailNode) { if (railMatches(node, selector)) return node; node = node.parentNode; }
+    return null;
+  }
+  querySelectorAll(selector) {
+    const out = [];
+    const visit = (node) => { for (const child of node.children) { if (railMatches(child, selector)) out.push(child); visit(child); } };
+    visit(this);
+    return out;
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  focus() { this.ownerDocument.activeElement = this; }
+}
+
+const railCamel = (name) => name.replace(/^data-/, '').replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+
+function railMatches(el, selector) {
+  if (!(el instanceof RailNode)) return false;
+  for (const part of String(selector).split(',')) {
+    const sel = part.trim();
+    if (!sel || sel.startsWith(':')) continue; // 伪类（:focus-visible）在 mock 里一律不匹配
+    let rest = sel;
+    let ok = true;
+    const tag = /^[a-zA-Z][a-zA-Z0-9]*/.exec(rest);
+    if (tag) {
+      if (el.tagName !== tag[0].toUpperCase()) ok = false;
+      rest = rest.slice(tag[0].length);
+    }
+    const re = /([.#])([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/g;
+    let m;
+    while (ok && (m = re.exec(rest))) {
+      if (m[1] === '#') { if (el.attrs.id !== m[2]) ok = false; continue; }
+      if (m[1] === '.') { if (!el.classList.contains(m[2])) ok = false; continue; }
+      const camel = railCamel(m[3]);
+      const inAttrs = Object.prototype.hasOwnProperty.call(el.attrs, m[3]);
+      const inData = Object.prototype.hasOwnProperty.call(el.dataset, camel);
+      if (!inAttrs && !inData) { ok = false; continue; }
+      if (m[4] !== undefined && (inAttrs ? el.attrs[m[3]] : el.dataset[camel]) !== m[4]) ok = false;
+    }
+    if (ok) return true;
+  }
+  return false;
+}
+
+function railHarness({ dpr = 1 } = {}) {
+  const sent = { resize: [], ignore: [], overlay: [], open: [], preview: [], summon: 0, leave: 0 };
+  const handlers = {};
+  const ids = {};
+  const doc = {
+    activeElement: null,
+    listeners: {},
+    body: null,
+    createElement: (tag) => new RailNode(tag, doc),
+    createTextNode: (text) => new RailText(text, doc),
+    getElementById: (id) => ids[id] || null,
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+    emit(type, props = {}) {
+      const event = { type, stopPropagation() {}, preventDefault() {}, ...props };
+      for (const fn of this.listeners[type] || []) fn(event);
+    },
+    elementFromPoint: () => null,
+  };
+  const outer = new RailNode('div', doc);
+  outer.className = 'bubbles';
+  for (const [id, className, hidden] of [
+    ['rail', 'rail', false], ['row', 'row', false], ['bubbles', '', false],
+    ['host-list', 'list', true], ['tip', 'tip', true],
+  ]) {
+    ids[id] = new RailNode('div', doc);
+    ids[id].className = className;
+    ids[id].hidden = hidden;
+    ids[id].setAttribute('id', id);
+  }
+  outer.append(ids['host-list'], ids.tip, ids.bubbles);
+  ids.rail.append(outer, ids.row);
+  doc.body = new RailNode('body', doc);
+
+  const api = {
+    on: (channel, fn) => { handlers[channel] = fn; return () => {}; },
+    ready: () => {},
+    resize: (size) => sent.resize.push(size),
+    ignoreMouse: (value) => sent.ignore.push(value),
+    open: (target) => sent.open.push(target),
+    overlay: (state) => sent.overlay.push(state),
+    preview: (target) => sent.preview.push(target),
+    focus: () => {},
+    unpin: () => {},
+    summon: () => { sent.summon += 1; },
+    leave: () => { sent.leave += 1; },
+  };
+  const sandbox = {
+    window: {
+      charRail: api,
+      pet: { assetsDir: 'D:/app/assets' },
+      devicePixelRatio: dpr,
+      PortraitTier: portraitTier,
+    },
+    document: doc,
+    console,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+  };
+  vm.runInContext(charRailJs, vm.createContext(sandbox), { filename: 'charrail.js' });
+  return {
+    doc, ids, sent, handlers, row: ids.row, rail: ids.rail, outer,
+    push: (payload) => handlers.data(payload),
+    hosts: () => ids.row.querySelectorAll('.host'),
+  };
+}
+
+const railEntry = (host, over = {}) => ({
+  host, label: host, character: host, state: 'working', stateLabel: '进行中',
+  recentActivity: true, placeholder: false, pendingCount: 0, blockedCount: 0, extra: 0,
+  chip: null, external: false, externalTitle: '', tickets: [],
+  quota: { state: 'ok', percent: 40, free: false },
+  ...over,
+});
+
+const railPayload = (over = {}) => {
+  const entries = [railEntry('codex'), railEntry('zcode')];
+  return {
+    mode: 'always', side: 'right', currentCharacter: 'codex',
+    entries,
+    collapsed: entries.map((entry) => ({ ...entry })),
+    expanded: entries.map((entry) => ({ ...entry })),
+    roster: [], relevant: [], relevantMore: 0, rosterMore: 0,
+    more: { collapsed: 0 },
+    bubbles: [],
+    project: { name: 'ai-pet' },
+    projectMode: 'auto',
+    characterImages: {
+      codex: 'D:/app/assets/characters/codex.png',
+      zcode: 'D:/app/assets/characters/zcode.png',
+    },
+    ...over,
+  };
+};
+
+test('T-071 相同数据推送两次：host 节点与 <img> 身份不变，不整表重建，src 不重复赋值', () => {
+  const h = railHarness();
+  h.push(railPayload());
+  const hosts = h.hosts();
+  assert.equal(hosts.length, 2, '首次渲染建出两个 host');
+  const imgs = hosts.map((node) => node.parts.img);
+  assert.deepEqual(imgs.map((img) => img.srcWrites.length), [1, 1], '首次渲染每张头像只赋一次 src');
+  const rebuildsAfterFirst = h.row.replaceChildrenCalls;
+
+  // 30 秒轮询：主进程推来完全相同的数据。
+  h.push(railPayload());
+  const after = h.hosts();
+  assert.equal(after.length, 2, '节点数量不变');
+  for (let i = 0; i < hosts.length; i += 1) {
+    assert.strictEqual(after[i], hosts[i], '第 ' + i + ' 个 host 节点身份不变');
+    assert.strictEqual(after[i].parts.img, imgs[i], '第 ' + i + ' 个 <img> 元素身份不变');
+  }
+  assert.deepEqual(imgs.map((img) => img.srcWrites.length), [1, 1], 'src 未变时不再重新赋值');
+  assert.equal(h.row.replaceChildrenCalls, rebuildsAfterFirst, '第二次推送没有 row.replaceChildren() 整表重建');
+});
+
+test('T-071 只补丁真正变化的字段：状态类名 / 角标 / 额度条就地更新，节点与 <img> 身份不变', () => {
+  const h = railHarness();
+  h.push(railPayload());
+  const hosts = h.hosts();
+  const img = hosts[0].parts.img;
+  const srcWrites = img.srcWrites.length;
+
+  const next = railPayload();
+  const patched = { ...next.collapsed[0], state: 'blocked', stateLabel: '卡住', pendingCount: 3, quota: { state: 'low', percent: 10 } };
+  next.entries[0] = patched;
+  next.collapsed[0] = patched;
+  next.expanded[0] = patched;
+  h.push(next);
+
+  const after = h.hosts();
+  assert.strictEqual(after[0], hosts[0], 'host 节点身份不变');
+  assert.strictEqual(after[0].parts.img, img, '<img> 元素身份不变');
+  assert.equal(after[0].dataset.state, 'blocked', '状态类名就地更新');
+  assert.equal(after[0].parts.badge.textContent, '3', '角标就地更新');
+  assert.equal(after[0].parts.badge.hidden, false, '角标可见');
+  assert.equal(after[0].parts.fill.style.width, '10%', '额度条就地更新');
+  assert.equal(after[0].getAttribute('aria-label'), 'codex · 卡住', '无障碍标签跟着状态走');
+  assert.equal(img.srcWrites.length, srcWrites, '头像 src 没变就不重新赋值');
+  // 另一个没变的条目完全没被写。
+  assert.equal(after[1].parts.badge.hidden, true);
+});
+
+test('T-071 条目真正增删时才增删节点，+N 控件同样复用', () => {
+  const h = railHarness();
+  const payload = railPayload();
+  payload.more = { collapsed: 4 };
+  h.push(payload);
+  const hosts = h.hosts();
+  const more = h.row.querySelector('.more');
+  assert.ok(more, 'more 控件存在');
+  assert.equal(more.getAttribute('aria-label'), '展开其余 4 个角色');
+
+  // 多一个宿主：只新增一个节点，原有两个与 more 控件身份不变。
+  const grown = railPayload();
+  grown.more = { collapsed: 4 };
+  grown.entries.push(railEntry('claude'));
+  grown.collapsed.push(railEntry('claude'));
+  grown.expanded.push(railEntry('claude'));
+  h.push(grown);
+  const after = h.hosts();
+  assert.equal(after.length, 3, '新增一个 host');
+  assert.strictEqual(after[0], hosts[0], '原有 host 身份不变');
+  assert.strictEqual(after[1], hosts[1], '原有 host 身份不变');
+  assert.strictEqual(h.row.querySelector('.more'), more, 'more 控件身份不变');
+
+  // 少一个宿主：只摘掉一个节点。
+  h.push(payload);
+  const shrunk = h.hosts();
+  assert.equal(shrunk.length, 2, '移除一个 host');
+  assert.strictEqual(shrunk[0], hosts[0], '剩下的 host 身份不变');
+  assert.strictEqual(h.row.querySelector('.more'), more, 'more 控件身份不变');
+});
+
+test('T-071 值守条头像走 128 档分档图，自定义用户图原样保留', () => {
+  const h = railHarness({ dpr: 2 });
+  h.push(railPayload());
+  const hosts = h.hosts();
+  assert.equal(hosts[0].parts.img.src, 'file:///D:/app/assets/characters/tiers/codex@128.webp');
+  assert.equal(hosts[1].parts.img.src, 'file:///D:/app/assets/characters/tiers/zcode@128.webp');
+  // 44px @2x = 88 → 128 档；分档图排前、原图留在队尾做解码失败回退。
+  // 先展开成本 realm 的数组：vm 里建出来的数组原型不同，strict deepEqual 会挑这个。
+  assert.deepEqual([...hosts[0].face.faces], [
+    'file:///D:/app/assets/characters/tiers/codex@128.webp',
+    'file:///D:/app/assets/characters/codex.png',
+  ]);
+  // 召唤态 40px @2x = 80 仍然是 128 档。
+  const compact = railHarness({ dpr: 2 });
+  compact.push(railPayload({ mode: 'summon', relevant: [railEntry('codex')], roster: [railEntry('codex')] }));
+  assert.equal(compact.hosts()[0].parts.img.src, 'file:///D:/app/assets/characters/tiers/codex@128.webp');
+
+  // 自定义用户头像：解析器对非内置路径原样返回。
+  const custom = railPayload();
+  custom.characterImages.codex = 'C:/custom/mine.png';
+  const h2 = railHarness({ dpr: 2 });
+  h2.push(custom);
+  assert.equal(h2.hosts()[0].parts.img.src, 'file:///C:/custom/mine.png');
+  // 解析器本身只对包内 .png 换档，档位目录里已存在的产物不再二次替换。
+  assert.equal(portraitTier.pickTier(44 * 2), 128);
+  assert.equal(
+    portraitTier.portraitTierUrl({ file: 'D:/app/assets/characters/tiers/codex@128.webp', displayPx: 44, dpr: 2 }),
+    'D:/app/assets/characters/tiers/codex@128.webp');
+});
+
+test('T-071 不再预解码原图，也不再有「先显示首字母、等 load 再换图」的闪动路径', () => {
+  const h = railHarness();
+  h.push(railPayload());
+  const hosts = h.hosts();
+  // 节点一建出来 <img> 就可见，没有 data-mono。
+  assert.equal(hosts[0].dataset.mono, undefined, '不再预先设 data-mono=1');
+  assert.equal(hosts[0].parts.img.hidden, false, '图片立即可见');
+  // 预解码原图的新 Image() 预热已经拿掉。
+  assert.doesNotMatch(charRailJs, /new Image\(\)/);
+  // 解码失败仍然要能退回下一候选，全部失败才落回首字母。
+  const img = hosts[0].parts.img;
+  img.emit('error');
+  assert.equal(img.src, 'file:///D:/app/assets/characters/codex.png', '第一候选失败后退回原图');
+  img.emit('error');
+  assert.equal(img.hidden, true, '全部候选失败后隐藏图片');
+  assert.equal(hosts[0].dataset.mono, '1', '全部候选失败后显示首字母');
+  assert.equal(hosts[0].parts.mono.textContent, 'c');
+});
+
+test('T-071 值守条没有低于 --font-size-2xs 的写死字号', () => {
+  const floor = Number(/--font-size-2xs:\s*(\d+)px/.exec(tokens)[1]);
+  assert.equal(floor, 10, '--font-size-2xs 令牌值');
+  const sizes = [...charRailCss.matchAll(/font-size:\s*([^;]+);/g)].map((m) => m[1].trim());
+  assert.ok(sizes.length > 0, 'charrail.html 里应当有 font-size 声明');
+  for (const size of sizes) {
+    const px = /^(\d+(?:\.\d+)?)px$/.exec(size);
+    if (!px) {
+      assert.match(size, /var\(--font-size-/, '字号必须走令牌：' + size);
+      continue;
+    }
+    assert.ok(Number(px[1]) >= floor, '写死字号低于 --font-size-2xs：' + size);
+  }
+  // 提到 10px 之后 chip / title / qtext 仍然不换行、不溢出：靠 nowrap + ellipsis 收长文案。
+  for (const selector of ['.chip', '.title', '.qtext']) {
+    const rule = new RegExp('\\' + selector + ' \\{[^}]*\\}').exec(charRailCss);
+    assert.ok(rule, selector + ' 规则缺失');
+    assert.match(rule[0], /white-space: nowrap/, selector + ' 不得换行');
+  }
+  for (const selector of ['.chip', '.title']) {
+    const rule = new RegExp('\\' + selector + ' \\{[^}]*\\}').exec(charRailCss);
+    assert.match(rule[0], /overflow: hidden/, selector + ' 不得溢出容器');
+    assert.match(rule[0], /text-overflow: ellipsis/, selector + ' 长文案用省略号收尾');
+  }
+  // host 宽度没被放宽：6 个头像 + 4px 间隙 + 「+N」48px + 12px padding 必须落在 rail 468px 上限里。
+  const hostWidth = Number(/\.host \{[^}]*width:\s*(\d+)px/.exec(charRailCss)[1]);
+  assert.ok(hostWidth * 6 + 4 * 5 + 48 + 12 <= 468, '加宽 host 会撑破 rail 的 max-width');
+});
+
+test('T-071 不回退 T-056：四态仍然静态，没有 infinite 动画，也没有新增常驻定时器', () => {
+  assert.doesNotMatch(charRailCss, /\binfinite\b/, '不得把 infinite 动画加回来');
+  assert.doesNotMatch(charRailJs, /\binfinite\b/, '渲染层不得出现 infinite');
+  // 四态颜色语义与角标不变。
+  assert.match(charRailCss, /\.host\[data-state="working"\] \.ring \{[^}]*border-color: var\(--color-ok\);/);
+  assert.match(charRailCss, /\.host\[data-state="confirm"\] \.ring \{[^}]*border-color: var\(--color-warn\);/);
+  assert.match(charRailCss, /\.host\[data-state="blocked"\] \.ring \{[^}]*border-color: var\(--color-danger\);/);
+  assert.match(charRailCss, /\.host\[data-state="idle"\]\[data-recent="true"\] \.ring \{ border-color: var\(--color-ok\); \}/);
+  assert.match(charRailCss, /\.badge \{[^}]*background: var\(--color-danger\)/);
+  assert.match(charRailCss, /\.host\[data-state="confirm"\] \.badge \{ background: var\(--color-warn\); \}/);
+  assert.match(charRailCss, /\.host\[data-state="blocked"\] \.face, \.host\[data-state="blocked"\] \.mono \{ filter: grayscale/);
+  // 不新增常驻定时器、不引入 rAF（隐藏窗口里 rAF 不跑，值守条必须同步回报尺寸）。
+  assert.doesNotMatch(charRailJs, /setInterval\(/);
+  assert.doesNotMatch(charRailJs, /requestAnimationFrame\(/);
+  // 值守条仍然链接 tokens.css，档位解析器排在 charrail.js 之前。
+  assert.match(charRailHtml, /<script src="\.\.\/shared\/portrait-tier\.js"><\/script>\s*<script src="charrail\.js"><\/script>/);
+});
+
+test('T-071 命中测试降耗：mousemove 只认 event.target，结论与逐 move 的 elementFromPoint 判定一致', () => {
+  const h = railHarness();
+  h.push(railPayload());
+  const hosts = h.hosts();
+  const tip = h.ids.tip;
+  const background = h.doc.body;
+  // 一套固定布局：后写的盖在先写的上面（与真实浏览器一致）。
+  const boxes = [
+    [hosts[0], { x: 0, y: 60, w: 64, h: 74 }],
+    [hosts[1], { x: 68, y: 60, w: 64, h: 74 }],
+    [tip, { x: 0, y: 0, w: 180, h: 52 }],
+  ];
+  const at = (x, y) => {
+    let best = null;
+    for (const [node, r] of boxes) {
+      if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) best = node;
+    }
+    return best || background;
+  };
+  // 改动前的判定公式：每个 move 都先 elementFromPoint，再在结果上 closest。
+  const legacy = (target) => ({
+    overTip: !!(target && target.closest('#tip')),
+    key: target?.closest('[data-tip-key]')?.dataset.tipKey || '',
+    hit: !!(target && target.closest('.host, .bubble, .more, .list, .tip')),
+  });
+  const points = [
+    [10, 70], [80, 70], [200, 70], [10, 10], [150, 5], [0, 59],
+    [63, 133], [64, 70], [130, 100], [300, 300], [10, 70], [10, 10],
+  ];
+  const expected = [];
+  let last = null;
+  for (const [x, y] of points) {
+    const { hit } = legacy(at(x, y));
+    if (hit !== last) { expected.push(!hit); last = hit; }
+  }
+  assert.ok(expected.length >= 3, '坐标序列必须真的跨越命中边界');
+
+  // 渲染端：elementFromPoint 换成会给出相反答案的诱饵，证明热路径不再调它。
+  h.doc.elementFromPoint = () => hosts[1];
+  h.sent.ignore.length = 0;
+  for (const [x, y] of points) h.doc.emit('mousemove', { target: at(x, y), clientX: x, clientY: y });
+  assert.deepEqual(h.sent.ignore, expected, 'ignoreMouse 序列与改动前逐点一致');
+  // 诱饵若被采用，判定会一直是「命中」，序列只会有一条 false。
+  const decoy = [];
+  let decoyLast = null;
+  for (let i = 0; i < points.length; i += 1) {
+    const { hit } = legacy(hosts[1]);
+    if (hit !== decoyLast) { decoy.push(!hit); decoyLast = hit; }
+  }
+  assert.notDeepEqual(h.sent.ignore, decoy, '判定不得再依赖 elementFromPoint');
+  // ignoreMouse 只在结果变化时发：同一个坐标反复移动不再重复发。
+  const settled = h.sent.ignore.length;
+  for (let i = 0; i < 20; i += 1) h.doc.emit('mousemove', { target: at(10, 70), clientX: 10, clientY: 70 });
+  assert.equal(h.sent.ignore.length, settled, '结果没变就不重复发 ignoreMouse');
+  // event.target 不是 Element 时（脚本直接 document.dispatchEvent 的自造事件）仍然有兜底：
+  // document 没有 closest，缺了这一层会抛错并把整条命中链静默吞掉。
+  assert.match(charRailJs, /typeof event\.target\.closest === 'function'/);
+  assert.match(charRailJs, /: document\.elementFromPoint\(event\.clientX, event\.clientY\);/);
+  // 兜底真的生效：target 是 document（没有 closest）时退回 elementFromPoint。
+  h.doc.elementFromPoint = () => background;
+  const before = h.sent.ignore.length;
+  h.doc.emit('mousemove', { target: h.doc, clientX: 10, clientY: 70 });
+  assert.equal(h.sent.ignore.length, before + 1, 'target 不是 Element 时退回 elementFromPoint');
+  assert.equal(h.sent.ignore.at(-1), true, '兜底按 elementFromPoint 的结果判定：空白处不命中');
+});

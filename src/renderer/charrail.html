@@ -57,7 +57,7 @@
   /* T-058：宿主/额度源徽标。静态小圆角 chip，不跑动画；颜色全部来自令牌。 */
   .src-badge {
     display: inline-block; margin: 0 1px; padding: 0 4px; border-radius: var(--radius-pill);
-    font-size: 9px; line-height: 12px; font-weight: 700; white-space: nowrap;
+    font-size: var(--font-size-2xs); line-height: 13px; font-weight: 700; white-space: nowrap;
     background: var(--panel-idle-soft); color: var(--panel-idle-ink);
   }
   .src-badge[data-kind="official"] { background: var(--panel-ok-soft); color: var(--panel-ok-ink); }
@@ -179,20 +179,23 @@
     font-size: var(--font-size-2xs); line-height: 15px; font-weight: 700;
   }
   .free {
-    position: absolute; top: -2px; left: -6px; height: 14px; padding: 0 3px;
+    position: absolute; top: -2px; left: -6px; height: 15px; padding: 0 3px;
     border-radius: var(--radius-pill); background: var(--panel-ok-soft); color: var(--panel-ok-ink);
-    font-size: 9px; line-height: 14px; font-weight: 600;
+    font-size: var(--font-size-2xs); line-height: 15px; font-weight: 600; white-space: nowrap;
   }
-  .chip { width: 100%; font-size: 9px; line-height: 11px; color: var(--panel-accent-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* T-071：字号下限提到 --font-size-2xs（10px），100% DPI 下才读得出。
+     host 宽度保持 64px：6 个头像 + 4px 间隙 + 「+N」+ 12px padding 正好落在 rail 的 468px 上限里，
+     加宽会溢出；所以靠 nowrap + ellipsis 收长文案，主信息（工单号 / 状态）不被挤掉。 */
+  .chip { width: 100%; font-size: var(--font-size-2xs); line-height: 12px; color: var(--panel-accent-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chip b { color: var(--panel-ink-strong); font-weight: 700; }
-  .title { width: 100%; font-size: 9px; line-height: 11px; color: var(--panel-ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title { width: 100%; font-size: var(--font-size-2xs); line-height: 12px; color: var(--panel-ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .quota { width: 56px; height: 4px; margin-top: 1px; border-radius: var(--radius-pill); background: var(--panel-line); overflow: hidden; }
   .quota i { display: block; height: 100%; border-radius: inherit; background: var(--quota-tone, var(--color-hint)); }
   .quota[data-quota="ok"] { --quota-tone: var(--color-ok); }
   .quota[data-quota="low"] { --quota-tone: var(--color-warn); }
   .quota[data-quota="exhausted"] { --quota-tone: var(--color-danger); }
   .quota[data-quota="unknown"] { --quota-tone: var(--color-hint); }
-  .qtext { font-size: 8px; line-height: 10px; color: var(--panel-ink-faint); white-space: nowrap; }
+  .qtext { font-size: var(--font-size-2xs); line-height: 12px; color: var(--panel-ink-faint); white-space: nowrap; }
   .more {
     box-sizing: border-box; width: 48px; height: 50px; padding: 0; flex: none; align-self: center;
     display: grid; place-items: center; border: 0; border-radius: var(--radius-md);
@@ -283,6 +286,7 @@
   <div id="row" class="row"></div>
 </div>
 <script src="../shared/bubble-yield.js"></script>
+<script src="../shared/portrait-tier.js"></script>
 <script src="charrail.js"></script>
 </body>
 </html>

@@ -336,13 +336,14 @@ async function verifyOverflow(win, dbg) {
     assert.deepEqual([open.width, open.height], [closed.width, closed.height], '展开不改变按钮的命中尺寸');
     arrows[side] = { open: open.arrow, closed: closed.arrow };
     if (side === 'right') {
-      // 花名册里的 HY 必须从真实资源成功解码。
+      // 花名册里的 HY 必须从真实资源成功解码。T-071 之后头像走 128 档分档图，
+      // 所以这里断言的是 tiers/hy@128.webp，而不是原图 assets/characters/hy.png。
       const hyLoaded = await win.webContents.executeJavaScript(`(() => {
         const host = document.querySelector('.host[data-character="hy"]');
         const img = host?.querySelector('.face');
         return !!img && img.complete && img.naturalWidth > 0 && host.dataset.mono !== '1';
       })()`);
-      assert.ok(hyLoaded, '花名册中 HY 能加载 assets/characters/hy.png');
+      assert.ok(hyLoaded, '花名册中 HY 能加载 assets/characters/tiers/hy@128.webp');
       await screenshot('expanded');
     }
     await pushRoster(side, 100);
