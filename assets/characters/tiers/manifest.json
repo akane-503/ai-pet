@@ -437,22 +437,22 @@
     }
   },
   "mistral.png": {
-    "srcBytes": 2529670,
+    "srcBytes": 1785013,
     "tiers": {
       "128": {
-        "bytes": 13970,
+        "bytes": 11528,
         "file": "mistral@128.webp",
         "h": 128,
         "w": 128
       },
       "256": {
-        "bytes": 41562,
+        "bytes": 28340,
         "file": "mistral@256.webp",
         "h": 256,
         "w": 256
       },
       "512": {
-        "bytes": 112664,
+        "bytes": 71120,
         "file": "mistral@512.webp",
         "h": 512,
         "w": 512
