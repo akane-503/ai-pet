@@ -2159,44 +2159,48 @@ function buildMenuTemplate() {
   }
   // 菜单可能被单独抽出来在无 Electron 的环境里测试；没有角标状态就不占行。
   const pulse = typeof teamPulse === 'object' && teamPulse ? teamPulse : { total: 0 };
-  return [
-    ...(canUsePm() && pulse.total ? [
-      { id: 'team-confirm', label: '📊 ' + pulse.label, click: () => openProjectPanel() },
-      { type: 'separator' },
-    ] : []),
-    ...(quotaUnread ? [
-      { id: 'quota-reminder', label: `⚠️ 额度提醒（${quotaUnread}）`, click: () => openSettings('providers') },
-      { type: 'separator' },
-    ] : []),
-    ...toolItems,
+  // 外观与开关共 10 行原样收进一个子菜单（顺序不变），托盘顶层只占一行；这些项在设置页「外观」tab 里都有
+  const appearanceItems = [
+    { id: 'character', label: '🎭 角色', submenu: charItems },
+    { id: 'scale', label: '📐 大小', submenu: [0.7, 0.85, 1, 1.2, 1.5, 1.8, 2.2].map((s) => ({ label: `${Math.round(s * 100)}%`, type: 'radio', checked: Math.abs(ap.scale - s) < 0.01, click: () => setAppearance({ scale: s }) })) },
+    { id: 'sound', label: '🔊 音效', submenu: [['off', '关'], ['duck', '小黄鸭'], ['fx1', '音效1']].map(([v, l]) => ({ label: l, type: 'radio', checked: ap.sound === v, click: () => setAppearance({ sound: v }) })) },
+    { id: 'peak-mode', label: '⚡ 峰谷文案', submenu: [['default', '默认'], ['liang', '梁文峰谷'], ['strong', '!?强强?!'], ['off', '关闭']].map(([v, l]) => ({ label: l, type: 'radio', checked: ap.peakMode === v, click: () => setAppearance({ peakMode: v }) })) },
     { type: 'separator' },
-    { label: '🔄 刷新额度', click: () => refreshAll({ force: true, reason: 'menu' }) },
-    { label: '💬 显示气泡', click: () => sendPet('cmd', { name: 'bubble' }) },
-    { label: '🎲 随便说句话', click: () => sendPet('cmd', { name: 'random' }) },
-    { id: 'headpat', label: '✋ 摸摸头', click: () => sendPet('cmd', { name: 'headpat' }) },
-    { id: 'notifications', label: `📨 消息记录${unread ? `（${unread} 条未读）` : ''}`, click: () => openSettings('notifications') },
-    { type: 'separator' },
-    { label: '🎭 角色', submenu: charItems },
-    { label: '📐 大小', submenu: [0.7, 0.85, 1, 1.2, 1.5, 1.8, 2.2].map((s) => ({ label: `${Math.round(s * 100)}%`, type: 'radio', checked: Math.abs(ap.scale - s) < 0.01, click: () => setAppearance({ scale: s }) })) },
-    { label: '🔊 音效', submenu: [['off', '关'], ['duck', '小黄鸭'], ['fx1', '音效1']].map(([v, l]) => ({ label: l, type: 'radio', checked: ap.sound === v, click: () => setAppearance({ sound: v }) })) },
-    { label: '⚡ 峰谷文案', submenu: [['default', '默认'], ['liang', '梁文峰谷'], ['strong', '!?强强?!'], ['off', '关闭']].map(([v, l]) => ({ label: l, type: 'radio', checked: ap.peakMode === v, click: () => setAppearance({ peakMode: v }) })) },
-    { type: 'separator' },
-    { label: '启用气泡', type: 'checkbox', checked: !!ap.bubbleOn, click: (m) => setAppearance({ bubbleOn: m.checked }) },
-    { label: '随机台词', type: 'checkbox', checked: !!ap.quipsOn, click: (m) => setAppearance({ quipsOn: m.checked }) },
-    { label: '始终置顶', type: 'checkbox', checked: !!ap.alwaysOnTop, click: (m) => setAppearance({ alwaysOnTop: m.checked }) },
-    { label: '吸附屏幕边缘', type: 'checkbox', checked: !!ap.snapScreen, click: (m) => setAppearance({ snapScreen: m.checked }) },
-    { label: '吸附到窗口', type: 'checkbox', checked: !!ap.snapWindows, enabled: winsnap.available(), click: (m) => setAppearance({ snapWindows: m.checked }) },
-    { label: '开机自启', type: 'checkbox', checked: !!config.data.autostart, click: (m) => setAutostart(m.checked) },
-    { type: 'separator' },
-    // 项目相关入口收进一个子菜单：托盘和右键都只占一行，两个页面按固定顺序排列
-    ...(canUsePm() ? [{ label: '📊 项目', submenu: [
-      { label: '项目进度…', click: () => openProjectPanel() },
-      { label: '模块进度…', click: () => openModuleTree() },
-    ] }] : []),
-    { label: '⚙️ 设置…', click: () => openSettings('tools') },
-    { label: petWin && petWin.isVisible() ? '隐藏桌宠' : '显示桌宠', click: () => { if (petWin) setPetVisible(!petWin.isVisible()); } },
-    { label: '退出', click: () => { quitting = true; app.quit(); } },
+    { id: 'bubble-on', label: '启用气泡', type: 'checkbox', checked: !!ap.bubbleOn, click: (m) => setAppearance({ bubbleOn: m.checked }) },
+    { id: 'quips-on', label: '随机台词', type: 'checkbox', checked: !!ap.quipsOn, click: (m) => setAppearance({ quipsOn: m.checked }) },
+    { id: 'always-on-top', label: '始终置顶', type: 'checkbox', checked: !!ap.alwaysOnTop, click: (m) => setAppearance({ alwaysOnTop: m.checked }) },
+    { id: 'snap-screen', label: '吸附屏幕边缘', type: 'checkbox', checked: !!ap.snapScreen, click: (m) => setAppearance({ snapScreen: m.checked }) },
+    { id: 'snap-windows', label: '吸附到窗口', type: 'checkbox', checked: !!ap.snapWindows, enabled: winsnap.available(), click: (m) => setAppearance({ snapWindows: m.checked }) },
+    { id: 'autostart', label: '开机自启', type: 'checkbox', checked: !!config.data.autostart, click: (m) => setAutostart(m.checked) },
   ];
+  // 分组交给 joinMenuGroups 拼装：空组不占位，分隔线只出现在相邻两个非空组之间
+  return joinMenuGroups([
+    canUsePm() && pulse.total ? [
+      { id: 'team-confirm', label: '📊 ' + pulse.label, click: () => openProjectPanel() },
+    ] : [],
+    quotaUnread ? [
+      { id: 'quota-reminder', label: `⚠️ 额度提醒（${quotaUnread}）`, click: () => openSettings('providers') },
+    ] : [],
+    toolItems,
+    [
+      { label: '🔄 刷新额度', click: () => refreshAll({ force: true, reason: 'menu' }) },
+      { label: '💬 显示气泡', click: () => sendPet('cmd', { name: 'bubble' }) },
+      { label: '🎲 随便说句话', click: () => sendPet('cmd', { name: 'random' }) },
+      { id: 'headpat', label: '✋ 摸摸头', click: () => sendPet('cmd', { name: 'headpat' }) },
+      { id: 'notifications', label: `📨 消息记录${unread ? `（${unread} 条未读）` : ''}`, click: () => openSettings('notifications') },
+    ],
+    [{ id: 'appearance', label: '外观与开关', submenu: appearanceItems }],
+    [
+      // 项目相关入口收进一个子菜单：托盘和右键都只占一行，两个页面按固定顺序排列
+      ...(canUsePm() ? [{ id: 'project-menu', label: '📊 项目', submenu: [
+        { label: '项目进度…', click: () => openProjectPanel() },
+        { label: '模块进度…', click: () => openModuleTree() },
+      ] }] : []),
+      { id: 'settings', label: '⚙️ 设置…', click: () => openSettings('tools') },
+      { label: petWin && petWin.isVisible() ? '隐藏桌宠' : '显示桌宠', click: () => { if (petWin) setPetVisible(!petWin.isVisible()); } },
+      { label: '退出', click: () => { quitting = true; app.quit(); } },
+    ],
+  ]);
 }
 // 内置角色按 menuAvailable 过滤（同 launchTargets 的判定与 30s 缓存口径，tools:refresh 时失效），
 // 用户自加的动态角色原样保留——存在性以设置页的启动入口为准，未配置启动的动态角色不凭空隐藏。
@@ -2222,33 +2226,44 @@ function menuCharacters() {
   }
   return chars;
 }
-// 宠物右键只放快捷动作；外观 / 开关在右上角面板，完整列表留给托盘
+// 宠物右键只放快捷动作；外观 / 开关在右上角面板，完整列表留给托盘。
+// 交接 / 项目能力关掉时也走同一套挑选（只剩摸头、消息、设置、隐藏桌宠），不再把整张托盘菜单端出来
 function petMenuTemplate() {
   const all = buildMenuTemplate();
-  if (!canUseHandoff() && !canUsePm()) return all;
   const job = canUseHandoff() ? handoffJob : null;
   const parked = canUseHandoff() && !job && lastHandoffJob && lastHandoffJob.canMarkReturned && !lastHandoffJob.returned && !lastHandoffJob.closed ? lastHandoffJob : null;
   const pick = (id) => all.find((m) => m.id === id);
   const launchOthers = pick('launch-others'), handoffEntry = pick('handoff');
-  return [
-    ...(job && job.text ? [
+  return joinMenuGroups([
+    job && job.text ? [
       { label: '📋 复制交接指令', click: () => handoffAction({ action: 'copy', id: job.id }) },
       ...(job.canMarkReturned ? [{ label: '✅ 已交回', click: () => handoffAction({ action: 'mark-returned', id: job.id }) }] : []),
       { label: '收起交接提示', click: () => handoffAction({ action: 'close', id: job.id }) },
       { label: '⏹ 取消交接', click: () => handoffAction({ action: 'cancel', id: job.id }) },
-      { type: 'separator' },
-    ] : []),
-    ...(parked ? [
+    ] : [],
+    parked ? [
       { label: '✅ 已交回', click: () => handoffAction({ action: 'mark-returned', id: parked.id }) },
-      { type: 'separator' },
-    ] : []),
-    ...(launchOthers ? [launchOthers] : []),
-    ...(typeof currentHandoffSource === 'function' && currentHandoffSource() && handoffEntry ? [handoffEntry] : []),
-    { type: 'separator' },
-    ...['headpat', 'notifications'].map(pick).filter(Boolean), // 摸头 / 消息
-    ...all.filter((m) => m.label === '📊 项目' || m.label === '⚙️ 设置…'),
-    { label: '隐藏桌宠（托盘图标可唤回）', click: () => setPetVisible(false) },
-  ];
+    ] : [],
+    [
+      ...(launchOthers ? [launchOthers] : []),
+      ...(typeof currentHandoffSource === 'function' && currentHandoffSource() && handoffEntry ? [handoffEntry] : []),
+    ],
+    [
+      ...['headpat', 'notifications'].map(pick).filter(Boolean), // 摸头 / 消息
+      ...[pick('project-menu'), pick('settings')].filter(Boolean), // 项目 / 设置：按 id 挑，改 label 不会丢行
+      { label: '隐藏桌宠（托盘图标可唤回）', click: () => setPetVisible(false) },
+    ],
+  ]);
+}
+// 菜单分组之间才插分隔线：空组不占位，所以首元素不会是分隔线，也不会连着出两条
+function joinMenuGroups(groups) {
+  const out = [];
+  for (const items of groups) {
+    if (!items.length) continue;
+    if (out.length) out.push({ type: 'separator' });
+    out.push(...items);
+  }
+  return out;
 }
 function updateTrayMenu() {
   if (!tray) return;

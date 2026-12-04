@@ -2273,7 +2273,7 @@ test('ZCode uses the live task index, and ignores archived chats and hidden user
 test('pet right-click drops the redundant launch item: double-click already opens the tool', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const ctx = vm.createContext({ ...capabilityStubs(true),
-    buildMenuTemplate: () => [{ id: 'launch-current', label: '🚀 打开 Codex' }, { id: 'launch-others', label: '🚀 打开其他…' }, { id: 'handoff', label: '🔁 转接到其他工具…' }, { id: 'headpat', label: '✋ 摸摸头' }, { id: 'notifications', label: '📨 消息记录' }, { label: '📊 项目', submenu: [] }, { label: '⚙️ 设置…' }],
+    buildMenuTemplate: () => [{ id: 'launch-current', label: '🚀 打开 Codex' }, { id: 'launch-others', label: '🚀 打开其他…' }, { id: 'handoff', label: '🔁 转接到其他工具…' }, { id: 'headpat', label: '✋ 摸摸头' }, { id: 'notifications', label: '📨 消息记录' }, { id: 'project-menu', label: '📊 项目', submenu: [] }, { id: 'settings', label: '⚙️ 设置…' }],
     handoffJob: null, lastHandoffJob: null, petWin: null,
     handoffAction: () => {}, sendPet: () => {}, launchCurrent: () => {},
   });
@@ -2335,14 +2335,14 @@ test('tray and right-click menus only list tools that exist locally, three dead 
   assert.equal(trayAbsent.some((m) => m.label === '🚀 打开其他…'), false, '没有可确认入口时不留空的「打开其他」子菜单');
   assert.equal(trayAbsent.some((m) => m.label === '🔁 转接到其他工具…'), false, '没有可转接的工具时不挂「转接」入口');
   assert.equal(petAbsent.some((m) => String(m.label || '').startsWith('🚀') || m.label === '🔁 转接到其他工具…'), false, '右键同样不出现死入口');
-  // 改前：三个入口无条件占行，托盘顶层 26 行（22 功能项 + 4 分隔线）；改后本机没有工具时 23 行（19 功能项）。
-  assert.equal(trayAbsent.length, 23, '工具全缺失时托盘顶层行数（改前同场景为 26）');
-  assert.equal(rows(trayAbsent), 19, '工具全缺失时托盘功能项数（改前同场景为 22）');
-  assert.equal(petAbsent.length, 6, '工具全缺失时右键 6 行（改前同场景为 7：空的「打开其他」占一行）');
+  // 最早三个入口无条件占行，托盘顶层 26 行（22 功能项 + 4 分隔线）；入口按存在性挂载后 23 行（19 功能项）；外观与开关收进子菜单后 12 行（10 功能项）。
+  assert.equal(trayAbsent.length, 12, '工具全缺失时托盘顶层行数（改前同场景为 26；外观与开关收进子菜单前为 23）');
+  assert.equal(rows(trayAbsent), 10, '工具全缺失时托盘功能项数（改前同场景为 22；外观与开关收进子菜单前为 19，收进去的 10 行见外观子菜单）');
+  assert.equal(petAbsent.length, 5, '工具全缺失时右键 5 行（改前同场景为 7：空的「打开其他」占一行；其后为 6，多出的首行是悬空分隔线）');
 
   currentAvailable = true;
   const trayPresent = vm.runInContext('buildMenuTemplate()', ctx);
-  assert.equal(trayPresent.length - trayAbsent.length, 3, '装了工具后托盘多出的正是 打开当前/打开其他/转接 三行');
+  assert.equal(trayPresent.length - trayAbsent.length, 4, '装了工具后托盘多出 打开当前/打开其他/转接 三行，外加工具组与前一组之间的 1 条分隔线（工具缺失时该组为空、不占位）');
   const current = trayPresent.find((m) => m.label === '🚀 打开 Codex');
   assert.ok(current, '当前角色的入口带工具名');
   current.click(); assert.deepEqual(launches, ['current'], '「打开当前工具」点击仍走 launchCurrent');
@@ -2356,7 +2356,7 @@ test('tray and right-click menus only list tools that exist locally, three dead 
   const trayMsg = trayPresent.find((m) => m.id === 'notifications');
   assert.match(trayMsg.label, /📨 消息记录/);
   trayMsg.click(); assert.deepEqual(opened, ['notifications'], '保留入口点击行为在册：消息记录进设置的通知页');
-  assert.equal(rows(trayPresent), 22, '工具齐全时托盘功能项数（改前改后一致）');
+  assert.equal(rows(trayPresent), 13, '工具齐全时托盘功能项数（外观与开关收进子菜单前为 22；少掉的 9 行是外观 10 行并成 1 行）');
 
   const petPresent = vm.runInContext('petMenuTemplate()', ctx);
   assert.ok(petPresent.some((m) => m.id === 'launch-others'), '右键保留「打开其他」');
@@ -2404,7 +2404,7 @@ test('character submenu follows tool availability: absent characters vanish, aut
     handoffAction: () => {},
   });
   const slice = source.slice(source.indexOf('function buildMenuTemplate('), source.indexOf('function updateTrayMenu('));
-  const charMenu = (ctx) => Array.from(vm.runInContext('buildMenuTemplate().find(m => m.label === "🎭 角色").submenu.map(m => ({ label: m.label, checked: m.checked }))', ctx)); // Array.from 拷出宿主数组，跨 realm 的 deepStrictEqual 才成立
+  const charMenu = (ctx) => Array.from(vm.runInContext('buildMenuTemplate().find(m => m.id === "appearance").submenu.find(m => m.id === "character").submenu.map(m => ({ label: m.label, checked: m.checked }))', ctx)); // Array.from 拷出宿主数组，跨 realm 的 deepStrictEqual 才成立
   // 选中角色被隐藏：菜单不再出现 Kimi 娘/豆包，自动与存在角色保留，动态角色保持现状
   const ctx = mk('kimi');
   vm.runInContext(slice, ctx);
@@ -2428,7 +2428,7 @@ test('character submenu follows tool availability: absent characters vanish, aut
   assert.equal(rows2.find((r) => r.label === 'Grok 娘 · xAI').checked, true, '存在角色保留且正常勾选');
   assert.equal(ctx2.config.data.appearance.character, 'grok', '选中的角色存在时不改配置');
   assert.deepEqual(saves, ['kimi'], '存在选中不触发保存');
-  vm.runInContext('buildMenuTemplate().find(m => m.label === "🎭 角色").submenu.find(m => m.label === "Grok 娘 · xAI").click()', ctx2);
+  vm.runInContext('buildMenuTemplate().find(m => m.id === "appearance").submenu.find(m => m.id === "character").submenu.find(m => m.label === "Grok 娘 · xAI").click()', ctx2);
   assert.deepEqual(picks, ['grok'], '存在角色点击行为在册');
 });
 
