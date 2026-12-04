@@ -156,7 +156,14 @@
     let tab = name;
     if (!document.getElementById('tab-' + tab)) tab = 'providers';
     if (tab === 'takeover' && !meta?.components?.handoff?.available) tab = 'components';
-    document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
+    // 进 tab 把 main 的滚动位置归零，不残留上一页的滚动位置（滚动容器是 main 不是 window）。
+    const mainEl = document.querySelector('main');
+    if (mainEl) mainEl.scrollTop = 0;
+    document.querySelectorAll('#nav a').forEach((a) => {
+      const on = a.dataset.tab === tab;
+      a.classList.toggle('active', on);
+      a.setAttribute('aria-selected', String(on));
+    });
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== 'tab-' + tab));
     if (tab === 'providers' && query && cfg) {
       const id = new URLSearchParams(query).get('source');
@@ -177,9 +184,31 @@
     // 不再要求用户先去「工具与环境」或先点「重新检测」（重新检测已经收进「高级」折叠区）。
     if ((tab === 'tools' || tab === 'activity') && !environment && cfg) scanEnvironment();
   }
-  document.querySelectorAll('#nav a').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); location.hash = a.dataset.tab; goto(a.dataset.tab); }));
-  window.pet.on('goto', goto);
+  // 单一路由：所有跳转都走 navigateTo。hash 变了由 hashchange 触发一次 goto；hash 没变（重复点当前 tab）就
+  // 直接 goto，避免「点 tab 写 hash」和「hashchange 监听」两处各跑一遍 goto。
+  function navigateTo(destination) {
+    const [name] = String(destination || '').split('?', 2);
+    if (location.hash !== '#' + name) location.hash = name;
+    else goto(destination);
+  }
+  document.querySelectorAll('#nav a').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); navigateTo(a.dataset.tab); }));
+  window.pet.on('goto', navigateTo);
   window.addEventListener('hashchange', () => goto(location.hash.slice(1)));
+  // tab 键盘可达：方向键在 tab 间移动焦点，空格切换；回车由原生 <a> 触发 click 走 navigateTo，不重复拦截。
+  document.querySelector('#nav').addEventListener('keydown', (e) => {
+    const tabs = [...document.querySelectorAll('#nav a')];
+    const idx = tabs.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+      if (idx < 0) return;
+      e.preventDefault();
+      const dir = (e.key === 'ArrowDown' || e.key === 'ArrowRight') ? 1 : -1;
+      tabs[(idx + dir + tabs.length) % tabs.length].focus();
+    } else if (e.key === ' ') {
+      if (idx < 0) return;
+      e.preventDefault();
+      navigateTo(tabs[idx].dataset.tab);
+    }
+  });
 
   // ---------- Machine environment ----------
   let scanning = false;
@@ -208,16 +237,19 @@
     </article>`).join('') || '<p class="empty-state">没有匹配的工具。可查看全部支持的工具，或在下方添加自定义工具。</p>';
     $('#takeover-capabilities').innerHTML = environment.tools.filter(t=>t.transcript).map(t=>`<div class="capability-line"><b>${esc(t.name)}</b><span>${t.handoffReadable?'发现来源数据':'来源路径未就绪'}</span><span>${t.skillInstalled?'已发现接手技能':'使用文字指令接手'}</span></div>`).join('');
   }
+  // 搜索框约 150ms 防抖：连续输入只跑最后一次过滤，不每键重排整表。过滤只重建列表容器，
+  // 不重建静态的「高级」折叠区，展开态因此保持。
+  function debounce(fn, ms) { let t = null; return (...args) => { if (t) clearTimeout(t); t = setTimeout(() => { t = null; fn(...args); }, ms); }; }
   $('#environment-scan').addEventListener('click', scanEnvironment);
-  $('#tool-search').addEventListener('input', renderEnvironment);
+  $('#tool-search').addEventListener('input', debounce(renderEnvironment, 150));
   $('#tool-filter').addEventListener('change', renderEnvironment);
-  $('#launch-search').addEventListener('input', renderLaunch);
+  $('#launch-search').addEventListener('input', debounce(renderLaunch, 150));
   $('#launch-show-all').addEventListener('change', renderLaunch);
   $('#environment-list').addEventListener('click', e=> {
     const action=e.target.dataset.toolAction, row=e.target.closest('[data-tool]'); if(!action||!row) return;
     const t=environment.tools.find(t=>t.id===row.dataset.tool);
     if(action==='add') { if(t.preset && !(cfg.agents||[]).some(a=>a.id===t.id)) { (cfg.agents=cfg.agents||[]).push({...t.preset}); renderAgents(); renderAgentPresets(); markDirty(); e.target.textContent='已添加，保存后生效'; e.target.disabled=true; } return; }
-    location.hash=action; goto(action);
+    navigateTo(action);
     if(action==='launch') { $('#launch-search').value=t.name; $('#launch-show-all').checked=true; renderLaunch(); }
     if(action==='activity') document.querySelector(`[data-act="${t.activityKey}"]`)?.focus();
   });
@@ -343,7 +375,7 @@
       if (d.type === 'checkbox') return `<label><span>${d.label}</span><input type="checkbox" data-f="${f}" ${p[f] !== false ? 'checked' : ''}></label>`;
       const val = p[f] ?? '';
       const pw = d.type === 'password';
-      return `<label class="${d.wide ? 'wide' : ''}" title="${esc(d.hint || '')}"><span>${d.label}</span><input type="${pw ? 'password' : d.type}" data-f="${f}" value="${esc(val)}" placeholder="${esc(d.placeholder || '')}">${pw ? '<span class="eye" title="显示/隐藏">👁</span>' : ''}</label>`;
+      return `<label class="${d.wide ? 'wide' : ''}" title="${esc(d.hint || '')}"><span>${d.label}</span><input type="${pw ? 'password' : d.type}" data-f="${f}" value="${esc(val)}" placeholder="${esc(d.placeholder || '')}">${pw ? '<button type="button" class="eye" aria-label="显示密码" aria-pressed="false">👁</button>' : ''}</label>`;
     }).join('');
     const chars = meta.characters.map((c) => `<option value="${c.id}" ${p.character === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
     return `<div class="prov ${p.enabled ? '' : 'off'}" data-i="${i}">
@@ -396,7 +428,14 @@
     markDirty();
   });
   $('#providers').addEventListener('click', async (e) => {
-    if (e.target.classList.contains('eye')) { const inp = e.target.previousElementSibling; inp.type = inp.type === 'password' ? 'text' : 'password'; return; }
+    if (e.target.classList.contains('eye')) {
+      const inp = e.target.previousElementSibling;
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      e.target.setAttribute('aria-pressed', String(show));
+      e.target.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+      return;
+    }
     const act = e.target.dataset.act; if (!act) return;
     const card = e.target.closest('.prov'); const i = +card.dataset.i; const p = cfg.providers[i];
     if (act === 'del') { if (confirm(`删除数据源「${p.name}」？它的余额记录、提醒设置和关联角色会一起删掉，此操作无法撤销。`)) { cfg.providers.splice(i, 1); renderProviders(); markDirty(); } return; }
@@ -860,9 +899,8 @@
   $('#n-clear').addEventListener('click', () => { if (confirm('清空全部消息？已读和未读记录都会删掉，此操作无法撤销。')) window.pet.send('notifications:clear'); });
 
   // ---------- Save ----------
-  document.querySelector('main').addEventListener('input', () => {
-    if(cfg && baseline && JSON.stringify(configDiff(baseline,cfg)) !== '{}') markDirty();
-  });
+  // 每个写 cfg 的入口都已显式 markDirty()，这里不再挂推断式 input 监听：那会在每次按键对整份
+  // config 跑 configDiff + JSON.stringify，白白消耗 CPU。
   $('#save').addEventListener('click', async () => {
     $('#save').disabled = true; setSaveState('', '保存中…');
     try { await persistSettings(); markClean(); setSaveState('ok', '✓ 已保存'); }

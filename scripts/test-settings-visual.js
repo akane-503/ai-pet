@@ -879,3 +879,74 @@ test('缺陷 12 口径：#act-test 旁写明用的是已保存的规则', () => 
   assert.match(activity, /用已保存的规则/);
   assert.match(tabSection('notify'), /未保存的改动也算/);
 });
+
+/* ------------------------------------------------------------------ *
+ * F. T-094 设置页第二批：导航可达 / tab 语义 / 令牌收敛（只追加）
+ * ------------------------------------------------------------------ */
+
+/* ---------- A 导航可达 ---------- */
+
+test('A: #nav 自身可滚动，进 tab 时 goto 把 main.scrollTop 归零', () => {
+  assert.match(settingsCss, /#nav\s*\{[^}]*overflow-y:\s*auto/, '#nav 缺 overflow-y: auto，窗口矮时「保存设置」够不着');
+  const gotoBlock = slice(GOTO_START, GOTO_END);
+  assert.match(gotoBlock, /mainEl\.scrollTop = 0/, 'goto 进 tab 时应归零 main 滚动位置');
+});
+
+/* ---------- B tab 切换只触发一次 ---------- */
+
+test('B: 点 tab / 外部 goto 都走单一路由，不再「写 hash + 监听 hashchange」跑两遍 goto', () => {
+  assert.match(settingsJs, /function navigateTo\(destination\)/);
+  assert.match(settingsJs, /window\.pet\.on\('goto', navigateTo\)/, '外部 goto 要同步 hash，前进后退才能落在同一 tab');
+  assert.doesNotMatch(settingsJs, /location\.hash = a\.dataset\.tab;\s*goto\(a\.dataset\.tab\)/, '点 tab 不能写 hash 又直接 goto');
+  assert.doesNotMatch(settingsJs, /location\.hash=action;\s*goto\(action\)/, '工具快捷按钮不能写 hash 又直接 goto');
+});
+
+/* ---------- C tab 语义与键盘可达 ---------- */
+
+test('C: #nav 是 tablist、条目是 tab 且带 aria-selected，方向键移动、空格切换', () => {
+  assert.match(settingsHtml, /<aside id="nav"[^>]*role="tablist"/, '#nav 缺 role="tablist"');
+  assert.ok((settingsHtml.match(/role="tab"/g) || []).length >= 9, '每个 tab 条目都要 role="tab"');
+  assert.match(settingsHtml, /aria-selected="false"/, 'tab 条目要有 aria-selected 初值');
+  assert.match(settingsJs, /ArrowRight|ArrowLeft/, '缺左右方向键在 tab 间移动的处理');
+  assert.match(settingsJs, /e\.key === ' '/, '空格应能切换 tab');
+});
+
+test('C: 密码显隐 .eye 是带可访问名称的 button，点击更新 aria-pressed', () => {
+  const card = slice('  function providerCard(', '  function renderProviders() {');
+  assert.match(card, /<button type="button" class="eye" aria-label="显示密码" aria-pressed="false">/, '密码显隐应渲染成可访问 button');
+  const click = slice("$('#providers').addEventListener('click'", "$('#add-provider').addEventListener(");
+  assert.match(click, /setAttribute\('aria-pressed', String\(show\)\)/, '切换显隐要同步 aria-pressed');
+  assert.match(click, /setAttribute\('aria-label', show \? '隐藏密码' : '显示密码'\)/, '切换显隐要同步 aria-label');
+});
+
+/* ---------- D 对比度 ---------- */
+
+test('D: #nav 标签不再用 opacity .5（那只有约 4.2:1），提到 .6 过 4.5:1', () => {
+  assert.match(settingsCss, /#nav \.nav-label\s*\{[^}]*opacity:\s*\.6/);
+  assert.doesNotMatch(settingsCss, /#nav \.nav-label\s*\{[^}]*opacity:\s*\.5/);
+});
+
+/* ---------- E 字号收敛 ---------- */
+
+test('E: settings.css 的 10/11/12px 字号收敛到 tokens 令牌，无档位的保留原值', () => {
+  assert.doesNotMatch(settingsCss, /font-size:\s*(12|11|10)px/, '10/11/12px 都有令牌，应已收敛');
+  assert.match(settingsCss, /var\(--font-size-(2xs|xs|sm|md)\)/);
+});
+
+/* ---------- F 输入监听性能 ---------- */
+
+test('F: main 上的推断式 input 监听已移除，不再每键跑 configDiff + JSON.stringify', () => {
+  const saveBlock = slice('  // ---------- Save ----------', '  // ---------- Init ----------');
+  assert.doesNotMatch(saveBlock, /addEventListener\('input'/, 'Save 段不能再挂推断式 input 监听');
+  assert.doesNotMatch(saveBlock, /JSON\.stringify\(configDiff/, '每键脏推断不能再跑全量序列化');
+  assert.doesNotMatch(settingsJs, /querySelector\('main'\)\.addEventListener\('input'/, '全文不能残留 main 推断式 input 监听');
+});
+
+/* ---------- G 搜索框防抖 ---------- */
+
+test('G: 工具与启动两个搜索框都走约 150ms 防抖', () => {
+  assert.match(settingsJs, /function debounce\(fn, ms\)/);
+  assert.match(settingsJs, /debounce\(renderEnvironment,\s*150\)/);
+  assert.match(settingsJs, /debounce\(renderLaunch,\s*150\)/);
+  assert.doesNotMatch(settingsJs, /setInterval\s*\(/);
+});
