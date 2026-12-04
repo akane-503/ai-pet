@@ -1032,21 +1032,39 @@ function sessionLabel(t) {
   return '—';
 }
 
+// D-024：执行宿主 id 白名单，与 src/main/team-radar.js 的 HOST_LABELS 同口径。
+// 不在白名单里的值一律拒绝——猜错宿主会把工单挂到错误的头像上，比没有归属更糟。
+const HOST_IDS = new Set(['codex', 'cursor', 'zcode', 'dsh', 'deepseek', 'claude', 'gemini', 'kimi']);
+function normalizeHost(value) {
+  if (value === undefined || value === null || value === '') return '';
+  const host = String(value).trim().toLowerCase();
+  if (!HOST_IDS.has(host)) {
+    throw new TeamError('BAD_HOST', `未知宿主：${value}`, 2,
+      `合法值：${[...HOST_IDS].join(' / ')}（与 team-radar.js 的 HOST_LABELS 同口径）`);
+  }
+  return host;
+}
+
 function cmdLink(opts) {
   const ctx = resolveContext();
   requireInitialized(ctx);
   const id = must(opts.id || opts._[0], 'id');
   const session = must(opts.session, 'session');
   const name = opts.name || opts.label || opts.as || '';
+  // D-024：执行宿主（哪个工具在干）。读取端 team-radar.js 直接读 task.host，
+  // 值守条按它把工单挂到头像上。不传则不写，保持原行为（向后兼容）。
+  const host = normalizeHost(opts.host);
   mutate(ctx, (st) => {
     const t = st.tasks[id];
     if (!t) throw new TeamError('NO_TASK', `任务不存在：${id}`);
     t.sessionId = session;
     if (name) t.sessionName = String(name);
+    // 换工具重派时覆盖：host 永远反映「现在谁在干」，不是派工时的快照。
+    if (host) t.host = host;
     t.updatedAt = nowIso();
-    appendEvent(ctx, { event: 'task.link', id, session, name: name || undefined });
+    appendEvent(ctx, { event: 'task.link', id, session, name: name || undefined, host: host || undefined });
   });
-  console.log(`已记录 ${id} → ${name ? `${name} (${session})` : session}`);
+  console.log(`已记录 ${id} → ${name ? `${name} (${session})` : session}${host ? ` · 宿主 ${host}` : ''}`);
 }
 
 function taskLease(st, id) {
@@ -1090,6 +1108,8 @@ function cmdClaim(opts) {
     owner = `tk:${hash.slice(0, 8)}`;
   }
 
+  // D-024：可选的 --host，非法值在改状态之前就拒绝，不留半改状态。
+  const claimHost = normalizeHost(opts.host);
   const ttl = Number(opts['ttl-ms'] || cfg.leaseTtlMs || DEFAULT_TTL);
   const result = mutate(ctx, (st) => {
     const t = st.tasks[id];
@@ -1123,9 +1143,11 @@ function cmdClaim(opts) {
     };
     t.status = '进行中';
     t.claim = { owner, at: nowIso(), leaseId, expiresAt: Date.now() + ttl };
+    // D-024：claim 时可带 --host 记录执行宿主；换工具重派（takeover）时覆盖。
+    if (claimHost) t.host = claimHost;
     t.updatedAt = nowIso();
     t.blockedReason = '';
-    appendEvent(ctx, { event: 'task.claim', id, owner, leaseId });
+    appendEvent(ctx, { event: 'task.claim', id, owner, leaseId, host: claimHost || undefined });
     return { leaseId, expiresAt: Date.now() + ttl };
   });
 
@@ -2008,8 +2030,8 @@ function printHelp() {
 
 派单 / 执行
   dispatch --id T-001 [--override-overlap --reason "..."] [--reuse]
-  link --id T-001 --session <会话id> [--name "Exec·T-001·短标题"]
-  claim --id T-001 (--token <token> | --manager) [--takeover] [--ttl-ms N]
+  link --id T-001 --session <会话id> [--name "Exec·T-001·短标题"] [--host zcode|codex|cursor|dsh|deepseek|claude|gemini|kimi]
+  claim --id T-001 (--token <token> | --manager) [--takeover] [--ttl-ms N] [--host zcode|codex|cursor|dsh|deepseek|claude|gemini|kimi]
   renew --id T-001 --token <token>
   release --id T-001 --token <token>
   report --id T-001 --status working|blocked|arbitration|human --note "..."
