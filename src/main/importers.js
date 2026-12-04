@@ -91,12 +91,15 @@ function kimiCandidates() {
   } catch (_) { return []; }
 }
 
-// ZCode 的 providerRules 里也可能配了 MiniMax（minimax-m-plan-* 订阅 / 按量 API）。
+// ZCode 的 providerRules 里也可能配了 MiniMax（minimax-m-plan-* 订阅 / 普通按量 API）。
 // 只取 base/Key/auth 供「填入」，不打印 Key；识别逻辑与启动补种共用 providers/minimax。
 function minimaxCandidates() {
   try {
     const found = require('./providers/minimax').detectFromZcode({ home: HOME });
-    return found ? [{ baseUrl: found.baseUrl, apiKey: found.apiKey, auth: found.auth, from: found.from || 'ZCode MiniMax' }] : [];
+    const list = Array.isArray(found) ? found : found ? [found] : [];
+    return list.map((item) => ({
+      baseUrl: item.baseUrl, apiKey: item.apiKey, auth: item.auth, from: item.from || 'ZCode MiniMax',
+    }));
   } catch (_) { return []; }
 }
 

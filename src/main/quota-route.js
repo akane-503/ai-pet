@@ -217,6 +217,23 @@ function zcodeVendorForUrl(value) {
   return null;
 }
 
+// MiniMax 的订阅（m-plan）与按量 API 共用 type:'minimax'。ZCode 记录里的 m-plan 模板优先
+// 订阅源，普通 minimax 模板优先按量源；其它情况（无 providerId）仍按 Key/origin 匹配。
+function zcodeMinimaxAuth(mapping) {
+  const text = `${(mapping && mapping.providerId) || ''} ${(mapping && mapping.provider) || ''}`.toLowerCase();
+  if (!text.trim()) return null;
+  if (text.includes('m-plan')) return 'plan';
+  if (text.includes('minimax')) return 'api';
+  return null;
+}
+
+function minimaxProviderAuth(provider) {
+  const explicit = String((provider && provider.auth) || '').toLowerCase();
+  if (explicit === 'plan' || explicit === 'api') return explicit;
+  if (String((provider && provider.apiKey) || '').startsWith('sk-cp-')) return 'plan';
+  return String((provider && provider.baseUrl) || '').includes('api.') ? 'api' : 'plan';
+}
+
 function zcodeKeys(home) {
   const keys = new Set();
   const add = (value) => { if (typeof value === 'string' && value.trim()) keys.add(value.trim()); };
@@ -271,8 +288,16 @@ function zcodeSelection(route, providers, home) {
     : null;
   if (mapping && !modelVendor) return { vendor: null, provider: null };
   const vendor = modelVendor || (mapping ? null : (zcodeVendorForUrl(route.baseUrl) || zcodeConfiguredVendor(home)));
-  const candidates = providers.filter((p) => p && p.enabled
+  let candidates = providers.filter((p) => p && p.enabled
     && (vendor ? p.type === ZCODE_TYPES[vendor] : p.type === 'deepseek' || p.type === 'zhipu'));
+  // 两个 MiniMax Key 同时在 ZCode 配置里时，仅凭 key/origin 会二义；按实际模型规则先选 plan/api。
+  if (vendor === 'minimax') {
+    const preferred = zcodeMinimaxAuth(mapping);
+    if (preferred) {
+      const preferredProviders = candidates.filter((p) => minimaxProviderAuth(p) === preferred);
+      if (preferredProviders.length) candidates = preferredProviders;
+    }
+  }
   const hasKey = (p) => typeof p.apiKey === 'string' && !!p.apiKey.trim();
   const routeKey = typeof route.key === 'string' ? route.key.trim() : '';
   if (routeKey) {

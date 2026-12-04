@@ -170,7 +170,7 @@ try {
   const detected = moonshot.detectFromZcode({ home: app.getPath('home') });
   if (moonshot.seedProvider(ps, detected)) config.save();
 } catch (_) { /* 配置/用户目录还没成形就不迁移 */ }
-// MiniMax：ZCode 的 providerRules 里有 minimax-m-plan-*（sk-cp- 订阅 Key）或按量 Key 时补种。
+// MiniMax：ZCode 里可能有 m-plan 订阅和普通按量两条 minimax 规则，detect 返回数组。
 // 缺 Key 的默认模板补 Key 并启用；已有 Key 的条目完全不动（用户停用就保持停用）。
 try {
   const ps = config.data.providers || [];

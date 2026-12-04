@@ -6260,6 +6260,18 @@ test('MiniMax API wallet parses available balance and respects base_resp errors'
   assert.equal(snap.lines[0], 'MiniMax 余额 ¥12.50');
   assert.match(snap.lines[1], /其中赠送 ¥2\.50/);
 
+  // manager 实测的同一账户钱包：plan 与 api 两个 Key 都返回 available/voucher ¥11.31。
+  const liveImpl = mockedModule('src/main/providers/minimax.js', {
+    '../http': httpMock(async () => response({
+      base_resp: { status_code: 0 }, available_amount: 11.31, cash_balance: 0, voucher_balance: 11.31, credit_balance: 0,
+    })),
+  });
+  const live = await liveImpl.fetchSnapshot({ apiKey: 'sk-api-test', auth: 'api' });
+  assert.equal(live.ok, true);
+  assert.equal(live.balance, 11.31);
+  assert.equal(live.granted, 11.31);
+  assert.equal(live.lines[0], 'MiniMax 余额 ¥11.31');
+
   const zeroImpl = mockedModule('src/main/providers/minimax.js', {
     '../http': httpMock(async () => response({ base_resp: { status_code: 0 }, available_amount: '0.00', cash_balance: '0.00', voucher_balance: '0.00', credit_balance: '0.00' })),
   });
@@ -6276,7 +6288,7 @@ test('MiniMax API wallet parses available balance and respects base_resp errors'
 
 test('ZCode MiniMax keys detect plan/api endpoints and seed providers idempotently', (t) => {
   const minimax = require('../src/main/providers/minimax');
-  assert.equal(minimax.detectFromZcode({ home: path.join(os.tmpdir(), 'aipet-missing-minimax-' + Date.now()) }), null);
+  assert.deepEqual(minimax.detectFromZcode({ home: path.join(os.tmpdir(), 'aipet-missing-minimax-' + Date.now()) }), []);
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-minimax-seed-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const writeRules = (rules) => {
@@ -6291,25 +6303,35 @@ test('ZCode MiniMax keys detect plan/api endpoints and seed providers idempotent
   // CN 订阅：-cn 或中文 providerName 都走 minimax.cn；中间的其它 provider 不能被误认。
   writeRules([{ providerId: 'superahhilai', config: { access: { apiKey: 'relay-test-key' } } },
     rule('minimax-m-plan-cn', 'sk-cp-cn', 'MiniMax M Plan（中国）')]);
-  assert.deepEqual(minimax.detectFromZcode({ home }), {
+  assert.deepEqual(minimax.detectFromZcode({ home }), [{
     auth: 'plan', baseUrl: 'https://www.minimax.cn', apiKey: 'sk-cp-cn',
     templateId: 'minimax-m-plan-cn', from: 'ZCode MiniMax',
-  });
+  }]);
   writeRules([rule('minimax-m-plan', 'sk-cp-intl', 'MiniMax M Plan')]);
-  assert.equal(minimax.detectFromZcode({ home }).baseUrl, 'https://www.minimax.io');
+  assert.equal(minimax.detectFromZcode({ home })[0].baseUrl, 'https://www.minimax.io');
   writeRules([rule('minimax-m-plan-intl', 'sk-cp-intl', 'MiniMax M Plan (International)')]);
-  assert.equal(minimax.detectFromZcode({ home }).baseUrl, 'https://www.minimax.io');
-  // 按量 Key：钱包端点，auth api。
-  writeRules([rule('minimax-api', 'ak-test', 'MiniMax API')]);
-  assert.deepEqual(minimax.detectFromZcode({ home }), {
-    auth: 'api', baseUrl: 'https://api.minimax.cn', apiKey: 'ak-test',
-    templateId: 'minimax-api', from: 'ZCode MiniMax',
-  });
-  // 没 Key 跳过；文件缺失返回 null。
+  assert.equal(minimax.detectFromZcode({ home })[0].baseUrl, 'https://www.minimax.io');
+  // 普通 minimax 规则 → 按量钱包端点，auth api。
+  writeRules([rule('minimax', 'sk-api-test', 'MiniMax')]);
+  assert.deepEqual(minimax.detectFromZcode({ home }), [{
+    auth: 'api', baseUrl: 'https://api.minimax.cn', apiKey: 'sk-api-test',
+    templateId: 'minimax', from: 'ZCode MiniMax',
+  }]);
+  // 两条规则都返回；同一 auth+Key 的重复规则去重。
+  writeRules([
+    rule('minimax-m-plan-cn', 'sk-cp-cn', 'MiniMax M Plan（中国）'),
+    rule('minimax', 'sk-api-test', 'MiniMax'),
+    rule('minimax', 'sk-api-test', 'MiniMax duplicate'),
+  ]);
+  const both = minimax.detectFromZcode({ home });
+  assert.equal(both.length, 2);
+  assert.deepEqual(both.map((x) => x.auth), ['plan', 'api']);
+  assert.deepEqual(both.map((x) => x.baseUrl), ['https://www.minimax.cn', 'https://api.minimax.cn']);
+  // 没 Key 跳过；文件缺失返回空数组。
   writeRules([rule('minimax-m-plan-cn', '')]);
-  assert.equal(minimax.detectFromZcode({ home }), null);
+  assert.deepEqual(minimax.detectFromZcode({ home }), []);
   fs.rmSync(path.join(home, '.zcode'), { recursive: true, force: true });
-  assert.equal(minimax.detectFromZcode({ home }), null);
+  assert.deepEqual(minimax.detectFromZcode({ home }), []);
 
   const detected = { auth: 'plan', baseUrl: 'https://www.minimax.cn', apiKey: 'sk-cp-test' };
   const list = [];
@@ -6320,6 +6342,31 @@ test('ZCode MiniMax keys detect plan/api endpoints and seed providers idempotent
   }]);
   assert.equal(minimax.seedProvider(list, detected), false, '幂等：已有带 Key 的源不再改动');
   assert.equal(list.length, 1);
+
+  // 两条规则（plan + api）→ 两个源都补种并启用，用户可在设置里停用其中一个。
+  const bothDetected = [
+    { auth: 'plan', baseUrl: 'https://www.minimax.cn', apiKey: 'sk-cp-test' },
+    { auth: 'api', baseUrl: 'https://api.minimax.cn', apiKey: 'sk-api-test' },
+  ];
+  const seededBoth = [];
+  assert.equal(minimax.seedProvider(seededBoth, bothDetected), true);
+  assert.deepEqual(seededBoth.map((p) => ({ id: p.id, enabled: p.enabled, auth: p.auth, apiKey: p.apiKey })), [
+    { id: 'minimax-plan', enabled: true, auth: 'plan', apiKey: 'sk-cp-test' },
+    { id: 'minimax-api', enabled: true, auth: 'api', apiKey: 'sk-api-test' },
+  ]);
+  assert.equal(minimax.seedProvider(seededBoth, bothDetected), false, '两个源都已有 Key 时完全不动');
+
+  // 默认 plan 模板 + api 规则：模板补 Key 并启用，api 新建启用。
+  const defaultBoth = [require('../src/main/config').defaultConfig().providers.find((p) => p.type === 'minimax')];
+  assert.equal(minimax.seedProvider(defaultBoth, bothDetected), true);
+  assert.equal(defaultBoth.length, 2);
+  assert.equal(defaultBoth[0].id, 'minimax-plan');
+  assert.equal(defaultBoth[0].apiKey, 'sk-cp-test');
+  assert.equal(defaultBoth[0].enabled, true);
+  assert.deepEqual(defaultBoth[1], {
+    id: 'minimax-api', type: 'minimax', name: 'MiniMax API', enabled: true, character: 'minimax',
+    auth: 'api', baseUrl: 'https://api.minimax.cn', apiKey: 'sk-api-test', warnPercent: 90, lowBalance: 5,
+  });
 
   // 已带 Key 的源完全不动（含自定义名称、地址和手动停用）。
   const configured = [{ id: 'my-minimax', type: 'minimax', name: '我的 MiniMax', enabled: false, auth: 'plan', baseUrl: 'https://www.minimax.io', apiKey: 'keep-test-key' }];
@@ -6369,12 +6416,25 @@ test('ZCode MiniMax models route to the matching M Plan or API source', (t) => {
     { id: 'minimax-plan', type: 'minimax', enabled: true, character: 'minimax', auth: 'plan', baseUrl: 'https://www.minimax.cn', apiKey: 'sk-cp-plan' },
     { id: 'minimax-api', type: 'minimax', enabled: true, character: 'minimax', auth: 'api', baseUrl: 'https://api.minimax.cn', apiKey: 'ak-api' },
   ];
+  // 两条 Key 都在 zcodeKeys 里：仅凭 key/origin 会二义，必须按实际模型规则消歧。
+  const rulesFile = path.join(home, '.zcode', 'v2', 'provider_config.json');
+  fs.mkdirSync(path.dirname(rulesFile), { recursive: true });
+  fs.writeFileSync(rulesFile, JSON.stringify({ config: { providerConfigRules: { providerRules: [
+    { providerId: 'minimax-m-plan-cn', config: { access: { apiKey: 'sk-cp-plan' } } },
+    { providerId: 'minimax', config: { access: { apiKey: 'ak-api' } } },
+  ] } } }));
   const zcodeEnv = (key) => ({ ZCODE_BASE_URL: 'https://zcode.z.ai', ...(key ? { ZCODE_API_KEY: key } : {}) });
-  const model = { provider: 'minimax-m-plan-cn', modelId: 'MiniMax-M4' };
-  // 两个 minimax 源都在时，按 ZCode 当前 Key 落到唯一源。
-  assert.deepEqual(detectQuotaRoutes({ providers }, { home, env: zcodeEnv('sk-cp-plan'), zcodeModel: model }).zcode,
+  const planModel = { provider: 'minimax-m-plan-cn', modelId: 'MiniMax-M4' };
+  const apiModel = { provider: 'minimax', modelId: 'MiniMax-M4' };
+  // m-plan 规则 → 订阅源；普通 minimax 规则 → 按量钱包源。
+  assert.deepEqual(detectQuotaRoutes({ providers }, { home, env: zcodeEnv(), zcodeModel: planModel }).zcode,
     { mode: 'matched', id: 'minimax-plan' });
-  assert.deepEqual(detectQuotaRoutes({ providers }, { home, env: zcodeEnv('ak-api'), zcodeModel: model }).zcode,
+  assert.deepEqual(detectQuotaRoutes({ providers }, { home, env: zcodeEnv(), zcodeModel: apiModel }).zcode,
+    { mode: 'matched', id: 'minimax-api' });
+  // 显式 ZCODE_API_KEY 与模型规则不一致时，仍以模型规则为准（避免二义 MANUAL）。
+  assert.deepEqual(detectQuotaRoutes({ providers }, { home, env: zcodeEnv('ak-api'), zcodeModel: planModel }).zcode,
+    { mode: 'matched', id: 'minimax-plan' });
+  assert.deepEqual(detectQuotaRoutes({ providers }, { home, env: zcodeEnv('sk-cp-plan'), zcodeModel: apiModel }).zcode,
     { mode: 'matched', id: 'minimax-api' });
   // 中转站 providerId + MiniMax 模型：立绘按模型，但额度不挂第一方 MiniMax 源。
   assert.deepEqual(detectQuotaRoutes({ providers }, {

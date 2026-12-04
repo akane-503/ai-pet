@@ -256,16 +256,19 @@ function ruleApiKey(rule) {
 }
 
 /**
- * 从 ZCode 的 providerRules 里找 MiniMax 的 Key（只读，不打印 Key）。
- * m-plan 订阅按 CN/国际选不同端点；其余 minimax 规则按量钱包。找不到返回 null。
+ * 从 ZCode 的 providerRules 里找所有 MiniMax Key（只读，不打印 Key）。
+ * m-plan 订阅按 CN/国际选不同端点；普通 minimax 规则按量钱包。同一 auth+Key 去重。
+ * 没有可用规则返回空数组。
  */
 function detectFromZcode({ home } = {}) {
   const root = typeof home === 'string' && home ? home : (process.env.USERPROFILE || os.homedir());
   const file = path.join(root, '.zcode', 'v2', 'provider_config.json');
   let config = null;
-  try { config = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch (_) { return null; }
+  try { config = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch (_) { return []; }
   const rules = config?.config?.providerConfigRules?.providerRules;
-  if (!Array.isArray(rules)) return null;
+  if (!Array.isArray(rules)) return [];
+  const found = [];
+  const seen = new Set();
   for (const rule of rules) {
     if (!rule || typeof rule !== 'object') continue;
     const ids = [rule.providerId, rule.templateId]
@@ -276,20 +279,26 @@ function detectFromZcode({ home } = {}) {
     if (!apiKey) continue;
     const idText = ids.join(' ');
     const templateId = rule.templateId || rule.providerId || '';
+    let detected;
     if (idText.includes('m-plan')) {
       const providerName = String(rule.providerName || rule.name || '');
       const cn = idText.includes('-cn') || /[\u3400-\u9fff]/.test(providerName);
-      return {
+      detected = {
         auth: 'plan',
         baseUrl: cn ? PLAN_BASE_CN : PLAN_BASE_INTL,
         apiKey,
         templateId,
         from: 'ZCode MiniMax',
       };
+    } else {
+      detected = { auth: 'api', baseUrl: WALLET_BASE_CN, apiKey, templateId, from: 'ZCode MiniMax' };
     }
-    return { auth: 'api', baseUrl: WALLET_BASE_CN, apiKey, templateId, from: 'ZCode MiniMax' };
+    const key = detected.auth + '\u0000' + apiKey;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    found.push(detected);
   }
-  return null;
+  return found;
 }
 
 function providerAuth(provider) {
@@ -299,42 +308,50 @@ function providerAuth(provider) {
 }
 
 /**
- * 幂等补种：已有同 auth 的 minimax 源且带 Key 时完全不动（尊重名称/启停/地址）；
- * 缺 Key 的条目（默认模板或刚添加未填）补上 Key 并启用，否则补种出来的源永远不可见。
- * 已有 Key 的条目一律不改 enabled/name/base/auth：用户主动停用就保持停用。
+ * 幂等补种（支持 plan+api 多条）：
+ * - 已有同 auth 的 minimax 源且带 Key 时完全不动（尊重名称/启停/地址）；
+ * - 缺 Key 的条目（默认模板或刚添加未填）补上 Key 并启用，否则补种出来的源永远不可见；
+ * - 没有同 auth 条目才新增，id 固定 minimax-plan / minimax-api。
  * @returns {boolean} 是否改动了 providers
  */
 function seedProvider(providers, detected) {
   if (!Array.isArray(providers) || !detected) return false;
-  const apiKey = typeof detected.apiKey === 'string' ? detected.apiKey.trim() : '';
-  if (!apiKey) return false;
-  const auth = detected.auth === 'api' ? 'api' : 'plan';
-  const existing = providers.find((provider) => provider && provider.type === 'minimax' && providerAuth(provider) === auth);
-  if (existing) {
-    if (typeof existing.apiKey === 'string' && existing.apiKey.trim()) return false;
-    existing.apiKey = apiKey;
-    // 没有 Key 的默认模板不算用户主动停用；补 Key 与 Kimi API 一样同时启用。
-    existing.enabled = true;
-    return true;
+  const list = Array.isArray(detected) ? detected : [detected];
+  let changed = false;
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const apiKey = typeof item.apiKey === 'string' ? item.apiKey.trim() : '';
+    if (!apiKey) continue;
+    const auth = item.auth === 'api' ? 'api' : 'plan';
+    const existing = providers.find((provider) => provider && provider.type === 'minimax' && providerAuth(provider) === auth);
+    if (existing) {
+      if (typeof existing.apiKey === 'string' && existing.apiKey.trim()) continue;
+      existing.apiKey = apiKey;
+      // 没有 Key 的默认模板不算用户主动停用；补 Key 与 Kimi API 一样同时启用。
+      existing.enabled = true;
+      changed = true;
+      continue;
+    }
+    const baseUrl = item.baseUrl || (auth === 'plan' ? PLAN_BASE_CN : WALLET_BASE_CN);
+    const stem = auth === 'plan' ? 'minimax-plan' : 'minimax-api';
+    let id = stem;
+    let index = 2;
+    while (providers.some((provider) => provider && provider.id === id)) id = stem + '-' + index++;
+    providers.push({
+      id,
+      type: 'minimax',
+      name: auth === 'plan' ? 'MiniMax M Plan' : 'MiniMax API',
+      enabled: true,
+      character: 'minimax',
+      auth,
+      baseUrl,
+      apiKey,
+      warnPercent: 90,
+      lowBalance: auth === 'api' ? 5 : undefined,
+    });
+    changed = true;
   }
-  const baseUrl = detected.baseUrl || (auth === 'plan' ? PLAN_BASE_CN : WALLET_BASE_CN);
-  const stem = auth === 'plan' ? 'minimax-plan' : 'minimax-api';
-  let id = stem;
-  let index = 2;
-  while (providers.some((provider) => provider && provider.id === id)) id = stem + '-' + index++;
-  providers.push({
-    id,
-    type: 'minimax',
-    name: auth === 'plan' ? 'MiniMax M Plan' : 'MiniMax API',
-    enabled: true,
-    character: 'minimax',
-    auth,
-    baseUrl,
-    apiKey,
-    warnPercent: 90,
-    lowBalance: auth === 'api' ? 5 : undefined,
-  });
-  return true;
+  return changed;
 }
 
 module.exports = {
