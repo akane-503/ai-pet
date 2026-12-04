@@ -677,7 +677,11 @@
   function renderNotifications() {
     const list = (data && data.notifications) || [];
     const pending = new Set(((data && data.giftClaims) || []).filter((c) => !c.claimed && !c.resolved).map((c) => c.key));
-    const unread = list.filter((n) => !n.read).length; $('#unread').textContent = unread; $('#unread').classList.toggle('hidden', !unread);
+    // 角标同样只在变化时才写：数据推送很频繁，没必要每次都换掉文本节点。
+    const unread = list.filter((n) => !n.read).length;
+    const badge = $('#unread');
+    if (badge.textContent !== String(unread)) badge.textContent = String(unread);
+    badge.classList.toggle('hidden', !unread);
 
     // key 里带出现序号，防止两条内容完全一样的通知互相顶掉
     const seen = new Map();
