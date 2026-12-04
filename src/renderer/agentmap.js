@@ -485,14 +485,10 @@
     const sect = document.createElement('section'); sect.className = 'sect'; sect.id = 'git-graph';
     const head = document.createElement('div'); head.className = 'sect-head';
     const title = document.createElement('h2'); title.textContent = 'git 提交图谱';
-    const refresh = document.createElement('button');
-    refresh.type = 'button'; refresh.id = 'graph-refresh'; refresh.textContent = '刷新';
-    refresh.title = '手动重新读取一次控制面与 git（不轮询）';
-    refresh.setAttribute('aria-label', '手动刷新 git 提交图谱与在途智能体');
-    refresh.addEventListener('click', () => { renderMap(); });
-    head.append(title, refresh);
-    // T-087：图谱随上方「读取」一起更新；命中 60 秒缓存时把「这次读到的是缓存」写出来，
-    // 并给出一个如实标注的「强制重读」入口（force 通道待主进程支持，本批只做 UI 与文案）。
+    // T-087 A1：图谱与标题栏「读取」调同一个 renderMap，不再留第二个功能重复的按钮；
+    // 命中 60 秒缓存时把「这次读到的是缓存」写出来，并给出一个如实标注的「强制重读」入口
+    // （force 通道待主进程支持，本批只做 UI 与文案）。
+    head.append(title);
     const note = document.createElement('span'); note.className = 'sect-note';
     note.textContent = '随上方「读取」一起更新';
     head.append(note);
@@ -519,7 +515,7 @@
       + (lines.length ? ' · 在途分支：' + lines.join('、') : ' · 没有在途任务分支')
       + ` · 读取于 ${new Date(graph.generatedAt).toLocaleTimeString()}`
       + (graph.cached ? ' · 图谱为 60 秒内缓存，未重新读取 git' : '')
-      + ' · 手动刷新，不轮询。';
+      + ' · 手动读取，不轮询。';
     const scroller = document.createElement('div'); scroller.className = 'graph-scroll';
     const inspector = document.createElement('p'); inspector.className = 'graph-inspect'; inspector.id = 'graph-inspect';
     inspector.textContent = '悬停或用 Tab 聚焦任一提交，看完整标题、时间与短哈希；点击或回车复制短哈希。';
