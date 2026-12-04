@@ -199,7 +199,7 @@
         tipPart('span', 'tip-status', entry.stateLabel),
       );
     } else {
-      header.append(tipPart('strong', 'tip-name', '更多角色'));
+      header.append(tipPart('strong', 'tip-name', node.getAttribute('aria-label') || '更多角色'));
     }
     tipBox.replaceChildren(header);
     tipBox.dataset.status = entry?.state || '';
@@ -520,7 +520,11 @@
       const button = document.createElement('button');
       button.className = 'more';
       button.type = 'button';
-      button.textContent = isOpen ? '收起' : '展开 +' + more;
+      const pill = document.createElement('span');
+      pill.className = 'more-pill';
+      pill.setAttribute('aria-hidden', 'true');
+      pill.textContent = isOpen ? '' : '+' + more;
+      button.append(pill);
       button.setAttribute('aria-label', isOpen ? '收起角色列表' : '展开其余 ' + more + ' 个角色');
       button.setAttribute('aria-expanded', String(isOpen));
       bindTip(button, '+more');

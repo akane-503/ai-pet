@@ -194,11 +194,23 @@
   .quota[data-quota="unknown"] { --quota-tone: var(--color-hint); }
   .qtext { font-size: 8px; line-height: 10px; color: var(--panel-ink-faint); white-space: nowrap; }
   .more {
-    box-sizing: border-box; width: 48px; padding: 0; flex: none; align-self: center; height: 50px;
-    border: 0; border-radius: var(--radius-md); white-space: nowrap;
-    background: var(--panel-tint); color: var(--panel-ink-soft); font-size: var(--font-size-xs); font-weight: 700; cursor: pointer;
+    box-sizing: border-box; width: 48px; height: 50px; padding: 0; flex: none; align-self: center;
+    display: grid; place-items: center; border: 0; border-radius: var(--radius-md);
+    background: transparent; color: var(--panel-ink); cursor: pointer;
   }
-  .more:hover { background: var(--panel-tint-strong); }
+  .more-pill {
+    box-sizing: border-box; width: 42px; height: 24px; display: flex; align-items: center; justify-content: center; gap: 3px;
+    border: 1px solid var(--panel-line-strong); border-radius: var(--radius-pill); background: var(--panel-surface);
+    font: 600 var(--font-size-xs)/1 var(--font-sans); font-variant-numeric: tabular-nums; white-space: nowrap;
+    pointer-events: none; transition: background var(--dur-quick) var(--ease-out-soft);
+  }
+  .more-pill::after {
+    content: ''; box-sizing: border-box; width: 6px; height: 6px; flex: none;
+    border: solid var(--panel-ink-soft); border-width: 1.5px 1.5px 0 0; transform: rotate(var(--more-arrow, 45deg));
+  }
+  .rail[data-side="left"] .more, .more[aria-expanded="true"] { --more-arrow: 225deg; }
+  .rail[data-side="left"] .more[aria-expanded="true"] { --more-arrow: 45deg; }
+  .more:hover .more-pill, .more:focus-visible .more-pill { background: var(--panel-tint-strong); }
   /* 选中的头像展开一张工单卡：白底和内容同一个盒子，宽度跟着内容走（max-content），
      定位贴着该头像（--list-x/--list-tail-x），不再铺一条 100% 宽的白板。
      工单卡钉在头像正上方；主泡再往上让一层，所以主泡弹出/收起时这张卡不会跟着跳。 */
