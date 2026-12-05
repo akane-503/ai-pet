@@ -1,15 +1,15 @@
 'use strict';
-// 首次启动短引导：基础功能 → 可选组件 → 额度来源。可整段跳过，也能从「设置 → 关于」重开。
+// 首次启动短引导：基础功能 → 扩展 → 账号。可整段跳过，也能从「设置 → 常规」重开。
 // 看过或跳过都写进配置（setupGuideSeen / setupWizardDone），升级老用户和重开都不会反复弹。
 (function (root) {
   const usable = s => !!(s && s.ok && (Number.isFinite(s.balance) || (s.windows || []).some(w => Number.isFinite(w.usedPercent))));
   const fieldsFor = p => ({ deepseek: ['apiKey'], codex: ['codexHome'], newapi: ['baseUrl', 'accessToken', 'userId'], zhipu: ['baseUrl', 'apiKey'], 'claude-oauth': ['credentialsPath'], gemini: p.auth === 'relay' ? ['baseUrl', 'accessToken', 'userId'] : ['credentialsPath'] }[p.type] || []);
-  const LABELS = { baseUrl: '中转站地址', accessToken: '系统访问令牌', userId: '用户 ID', apiKey: 'API Key', codexHome: 'Codex 配置目录', credentialsPath: '本机登录凭据路径' };
+  const LABELS = { baseUrl: '中转站地址', accessToken: '系统访问令牌', userId: '用户 ID', apiKey: 'API Key', codexHome: 'Codex 配置目录', credentialsPath: '登录文件' };
   const TITLES = { deepseek: 'DeepSeek 账户余额', codex: 'Codex / ChatGPT 订阅', newapi: '中转站账户余额', zhipu: 'GLM Coding Plan', 'claude-oauth': 'Claude Code 订阅', gemini: 'Gemini CLI' };
   const STEPS = [
     { key: 'basics', label: '基础功能', title: '先认识一下 ToolPerch' },
-    { key: 'components', label: '可选组件', title: '可选组件按需打开' },
-    { key: 'provider', label: '额度来源', title: '连上一个额度来源' },
+    { key: 'components', label: '扩展', title: '扩展按需打开' },
+    { key: 'provider', label: '账号', title: '连上一个账号' },
   ];
   // 基础版不装扩展也能用；这里只解释三个组件，勾选结果随完成一起保存。
   const COMPONENTS = [
@@ -38,7 +38,7 @@
           <li><b>换工具</b>：双击角色打开当前工具，右键角色或托盘图标打开菜单。</li>
           <li><b>收提醒</b>：额度重置、送额度、模型上新和更新消息分开开关；安静模式只在用工具时提醒。</li>
         </ul>
-        <p class="hint">这个引导随时可以跳过；之后在「设置 → 关于 → 首次使用引导」里重开。</p>
+        <p class="hint">这个引导随时可以跳过；之后在「设置 → 常规 → 新手引导」里重开。</p>
       </section>
       <section id="wizard-components" hidden>
         <p class="hint">不装扩展也能用额度和提醒。装好扩展包后勾选启用，重启 ToolPerch 生效；之后在「扩展组件」里随时改。</p>
@@ -53,7 +53,7 @@
         </div>
         <div class="wizard-discard-row">
           <button id="wizard-skip">跳过引导</button>
-          <span class="hint">跳过后这次填写的额度来源和组件选择都不会保存。</span>
+          <span class="hint">跳过后这次填写的账号和组件选择都不会保存。</span>
         </div>
       </div>
     </div>`;
@@ -72,7 +72,7 @@
       } catch { /* 去重标记写失败不影响引导本身 */ }
     }
 
-    // ---------- 可选组件 ----------
+    // ---------- 扩展 ----------
     function componentStatus(info, key) {
       if (!info || !info.installed) {
         return {
@@ -110,7 +110,7 @@
       }
     }
 
-    // ---------- 额度来源 ----------
+    // ---------- 账号 ----------
     function renderProvider() {
       const box = $('#wizard-provider');
       box.innerHTML = `<p class="hint">选择来源，填写信息，测试成功后启用。只查询额度，不发送聊天或生成内容。这一步也可以跳过，之后在「账号与额度」里连。</p>
@@ -121,7 +121,7 @@
       (cfg.providers || []).forEach((p, i) => { const o = document.createElement('option'); o.value = i; o.textContent = TITLES[p.type] || p.name; $('#guide-source').append(o); options.push(i); });
       $('#guide-source').onchange = () => { providerIndex = Number($('#guide-source').value); draft = clone((cfg.providers || [])[providerIndex] || {}); verified = false; renderFields(); };
       $('#guide-test').onclick = testProvider;
-      if (!(cfg.providers || []).length) { box.querySelector('#guide-source').closest('label').textContent = '没有可用的额度来源，稍后在设置里添加。'; }
+      if (!(cfg.providers || []).length) { box.querySelector('#guide-source').closest('label').textContent = '没有可用的账号，稍后在设置里添加。'; }
       providerIndex = options[0] || 0; draft = clone((cfg.providers || [])[providerIndex] || {}); renderFields();
     }
     function invalidate() { verified = false; $('#guide-result').textContent = '信息已修改，请重新测试。'; }
@@ -141,8 +141,8 @@
       }
       $('#guide-help').textContent = draft.type === 'newapi' || (draft.type === 'gemini' && draft.auth === 'relay')
         ? '登录中转站的个人设置，获取「系统访问令牌」和数字用户 ID。这里不是令牌管理里的模型 API Key；不限额 API Key 无法查账户余额。'
-        : ['codex', 'claude-oauth', 'gemini'].includes(draft.type) ? '先安装并登录对应工具。默认读取本机登录信息；没装该工具可以换一个来源。不要粘贴完整凭据文件。'
-        : '填写该服务自己的 Key。测试只查询余额或订阅额度，凭据保存在本机。';
+        : ['codex', 'claude-oauth', 'gemini'].includes(draft.type) ? '先安装并登录对应工具。默认读取本机登录信息；没装该工具可以换一个来源。不要粘贴完整的登录文件。'
+        : '填写该服务自己的 Key。测试只查询余额或订阅额度，Key 保存在本机。';
     }
     async function testProvider() {
       if (busy || !draft) return;
@@ -209,7 +209,7 @@
     $('#wizard-back').onclick = () => { if (step > 0) showStep(step - 1); };
     $('#wizard-skip').onclick = () => finish(true);
     $('#wizard-next').onclick = () => { if (step < STEPS.length - 1) showStep(step + 1); else finish(false); };
-    // 三个步骤都先渲染进 DOM（后两步隐藏）：首步就能拿到额度来源，切步骤不用重渲染丢输入。
+    // 三个步骤都先渲染进 DOM（后两步隐藏）：首步就能拿到账号，切步骤不用重渲染丢输入。
     renderProvider();
     renderComponents();
     showStep(0);

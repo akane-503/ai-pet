@@ -115,19 +115,19 @@
 
   const FIELD_DEFS = {
     apiKey: { label: 'API Key', type: 'password', wide: true },
-    accessToken: { label: '系统访问令牌', type: 'password', hint: '可选：new-api 个人设置里的“系统访问令牌”，配合用户ID查余额更准' },
+    accessToken: { label: '访问令牌（可选）', type: 'password', hint: '在中转站的个人设置里生成；填了查余额更准' },
     userId: { label: '用户 ID', type: 'text' },
     baseUrl: { label: '地址', type: 'url', wide: true, placeholder: 'https://xxx.com' },
-    project: { label: 'GCP 项目（可选）', type: 'text', placeholder: '留空自动查', hint: '官方 OAuth 查配额需要项目 ID，一般能自动拿到' },
-    auth: { label: '取数方式', type: 'text', placeholder: 'auto / relay / oauth', hint: 'auto：有中转站地址就走中转站，否则读 ~/.gemini 的登录凭据' },
-    lowBalance: { label: '余额低于提醒', type: 'number' },
-    warnPercent: { label: '用量超过 % 提醒', type: 'number' },
-    codexHome: { label: 'Codex 目录', type: 'text', wide: true },
-    credentialsPath: { label: '凭据文件', type: 'text', wide: true },
+    project: { label: 'Google Cloud 项目（可选）', type: 'text', hint: '一般能自动获取' },
+    auth: { label: '读取方式', type: 'text', placeholder: 'auto / relay / oauth', hint: '留空自动选择：填了中转站地址就走中转站，否则读本机 Gemini CLI 的登录' },
+    lowBalance: { label: '余额低于多少提醒', type: 'number' },
+    warnPercent: { label: '用量超过百分之多少提醒', type: 'number' },
+    codexHome: { label: 'Codex 数据目录', type: 'text', wide: true, placeholder: '留空用 ~/.codex' },
+    credentialsPath: { label: '登录文件', type: 'text', wide: true },
     announcements: { label: '抓取公告', type: 'checkbox' },
-    dbPath: { label: 'state.vscdb', type: 'text', wide: true, placeholder: '留空：%APPDATA%\\Cursor\\User\\globalStorage\\state.vscdb' },
-    agentDir: { label: 'kimi-agent 数据目录', type: 'text', wide: true, placeholder: '留空：%APPDATA%\\kimi-desktop\\kimi-agent' },
-    cookie: { label: 'Cookie（可选）', type: 'password', wide: true, hint: '读不到本机登录时，填网页版 WorkosCursorSessionToken' },
+    dbPath: { label: 'Cursor 数据文件', type: 'text', wide: true, placeholder: '留空用默认位置' },
+    agentDir: { label: 'Kimi 数据目录', type: 'text', wide: true, placeholder: '留空用默认位置' },
+    cookie: { label: 'Cookie（可选）', type: 'password', wide: true, hint: '读不到本机登录时才需要填' },
     balancePath: { label: '余额字段', type: 'text', placeholder: 'data.balance' },
     usedPath: { label: '已用字段', type: 'text', placeholder: 'data.used' },
     limitPath: { label: '总额字段', type: 'text', placeholder: 'data.limit' },
@@ -137,7 +137,7 @@
   // 少数类型和通用字段同名但语义不同（MiniMax 的 auth 是 plan/api，manualCredits 只属于 M Plan）。
   const TYPE_FIELD_DEFS = {
     minimax: {
-      auth: { label: '取数方式', type: 'text', placeholder: 'plan / api', hint: 'plan=订阅（M Plan，sk-cp- Key）；api=按量（钱包余额）' },
+      auth: { label: '读取方式', type: 'text', placeholder: 'plan / api', hint: 'plan = 订阅，api = 按量' },
       baseUrl: {
         label: '地址',
         type: 'url',
@@ -146,7 +146,7 @@
         hint: '订阅默认 https://www.minimax.cn，国际 https://www.minimax.io；按量默认 https://api.minimax.cn',
       },
       apiKey: { label: 'API Key', type: 'password', wide: true, hint: 'M Plan 订阅 Key（sk-cp-）或按量 API Key；只读查询，不写入日志' },
-      manualCredits: { label: '手填积分余额（控制台查）', type: 'number', hint: 'M Plan 积分没有 API-Key 查询接口；无活跃订阅/积分包时按这里的手填值显示' },
+      manualCredits: { label: '积分余额（手动）', type: 'number', hint: '订阅积分没有查询接口；没有活跃订阅时按这里填的显示' },
     },
   };
   function fieldDef(type, name) {
@@ -160,6 +160,8 @@
     if (!providersReady) pendingDestination = destination;
     const [name, query] = String(destination || '').split('?', 2);
     let tab = name;
+    // 旧地址 #activity / #launch 进「AI 工具」页并展开对应折叠区（安装位置 / 启动方式）。
+    if (tab === 'activity' || tab === 'launch') tab = 'tools';
     if (!document.getElementById('tab-' + tab)) tab = 'providers';
     if (tab === 'takeover' && !meta?.components?.handoff?.available) tab = 'components';
     // 进 tab 把 main 的滚动位置归零，不残留上一页的滚动位置（滚动容器是 main 不是 window）。
@@ -186,9 +188,18 @@
     if (tab === 'appearance') renderPreview();
     if (tab === 'components' && cfg) renderComponents();
     if (tab === 'takeover' && cfg) loadSkills();
-    // 「检测规则」的字段来自 environment.activityFields：进这个 tab 时若还没扫过本机就先扫一次，
-    // 不再要求用户先去「工具与环境」或先点「重新检测」（重新检测已经收进「高级」折叠区）。
-    if ((tab === 'tools' || tab === 'activity') && !environment && cfg) scanEnvironment();
+    if (tab === 'import' && cfg) { if (!importSummary) loadImportSummary(); if (!environment) scanEnvironment(); }
+    // 「安装位置」的字段来自 environment.activityFields：进「AI 工具」时若还没扫过本机就先扫一次。
+    if (tab === 'tools' && !environment && cfg) scanEnvironment();
+    // 旧地址 #activity / #launch：展开对应折叠区并滚到位。
+    if (name === 'activity') openFold('install-location');
+    if (name === 'launch') openFold('launch-way');
+  }
+  function openFold(id) {
+    const fold = document.getElementById(id);
+    if (!fold) return;
+    fold.open = true;
+    fold.scrollIntoView({ block: 'center' });
   }
   // 单一路由：所有跳转都走 navigateTo。hash 变了由 hashchange 触发一次 goto；hash 没变（重复点当前 tab）就
   // 直接 goto，避免「点 tab 写 hash」和「hashchange 监听」两处各跑一遍 goto。
@@ -225,7 +236,7 @@
     try {
       environment = await window.pet.invoke('environment:scan', { agents:cfg.agents, launch:cfg.launch, activity:cfg.activity, providers:cfg.providers.map(p => ({id:p.id,type:p.type,name:p.name,enabled:p.enabled,dbPath:p.dbPath})) });
       launchDefaults = await window.pet.invoke('launch:defaults');
-      renderActivity(); renderEnvironment(); renderLaunch();
+      renderActivity(); renderEnvironment(); renderLaunch(); renderImport();
       $('#environment-status').textContent = `本机发现 ${environment.tools.filter(t=>t.installed||t.dataFound).length} 个工具环境，${environment.tools.filter(t=>t.modelSupported).length} 个可读取模型状态。检查于 ${new Date(environment.at).toLocaleTimeString()}。未修改设置。`;
     } catch(e) { $('#environment-status').textContent = '检测失败：' + e.message; }
     finally { scanning = false; $('#environment-scan').disabled = false; }
@@ -237,8 +248,8 @@
     $('#environment-list').innerHTML = tools.map(t=>`<article class="tool-row" data-tool="${esc(t.id)}">
       <div class="tool-heading"><h2>${esc(t.name)}</h2><span class="status ${t.installed?'available':''}">${t.installed?'入口可用':t.dataFound?'发现本地数据':t.configured?'已配置，待检查':'未发现本机入口'}</span></div>
       <div class="tool-capabilities"><span data-harness-kind="${esc((meta?.harnessKinds?.[t.id]?.kind) || 'open')}">${meta?.harnessKinds?.[t.id]?.kind === 'exclusive' ? '仅官方' : '可接 API'}</span><span>额度：${t.providers.some(p=>p.enabled)?'已关联':t.providers.length?'未启用':'可手动关联'}</span><span>模型：${esc(t.model?.ok?(t.model.auto?`${t.model.label || '自动'}（未公开实际模型）`:t.model.label):t.modelSupported?'读取失败':'未提供读取器')}</span>${meta?.components?.handoff?.available ? `<span>直接转接来源：${t.handoffReadable?'可读取':t.transcript?'未找到会话位置':'暂不支持'}</span>` : ''}</div>
-      <p class="entry-path">${esc(t.entry || '可在启动覆盖中设置入口')}</p>
-      <div class="tool-actions"><button data-tool-action="launch">启动设置</button>${t.activityKey?'<button data-tool-action="activity">检测规则</button>':''}<button data-tool-action="providers">账号与额度</button>${t.preset?'<button data-tool-action="add">添加识别规则</button>':''}</div>
+      <p class="entry-path">${esc(t.entry || '可在「启动方式」里设置入口')}</p>
+      <div class="tool-actions"><button data-tool-action="launch">启动方式</button>${t.activityKey?'<button data-tool-action="activity">安装位置</button>':''}<button data-tool-action="providers">账号与额度</button>${t.preset?'<button data-tool-action="add">添加识别规则</button>':''}</div>
       <details><summary>能力与路径详情</summary><dl><dt>本地数据</dt><dd>${esc(t.dataPath || '未配置')}（${t.dataFound?'存在':'未找到'}）</dd>${meta?.components?.handoff?.available ? `<dt>接手技能</dt><dd>${t.skillInstalled?'已发现技能文件；实际调用仍需目标工具支持':'未发现技能文件，转接时使用文字指令'}</dd>` : ''}<dt>模型说明</dt><dd>${esc(t.model?.error || t.modelNote || '模型不可识别或使用 Auto 时保留默认形象。可为自定义工具指定本地状态文件。')}</dd></dl></details>
     </article>`).join('') || '<p class="empty-state">没有匹配的工具。可查看全部支持的工具，或在下方添加自定义工具。</p>';
     $('#takeover-capabilities').innerHTML = environment.tools.filter(t=>t.transcript).map(t=>`<div class="capability-line"><b>${esc(t.name)}</b><span>${t.handoffReadable?'发现来源数据':'来源路径未就绪'}</span><span>${t.skillInstalled?'已发现接手技能':'使用文字指令接手'}</span></div>`).join('');
@@ -256,8 +267,8 @@
     const t=environment.tools.find(t=>t.id===row.dataset.tool);
     if(action==='add') { if(t.preset && !(cfg.agents||[]).some(a=>a.id===t.id)) { (cfg.agents=cfg.agents||[]).push({...t.preset}); renderAgents(); renderAgentPresets(); markDirty(); e.target.textContent='已添加，保存后生效'; e.target.disabled=true; } return; }
     navigateTo(action);
-    if(action==='launch') { $('#launch-search').value=t.name; $('#launch-show-all').checked=true; renderLaunch(); }
-    if(action==='activity') document.querySelector(`[data-act="${t.activityKey}"]`)?.focus();
+    if(action==='launch') { openFold('launch-way'); $('#launch-search').value=t.name; $('#launch-show-all').checked=true; renderLaunch(); }
+    if(action==='activity') { openFold('install-location'); document.querySelector(`[data-act="${t.activityKey}"]`)?.focus({ preventScroll: true }); }
   });
   const componentNames = ['modelApi', 'handoff', 'pm'];
   function renderComponents() {
@@ -291,6 +302,7 @@
   }));
   $('#component-packs').addEventListener('click', () => window.pet.send('open-external', 'https://github.com/akane-503/ai-pet/releases'));
   $('#component-pm').addEventListener('click', () => window.pet.send('open-external', 'https://github.com/akane-503/project-team-pm/releases'));
+  $('#open-agent-map').addEventListener('click', () => window.pet.send('open-agent-map'));
 
   // ---------- 接手技能：只管各工具 skills 目录下的 handoff / takeover ----------
   let skillsState = null, skillsLoading = false;
@@ -385,7 +397,7 @@
     }).join('');
     const chars = meta.characters.map((c) => `<option value="${c.id}" ${p.character === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
     return `<div class="prov ${p.enabled ? '' : 'off'}" data-i="${i}">
-      <div class="head"><input type="checkbox" data-f="enabled" ${p.enabled ? 'checked' : ''} title="启用"><input class="name" data-f="name" value="${esc(p.name)}"><span class="type">${esc(m.label)}</span>${family ? `<span class="type src-badge" data-kind="${family.kind}" title="数据源类别">${esc(family.label)}</span>` : ''}</div>
+      <div class="head"><input type="checkbox" data-f="enabled" ${p.enabled ? 'checked' : ''} title="启用"><input class="name" data-f="name" value="${esc(p.name)}"><span class="type">${esc(m.label)}</span>${family ? `<span class="type src-badge" data-kind="${family.kind}" title="账号类别">${esc(family.label)}</span>` : ''}</div>
       <div class="prov-status hint"></div>
       <details class="provider-config"><summary>连接与提醒设置</summary><div class="fields">${fields}<label><span>对应角色</span><select data-f="character">${chars}</select></label></div></details>
       <div class="foot"><button data-act="test">测试</button><span class="test-result"></span></div>
@@ -396,12 +408,13 @@
     const rows = (cfg.providers || []).map((p, i) => ({ p, i }));
     const enabled = rows.filter((row) => row.p.enabled);
     const disabled = rows.filter((row) => !row.p.enabled);
-    const empty = '<div class="prov-empty hint">还没有启用任何额度源。点上方「添加」选择数据源。</div>';
+    const empty = '<div class="prov-empty hint">还没有账号。点上方「添加账号」添加一个。</div>';
     const folded = disabled.length
       ? `<details class="prov-disabled"><summary>已停用（${disabled.length}）</summary>${disabled.map((row) => providerCard(row.p, row.i)).join('')}</details>`
       : '';
     $('#providers').innerHTML = (enabled.length ? enabled.map((row) => providerCard(row.p, row.i)).join('') : empty) + folded;
     $('#add-type').innerHTML = providerTypeOptions();
+    renderImportMethod();
     renderProviderStatus();
     providersReady = true;
   }
@@ -444,7 +457,7 @@
     }
     const act = e.target.dataset.act; if (!act) return;
     const card = e.target.closest('.prov'); const i = +card.dataset.i; const p = cfg.providers[i];
-    if (act === 'del') { if (confirm(`删除数据源「${p.name}」？它的余额记录、提醒设置和关联角色会一起删掉，此操作无法撤销。`)) { cfg.providers.splice(i, 1); renderProviders(); markDirty(); } return; }
+    if (act === 'del') { if (confirm(`删除账号「${p.name}」？它的余额记录、提醒设置和关联角色会一起删掉，此操作无法撤销。`)) { cfg.providers.splice(i, 1); renderProviders(); markDirty(); } return; }
     if (act === 'test') {
       const out = card.querySelector('.test-result'); out.textContent = '测试中…'; out.className = 'test-result';
       const r = await window.pet.invoke('provider:test', p);
@@ -464,50 +477,144 @@
     if (card && card.scrollIntoView) card.scrollIntoView({ block: 'center' });
     else if (main) main.scrollTop = main.scrollHeight;
   });
-  $('#scan').addEventListener('click', async () => {
-    const box = $('#scan-result'); box.classList.remove('hidden'); box.innerHTML = '扫描中…';
-    const r = await window.pet.invoke('importers:scan');
-    const rows = [];
-    const scanLabel = (x) => {
-      if (x.type === 'moonshot') {
-        let host = x.baseUrl || '';
-        try { host = new URL(x.baseUrl).host; } catch (_) { /* 不是合法 URL 就原样显示 */ }
-        return 'Kimi API ' + host;
-      }
-      if (x.type === 'minimax') {
-        let host = x.baseUrl || '';
-        try { host = new URL(x.baseUrl).host; } catch (_) { /* 不是合法 URL 就原样显示 */ }
-        return 'MiniMax ' + host;
-      }
-      const name = x.type === 'zhipu' ? 'GLM' : x.type === 'newapi' ? '中转站' : x.type === 'gemini' ? 'Gemini 中转站' : x.type;
-      return name + ' ' + x.baseUrl;
-    };
-    for (const d of r.deepseek) rows.push({ label: 'DeepSeek Key', from: d.from, apply: { type: 'deepseek', apiKey: d.key } });
-    for (const x of r.relays) rows.push({ label: scanLabel(x), from: x.from, apply: { type: x.type === 'official' ? 'newapi' : x.type, baseUrl: x.baseUrl, apiKey: x.apiKey, ...(x.auth ? { auth: x.auth } : {}) } });
-    rows.push({ label: 'Codex auth.json', from: r.codexAuth ? '已找到' : '未找到', apply: r.codexAuth ? { type: 'codex' } : null });
-    for (const c of r.claudeCreds) rows.push({ label: 'Claude 登录凭据', from: c, apply: { type: 'claude-oauth', credentialsPath: c } });
-    if (r.geminiCreds) rows.push({ label: 'Gemini CLI 登录凭据', from: '~/.gemini/oauth_creds.json', apply: { type: 'gemini', auth: 'oauth' } });
-    box.innerHTML = rows.map((row, i) => `<div class="scan-item"><b>${esc(row.label)}</b><code>${esc(row.from)}</code>${row.apply ? `<button data-scan="${i}">填入</button>` : ''}</div>`).join('') || '没扫到什么';
-    box.onclick = (e) => {
-      const i = e.target.dataset.scan; if (i === undefined) return;
-      const a = rows[+i].apply;
-      let p = cfg.providers.find((x) => x.type === a.type && (!a.baseUrl || !x.baseUrl || x.baseUrl === a.baseUrl)
-        && (!a.auth || !x.auth || x.auth === a.auth));
-      if (!p) {
-        const m = meta.types[a.type];
-        const name = a.type === 'minimax' ? (a.auth === 'api' ? 'MiniMax API' : 'MiniMax M Plan') : m.label;
-        p = { id: a.type + '-' + Date.now().toString(36), type: a.type, name, enabled: true, character: m.defaultCharacter, lowBalance: 1, warnPercent: 90 };
-        cfg.providers.push(p);
-      }
-      Object.assign(p, a, { enabled: true }); if (a.baseUrl && a.type === 'newapi') p.name = '中转站 ' + a.baseUrl.replace(/^https?:\/\//, '');
-      if (a.type === 'minimax') {
-        p.auth = a.auth || p.auth || 'plan';
-        if (p.auth === 'api' && p.lowBalance === 1) p.lowBalance = 5;
-      }
-      if (a.type === 'zhipu') p.baseUrl = a.baseUrl.replace(/\/api\/(anthropic|paas\/v4).*$/, '');
-      renderProviders(); markDirty(); e.target.textContent = '已填入';
-    };
+  function renderImportMethod() {
+    const el = $('#import-method');
+    if (!el) return;
+    el.textContent = IMPORT_METHODS[$('#add-type').value] || '手动添加。';
+  }
+  $('#add-type').addEventListener('change', renderImportMethod);
+
+  // ---------- 一键导入 ----------
+  // 每种账号的导入方式（任务书第四节）。类型用 meta.types 的 id 对应。
+  const IMPORT_METHODS = {
+    deepseek: '自动：本机的 Codex 或 DSH 配置里有 DeepSeek Key 就能直接导入；否则填 API Key。',
+    codex: '自动：读本机 Codex CLI 的登录状态，不用填 Key。',
+    newapi: '自动：用 Claude 或 cc-switch 配过中转站就能找到；否则填地址和 Key。',
+    zhipu: '自动：ZCode 配置里有 Key 就能直接导入；否则填 API Key。',
+    gemini: '自动：读本机 Gemini CLI 的登录；走中转的话读它的 .env。',
+    'claude-oauth': '自动：读本机 Claude Code 的登录文件，不用填 Key。',
+    cursor: '自动：读本机 Cursor 的登录状态；读不到时再填 Cookie。',
+    kimi: '自动：读本机 Kimi 桌面版的数据目录。',
+    moonshot: '自动：ZCode 配置里有 Kimi API Key 就能直接导入；否则填 API Key。',
+    minimax: '自动：ZCode 配置里有 MiniMax Key 就能直接导入；否则填 Key，或手填积分余额。',
+    custom: '手动：填接口地址，并指明余额、已用、总额在返回结果里的位置。',
+  };
+  const IMPORT_ACCOUNT_NAMES = {
+    deepseek: 'DeepSeek', zhipu: 'GLM', newapi: '中转站', codex: 'Codex',
+    'claude-oauth': 'Claude 订阅', gemini: 'Gemini', cursor: 'Cursor',
+    kimi: 'Kimi', moonshot: 'Kimi API', minimax: 'MiniMax',
+  };
+  let importSummary = null;
+  let importLoading = false;
+  async function loadImportSummary() {
+    if (importLoading) return;
+    importLoading = true;
+    try {
+      importSummary = await window.pet.invoke('import:summary');
+      renderImport();
+    } catch (e) {
+      importSummary = { error: e && e.message ? String(e.message) : String(e) };
+      renderImport();
+    } finally { importLoading = false; }
+  }
+  function accountName(item) { return IMPORT_ACCOUNT_NAMES[item.type] || item.name || item.type; }
+  function detectedTools() {
+    if (!environment) return [];
+    return environment.tools.filter((t) => t.installed || t.configured || t.dataFound);
+  }
+  function importableItems() {
+    if (!importSummary || importSummary.error) return [];
+    return [...(importSummary.accounts || []), ...(importSummary.tools || [])].filter((i) => i.state === 'importable');
+  }
+  function importStatusLine() {
+    const summary = importSummary;
+    if (!summary || summary.error) return '';
+    const accounts = summary.accounts || [];
+    const connected = accounts.filter((a) => a.state === 'imported').length;
+    if (summary.autoImport) return `首次启动已自动导入 ${connected} 个账号。`;
+    let line = `已连接 ${connected} 个账号，检测到 ${detectedTools().length} 个 AI 工具。`;
+    const k = importableItems().length;
+    if (k) line += ` 还有 ${k} 项可以导入。`;
+    return line;
+  }
+  function accountRow(item) {
+    const name = accountName(item);
+    const source = item.source || '本机';
+    const method = IMPORT_METHODS[item.type] || '';
+    let action = '';
+    if (item.state === 'importable') action = `<button data-import="${esc(item.id)}">导入</button>`;
+    else if (item.state === 'off') action = `<span class="hint">已停用</span> <a href="#providers?source=${esc(item.providerId || '')}">去开启</a>`;
+    else if (item.state === 'imported') action = `<span class="hint">已连接</span>`;
+    else if (item.state === 'conflict') action = `<span class="hint">${esc(item.note || '')}</span> <button data-replace="${esc(item.id)}" data-replace-name="${esc(name)}">替换</button>`;
+    return `<div class="import-row" data-import-id="${esc(item.id)}"><div class="import-main"><div class="import-name">${esc(name)}</div><div class="import-source hint">来自 ${esc(source)}</div><div class="import-method hint">${esc(method)}</div></div><div class="import-action">${action}</div></div>`;
+  }
+  function toolRow(item) {
+    return `<div class="import-row" data-import-id="${esc(item.id)}"><div class="import-main"><div class="import-name">${esc(item.name || item.providerId)} · 已安装</div></div><div class="import-action"><button data-import="${esc(item.id)}">添加</button></div></div>`;
+  }
+  function renderImport() {
+    const summary = importSummary;
+    const status = $('#import-status');
+    if (!summary) { status.textContent = '正在读取本机配置…'; return; }
+    if (summary.error) {
+      status.textContent = `读取本机配置失败：${summary.error}`;
+      $('#import-accounts').innerHTML = '';
+      $('#import-tools-summary').textContent = '';
+      $('#import-tools').innerHTML = '';
+      $('#import-all').classList.add('hidden');
+      return;
+    }
+    status.textContent = importStatusLine();
+    const accounts = summary.accounts || [];
+    const tools = (summary.tools || []).filter((i) => i.state === 'importable');
+    $('#import-accounts').innerHTML = accounts.length
+      ? accounts.map(accountRow).join('')
+      : '<p class="empty-state">没有发现可以导入的账号。可以到「账号与额度」手动添加。</p>';
+    const detected = detectedTools();
+    $('#import-tools-summary').innerHTML = detected.length
+      ? `已检测到：${detected.map((t) => esc(t.name)).join('、')} <a href="#tools">管理</a>`
+      : '还没检测到 AI 工具。';
+    $('#import-tools').innerHTML = tools.length ? tools.map(toolRow).join('') : '';
+    $('#import-all').classList.toggle('hidden', !importableItems().length);
+  }
+  async function runImport(ids, opts = {}) {
+    if (!ids || !ids.length) return;
+    const choice = await resolveUnsaved('导入前要先处理设置页里未保存的更改。');
+    if (choice === 'cancel') return;
+    const msg = $('#import-msg');
+    msg.textContent = '正在导入…';
+    try {
+      const result = await window.pet.invoke('import:run', { ids, replace: !!opts.replace });
+      // 导入会在主进程改账号列表：整页 cfg / baseline 换成最新，避免之后「保存设置」把刚导入的账号覆盖掉。
+      cfg = await window.pet.invoke('config:get');
+      baseline = clone(cfg);
+      markClean();
+      setSaveState('ok', '✓ 已导入');
+      importSummary = result;
+      renderImport();
+      renderProviders(); renderAgents(); renderAgentPresets();
+      const skipped = result.skipped || [];
+      msg.textContent = skipped.length ? `${skipped.length} 项因为已有账号用的是另一个 Key，没有改动。` : '';
+    } catch (e) { msg.textContent = '导入失败：' + e.message; }
+  }
+  async function rescanImport() {
+    $('#import-status').textContent = '正在扫描本机…';
+    $('#import-msg').textContent = '';
+    await scanEnvironment();
+    await loadImportSummary();
+  }
+  $('#import-accounts').addEventListener('click', async (e) => {
+    const id = e.target.dataset.import; if (id) { await runImport([id]); return; }
+    const rid = e.target.dataset.replace; if (rid) {
+      const name = e.target.dataset.replaceName || rid;
+      if (!confirm(`用本机找到的 Key 替换「${name}」现在的 Key？`)) return;
+      await runImport([rid], { replace: true });
+    }
   });
+  $('#import-tools').addEventListener('click', async (e) => {
+    const id = e.target.dataset.import; if (id) await runImport([id]);
+  });
+  $('#import-all').addEventListener('click', () => runImport(importableItems().map((i) => i.id)));
+  $('#import-rescan').addEventListener('click', rescanImport);
 
   // ---------- Notify ----------
   function renderNotify() {
@@ -714,7 +821,7 @@
   $('#add-agent').addEventListener('click', () => {
     const p = presets.find((x) => x.id === $('#agent-preset').value);
     const { installed, ...preset } = p || {};
-    cfg.agents.push(p ? preset : { id: 'agent-' + Date.now().toString(36), name: '新 Agent', process: '', look: 'deepseek' });
+    cfg.agents.push(p ? preset : { id: 'agent-' + Date.now().toString(36), name: '新工具', process: '', look: 'deepseek' });
     renderAgents(); renderAgentPresets(); markDirty();
   });
 
@@ -785,7 +892,7 @@
   window.pet.invoke('wsl:distros').then((ds) => { $('#wsl-distro-list').innerHTML = (ds || []).map((d) => `<option value="${esc(d)}">`).join(''); }).catch(() => {});
   $('#launch-list').addEventListener('click', async (e) => {
     const t = e.target;
-    // 「试一下」只写启动覆盖这一组字段：别的 tab 里未保存的改动不能被它顺手存掉。
+    // 「试一下」只写「启动方式」这一组字段：别的 tab 里未保存的改动不能被它顺手存掉。
     if (t.dataset.testLaunch) { await persistKeys(['launch']); window.pet.send('launch', t.dataset.testLaunch); }
     if (t.dataset.resetLaunch) {
       const id = t.dataset.resetLaunch; const name = meta.characters.find((c) => c.id === id)?.name || id;
@@ -934,7 +1041,6 @@
     cfg = await window.pet.invoke('config:get');
     baseline = clone(cfg);
     applyTheme(data && data.colors ? data : { character: cfg.appearance.character === 'auto' ? (data && data.character) || cfg.appearance.favorite : cfg.appearance.character });
-    $('#userdata').textContent = meta.userData;
     $('#about-meta').textContent = `版本 ${meta.version} · Electron ${meta.electron} · 窗口吸附 ${meta.snapAvailable ? '可用' : '不可用（koffi 未加载）'} · 程序目录 ${meta.root}`;
     renderComponents();
     // 向导先挂上：本机扫描（launch:defaults）可能要几秒，不能让首启先看见半张设置页
@@ -944,9 +1050,9 @@
     renderProviders(); renderNotify(); renderAppearance(); renderActivity(); renderAgents(); renderNotifications();
     // 渲染时会把 null 的默认值补成空数组/对象；吸收进 baseline，保存时才不会带上无关 diff
     baseline = clone(cfg);
-    goto(pendingDestination || (location.hash || '#providers').slice(1));
+    goto(pendingDestination || (location.hash || '#tools').slice(1));
     pendingDestination = '';
-    // 启动覆盖依赖本机扫描结果，放到最后填，不挡首启和额度设置
+    // 「启动方式」依赖本机扫描结果，放到最后填，不挡首启和额度设置
     launchDefaults = await window.pet.invoke('launch:defaults');
     renderLaunch();
   })().catch(e => { $('#environment-status').textContent = '设置初始化失败：' + e.message; });
