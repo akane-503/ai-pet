@@ -506,11 +506,14 @@
   };
   let importSummary = null;
   let importLoading = false;
-  async function loadImportSummary() {
+  async function loadImportSummary(force) {
     if (importLoading) return;
     importLoading = true;
     try {
-      importSummary = await window.pet.invoke('import:summary');
+      // 默认走会话缓存；重新扫描时明确要求主进程跳过缓存重读磁盘。
+      importSummary = force
+        ? await window.pet.invoke('import:summary', { force: true })
+        : await window.pet.invoke('import:summary');
       renderImport();
     } catch (e) {
       importSummary = { error: e && e.message ? String(e.message) : String(e) };
@@ -600,7 +603,8 @@
     $('#import-status').textContent = '正在扫描本机…';
     $('#import-msg').textContent = '';
     await scanEnvironment();
-    await loadImportSummary();
+    // 重新扫描是明确动作：跳过主进程的会话缓存，重读磁盘上的本机配置。
+    await loadImportSummary(true);
   }
   $('#import-accounts').addEventListener('click', async (e) => {
     const id = e.target.dataset.import; if (id) { await runImport([id]); return; }
@@ -1035,6 +1039,19 @@
   }
   $('#restart-guide').addEventListener('click', () => openGuide(true));
   window.pet.on('data', (d) => { data = d; applyTheme(d); renderProviderStatus(); renderNotifications(); });
+  // 主进程首次启动自动导入写完盘后会发 config:changed：设置页那时可能还拿着导入前的快照（首启先开导入页、后跑自动导入）。
+  // 干净时重读配置并重渲染；有未保存更改时不动 cfg，免得冲掉用户正在编辑的内容，也不弹窗打扰。
+  window.pet.on('config:changed', async () => {
+    if (!cfg || dirty) return;
+    let next = null;
+    try { next = await window.pet.invoke('config:get'); } catch (_) { return; }
+    if (!next || dirty) return; // 读盘期间用户可能已经开始编辑
+    cfg = next;
+    baseline = clone(cfg);
+    renderProviders();
+    renderAgents();
+    if (importSummary) loadImportSummary();
+  });
   window.pet.on('notification', () => { window.pet.invoke('notifications:list').then((l) => { data = data || {}; data.notifications = l; renderNotifications(); }); });
   (async () => {
     meta = await window.pet.invoke('meta');

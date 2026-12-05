@@ -3787,9 +3787,11 @@ async function readImportSummary() {
   await launcher.discover(AGENT_PRESETS);
   return importers.summary(config.data, opts);
 }
-ipcMain.handle('import:summary', async (e) => {
+ipcMain.handle('import:summary', async (e, payload) => {
   if (!settingsWin || settingsWin.isDestroyed() || e.sender !== settingsWin.webContents) throw new Error('仅设置窗口可读取导入情况');
-  if (importSummaryCache) return importSummaryCache;
+  // 「重新扫描」明确要求重读：跳过会话缓存，重扫后把新结果写回缓存。
+  const force = !!(payload && payload.force === true);
+  if (!force && importSummaryCache) return importSummaryCache;
   importSummaryCache = await readImportSummary();
   return importSummaryCache;
 });
@@ -3940,6 +3942,9 @@ function autoImportOnFirstRun(enabled) {
   importSummaryCache = null;
   updateTrayMenu();
   pushData();
+  // 首启时设置页已经在等（whenReady 里先 openSettings('import')，自动导入在探测回调里才跑完）：
+  // 通知渲染层重读配置，否则它手里还是导入前的旧快照，之后一保存就把刚导入并启用的账号覆盖回去。
+  if (typeof settingsWin !== 'undefined' && settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('config:changed');
   return true;
 }
 
