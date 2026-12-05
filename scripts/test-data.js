@@ -7685,6 +7685,66 @@ test('T-108 MiniMax Code foreground process matches its preset before any other 
   assert.equal(activity.characterForWindow({ title: 'unrelated', processName: 'Cursor.exe' }, AGENT_PRESETS), 'cursor');
 });
 
+test('T-109 老配置补新预设：无会话目录但本机找得到 exe 的预置也补进 agents', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const start = source.indexOf('if (config.data.agents) {');
+  const end = source.indexOf('config.data.agents = AGENT_PRESETS.filter(', start);
+  assert.ok(start >= 0 && end > start, '老配置补预设段存在');
+  const slice = source.slice(start, end);
+
+  const presets = () => ([
+    { id: 'minimax-code', name: 'MiniMax Code', process: 'MiniMax Code.exe', url: 'https://www.minimax.io' },
+    { id: 'pi', name: 'Pi', process: 'pi.exe', dir: path.join(os.tmpdir(), 't109-missing-pi'), url: 'https://pi.dev' },
+  ]);
+  const run = (agents, specs, { dirExists = false } = {}) => {
+    const saves = [], trays = [], pushes = [];
+    const config = { data: { agents }, save: () => saves.push(1) };
+    const ctx = vm.createContext({
+      config,
+      AGENT_PRESETS: presets(),
+      launcher: { agentSpec: (p) => specs[p.id] || null },
+      fs: { existsSync: () => dirExists },
+      updateTrayMenu: () => trays.push(1),
+      pushData: () => pushes.push(1),
+    });
+    vm.runInContext(`function mergePresets() {\n${slice}\n}\nmergePresets();`, ctx);
+    return { config, saves, trays, pushes };
+  };
+
+  // 1) 只补本机能确认装了 exe 的；有 process 但只解析成 url 的不补
+  const first = run([], {
+    'minimax-code': { kind: 'app', target: 'C:\\x\\MiniMax Code.exe' },
+    pi: { kind: 'url' },
+  });
+  assert.deepEqual(t101Plain(first.config.data.agents.map((a) => a.id)), ['minimax-code'], '只补 app 型预置，url 型不补');
+  assert.equal(first.config.data.agents[0].name, 'MiniMax Code');
+  assert.equal(first.saves.length, 1, '有新增才写盘');
+  assert.equal(first.trays.length, 1);
+  assert.equal(first.pushes.length, 1);
+
+  // 2) 已有同 id 条目（用户改过 name/target）不覆盖、不重复添加
+  const second = run(
+    [{ id: 'minimax-code', name: '我的 MiniMax', target: 'D:\\custom.exe' }],
+    { 'minimax-code': { kind: 'app', target: 'C:\\x\\MiniMax Code.exe' } },
+  );
+  assert.equal(second.config.data.agents.length, 1, '不重复添加');
+  assert.equal(second.config.data.agents[0].name, '我的 MiniMax', '保留用户改过的 name');
+  assert.equal(second.config.data.agents[0].target, 'D:\\custom.exe', '保留用户改过的 target');
+  assert.equal(second.saves.length, 0, '无变化不写盘');
+
+  // 3) 幂等：连跑两次结果一致，第二次不再写盘
+  const specs = { 'minimax-code': { kind: 'app', target: 'C:\\x\\MiniMax Code.exe' } };
+  const once = run([], specs);
+  const twice = run(once.config.data.agents, specs);
+  assert.deepEqual(t101Plain(twice.config.data.agents), t101Plain(once.config.data.agents), '第二次启动不再改 agents');
+  assert.equal(twice.saves.length, 0, '第二次启动不重复写盘');
+
+  // 4) 原有 dir 型分支：目录存在且条目缺失就整条补进来
+  const dirRun = run([], { 'minimax-code': { kind: 'url' } }, { dirExists: true });
+  assert.deepEqual(t101Plain(dirRun.config.data.agents.map((a) => a.id)), ['pi'], 'dir 存在时补 dir 型预置');
+  assert.deepEqual(t101Plain(dirRun.config.data.agents[0]), t101Plain(presets().find((p) => p.id === 'pi')), '整条补入 preset');
+});
+
 
 
 

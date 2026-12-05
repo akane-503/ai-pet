@@ -4127,12 +4127,22 @@ app.whenReady().then(() => {
     // 自动导入必须在探测之后（要拿工具预设的安装结果）、在老配置补预设之前（避免同一条加两遍）。
     autoImportOnFirstRun(firstRun);
     if (config.data.agents) {
-      // 老配置补新预设：目录存在的 dir 型 agent（如 Pi）缺失就整条补进来；
-      // 已有条目缺后续版本新增的模型字段（modelFile/modelPath/modelCatalog）也按 preset 合并，不动用户改过的部分
+      // 老配置补新预设：
+      // 1) 目录存在的 dir 型 agent（如 Pi）缺失就整条补进来；
+      //    已有条目缺后续版本新增的模型字段（modelFile/modelPath/modelCatalog）也按 preset 合并，不动用户改过的部分。
+      // 2) 没有可用会话目录、但有 process 的预置（如 MiniMax Code），只看本机能否确认装了 exe（agentSpec.kind === 'app'）。
+      //    找不到的（url/cli/null）不补，避免给没装的工具塞死入口；已有同 id 条目一律不动。
       const MODEL_KEYS = ['modelFile', 'modelPath', 'modelCatalog'];
       let changed = false;
       for (const preset of AGENT_PRESETS) {
-        if (!preset.dir || !fs.existsSync(preset.dir)) continue;
+        const dirReady = !!(preset.dir && fs.existsSync(preset.dir));
+        if (!dirReady) {
+          if (!preset.process) continue;
+          const spec = launcher.agentSpec(preset);
+          if (!spec || spec.kind !== 'app') continue;
+          if (!config.data.agents.find((a) => a && a.id === preset.id)) { config.data.agents.push({ ...preset }); changed = true; }
+          continue;
+        }
         const existing = config.data.agents.find((a) => a && a.id === preset.id);
         if (!existing) { config.data.agents.push({ ...preset }); changed = true; continue; }
         for (const key of MODEL_KEYS) {
