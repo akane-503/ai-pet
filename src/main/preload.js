@@ -53,6 +53,21 @@ if (isAppPage('petmenu.html')) {
   });
 }
 
+// 在线更新：只有设置页「关于」需要；主进程还会校验发送方，这里只缩窄暴露面。
+if (isAppPage('settings.html')) {
+  contextBridge.exposeInMainWorld('updates', {
+    state: () => ipcRenderer.invoke('update:state'),
+    check: () => ipcRenderer.invoke('update:check'),
+    download: () => ipcRenderer.invoke('update:download'),
+    install: () => ipcRenderer.invoke('update:install'),
+    onState: (fn) => {
+      const handler = (_event, payload) => { if (typeof fn === 'function') fn(payload); };
+      ipcRenderer.on('update:state', handler);
+      return () => ipcRenderer.removeListener('update:state', handler);
+    },
+  });
+}
+
 // 角色值守条专用桥：charrail.html 只由值守条窗口加载，所以无条件暴露。
 // 通道名在这里翻译成真实的 IPC 频道——渲染端只写 'data'，避免它去猜主进程前缀。
 const charRailOn = (ch, fn) => {

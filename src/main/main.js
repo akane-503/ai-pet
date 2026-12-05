@@ -39,6 +39,7 @@ const harnessModel = require('./harness-model');
 const alertPolicy = require('./alert-policy');
 const EDITION = require('./edition');
 const components = require('./components');
+const { createUpdater } = require('./updater');
 const projectStatus = require('./project-status');
 const claudeSessions = require('./claude-sessions');
 let handoff, handoffReturn, handoffExternal, desktopDraft, skills, quipsGen, handoffModel;
@@ -684,6 +685,31 @@ function displayRouteForWindow(win, previous = {}) {
 function sendPet(ch, payload) { if (petWin && !petWin.isDestroyed()) petWin.webContents.send(ch, payload); }
 function sendSettings(ch, payload) { if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send(ch, payload); }
 function sendPanel(ch, payload) { if (panelWin && !panelWin.isDestroyed()) panelWin.webContents.send(ch, payload); }
+
+// ---------- 在线更新 ----------
+// electron-updater 惰性 require：打包裁剪/依赖缺失时用一个只会报错的替身，绝不挡住启动。
+// 状态机本身在 updater.js 里，只注入 autoUpdater，不在这里绑事件。
+let updater = null;
+let updaterStartupChecked = false;
+function updaterController() {
+  if (updater) return updater;
+  let autoUpdater = null;
+  try {
+    autoUpdater = require('electron-updater').autoUpdater;
+  } catch (error) {
+    log('updater', 'electron-updater unavailable', error && error.message);
+  }
+  if (!autoUpdater) {
+    const { EventEmitter } = require('node:events');
+    autoUpdater = new EventEmitter();
+    autoUpdater.checkForUpdates = () => Promise.reject(new Error('更新组件不可用'));
+    autoUpdater.downloadUpdate = () => Promise.reject(new Error('更新组件不可用'));
+    autoUpdater.quitAndInstall = () => {};
+  }
+  updater = createUpdater({ autoUpdater, app, log });
+  updater.subscribe((state) => sendSettings('update:state', state));
+  return updater;
+}
 function publicConfig() { return config.data; }
 function pushData() {
   const menuChars = menuCharacters(); // 面板「角色」下拉同口径清单；隐藏选中的安全回退在这里先行生效
@@ -3819,6 +3845,24 @@ ipcMain.on('settings:close-confirm', (e) => {
   settingsWin.__closeAllowed = true;
   settingsWin.close();
 });
+// 在线更新只对设置窗口开放：状态、检查、下载、重启安装。状态变化由 updater 订阅推给设置页。
+const fromSettingsWindow = (e) => !!settingsWin && !settingsWin.isDestroyed() && e.sender === settingsWin.webContents;
+ipcMain.handle('update:state', (e) => {
+  if (!fromSettingsWindow(e)) throw new Error('仅设置窗口可查看更新');
+  return updaterController().state();
+});
+ipcMain.handle('update:check', async (e) => {
+  if (!fromSettingsWindow(e)) throw new Error('仅设置窗口可检查更新');
+  return updaterController().check();
+});
+ipcMain.handle('update:download', async (e) => {
+  if (!fromSettingsWindow(e)) throw new Error('仅设置窗口可下载更新');
+  return updaterController().download();
+});
+ipcMain.handle('update:install', (e) => {
+  if (!fromSettingsWindow(e)) throw new Error('仅设置窗口可安装更新');
+  return updaterController().install();
+});
 ipcMain.on('open-agent-map', () => openAgentMap());
 ipcMain.on('launch', (e, id) => {
   const fromSettings = settingsWin && !settingsWin.isDestroyed() && e.sender === settingsWin.webContents;
@@ -4205,6 +4249,18 @@ app.whenReady().then(() => {
   });
   refreshAll({ force: true, reason: 'startup' });
   scheduleRefresh();
+  // 首启静默检查：只在打包环境、本进程仅一次，延迟 15 秒避开启动刷新；有新版才说一句，失败不打扰。
+  if (app.isPackaged && !updaterStartupChecked) {
+    updaterStartupChecked = true;
+    setTimeout(() => {
+      const updates = updaterController();
+      updates.check().then((next) => {
+        if (next.phase === 'available' && next.latest) {
+          sendPet('cmd', { name: 'say', seconds: 4, lines: [{ t: '发现新版本 ' + next.latest + '，可在 设置 → 关于 更新', s: 'P' }] });
+        }
+      }).catch(() => { /* 静默检查失败不打扰用户 */ });
+    }, 15000);
+  }
   activityTimer = setInterval(checkActivity, 10000);
   samplePowerLoad();
   setInterval(samplePowerLoad, POWER_SAMPLE_MS);
