@@ -1,21 +1,22 @@
 /* ============================================================
-   桌宠右键自绘菜单（T-105）
-   与气泡同一套设计语言：深色半透明面板，圆角 14px、1px 描边、
-   柔和阴影、13px 正文 / 32px 行高、emoji 固定 20px 一列。
-   颜色一律从 tokens.css 的令牌派生，不写裸色值；透明窗上省略
-   backdrop-filter（代价高）。零下拉动画、零轮询。
+   桌宠右键自绘菜单（T-105 / T-110 配色跟随角色）
+   与气泡同一套设计语言：浅色面板 + 角色主色描边/悬停，圆角 14px、
+   1px 描边、柔和阴影、13px 正文 / 32px 行高、emoji 固定 20px 一列。
+   颜色一律从 --line + --pet-surface 用 color-mix 派生，不写裸色值；
+   透明窗上省略 backdrop-filter（代价高）。零下拉动画、零轮询。
    ============================================================ */
 :root {
-  --menu-bg: color-mix(in srgb, var(--color-ink) 92%, transparent);
-  --menu-ink: color-mix(in srgb, var(--color-surface) 96%, transparent);
-  --menu-ink-soft: color-mix(in srgb, var(--color-hint) 80%, var(--color-surface));
-  --menu-line: color-mix(in srgb, var(--color-hint) 32%, transparent);
-  --menu-sep: color-mix(in srgb, var(--color-hint) 20%, transparent);
-  --menu-hover: color-mix(in srgb, var(--color-primary-soft) 38%, transparent);
-  --menu-focus: color-mix(in srgb, var(--color-primary-soft) 56%, transparent);
-  --menu-active: color-mix(in srgb, var(--color-primary-soft) 28%, transparent);
-  --menu-danger: color-mix(in srgb, var(--color-danger) 74%, var(--color-surface));
-  --menu-danger-hover: color-mix(in srgb, var(--color-danger) 26%, transparent);
+  --menu-bg: color-mix(in srgb, var(--line) 4%, var(--pet-surface));
+  --menu-ink: var(--pet-ink);
+  --menu-ink-soft: color-mix(in srgb, var(--pet-ink-soft) 10%, var(--pet-ink));
+  --menu-line: color-mix(in srgb, var(--line) 42%, var(--pet-surface));
+  --menu-sep: color-mix(in srgb, var(--line) 18%, var(--pet-surface));
+  --menu-hover: color-mix(in srgb, var(--line) 10%, var(--pet-surface));
+  --menu-focus: color-mix(in srgb, var(--line) 22%, var(--pet-surface));
+  --menu-active: color-mix(in srgb, var(--line) 16%, var(--pet-surface));
+  --menu-danger: var(--color-danger);
+  --menu-danger-hover: color-mix(in srgb, var(--color-danger) 10%, var(--pet-surface));
+  --menu-shadow: 0 8px 24px color-mix(in srgb, var(--line) 14%, transparent);
 }
 
 html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
@@ -33,7 +34,7 @@ body {
   border-radius: 14px;
   border: 1px solid var(--menu-line);
   background: var(--menu-bg);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--menu-shadow);
   color: var(--menu-ink);
   font-size: var(--font-size-md); /* 13px */
   display: flex;
