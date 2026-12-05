@@ -3762,6 +3762,8 @@ ipcMain.handle('config:set', (e, next) => {
     updateTrayMenu();
   }
   if (next.agents) { updateTrayMenu(); launcher.discover(agents()); }
+  // 账号或工具变了，导入摘要（按会话缓存）就过期了。
+  if (next.providers || next.agents) importSummaryCache = null;
   const routesChanged = syncQuotaRoutes();
   if (next.providers || routesChanged) pruneDisabledNotifications();
   if ((next.providers || routesChanged) && !refreshing) refreshAll({ force: true, reason: 'config' });
@@ -3770,6 +3772,35 @@ ipcMain.handle('config:set', (e, next) => {
 });
 ipcMain.handle('provider:test', async (e, p) => providers.fetchSnapshot(p, { wantModels: false }));
 ipcMain.handle('importers:scan', async () => importers.scan());
+// 导入计划与摘要：工具预设要拿 launcher 的本机探测结果（启动时已经 discover 过，这里不强制重扫）。
+function importPlanOptions() {
+  return {
+    isInstalled: (preset) => launcher.agentSpec(preset).kind === 'app' || !!(preset.dir && fs.existsSync(preset.dir)),
+  };
+}
+let importSummaryCache = null;
+async function readImportSummary() {
+  const opts = importPlanOptions();
+  await launcher.discover(AGENT_PRESETS);
+  return importers.summary(config.data, opts);
+}
+ipcMain.handle('import:summary', async (e) => {
+  if (!settingsWin || settingsWin.isDestroyed() || e.sender !== settingsWin.webContents) throw new Error('仅设置窗口可读取导入情况');
+  if (importSummaryCache) return importSummaryCache;
+  importSummaryCache = await readImportSummary();
+  return importSummaryCache;
+});
+// 用户点了「导入」：明确动作，直接写盘生效，不走「保存设置」。overwrite:true 才允许替换已有 Key。
+ipcMain.handle('import:run', async (e, payload) => {
+  if (!settingsWin || settingsWin.isDestroyed() || e.sender !== settingsWin.webContents) throw new Error('仅设置窗口可运行导入');
+  const ids = payload && Array.isArray(payload.ids) ? payload.ids.filter((id) => typeof id === 'string') : [];
+  const result = importers.applyPlan(ids, { ...importPlanOptions(), overwrite: true, config: config.data });
+  config.save();
+  importSummaryCache = null;
+  pushData();
+  importSummaryCache = await readImportSummary();
+  return { ...importSummaryCache, added: result.added, updated: result.updated };
+});
 ipcMain.handle('meta', () => ({ types: providers.TYPE_META, harnessKinds: harnessKind.all(), characters: allCharacters(), characterImages: characterImages(), userData, root: ROOT, components: componentStatus, setupNeeded: !config.data.setupWizardDone, snapAvailable: winsnap.available(), version: app.getVersion(), electron: process.versions.electron }));
 ipcMain.handle('state:get', () => state.data);
 ipcMain.handle('notifications:list', () => state.data.notifications);
@@ -3885,6 +3916,22 @@ function updateComponentServices({ refresh = true } = {}) {
   }
 }
 
+// 首次启动自动导入：把本机已有的凭据与已装工具一次写进配置，替代原来手点的首启引导。
+// 只在首次启动调用；已有安装升级后不扫描、不写盘，也不会启用用户停用过的账号。
+function autoImportOnFirstRun() {
+  const opts = importPlanOptions();
+  const plan = importers.buildPlan(config.data, opts);
+  const ids = plan.filter((item) => item.state === 'importable').map((item) => item.id);
+  const result = importers.applyPlan(ids, { ...opts, overwrite: false, config: config.data });
+  config.data.autoImport = { at: Date.now(), added: result.added, updated: result.updated };
+  config.data.setupWizardDone = true;
+  config.data.setupGuideSeen = true;
+  config.save();
+  importSummaryCache = null;
+  updateTrayMenu();
+  pushData();
+}
+
 // ---------- 生命周期 ----------
 app.on('second-instance', () => { setPetVisible(true); sendPet('cmd', { name: 'bubble' }); });
 app.on('window-all-closed', (e) => { /* 托盘常驻 */ });
@@ -3901,10 +3948,13 @@ app.whenReady().then(() => {
   createPetWindow();
   syncCharRail();
   updateComponentServices({ refresh: false });
-  if (firstRun) openSettings('providers');
+  // 设置页还没有 import tab，会按现有规则回落到 providers；首次启动先把落点定在新的导入页。
+  if (firstRun) openSettings('import');
   checkActivity();
   // 首次：只把本机装了的预设 agent 加进来
   launcher.discover([...agents(), ...AGENT_PRESETS]).then(() => {
+    // 自动导入必须在探测之后（要拿工具预设的安装结果）、在老配置补预设之前（避免同一条加两遍）。
+    if (firstRun) autoImportOnFirstRun();
     if (config.data.agents) {
       // 老配置补新预设：目录存在的 dir 型 agent（如 Pi）缺失就整条补进来；
       // 已有条目缺后续版本新增的模型字段（modelFile/modelPath/modelCatalog）也按 preset 合并，不动用户改过的部分
