@@ -6976,8 +6976,8 @@ function t101ImportersFixture(t, overrides = {}) {
   fs.mkdirSync(path.join(codexDir, 'big-fish-pet'), { recursive: true });
   fs.mkdirSync(claudeDir, { recursive: true });
   const keys = {
-    deepseek: 'sk-unit-deepseek-0000000000000000',
-    relay: 'sk-unit-relay-000000000000000',
+    deepseek: 'sk-unit-ds',
+    relay: 'unit-relay-token',
     relayUrl: 'https://relay.unit.invalid',
   };
   fs.writeFileSync(path.join(codexDir, 'big-fish-pet', 'deepseek-credentials.json'), JSON.stringify({ apiKey: keys.deepseek }));
@@ -7022,7 +7022,7 @@ function t101ImportersFixture(t, overrides = {}) {
 
 test('T-101 buildPlan 标出 imported/off/importable，计划项不含 Key，删过的账号不复活', (t) => {
   const fx = t101ImportersFixture(t, { providers: {
-    deepseek: { enabled: true, apiKey: 'sk-unit-deepseek-0000000000000000' },
+    deepseek: { enabled: true, apiKey: 'sk-unit-ds' },
     // 同一读取路径（authPath）但字段被改过：不是出厂模板，视为用户停用。
     codex: { codexHome: 'C:/modified/codex-home' },
   } });
