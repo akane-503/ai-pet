@@ -226,3 +226,33 @@ test('T-085 adds no infinite animation, backdrop-filter, will-change, raw colors
     assert.doesNotMatch(rule, /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(/, '新增规则不得带裸色值：' + rule);
   }
 });
+
+/* ================================================================== *
+ * T-115 拉开宽度时窗口落位：y 也要夹进工作区（只追加）
+ * ================================================================== */
+const panelGrowPlace = (() => {
+  const src = (mainSource.match(/function panelGrowPlace\([\s\S]*?\n\}/) || [''])[0];
+  assert.ok(src, 'main.js 缺少 panelGrowPlace 纯函数');
+  return vm.runInNewContext('(' + src + ')');
+})();
+const WA_1080 = { x: 0, y: 0, width: 1920, height: 1080 };
+
+test('T-115 grow branch clamps y into the work area when the pet sits in the lower half', () => {
+  const place = panelGrowPlace({ x: 1000, y: 600, width: 296, height: 400 }, 296, 720, WA_1080);
+  assert.equal(place.y, WA_1080.height - 720, '窗口上沿应被压到 1080-720');
+  assert.ok(place.y + 720 <= WA_1080.height, '窗口底边不得越出工作区');
+  // 拉开分支必须走纯函数，正常分支仍用 panelPlace（不顺手改既有行为）。
+  assert.match(mainSource, /\(\{ x, y \} = panelGrowPlace\(b, width, h, wa\)\)/, '拉开分支应使用 panelGrowPlace');
+  assert.match(mainSource, /\(\{ x, y \} = panelPlace\(width, h\)\)/, '正常分支仍应使用 panelPlace');
+});
+
+test('T-115 grow branch keeps y when the pet is in the upper half', () => {
+  const place = panelGrowPlace({ x: 1000, y: 100, width: 296, height: 400 }, 296, 720, WA_1080);
+  assert.equal(place.y, 100, '上半部不需要无故上移');
+});
+
+test('T-115 grow branch still reclaims the right edge', () => {
+  const place = panelGrowPlace({ x: 1700, y: 200, width: 296, height: 400 }, 560, 720, WA_1080);
+  assert.equal(place.width, 560, '拉开宽度保留');
+  assert.equal(place.x, WA_1080.width - 560, 'x 应贴右缘回收');
+});
