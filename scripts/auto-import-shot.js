@@ -44,6 +44,38 @@ function readConfig(dataDir) {
   try { return JSON.parse(fs.readFileSync(path.join(dataDir, 'config.json'), 'utf8').replace(/^\uFEFF/, '')); } catch (_) { return null; }
 }
 
+// 末尾总检查：证明全程只碰过本脚本的假 Key 与假用户目录。只报类型/状态，不打印任何 Key 或路径。
+function auditConfig(cfg, fakeKeys, realHome, fakeHome, emit) {
+  const providers = (cfg && Array.isArray(cfg.providers)) ? cfg.providers.filter((p) => p && typeof p === 'object') : [];
+  emit(!!cfg, 'audit-config-readable', cfg ? 'config.json 可读' : 'config.json 读不到');
+
+  const foreignKeys = providers.filter((p) => p.apiKey && !fakeKeys.includes(String(p.apiKey)));
+  emit(foreignKeys.length === 0, 'audit-keys-only-fake',
+    foreignKeys.length === 0 ? '全部 apiKey 都属于本脚本假 Key 集合' : '有 ' + foreignKeys.length + ' 个账号的 apiKey 不在假 Key 集合里');
+
+  // 本脚本没有造过 moonshot / minimax 的假文件，补种不应产生这两类账号。
+  const seeded = providers.filter((p) => p.type === 'moonshot' || p.type === 'minimax');
+  emit(seeded.length === 0, 'audit-no-real-provider-types',
+    seeded.length === 0 ? '没有 moonshot/minimax 账号' : '出现 ' + [...new Set(seeded.map((p) => p.type))].join(',') + ' 账号');
+
+  const pathFields = ['credentialsPath', 'codexHome', 'dbPath', 'agentDir'];
+  const real = String(realHome || '').toLowerCase();
+  const fake = String(fakeHome || '').toLowerCase();
+  const leaked = [];
+  for (const p of providers) {
+    for (const field of pathFields) {
+      const value = p[field];
+      const lower = typeof value === 'string' ? value.toLowerCase() : '';
+      // 临时假目录本身就在真实用户目录的 Temp 下：先排除假目录，再看是否仍落在真实主目录。
+      if (lower && real && lower.startsWith(real) && !(fake && lower.startsWith(fake))) {
+        leaked.push(String(p.id || p.type || '?') + '.' + field);
+      }
+    }
+  }
+  emit(!!realHome && leaked.length === 0, 'audit-paths-not-real-home',
+    !realHome ? '没有传入真实主目录，无法审计' : (leaked.length ? '落在真实主目录的字段：' + leaked.join(',') : '没有落在真实主目录的路径字段'));
+}
+
 function providerFacts(cfg) {
   return ((cfg && cfg.providers) || []).filter((p) => p && p.id).map((p) => ({
     id: p.id, type: p.type || '', enabled: !!p.enabled, baseUrl: p.baseUrl || '',
@@ -196,6 +228,13 @@ async function runPhase(ctx, phase) {
     emit(false, (phase === '1' ? 'step1' : 'step2-3') + '-exception', (e && e.message) || String(e));
     failed = true;
   }
+  // ---- 末尾总检查：只碰过本脚本的假凭据与假用户目录 ----
+  try {
+    auditConfig(readConfig(dataDir), fakeKeys, process.env.AIPET_T101_REAL_HOME || '', process.env.AIPET_T101_HOME || '', emit);
+  } catch (e) {
+    emit(false, 'audit-exception', (e && e.message) || String(e));
+  }
+  failed = readResults(resultFile).some((line) => line.startsWith('FAIL'));
   // 第四步的清理（临时目录、残留进程）由外层的普通 Node 驱动完成：Electron 自己删不掉正在用的 userData。
   finish(failed);
 }
@@ -255,6 +294,8 @@ async function runDriver() {
     APPDATA: roaming,
     AIPET_T101_DATA: dataDir,
     AIPET_T101_HOME: fakeHome,
+    // 审计用：驱动进程的 USERPROFILE 还是真实主目录（子进程的已被改成假目录）。
+    AIPET_T101_REAL_HOME: process.env.USERPROFILE || os.homedir(),
     [KEYS_HINT]: JSON.stringify(fakeKeys),
   });
   // 不继承真实环境里的 Key，避免扫描到真实凭据。
