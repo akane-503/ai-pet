@@ -106,7 +106,7 @@ function createUpdater({ autoUpdater, app, log = () => {} }) {
   function install() {
     if (status.phase !== 'downloaded') return snapshot();
     try {
-      // 静默安装（isSilent=false 交给 NSIS 自己的界面策略，第二个参数要求装完自动重启）。
+      // 按产品约定：非静默参数，安装完成后自动重启进新版。
       autoUpdater.quitAndInstall(false, true);
     } catch (error) {
       publish({ phase: 'error', error: errorText(error) });
