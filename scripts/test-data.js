@@ -7531,5 +7531,64 @@ test('T-105 菜单关闭路径销毁窗口：destroy 后 petMenuWin 置空，run
   assert.match(run, /typeof click === 'function'/, '再执行动作');
 });
 
+/* ---------- T-106 首启开设置页时不再叠旧三步引导 ---------- */
+
+// 把 whenReady 里 openSettings('import') 之前的那段切片出来，便于 vm 里跑首启/非首启两条路径。
+function t106WhenReadyPrelude(source) {
+  const start = source.indexOf('app.whenReady()');
+  assert.ok(start >= 0, 'whenReady 存在');
+  const open = source.indexOf("if (firstRun) openSettings('import');", start);
+  assert.ok(open > start, 'whenReady 里有首启开导入页');
+  return source.slice(start, open + "if (firstRun) openSettings('import');".length);
+}
+
+test('T-106 首启先把 setupGuideSeen 落盘，再开导入页（源码顺序）', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const whenStart = source.indexOf('app.whenReady()');
+  const openAt = source.indexOf("if (firstRun) openSettings('import')", whenStart);
+  const guideAt = source.indexOf('config.data.setupGuideSeen = true', whenStart);
+  assert.ok(openAt > whenStart && guideAt > whenStart, '两处都在 whenReady 内');
+  assert.ok(guideAt < openAt, 'setupGuideSeen 赋值在 openSettings 之前');
+  // 赋值与 save 同处 firstRun 条件内（同一行），升级老用户不会走这段。
+  const lineStart = source.lastIndexOf('\n', guideAt) + 1;
+  const line = source.slice(lineStart, source.indexOf('\n', guideAt));
+  assert.match(line, /if \(firstRun\)/, 'setupGuideSeen 只在 firstRun 时置位');
+  assert.match(line, /config\.save\(\)/, '置位后立即落盘');
+  // autoImportOnFirstRun 里的幂等置位仍保留（语义不变）。
+  const fnStart = source.indexOf('function autoImportOnFirstRun(');
+  const fnBody = source.slice(fnStart, source.indexOf('// ---------- 生命周期 ----------', fnStart));
+  assert.match(fnBody, /config\.data\.setupGuideSeen = true;/, 'autoImportOnFirstRun 依旧置 setupGuideSeen');
+});
+
+test('T-106 首启 whenReady 置 setupGuideSeen 并写盘；非首启两者都不发生', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const prelude = t106WhenReadyPrelude(source) + '\n});';
+  const runWhenReady = (setupWizardDone) => {
+    const saves = [], opens = [];
+    const config = { data: { setupWizardDone }, save: () => saves.push(1) };
+    const ctx = vm.createContext({
+      app: { whenReady: () => ({ then: (fn) => { fn(); } }) },
+      config,
+      updateScreenAreas: () => {}, syncQuotaRoutes: () => {}, pruneDisabledNotifications: () => {},
+      refreshComponentStatus: () => {}, createTray: () => {}, createPetWindow: () => {},
+      syncCharRail: () => {}, updateComponentServices: () => {},
+      openSettings: (where) => opens.push(where),
+    });
+    vm.runInContext(prelude, ctx);
+    return { config, saves, opens };
+  };
+
+  const first = runWhenReady(false);
+  assert.equal(first.config.data.setupGuideSeen, true, '首启置 setupGuideSeen');
+  assert.ok(first.saves.length >= 1, '首启写盘');
+  assert.deepEqual(t101Plain(first.opens), ['import'], '首启仍落在导入页');
+  assert.equal(first.config.data.setupWizardDone, false, '不替 autoImportOnFirstRun 置 setupWizardDone');
+
+  const upgrade = runWhenReady(true);
+  assert.equal(upgrade.config.data.setupGuideSeen, undefined, '升级老用户不动 setupGuideSeen');
+  assert.deepEqual(upgrade.saves, [], '升级老用户不写盘');
+  assert.deepEqual(upgrade.opens, [], '升级老用户不强制开设置页');
+});
+
 
 
