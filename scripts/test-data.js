@@ -7900,3 +7900,119 @@ test('T-112 内置扩展只写 userData/components 之下，不碰其它文件',
   const entries = fs.readdirSync(path.join(userData, 'components')).sort();
   assert.deepEqual(entries, ['handoff', 'model-api'], 'components 下只有两个组件目录，无临时残留');
 });
+
+// ---------- T-113 内置 PM 命令行部署（装完即用） ----------
+// 全部用临时目录造假 resources/userData，不读真实安装。
+function pmFixture() {
+  const { installBundledPm } = require('../src/main/components');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'toolperch-pm-'));
+  const resources = path.join(dir, 'resources');
+  const userData = path.join(dir, 'userData');
+  const payload = path.join(resources, 'pm-cli');
+  fs.mkdirSync(path.join(payload, 'bin'), { recursive: true });
+  fs.mkdirSync(path.join(payload, 'skill', 'scripts'), { recursive: true });
+  fs.writeFileSync(path.join(payload, 'bin', 'team.mjs'), '#!/usr/bin/env node\nconsole.log("pm cli");\n');
+  fs.writeFileSync(path.join(payload, 'skill', 'scripts', 'team.mjs'), '// skill scripts team\n');
+  fs.writeFileSync(path.join(payload, 'pm-cli.json'), JSON.stringify({ schema: 1, appVersion: '9.9.9', source: 'project-team-pm', version: '0.3.1' }));
+  const run = () => installBundledPm({ resources, userData });
+  return { dir, resources, userData, payload, run };
+}
+
+test('T-113 内置 PM：payload 存在且目标不存在时部署并返回 cli 路径与版本', (t) => {
+  const { dir, userData, payload, run } = pmFixture();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const result = run();
+  assert.ok(result, '部署成功返回对象');
+  const cli = path.join(userData, 'pm-cli', 'bin', 'team.mjs');
+  assert.equal(result.cli, cli, '返回 userData/pm-cli/bin/team.mjs 绝对路径');
+  assert.equal(result.version, '0.3.1', '返回 pm-cli.json 里的版本');
+  assert.equal(fs.readFileSync(cli, 'utf8'), fs.readFileSync(path.join(payload, 'bin', 'team.mjs'), 'utf8'), '目标文件与源一致');
+});
+
+test('T-113 内置 PM：目标已存在则不重写（内容/mtime 不变）', (t) => {
+  const { dir, userData, run } = pmFixture();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.ok(run(), '首次部署成功');
+  const cli = path.join(userData, 'pm-cli', 'bin', 'team.mjs');
+  fs.writeFileSync(cli, 'custom content that must be kept');
+  const stamp = new Date('2001-02-03T04:05:06.000Z');
+  fs.utimesSync(cli, stamp, stamp);
+  const second = run();
+  assert.equal(second.cli, cli, '仍返回已有 cli 路径');
+  assert.equal(fs.readFileSync(cli, 'utf8'), 'custom content that must be kept', '已有文件内容不变');
+  assert.equal(fs.statSync(cli).mtimeMs, stamp.getTime(), '已有文件 mtime 不变');
+});
+
+test('T-113 内置 PM：payload 缺失返回 null 且不抛', (t) => {
+  const { dir, resources, userData, run } = pmFixture();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.rmSync(path.join(resources, 'pm-cli'), { recursive: true, force: true });
+  assert.equal(run(), null, 'payload 缺失返回 null');
+  assert.equal(fs.existsSync(path.join(userData, 'pm-cli')), false, '不产生目标目录');
+});
+
+test('T-113 内置 PM：只写 userData 之下，不碰其它文件', (t) => {
+  const { dir, resources, userData, run } = pmFixture();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const keepConfig = path.join(userData, 'config.json');
+  const keepOther = path.join(userData, 'other', 'keep.txt');
+  const keepResource = path.join(resources, 'sentinel.txt');
+  fs.mkdirSync(path.dirname(keepOther), { recursive: true });
+  fs.writeFileSync(keepConfig, '{"fixture":true}');
+  fs.writeFileSync(keepOther, 'keep me');
+  fs.writeFileSync(keepResource, 'resource sentinel');
+  const snapshot = () => ({
+    config: fs.readFileSync(keepConfig, 'utf8'),
+    other: fs.readFileSync(keepOther, 'utf8'),
+    resource: fs.readFileSync(keepResource, 'utf8'),
+  });
+  const before = snapshot();
+  assert.ok(run(), '部署成功');
+  assert.deepEqual(snapshot(), before, 'pm-cli 之外的文件原样保留');
+  assert.deepEqual(fs.readdirSync(userData).sort(), ['config.json', 'other', 'pm-cli'], 'userData 下无 pm-cli.tmp-* 临时残留');
+});
+
+test('T-113 main 侧顺序：先部署内置 PM 再接 cliPath，firstRun 才启用 PM', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const deployAt = source.indexOf('components.installBundledPm');
+  assert.ok(deployAt >= 0, 'installBundledPm 调用存在');
+  const startupSetCliAt = source.indexOf('projectStatus.setCliPath(config.data.pmCliPath)');
+  assert.ok(startupSetCliAt >= 0, '启动期 setCliPath(config.data.pmCliPath) 存在');
+  assert.ok(deployAt < startupSetCliAt, 'installBundledPm 调用在启动期 setCliPath 之前');
+  const whenReadyAt = source.indexOf('app.whenReady().then');
+  assert.ok(whenReadyAt >= 0, 'whenReady 存在');
+  const refreshAt = source.indexOf('refreshComponentStatus();', whenReadyAt);
+  assert.ok(refreshAt >= 0, 'whenReady 里调用 refreshComponentStatus');
+  assert.ok(deployAt < refreshAt, 'installBundledPm 调用在 refreshComponentStatus 之前');
+  const pmEnableAt = source.indexOf('config.data.components.pm = true');
+  assert.ok(pmEnableAt >= 0, '存在 components.pm 启用语句');
+  assert.ok(pmEnableAt > whenReadyAt && pmEnableAt < refreshAt, '启用 PM 在 whenReady 里且先于 refreshComponentStatus');
+  assert.match(source.slice(Math.max(0, pmEnableAt - 300), pmEnableAt + 80), /firstRun && projectStatus\.pmCliAvailable\(\)/, 'components.pm 启用受 firstRun 与 pmCliAvailable 门控');
+});
+
+test('T-113 构建侧：writePmCliPayload 复制 payload 并写 pm-cli.json，源缺关键文件时失败', (t) => {
+  const { writePmCliPayload } = require('./build-components');
+  const source = fs.mkdtempSync(path.join(os.tmpdir(), 'toolperch-pmsrc-'));
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'toolperch-pmws-'));
+  const previous = process.env.TEAM_PM_SRC;
+  t.after(() => {
+    fs.rmSync(source, { recursive: true, force: true });
+    fs.rmSync(workspace, { recursive: true, force: true });
+    if (previous === undefined) delete process.env.TEAM_PM_SRC;
+    else process.env.TEAM_PM_SRC = previous;
+  });
+  process.env.TEAM_PM_SRC = source;
+  for (const dir of ['bin', 'skill/scripts', 'src', 'adapters', 'templates']) fs.mkdirSync(path.join(source, dir), { recursive: true });
+  fs.writeFileSync(path.join(source, 'bin', 'team.mjs'), 'bin team');
+  fs.writeFileSync(path.join(source, 'skill', 'scripts', 'team.mjs'), 'skill team');
+  fs.writeFileSync(path.join(source, 'src', 'board.mjs'), 'src board');
+  fs.writeFileSync(path.join(source, 'package.json'), JSON.stringify({ version: '1.2.3' }));
+  const version = writePmCliPayload(source, workspace, '9.9.9');
+  assert.equal(version, '1.2.3', '返回 package.json 版本');
+  assert.equal(fs.readFileSync(path.join(workspace, 'pm-cli', 'bin', 'team.mjs'), 'utf8'), 'bin team');
+  assert.equal(fs.readFileSync(path.join(workspace, 'pm-cli', 'skill', 'scripts', 'team.mjs'), 'utf8'), 'skill team');
+  const meta = JSON.parse(fs.readFileSync(path.join(workspace, 'pm-cli', 'pm-cli.json'), 'utf8'));
+  assert.deepEqual(meta, { schema: 1, appVersion: '9.9.9', source: 'project-team-pm', version: '1.2.3' });
+  fs.rmSync(path.join(source, 'src', 'board.mjs'));
+  assert.throws(() => writePmCliPayload(source, workspace, '9.9.9'), /missing src\/board\.mjs/, '源缺关键文件时构建失败');
+});
