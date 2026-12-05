@@ -64,6 +64,9 @@ app.on('browser-window-created', (_event, win) => {
 });
 
 const userData = app.getPath('userData');
+// 用户主目录口径：Windows 上 Electron 的 app.getPath('home') 走系统已知文件夹，不跟随
+// USERPROFILE（证据脚本据此把用户目录指到临时假目录）。全文件统一走这里，环境变量优先。
+function homeDir() { return process.env.USERPROFILE || app.getPath('home'); }
 let componentRoots = {};
 let componentStatus = components.describeComponents(componentRoots, {}, false);
 function canUseModelApi() { return componentStatus.modelApi.available; }
@@ -167,7 +170,7 @@ try {
 try {
   const ps = config.data.providers || [];
   const moonshot = require('./providers/moonshot');
-  const detected = moonshot.detectFromZcode({ home: app.getPath('home') });
+  const detected = moonshot.detectFromZcode({ home: homeDir() });
   if (moonshot.seedProvider(ps, detected)) config.save();
 } catch (_) { /* 配置/用户目录还没成形就不迁移 */ }
 // MiniMax：ZCode 里可能有 m-plan 订阅和普通按量两条 minimax 规则，detect 返回数组。
@@ -175,7 +178,7 @@ try {
 try {
   const ps = config.data.providers || [];
   const minimax = require('./providers/minimax');
-  const detected = minimax.detectFromZcode({ home: app.getPath('home') });
+  const detected = minimax.detectFromZcode({ home: homeDir() });
   if (minimax.seedProvider(ps, detected)) config.save();
 } catch (_) { /* 配置/用户目录还没成形就不迁移 */ }
 
@@ -508,7 +511,7 @@ function activeProviderIds() {
 }
 // ---------- 台词生成（DeepSeek API） ----------
 let quipsBusy = false;
-function codexHome() { const p = (config.data.providers || []).find((x) => x.type === 'codex' && x.codexHome); return (p && p.codexHome) || (config.data.activity || {}).codexDir || path.join(app.getPath('home'), '.codex'); }
+function codexHome() { const p = (config.data.providers || []).find((x) => x.type === 'codex' && x.codexHome); return (p && p.codexHome) || (config.data.activity || {}).codexDir || path.join(homeDir(), '.codex'); }
 function quipsKey() { return canUseModelApi() ? components.modelKey(config.data) : ''; }
 function modelRequest(url, options) {
   if (!quipsKey()) throw new Error('模型 API 已停用');
@@ -1368,7 +1371,7 @@ async function applyActualHostModel(radar, projectRoot) {
     const observations = [];
     for (const harness of ['dsh', 'claude', 'codex']) {
       if (!radar.hosts.some((host) => host && host.host === harness)) continue;
-      const observation = harnessModel.read({ harness, projectRoot, home: app.getPath('home') });
+      const observation = harnessModel.read({ harness, projectRoot, home: homeDir() });
       if (observation) observations.push(observation);
     }
     radar.hosts = harnessModel.applyHosts(radar.hosts, observations);
@@ -2910,9 +2913,9 @@ function markExternalHandoffBaseline() {
 function transcriptDirs(kind) {
   if (kind === 'codex') return [codexHome()];
   if (kind === 'cursor') return [cursorDbPath() || cursorModel.DEFAULT_DB];
-  if (kind === 'dsh') return [process.env.DSH_HOME || path.join(app.getPath('home'), '.dsh')];
-  if (kind === 'workbuddy') return [agents().find(a=>a.id==='workbuddy')?.sessionHome || process.env.WORKBUDDY_HOME || path.join(app.getPath('home'), '.workbuddy')];
-  if (kind === 'zcode') return [(config.data.activity || {}).zcodeDir || process.env.ZCODE_HOME || path.join(app.getPath('home'), '.zcode')];
+  if (kind === 'dsh') return [process.env.DSH_HOME || path.join(homeDir(), '.dsh')];
+  if (kind === 'workbuddy') return [agents().find(a=>a.id==='workbuddy')?.sessionHome || process.env.WORKBUDDY_HOME || path.join(homeDir(), '.workbuddy')];
+  if (kind === 'zcode') return [(config.data.activity || {}).zcodeDir || process.env.ZCODE_HOME || path.join(homeDir(), '.zcode')];
   return activity.detectClaudeDirs(config.data.activity || {});
 }
 // 桌面目标没法知道用户何时发送：盯新 AI 的对话记录，接手指令出现了就说一声并收起；读不到记录的工具照旧定时收起
