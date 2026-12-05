@@ -284,3 +284,69 @@ test('wanted 集合覆盖主树、当前树、票据与在途任务引用的工�
   assert.ok(!wanted.has(''));
   assert.ok(TREE_FACT_MAX > 0 && TREE_FACT_TTL_MS === 5 * 60 * 1000);
 });
+
+/* ---------- T-117：驾驶舱外部 Claude 会话按项目过滤 ---------- */
+
+const { buildRadar } = require('../src/main/team-radar');
+
+const RADAR_NOW = Date.parse('2026-01-01T08:00:00.000Z');
+const PROJECT_ROOT = path.resolve('fixture-radar', 'ai-pet');
+const PROJECT_WORKTREE = path.join(PROJECT_ROOT, 'archive', 'worktrees', 'T-117');
+const OTHER_PROJECT = path.resolve('fixture-radar', 'embodied-ai');
+
+function radarSession(sessionId, extra = {}) {
+  return {
+    id: `claude:${sessionId}`,
+    host: 'claude', hostLabel: 'Claude Code', character: 'claude',
+    sessionId,
+    title: `会话 ${sessionId}`,
+    lastActivityAt: new Date(RADAR_NOW - 60000).toISOString(),
+    ...extra,
+  };
+}
+
+function externalIds(radar) {
+  return radar.external.map((item) => item.sessionId).sort();
+}
+
+test('T-117 外部会话只保留本项目与子目录（worktree）的，其它项目剔除', () => {
+  const radar = buildRadar({
+    projectRoot: PROJECT_ROOT,
+    externalSessions: [
+      radarSession('same', { project: PROJECT_ROOT }),
+      radarSession('child', { project: PROJECT_WORKTREE }),
+      radarSession('other', { project: OTHER_PROJECT }),
+    ],
+    now: RADAR_NOW,
+  });
+  assert.deepEqual(externalIds(radar), ['child', 'same']);
+});
+
+test('T-117 其它项目但已关联本项目工单的会话保留（ticketMatch 兜底）', () => {
+  const radar = buildRadar({
+    projectRoot: PROJECT_ROOT,
+    externalSessions: [
+      radarSession('other-linked', { project: OTHER_PROJECT, ticketMatch: 'worktree' }),
+    ],
+    now: RADAR_NOW,
+  });
+  assert.deepEqual(externalIds(radar), ['other-linked']);
+});
+
+test('T-117 没有 project 字段的会话保留（老数据/未知来源）', () => {
+  const radar = buildRadar({
+    projectRoot: PROJECT_ROOT,
+    externalSessions: [radarSession('legacy')],
+    now: RADAR_NOW,
+  });
+  assert.deepEqual(externalIds(radar), ['legacy']);
+});
+
+test('T-117 同一路径大小写不同视为同项目（Windows 路径口径）', () => {
+  const radar = buildRadar({
+    projectRoot: PROJECT_ROOT,
+    externalSessions: [radarSession('upper', { project: PROJECT_ROOT.toUpperCase() })],
+    now: RADAR_NOW,
+  });
+  assert.deepEqual(externalIds(radar), ['upper']);
+});

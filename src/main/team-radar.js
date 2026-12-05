@@ -678,6 +678,27 @@ function externalSessionOf(raw, now) {
 }
 
 /**
+ * 外部会话是否属于当前雷达项目：整机扫描 `~/.claude/projects` 会把别的项目也扫进来，
+ * 驾驶舱只该显示「有人在本项目里用 Claude Code」。
+ * 保留条件：同项目、项目子目录（worktree），或已和本项目工单关联（ticketMatch 兜底）。
+ * 缺 project / 缺 projectRoot 时保留（老数据与未知来源，行为不变）。
+ * 路径统一 resolve 后小写比较：Windows 大小写不敏感，与项目里其它路径口径一致。
+ */
+function externalSessionInProject(item, projectRoot) {
+  const root = String(projectRoot || '').trim();
+  if (!root) return true;
+  const raw = String(item && item.project ? item.project : '').trim();
+  if (!raw) return true;
+  const match = String(item.ticketMatch || '').trim().toLowerCase();
+  if (match === 'project' || match === 'worktree') return true;
+  const rootKey = path.resolve(root).toLowerCase();
+  const projectKey = path.resolve(raw).toLowerCase();
+  if (rootKey === projectKey) return true;
+  const rel = path.relative(rootKey, projectKey);
+  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+/**
  * 纯函数：由已经读到的数据生成六泳道雷达模型。
  *
  * @param {{ projectRoot?: string, userDataDir?: string, status?: object, tickets?: object[],
@@ -774,6 +795,8 @@ function buildRadar(input = {}) {
   const external = (Array.isArray(input.externalSessions) ? input.externalSessions : [])
     .map((item) => externalSessionOf(item, now))
     .filter(Boolean)
+    // 按当前项目过滤必须在 slice(0, 12) 之前：否则别的项目会挤掉本项目的会话。
+    .filter((item) => externalSessionInProject(item, input.projectRoot))
     .sort((a, b) => (Date.parse(b.lastActivityAt) || 0) - (Date.parse(a.lastActivityAt) || 0))
     .slice(0, 12);
   const name = oneLine((charter && (charter.title || charter.goal)) || (repo && repo.name)
