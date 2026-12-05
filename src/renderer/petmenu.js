@@ -3,6 +3,20 @@
   const menu = document.getElementById('menu');
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   let items = []; // 全部 menuitem 按钮（按 DOM 顺序；折叠子菜单里的行不算可聚焦）
+  // tokens.css 的默认色（与 pet.js applyColors 的兜底同源）：--line/--text/--hint 缺省值。
+  const TOKEN_DEFAULTS = ['#203170', '#536ba9', '#9fb0d9'];
+  const isHex = (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+
+  // 窗口复用：每次打开都要重写一遍 --line/--text/--hint（角色可能变了）。
+  // 模型缺失或不是 3 个合法色值时退回 tokens 默认值，不抛错。
+  function applyModelColors(model) {
+    const colors = Array.isArray(model && model.colors) && model.colors.length === 3 && model.colors.every(isHex)
+      ? model.colors : TOKEN_DEFAULTS;
+    const st = document.documentElement.style;
+    st.setProperty('--line', colors[0]);
+    st.setProperty('--text', colors[1]);
+    st.setProperty('--hint', colors[2]);
+  }
 
   function reportSize() {
     // 渲染完把真实宽高报给主进程定位；夹最小 200×0（避免空窗）。
@@ -29,6 +43,7 @@
   }
 
   function render(model) {
+    applyModelColors(model);
     const groups = (model && model.groups) || [];
     const parts = [];
     groups.forEach((group, gi) => {
