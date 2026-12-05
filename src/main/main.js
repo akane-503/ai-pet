@@ -29,7 +29,7 @@ const projectTarget = require('./project-target');
 const cursorModel = require('./cursor-model');
 const agentModel = require('./agent-model');
 const http = require('./http');
-const geometry = require('../shared/geometry');
+const geometry = require('./geometry');
 const teamRadar = require('./team-radar');
 const cockpit = require('./cockpit');
 const charrail = require('./charrail');
@@ -2164,7 +2164,7 @@ function buildMenuTemplate() {
     if (launcher.menuAvailable(spec)) toolItems.push({ id: 'launch-current', label: `打开 ${spec.label || '对应工具'}`, click: () => launchCurrent() });
     const targets = launchTargets();
     if (targets.length) {
-      toolItems.push({ id: 'launch-others', label: '打开其他…', submenu: targets.map((t) => ({ label: t.spec.label, click: () => launchFor(t.id, t.spec) })) });
+      toolItems.push({ id: 'launch-others', label: '打开其他…', submenu: targets.map((t) => ({ id: 'launch-target:' + t.id, label: t.spec.label, click: () => launchFor(t.id, t.spec) })) });
       if (canUseHandoff()) toolItems.push({ id: 'handoff', label: '转接到其他工具…', click: () => openHandoffPicker() });
     }
   }
@@ -2204,8 +2204,8 @@ function buildMenuTemplate() {
     [
       // 项目相关入口收进一个子菜单：托盘和右键都只占一行，三处入口按固定顺序排列
       ...(canUsePm() ? [{ id: 'project-menu', label: '项目与架构', submenu: [
-        { label: '项目进度…', click: () => openProjectPanel() },
-        { label: '模块进度…', click: () => openModuleTree() },
+        { id: 'project-progress', label: '项目进度…', click: () => openProjectPanel() },
+        { id: 'project-modules', label: '模块进度…', click: () => openModuleTree() },
         { id: 'agent-map', label: 'Agent 架构图…', click: () => openAgentMap() },
       ] }] : []),
       { id: 'settings', label: '设置…', click: () => openSettings('tools') },
@@ -2239,32 +2239,36 @@ function menuCharacters() {
   return chars;
 }
 // 宠物右键只放快捷动作；外观 / 开关在右上角面板，完整列表留给托盘。
-// 交接 / 项目能力关掉时也走同一套挑选（只剩摸头、消息、设置、隐藏桌宠），不再把整张托盘菜单端出来
+// 交接 / 项目能力关掉时也走同一套挑选（只剩摸头、说句话、消息、设置、隐藏桌宠），不再把整张托盘菜单端出来。
+// 托盘「打开其他…」在右键里不重复：右键换成「打开当前工具」，并新增「说句话」；每项带稳定 id 供 petMenuModel 取图标与动作。
 function petMenuTemplate() {
   const all = buildMenuTemplate();
   const job = canUseHandoff() ? handoffJob : null;
   const parked = canUseHandoff() && !job && lastHandoffJob && lastHandoffJob.canMarkReturned && !lastHandoffJob.returned && !lastHandoffJob.closed ? lastHandoffJob : null;
   const pick = (id) => all.find((m) => m.id === id);
-  const launchOthers = pick('launch-others'), handoffEntry = pick('handoff');
+  const launchCurrent = pick('launch-current'), handoffEntry = pick('handoff');
   return joinMenuGroups([
     job && job.text ? [
-      { label: '复制交接指令', click: () => handoffAction({ action: 'copy', id: job.id }) },
-      ...(job.canMarkReturned ? [{ label: '已交回', click: () => handoffAction({ action: 'mark-returned', id: job.id }) }] : []),
-      { label: '收起交接提示', click: () => handoffAction({ action: 'close', id: job.id }) },
-      { label: '取消交接', click: () => handoffAction({ action: 'cancel', id: job.id }) },
+      { id: 'handoff-copy', label: '复制交接指令', click: () => handoffAction({ action: 'copy', id: job.id }) },
+      ...(job.canMarkReturned ? [{ id: 'handoff-returned', label: '已交回', click: () => handoffAction({ action: 'mark-returned', id: job.id }) }] : []),
+      { id: 'handoff-close', label: '收起交接提示', click: () => handoffAction({ action: 'close', id: job.id }) },
+      { id: 'handoff-cancel', label: '取消交接', danger: true, click: () => handoffAction({ action: 'cancel', id: job.id }) },
     ] : [],
     parked ? [
-      { label: '已交回', click: () => handoffAction({ action: 'mark-returned', id: parked.id }) },
+      { id: 'handoff-returned', label: '已交回', click: () => handoffAction({ action: 'mark-returned', id: parked.id }) },
     ] : [],
     [
-      ...(launchOthers ? [launchOthers] : []),
-      ...(typeof currentHandoffSource === 'function' && currentHandoffSource() && handoffEntry ? [handoffEntry] : []),
-    ],
+      pick('headpat'), // ✋ 摸摸头
+      { id: 'pet-say', label: '说句话', click: () => sendPet('cmd', { name: 'random' }) }, // 💬 说句话
+      ...(launchCurrent ? [launchCurrent] : []), // 🚀 打开当前工具（工具不可用整行不出现）
+      ...(typeof currentHandoffSource === 'function' && currentHandoffSource() && handoffEntry ? [handoffEntry] : []), // 🔁 转接到其他工具…
+      pick('notifications'), // 📨 消息记录
+    ].filter(Boolean),
+    [pick('project-menu')].filter(Boolean), // 📊 项目与架构（无 PM 时整组不出现）
     [
-      ...['headpat', 'notifications'].map(pick).filter(Boolean), // 摸头 / 消息
-      ...[pick('project-menu'), pick('settings')].filter(Boolean), // 项目 / 设置：按 id 挑，改 label 不会丢行
-      { label: '隐藏桌宠（托盘图标可唤回）', click: () => setPetVisible(false) },
-    ],
+      pick('settings'), // ⚙️ 设置…
+      { id: 'pet-hide', label: '隐藏桌宠', click: () => setPetVisible(false) }, // 🙈 隐藏桌宠
+    ].filter(Boolean),
   ]);
 }
 // 菜单分组之间才插分隔线：空组不占位，所以首元素不会是分隔线，也不会连着出两条
@@ -2276,6 +2280,45 @@ function joinMenuGroups(groups) {
     out.push(...items);
   }
   return out;
+}
+// 右键菜单图标表：只在自绘菜单里用（托盘 buildMenuTemplate 的 label 保持无 emoji）。
+const PET_MENU_ICONS = {
+  'handoff-copy': '📋', 'handoff-returned': '✅', 'handoff-close': '⏹', 'handoff-cancel': '❌',
+  headpat: '✋', 'pet-say': '💬', 'launch-current': '🚀', handoff: '🔁', notifications: '📨',
+  'project-menu': '📊', settings: '⚙️', 'pet-hide': '🙈',
+};
+// 自绘右键菜单模型：从 petMenuTemplate() 生成可序列化结构 { groups:[{ items:[...] }] }，
+// 并把 id -> click 收进一个 Map（每次打开重建，动作函数留在主进程，不进渲染端）。
+// 校验：groups 里不允许出现函数（JSON.stringify 可用）。
+function petMenuModel() {
+  const clicks = new Map();
+  const groups = [];
+  const toItem = (m) => {
+    const item = {
+      id: m.id || '',
+      label: m.label || '',
+      icon: PET_MENU_ICONS[m.id] || '',
+      enabled: m.enabled !== false,
+      danger: !!m.danger,
+    };
+    if (typeof m.click === 'function') clicks.set(item.id, m.click);
+    if (Array.isArray(m.submenu) && m.submenu.length) {
+      item.children = m.submenu.map((s) => {
+        const child = { id: s.id || '', label: s.label || '', icon: PET_MENU_ICONS[s.id] || '', enabled: s.enabled !== false, danger: !!s.danger };
+        if (typeof s.click === 'function') clicks.set(child.id, s.click);
+        return child;
+      });
+    }
+    return item;
+  };
+  let current = [];
+  const flush = () => { if (current.length) { groups.push({ items: current }); current = []; } };
+  for (const m of petMenuTemplate()) {
+    if (m.type === 'separator') { flush(); continue; }
+    current.push(toItem(m));
+  }
+  flush();
+  return { groups, clicks };
 }
 function updateTrayMenu() {
   if (!tray) return;
@@ -3358,27 +3401,116 @@ ipcMain.on('mouse:ignore', (e, ignore) => {
 ipcMain.on('drag:start', (e, pt) => { if (!petWin) return; markUserInteract(); stopAnimation(); closePanel(); const b = petWin.getBounds(); drag = { sx: pt.x, sy: pt.y, wx: b.x, wy: b.y }; attach = null; pendingSettle = null; clearInterval(attachTimer); });
 ipcMain.on('drag:move', (e, pt) => { if (!petWin || !drag) return; movePet(drag.wx + pt.x - drag.sx, drag.wy + pt.y - drag.sy); });
 ipcMain.on('drag:end', () => { if (!petWin) return; drag = null; settle(); petPointer?.sample(); });
-// 会话列表要扫 transcript（每种工具几十~上百 ms），右键按下时先建好，松开直接弹，跟左键一样跟手
-let preparedMenu = null;
-const PET_MENU_W = 260; // 实测 7 项原生菜单窗口宽 276（含阴影），取略小值宁可贴身体也别留缝
+// ---------- 自绘右键菜单（T-105） ----------
+// 会话列表要扫 transcript（每种工具几十~上百 ms），右键按下时先建好模型与隐藏窗口，松开直接显示，跟左键一样跟手。
+let preparedPetMenu = null; // { groups, clicks, at }
+let petMenuWin = null;
+let petMenuClicks = null; // id -> click 动作表（每次打开重建）
+let petMenuLoaded = false; // 渲染端已 load（did-finish-load）
+let petMenuPending = null; // { groups, anchor } 等渲染端就绪后定位
+let petMenuBlurTimer = null; // 关闭宽限 120ms
+let petMenuFallbackTimer = null; // 渲染端 800ms 未就绪回落原生菜单
+
+function destroyPetMenu() {
+  if (petMenuBlurTimer) { clearTimeout(petMenuBlurTimer); petMenuBlurTimer = null; }
+  if (petMenuFallbackTimer) { clearTimeout(petMenuFallbackTimer); petMenuFallbackTimer = null; }
+  petMenuClicks = null; petMenuPending = null;
+  const win = petMenuWin; petMenuWin = null; petMenuLoaded = false;
+  if (win && !win.isDestroyed()) win.destroy();
+}
+// 极慢机器 / 建窗失败时回落到原有原生菜单，保证右键永远有反应
+function fallbackPetMenuPopup(pt) {
+  if (!petWin) return;
+  const c = screen.getCursorScreenPoint(), b = petWin.getBounds();
+  const at = pt && Number.isFinite(pt.x) && Number.isFinite(pt.y) ? { x: Math.round(pt.x), y: Math.round(pt.y) } : { x: c.x - b.x, y: c.y - b.y };
+  if (pt && Number.isFinite(pt.left)) {
+    const wa = screen.getDisplayMatching(b).workArea;
+    if (wa.x + wa.width - (b.x + at.x) < 260) at.x = Math.round(pt.left) - 260;
+  }
+  Menu.buildFromTemplate(petMenuTemplate()).popup({ window: petWin, ...at });
+}
+function ensurePetMenuWindow() {
+  if (petMenuWin && !petMenuWin.isDestroyed()) return petMenuWin;
+  const win = new BrowserWindow({
+    width: 200, height: 200, x: -10000, y: -10000,
+    transparent: true, frame: false, resizable: false, skipTaskbar: true, hasShadow: false,
+    alwaysOnTop: true, show: false, focusable: true, backgroundColor: '#00000000',
+    title: 'ToolPerch · 菜单',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false, spellcheck: false },
+  });
+  win.setMenu(null);
+  win.setAlwaysOnTop(true, 'screen-saver', 3);
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
+  win.webContents.on('console-message', (ev) => {
+    const { level, message, lineNumber, sourceId } = ev;
+    if ((level !== 'info' && level !== 'debug') || process.env.AIPET_DEBUG) log('[petmenu]', message, sourceId ? `(${path.basename(String(sourceId))}:${lineNumber})` : '');
+  });
+  win.webContents.on('render-process-gone', () => destroyPetMenu());
+  win.on('blur', () => {
+    if (petMenuBlurTimer) clearTimeout(petMenuBlurTimer);
+    petMenuBlurTimer = setTimeout(() => { if (petMenuWin === win && !win.isDestroyed()) destroyPetMenu(); }, 120);
+  });
+  win.on('closed', () => { petMenuWin = null; petMenuLoaded = false; petMenuClicks = null; petMenuPending = null; });
+  win.loadFile(path.join(ROOT, 'src', 'renderer', 'petmenu.html'));
+  win.webContents.on('did-finish-load', () => {
+    petMenuLoaded = true;
+    if (petMenuPending && petMenuWin === win) win.webContents.send('petmenu:model', { groups: petMenuPending.groups });
+  });
+  petMenuWin = win;
+  return win;
+}
 ipcMain.on('menu:prepare', () => {
   if (!petWin) return;
-  const t = Date.now(); preparedMenu = { menu: Menu.buildFromTemplate(petMenuTemplate()), at: Date.now() };
-  if (preparedMenu.at - t > 80) log('pet menu slow', preparedMenu.at - t, 'ms');
+  const t = Date.now();
+  preparedPetMenu = { ...petMenuModel(), at: Date.now() };
+  if (preparedPetMenu.at - t > 80) log('pet menu slow', preparedPetMenu.at - t, 'ms');
+  try { ensurePetMenuWindow(); } catch (_) { /* 建窗失败在 context-menu 回落原生菜单 */ }
 });
 ipcMain.on('context-menu', (_e, pt) => {
   if (!petWin) return;
-  const ready = preparedMenu && Date.now() - preparedMenu.at < 3000 ? preparedMenu.menu : Menu.buildFromTemplate(petMenuTemplate());
-  preparedMenu = null;
-  // popup 的 x/y 是相对窗口的偏移：渲染端给桌宠身体右侧的锚点，不传时 Windows 缩放/多屏下菜单会偏离鼠标
-  const c = screen.getCursorScreenPoint(), b = petWin.getBounds();
-  const at = pt && Number.isFinite(pt.x) && Number.isFinite(pt.y) ? { x: Math.round(pt.x), y: Math.round(pt.y) } : { x: c.x - b.x, y: c.y - b.y };
-  // shortcut: 菜单宽度按 PET_MENU_W 估算（原生菜单量不到），菜单项文案明显变长时再调
-  if (pt && Number.isFinite(pt.left)) {
-    const wa = screen.getDisplayMatching(b).workArea;
-    if (wa.x + wa.width - (b.x + at.x) < PET_MENU_W) at.x = Math.round(pt.left) - PET_MENU_W;
-  }
-  ready.popup({ window: petWin, ...at });
+  const prepared = preparedPetMenu && Date.now() - preparedPetMenu.at < 3000 ? preparedPetMenu : petMenuModel();
+  preparedPetMenu = null;
+  let win = null;
+  try { win = ensurePetMenuWindow(); } catch (_) { win = null; }
+  if (!win || win.isDestroyed()) { fallbackPetMenuPopup(pt); return; }
+  petMenuClicks = prepared.clicks;
+  petMenuPending = {
+    groups: prepared.groups,
+    anchor: { x: pt && Number.isFinite(pt.x) ? pt.x : 0, left: pt && Number.isFinite(pt.left) ? pt.left : 0, y: pt && Number.isFinite(pt.y) ? pt.y : 0 },
+  };
+  if (petMenuLoaded) win.webContents.send('petmenu:model', { groups: prepared.groups });
+  if (petMenuFallbackTimer) clearTimeout(petMenuFallbackTimer);
+  petMenuFallbackTimer = setTimeout(() => {
+    if (petMenuWin === win && !win.isDestroyed() && !win.isVisible()) { destroyPetMenu(); fallbackPetMenuPopup(pt); }
+  }, 800);
+});
+ipcMain.on('petmenu:resize', (e, size) => {
+  if (!petMenuWin || e.sender !== petMenuWin.webContents || !petMenuPending || !petWin) return;
+  const width = Math.max(1, Math.round(Number(size && size.width) || 0));
+  const height = Math.max(1, Math.round(Number(size && size.height) || 0));
+  if (petMenuFallbackTimer) { clearTimeout(petMenuFallbackTimer); petMenuFallbackTimer = null; }
+  const b = petWin.getBounds();
+  const anchor = {
+    x: b.x + (Number.isFinite(petMenuPending.anchor.x) ? petMenuPending.anchor.x : 0),
+    left: b.x + (Number.isFinite(petMenuPending.anchor.left) ? petMenuPending.anchor.left : 0),
+    y: b.y + (Number.isFinite(petMenuPending.anchor.y) ? petMenuPending.anchor.y : 0),
+  };
+  const pet = petRect();
+  const place = geometry.petMenuPlace({ anchor, size: { width, height }, workArea: areaFor(displayFor(pet)), pet });
+  petMenuPending = null;
+  petMenuWin.setBounds({ x: place.x, y: place.y, width, height });
+  petMenuWin.show();
+  petMenuWin.focus();
+});
+ipcMain.on('petmenu:run', (e, id) => {
+  if (!petMenuWin || e.sender !== petMenuWin.webContents) return;
+  const click = petMenuClicks && petMenuClicks.get(id);
+  destroyPetMenu(); // 先隐藏菜单再跑动作，设置/面板打开时菜单不能浮在上面
+  if (typeof click === 'function') click();
+});
+ipcMain.on('petmenu:close', (e) => {
+  if (!petMenuWin || e.sender !== petMenuWin.webContents) return;
+  destroyPetMenu();
 });
 registerTransferIpc();
 ipcMain.on('handoff:action', (e, action) => { if (canUseHandoff() && petWin && e.sender === petWin.webContents) handoffAction(action); });

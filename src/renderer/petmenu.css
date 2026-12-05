@@ -1,0 +1,76 @@
+/* ============================================================
+   桌宠右键自绘菜单（T-105）
+   与气泡同一套设计语言：深色半透明面板，圆角 14px、1px 描边、
+   柔和阴影、13px 正文 / 32px 行高、emoji 固定 20px 一列。
+   颜色一律从 tokens.css 的令牌派生，不写裸色值；透明窗上省略
+   backdrop-filter（代价高）。零下拉动画、零轮询。
+   ============================================================ */
+:root {
+  --menu-bg: color-mix(in srgb, var(--color-ink) 92%, transparent);
+  --menu-ink: color-mix(in srgb, var(--color-surface) 96%, transparent);
+  --menu-ink-soft: color-mix(in srgb, var(--color-hint) 80%, var(--color-surface));
+  --menu-line: color-mix(in srgb, var(--color-hint) 32%, transparent);
+  --menu-sep: color-mix(in srgb, var(--color-hint) 20%, transparent);
+  --menu-hover: color-mix(in srgb, var(--color-primary-soft) 38%, transparent);
+  --menu-focus: color-mix(in srgb, var(--color-primary-soft) 56%, transparent);
+  --menu-active: color-mix(in srgb, var(--color-primary-soft) 28%, transparent);
+  --menu-danger: color-mix(in srgb, var(--color-danger) 74%, var(--color-surface));
+  --menu-danger-hover: color-mix(in srgb, var(--color-danger) 26%, transparent);
+}
+
+html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
+body {
+  font-family: var(--font-sans);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-app-region: no-drag;
+}
+
+#menu {
+  min-width: 200px;
+  max-width: 320px;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid var(--menu-line);
+  background: var(--menu-bg);
+  box-shadow: var(--shadow-lg);
+  color: var(--menu-ink);
+  font-size: var(--font-size-md); /* 13px */
+  display: flex;
+  flex-direction: column;
+}
+
+.group { display: flex; flex-direction: column; }
+.sep { height: 1px; margin: 4px 6px; background: var(--menu-sep); flex: none; }
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px; /* 行高 32px */
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 32px;
+  text-align: left;
+  white-space: nowrap;
+}
+.item:focus { outline: none; background: var(--menu-focus); }
+.item:hover:not(:disabled) { background: var(--menu-hover); }
+.item:active:not(:disabled) { background: var(--menu-active); }
+.item:disabled { opacity: .45; }
+
+.item .icon { flex: none; width: 20px; text-align: center; }
+.item .icon:empty { visibility: hidden; } /* 没有图标的行（子菜单项）仍空出同列对齐 */
+.item .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.item .chevron { flex: none; width: 14px; text-align: center; color: var(--menu-ink-soft); }
+
+.item.danger { color: var(--menu-danger); }
+.item.danger:hover:not(:disabled) { background: var(--menu-danger-hover); }
+
+.submenu { display: flex; flex-direction: column; }
+.submenu .item { padding-left: 38px; } /* 缩进与父行 emoji 列对齐 */

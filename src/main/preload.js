@@ -36,6 +36,23 @@ if (isAppPage('panel.html')) {
   });
 }
 
+// 桌宠右键自绘菜单专用桥：只有 petmenu.html 页面暴露，其他页面不暴露（沿用 isAppPage 前缀判断）。
+if (isAppPage('petmenu.html')) {
+  contextBridge.exposeInMainWorld('petMenu', {
+    onModel: (fn) => {
+      const handler = (_event, payload) => { if (typeof fn === 'function') fn(payload); };
+      ipcRenderer.on('petmenu:model', handler);
+      return () => ipcRenderer.removeListener('petmenu:model', handler);
+    },
+    run: (id) => { if (typeof id === 'string' && id) ipcRenderer.send('petmenu:run', id); },
+    close: () => ipcRenderer.send('petmenu:close'),
+    resize: (size) => ipcRenderer.send('petmenu:resize', {
+      width: Math.max(1, Math.round(Number(size && size.width) || 0)),
+      height: Math.max(1, Math.round(Number(size && size.height) || 0)),
+    }),
+  });
+}
+
 // 角色值守条专用桥：charrail.html 只由值守条窗口加载，所以无条件暴露。
 // 通道名在这里翻译成真实的 IPC 频道——渲染端只写 'data'，避免它去猜主进程前缀。
 const charRailOn = (ch, fn) => {
