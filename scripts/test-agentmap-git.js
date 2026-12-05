@@ -344,7 +344,7 @@ test('panel big-map button exists, is labelled and sends open-agent-map', async 
   // 源码契约：按钮在视图切换旁，只发已存在的 IPC，不碰 main.js。
   assert.match(panelJs, /big\.id = 'project-open-agentmap'/);
   assert.match(panelJs, /big\.className = 'pm-bigmap'/);
-  assert.match(panelJs, /big\.textContent = '大图'/);
+  assert.match(panelJs, /big\.textContent = '独立窗口'/);
   assert.match(panelJs, /big\.setAttribute\('aria-label', '[^']+'\)/);
   assert.match(panelJs, /window\.pet\.send\('open-agent-map'\)/);
   assert.match(panelJs, /tabs\.append\(big\)/);
@@ -400,7 +400,7 @@ test('panel big-map button exists, is labelled and sends open-agent-map', async 
   const find = (node, id) => (node.id === id ? node : (node.children || []).map((child) => find(child, id)).find(Boolean));
   const big = find(query('#project-results'), 'project-open-agentmap');
   assert.ok(big, '项目区视图切换旁应有「大图」按钮');
-  assert.equal(big.textContent, '大图');
+  assert.equal(big.textContent, '独立窗口');
   assert.ok(big.title && big.title.length > 0, '按钮需要 title');
   assert.ok(big.attrs['aria-label'], '按钮需要 aria-label');
   assert.equal(big.className, 'pm-bigmap');

@@ -469,8 +469,9 @@ test('project progress panel and module progress menu stay side by side', () => 
   vm.runInContext(source.slice(source.indexOf('function buildMenuTemplate('), source.indexOf('function updateTrayMenu(')), ctx);
   for (const menu of ['buildMenuTemplate()', 'petMenuTemplate()']) {
     const items = vm.runInContext(menu, ctx);
-    const project = items.find((m) => m.label === '项目');
-    assert.ok(project, menu + ' 有项目子菜单');
+    const project = items.find((m) => m.id === 'project-menu');
+    assert.ok(project, menu + ' 有项目与架构子菜单');
+    assert.equal(project.label, '项目与架构', menu + ' 子菜单标题');
     const labels = (project.submenu || []).map((m) => m.label || '');
     assert.ok(labels.includes('项目进度…'), menu);
     assert.ok(labels.includes('模块进度…'), menu);
@@ -6695,7 +6696,9 @@ test('T-093 菜单收敛不丢条目：可点击叶子数与基线 buildMenuTemp
     vm.runInContext(t093Slice(baseline), thenCtx);
     const now = t093Leaves(vm.runInContext('buildMenuTemplate()', nowCtx));
     const then = t093Leaves(vm.runInContext('buildMenuTemplate()', thenCtx));
-    assert.equal(now.length, then.length, combo.name + ' 改动前后可点击叶子数一致（基线 ' + then.length + '）');
+    // T-100 在「项目与架构」子菜单新增 Agent 架构图入口：PM 可用时叶子数恰好多 1，不可用时不变。
+    const expected = combo.canPm ? then.length + 1 : then.length;
+    assert.equal(now.length, expected, combo.name + ' 改动后叶子数 = 基线 ' + then.length + (combo.canPm ? ' + 1 个新增架构入口' : ''));
   }
 });
 
@@ -6892,4 +6895,70 @@ test('T-097 设置关窗：settings:close-confirm 只接受设置窗口，放行
   ctx.settingsWin = null;
   handler({ sender: { id: 'settings' } });
   assert.equal(closed.length, 1, '窗口已销毁不得 close');
+});
+
+test('T-100 托盘与右键菜单在「项目与架构」子菜单末尾提供 Agent 架构图入口', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const ctx = vm.createContext({
+    ...capabilityStubs(true),
+    config: { data: { appearance: { character: 'auto', scale: 1, sound: 'off', peakMode: 'default', bubbleOn: true, quipsOn: true, alwaysOnTop: true, snapScreen: true, snapWindows: false }, autostart: false } },
+    state: { data: { notifications: [] } },
+    menuCharacters: () => [],
+    CHARACTERS: [],
+    agents: () => [],
+    allCharacters: () => [],
+    setAppearance: () => {},
+    launcher: { resolve: () => ({ label: 'Codex' }), menuAvailable: () => true },
+    currentCharacter: null,
+    resolveCharacter: () => 'codex',
+    launchCharacterFor: (id) => id,
+    launchCfg: () => ({}),
+    launchCurrent: () => {},
+    launchTargets: () => [],
+    openHandoffPicker: () => {},
+    refreshAll: () => {},
+    sendPet: () => {},
+    openSettings: () => {},
+    winsnap: { available: () => false },
+    setAutostart: () => {},
+    petWin: { isVisible: () => true },
+    setPetVisible: () => {},
+    openProjectPanel: () => {},
+    openModuleTree: () => {},
+    openAgentMap: () => {},
+    teamPulse: null,
+    app: { quit: () => {} },
+    handoffJob: null,
+    lastHandoffJob: null,
+    handoffAction: () => {},
+  });
+  vm.runInContext(source.slice(source.indexOf('function buildMenuTemplate('), source.indexOf('function updateTrayMenu(')), ctx);
+  for (const menu of ['buildMenuTemplate()', 'petMenuTemplate()']) {
+    const items = vm.runInContext(menu, ctx);
+    const project = items.find((m) => m.id === 'project-menu');
+    assert.ok(project, menu + ' 有项目与架构子菜单');
+    assert.equal(project.label, '项目与架构', menu + ' 子菜单标题不再是「项目」');
+    const submenu = project.submenu || [];
+    const entry = submenu.find((m) => m.id === 'agent-map');
+    assert.ok(entry, menu + ' 子菜单有 agent-map 项');
+    assert.equal(entry.label, 'Agent 架构图…', menu + ' 入口名称直接写明架构图');
+    assert.equal(typeof entry.click, 'function', menu + ' 入口必须可点击');
+    const labels = submenu.map((m) => m.label || '');
+    assert.equal(labels[labels.length - 1], 'Agent 架构图…', menu + ' 入口排在子菜单最后');
+    assert.ok(labels.indexOf('模块进度…') < labels.indexOf('Agent 架构图…'), menu + ' 入口排在模块进度之后');
+  }
+  // 顶层行数不变：架构入口只进子菜单，不新增托盘顶层行。
+  assert.equal(vm.runInContext('buildMenuTemplate().filter(m => m.id === "project-menu").length', ctx), 1);
+});
+
+test('T-100 PM 不可用时 openAgentMap / openModuleTree 转到设置页扩展组件 tab', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const calls = [];
+  const ctx = vm.createContext({ canUsePm: () => false, openSettings: (tab) => calls.push(tab) });
+  const functionText = (name, endMarker) => source.slice(source.indexOf('function ' + name + '('), source.indexOf(endMarker, source.indexOf('function ' + name + '(')));
+  vm.runInContext(functionText('openAgentMap', 'function openModuleTree('), ctx);
+  vm.runInContext(functionText('openModuleTree', '// ---------- 角色值守条'), ctx);
+  vm.runInContext('openAgentMap()', ctx);
+  vm.runInContext('openModuleTree()', ctx);
+  assert.deepEqual(calls, ['components', 'components'], '两个入口都落到设置页扩展组件 tab，而不是静默返回');
 });

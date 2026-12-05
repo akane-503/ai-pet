@@ -1211,7 +1211,7 @@ function openSettings(tab) {
 
 // Agent 架构思维导图：独立窗口，从桌宠右键/托盘菜单进入
 function openAgentMap() {
-  if (!canUsePm()) return;
+  if (!canUsePm()) return openSettings('components');
   if (agentMapWin && !agentMapWin.isDestroyed()) { if (agentMapWin.isMinimized()) agentMapWin.restore(); agentMapWin.show(); agentMapWin.focus(); return; }
   agentMapWin = new BrowserWindow({
     width: 1180, height: 800, minWidth: 780, minHeight: 560, skipTaskbar: false, minimizable: true, title: 'ToolPerch · Agent 架构', icon: path.join(ASSETS, 'app.ico'), autoHideMenuBar: true, backgroundColor: '#f2f5fa',
@@ -1224,7 +1224,7 @@ function openAgentMap() {
 }
 
 function openModuleTree() {
-  if (!canUsePm()) return;
+  if (!canUsePm()) return openSettings('components');
   if (moduleTreeWin && !moduleTreeWin.isDestroyed()) { if (moduleTreeWin.isMinimized()) moduleTreeWin.restore(); moduleTreeWin.show(); moduleTreeWin.focus(); return; }
   moduleTreeWin = new BrowserWindow({
     width: 760, height: 640, minWidth: 480, minHeight: 360, skipTaskbar: true, title: 'ToolPerch · 模块进度', icon: path.join(ASSETS, 'app.ico'), autoHideMenuBar: true, backgroundColor: '#f2f5fa',
@@ -2199,10 +2199,11 @@ function buildMenuTemplate() {
     ],
     [{ id: 'appearance', label: '外观与开关', submenu: appearanceItems }],
     [
-      // 项目相关入口收进一个子菜单：托盘和右键都只占一行，两个页面按固定顺序排列
-      ...(canUsePm() ? [{ id: 'project-menu', label: '项目', submenu: [
+      // 项目相关入口收进一个子菜单：托盘和右键都只占一行，三处入口按固定顺序排列
+      ...(canUsePm() ? [{ id: 'project-menu', label: '项目与架构', submenu: [
         { label: '项目进度…', click: () => openProjectPanel() },
         { label: '模块进度…', click: () => openModuleTree() },
+        { id: 'agent-map', label: 'Agent 架构图…', click: () => openAgentMap() },
       ] }] : []),
       { id: 'settings', label: '设置…', click: () => openSettings('tools') },
       { label: petWin && petWin.isVisible() ? '隐藏桌宠' : '显示桌宠', click: () => { if (petWin) setPetVisible(!petWin.isVisible()); } },

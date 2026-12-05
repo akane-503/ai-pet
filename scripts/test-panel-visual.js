@@ -2732,7 +2732,7 @@ test('T-072 module tree polls through the in-place sync and tiers avatars', () =
 
 test('T-076 panel big-map button exists with a 24px click target and no raw colors', () => {
   assert.match(panelJs, /big\.id = 'project-open-agentmap'/);
-  assert.match(panelJs, /big\.textContent = '大图'/);
+  assert.match(panelJs, /big\.textContent = '独立窗口'/);
   assert.match(panelJs, /big\.setAttribute\('aria-label', '[^']+'\)/);
   assert.match(panelJs, /window\.pet\.send\('open-agent-map'\)/);
   assert.match(panelJs, /tabs\.append\(big\)/);
