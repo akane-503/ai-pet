@@ -3798,6 +3798,9 @@ ipcMain.handle('import:run', async (e, payload) => {
   config.save();
   importSummaryCache = null;
   pushData();
+  // 用户点了导入：立刻拉一次额度，别让新启用的源空着等下一轮定时刷新。
+  // 不 await（IPC 立即返回摘要），刷新失败也不影响本次导入结果。
+  try { refreshAll({ force: true, reason: 'import' }).catch(() => {}); } catch (_) { /* 刷新失败不影响导入结果 */ }
   importSummaryCache = await readImportSummary();
   return { ...importSummaryCache, added: result.added, updated: result.updated };
 });

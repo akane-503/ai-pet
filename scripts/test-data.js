@@ -7205,3 +7205,33 @@ test('T-101 import:summary / import:run 只接受设置窗口的 sender', async 
   assert.deepEqual(t101Plain(run.added), ['gemini']);
   assert.equal(summaryCalls.length, 2, '导入后摘要失效并重算');
 });
+
+test('T-101 import:run 写盘后触发一次强制额度刷新，且不等待刷新完成', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const start = source.indexOf('// 导入计划与摘要：');
+  const end = source.indexOf("ipcMain.handle('meta'", start);
+  assert.ok(start >= 0 && end > start, '导入 IPC 段存在');
+  const handlers = {};
+  const refreshes = [];
+  const settingsWeb = { id: 'settings' };
+  const ctx = vm.createContext({
+    ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; } },
+    settingsWin: { isDestroyed: () => false, webContents: settingsWeb },
+    launcher: { discover: async () => [] },
+    AGENT_PRESETS: [],
+    config: { data: { providers: [], autoImport: null }, save: () => {} },
+    pushData: () => {},
+    // 永不 resolve 的刷新：handler 若 await 它，这条用例会超时。
+    refreshAll: (opts) => { refreshes.push(opts); return new Promise(() => {}); },
+    importers: {
+      summary: () => ({ at: 11, autoImport: null, accounts: [], tools: [] }),
+      applyPlan: () => ({ added: ['gemini'], updated: [] }),
+    },
+  });
+  vm.runInContext(source.slice(start, end), ctx);
+  const run = await handlers['import:run']({ sender: settingsWeb }, { ids: ['a'] });
+  assert.equal(refreshes.length, 1, 'import:run 触发一次额度刷新');
+  assert.deepEqual(t101Plain(refreshes[0]), { force: true, reason: 'import' }, '强制刷新并标明来源 import');
+  assert.equal(run.at, 11, 'IPC 立即返回摘要，不等刷新完成');
+});
+
