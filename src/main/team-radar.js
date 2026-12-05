@@ -680,8 +680,10 @@ function externalSessionOf(raw, now) {
 /**
  * 外部会话是否属于当前雷达项目：整机扫描 `~/.claude/projects` 会把别的项目也扫进来，
  * 驾驶舱只该显示「有人在本项目里用 Claude Code」。
- * 保留条件：同项目、项目子目录（worktree），或已和本项目工单关联（ticketMatch 兜底）。
+ * 只按项目路径判断：同项目，或项目子目录（worktree）。
  * 缺 project / 缺 projectRoot 时保留（老数据与未知来源，行为不变）。
+ * 注意：不能用会话语料自己的 ticketMatch 兜底——那是会话所在项目的工单关联，
+ * 不携带「当前雷达项目」语义，别的项目有工单也会被误判成属于本项目。
  * 路径统一 resolve 后小写比较：Windows 大小写不敏感，与项目里其它路径口径一致。
  */
 function externalSessionInProject(item, projectRoot) {
@@ -689,8 +691,6 @@ function externalSessionInProject(item, projectRoot) {
   if (!root) return true;
   const raw = String(item && item.project ? item.project : '').trim();
   if (!raw) return true;
-  const match = String(item.ticketMatch || '').trim().toLowerCase();
-  if (match === 'project' || match === 'worktree') return true;
   const rootKey = path.resolve(root).toLowerCase();
   const projectKey = path.resolve(raw).toLowerCase();
   if (rootKey === projectKey) return true;

@@ -322,7 +322,7 @@ test('T-117 外部会话只保留本项目与子目录（worktree）的，其它
   assert.deepEqual(externalIds(radar), ['child', 'same']);
 });
 
-test('T-117 其它项目但已关联本项目工单的会话保留（ticketMatch 兜底）', () => {
+test('T-117 其它项目即使 ticketMatch=worktree 也剔除：ticketMatch 是那个项目自己的工单关联', () => {
   const radar = buildRadar({
     projectRoot: PROJECT_ROOT,
     externalSessions: [
@@ -330,7 +330,25 @@ test('T-117 其它项目但已关联本项目工单的会话保留（ticketMatch
     ],
     now: RADAR_NOW,
   });
-  assert.deepEqual(externalIds(radar), ['other-linked']);
+  assert.deepEqual(externalIds(radar), []);
+});
+
+test('T-117 其它项目自带 projectTickets/ticketMatch 的会话同样剔除', () => {
+  const radar = buildRadar({
+    projectRoot: PROJECT_ROOT,
+    externalSessions: [
+      radarSession('other-tickets', {
+        project: OTHER_PROJECT,
+        projectTickets: [
+          { id: 'T-901', title: '别的项目的票', status: 'assigned', source: 'pm', scope: 'project' },
+          { id: 'T-902', title: '别的项目的工作树票', status: 'assigned', source: 'pm', scope: 'worktree' },
+        ],
+      }),
+    ],
+    now: RADAR_NOW,
+  });
+  // externalSessionOf 会从 projectTickets 推导 ticketMatch=worktree，但仍不得因此保留。
+  assert.deepEqual(externalIds(radar), []);
 });
 
 test('T-117 没有 project 字段的会话保留（老数据/未知来源）', () => {
