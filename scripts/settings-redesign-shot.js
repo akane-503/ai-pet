@@ -49,10 +49,12 @@ function auditConfig(cfg, fakeKeys, realHome, fakeHome, emit) {
   emit(foreignKeys.length === 0, 'audit-keys-only-fake',
     foreignKeys.length === 0 ? '全部 apiKey 都属于本脚本假 Key 集合' : '有 ' + foreignKeys.length + ' 个账号的 apiKey 不在假 Key 集合里');
 
-  // 本脚本没有造过 moonshot / minimax 的假文件，补种不应产生这两类账号。
-  const seeded = providers.filter((p) => p.type === 'moonshot' || p.type === 'minimax');
+  // 出厂配置自带停用的 moonshot/minimax 模板；本脚本没有造过这两类的假文件，
+  // 所以它们只能是空白停用模板，不能带凭据或被启用（带真实 Key 的补种会在这里暴露）。
+  const seeded = providers.filter((p) => (p.type === 'moonshot' || p.type === 'minimax')
+    && (p.enabled === true || !!p.apiKey || !!p.accessToken));
   emit(seeded.length === 0, 'audit-no-real-provider-types',
-    seeded.length === 0 ? '没有 moonshot/minimax 账号' : '出现 ' + [...new Set(seeded.map((p) => p.type))].join(',') + ' 账号');
+    seeded.length === 0 ? 'moonshot/minimax 只有出厂停用模板' : '出现带凭据或已启用的 ' + [...new Set(seeded.map((p) => p.type))].join(',') + ' 账号');
 
   const pathFields = ['credentialsPath', 'codexHome', 'dbPath', 'agentDir'];
   const real = String(realHome || '').toLowerCase();

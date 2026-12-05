@@ -53,10 +53,12 @@ function auditConfig(cfg, fakeKeys, realHome, fakeHome, emit) {
   emit(foreignKeys.length === 0, 'audit-keys-only-fake',
     foreignKeys.length === 0 ? '全部 apiKey 都属于本脚本假 Key 集合' : '有 ' + foreignKeys.length + ' 个账号的 apiKey 不在假 Key 集合里');
 
-  // 本脚本没有造过 moonshot / minimax 的假文件，补种不应产生这两类账号。
-  const seeded = providers.filter((p) => p.type === 'moonshot' || p.type === 'minimax');
+  // 出厂配置自带停用的 moonshot/minimax 模板；本脚本没有造过这两类的假文件，
+  // 所以它们只能是空白停用模板，不能带凭据或被启用（带真实 Key 的补种会在这里暴露）。
+  const seeded = providers.filter((p) => (p.type === 'moonshot' || p.type === 'minimax')
+    && (p.enabled === true || !!p.apiKey || !!p.accessToken));
   emit(seeded.length === 0, 'audit-no-real-provider-types',
-    seeded.length === 0 ? '没有 moonshot/minimax 账号' : '出现 ' + [...new Set(seeded.map((p) => p.type))].join(',') + ' 账号');
+    seeded.length === 0 ? 'moonshot/minimax 只有出厂停用模板' : '出现带凭据或已启用的 ' + [...new Set(seeded.map((p) => p.type))].join(',') + ' 账号');
 
   const pathFields = ['credentialsPath', 'codexHome', 'dbPath', 'agentDir'];
   const real = String(realHome || '').toLowerCase();
@@ -138,7 +140,7 @@ async function runPhase(ctx, phase) {
       const codex = (cfg.providers || []).find((p) => p && p.type === 'codex');
       emit(!!codex && codex.enabled === true, 'step1-codex-login-enabled', codex ? 'type=codex enabled=' + !!codex.enabled : '没有 codex 账号');
 
-      // 设置页落在 import（设置页还没有这个 tab 时会回落到 providers）
+      // 设置页落在 import（T-102 之后 import 已是独立 tab，不再回落到 providers）
       const win = await waitFor(() => {
         const w = settingsWin();
         return w && !w.isDestroyed() && !w.webContents.isLoadingMainFrame() ? w : null;
@@ -152,7 +154,7 @@ async function runPhase(ctx, phase) {
             return await win.webContents.executeJavaScript("(() => { const t = document.querySelector('.tab:not(.hidden)'); return t ? t.id : ''; })()", true);
           } catch (_) { return ''; }
         }, 15000, 250);
-        emit(active === 'tab-providers', 'step1-settings-fallback-providers', active || '没有可见 tab（设置页还没渲染）');
+        emit(active === 'tab-import', 'step1-settings-import-tab', active || '没有可见 tab（设置页还没渲染）');
       }
     } else {
       // ---- 第二步：非首次启动不复活删掉的账号、不改其它配置 ----
