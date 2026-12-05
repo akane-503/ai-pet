@@ -7796,3 +7796,107 @@ test('T-111 设置页提供 PM CLI 路径输入并说明安装方式', () => {
 test('T-111 defaultConfig 带空的 pmCliPath', () => {
   assert.equal(require('../src/main/config').defaultConfig().pmCliPath, '');
 });
+
+// ---------- T-112 内置扩展部署（装完即配好） ----------
+// 全部用临时目录造假 resources/userData，不读真实安装。
+function bundledFixture() {
+  const { COMPONENT_FILES, installBundledComponents } = require('../src/main/components');
+  const { createHash } = require('node:crypto');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'toolperch-bundled-'));
+  const resources = path.join(dir, 'resources');
+  const userData = path.join(dir, 'userData');
+  const catalog = { schema: 1, appVersion: '9.9.9', components: {} };
+  for (const [id, files] of Object.entries(COMPONENT_FILES)) {
+    const payloadDir = path.join(resources, 'component-payloads', id);
+    const hashes = {};
+    for (const name of files) {
+      const content = 'bundled ' + id + ' :: ' + name;
+      const file = path.join(payloadDir, name);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, content);
+      hashes[name] = createHash('sha256').update(content).digest('hex');
+    }
+    catalog.components[id] = { files: hashes };
+  }
+  fs.writeFileSync(path.join(resources, 'component-catalog.json'), JSON.stringify(catalog));
+  const run = (version = '9.9.9') => installBundledComponents({ resources, userData, version });
+  return { dir, resources, userData, catalog, run };
+}
+
+test('T-112 内置扩展部署：catalog+payload 齐全时装到 userData/components 且哈希一致', (t) => {
+  const { dir, userData, catalog, run } = bundledFixture();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const result = run();
+  assert.deepEqual([...result.installed].sort(), ['handoff', 'model-api'], '两个内置扩展都部署');
+  const { createHash } = require('node:crypto');
+  for (const [id, component] of Object.entries(catalog.components)) {
+    for (const name of Object.keys(component.files)) {
+      const deployed = path.join(userData, 'components', id, name);
+      const hash = createHash('sha256').update(fs.readFileSync(deployed)).digest('hex');
+      assert.equal(hash, component.files[name], id + '/' + name + ' 哈希一致');
+    }
+  }
+});
+
+test('T-112 内置扩展已安装且校验通过时跳过、不重写', (t) => {
+  const { dir, userData, run } = bundledFixture();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.deepEqual([...run().installed].sort(), ['handoff', 'model-api']);
+  const stamps = {
+    'model-api': path.join(userData, 'components', 'model-api', 'src', 'main', 'quips.js'),
+    handoff: path.join(userData, 'components', 'handoff', 'src', 'main', 'handoff.js'),
+  };
+  const stamp = new Date('2001-02-03T04:05:06.000Z');
+  for (const file of Object.values(stamps)) fs.utimesSync(file, stamp, stamp);
+  const second = run();
+  assert.deepEqual(second.installed, [], '第二次全部跳过');
+  assert.deepEqual(second.skipped.map((s) => s.id).sort(), ['handoff', 'model-api']);
+  assert.ok(second.skipped.every((s) => s.reason === 'already-installed'));
+  for (const file of Object.values(stamps)) assert.equal(fs.statSync(file).mtimeMs, stamp.getTime(), '已部署文件未被重写');
+});
+
+test('T-112 内置扩展文件被改坏时重新部署并恢复哈希', (t) => {
+  const { dir, userData, catalog, run } = bundledFixture();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.deepEqual([...run().installed].sort(), ['handoff', 'model-api']);
+  const corrupt = path.join(userData, 'components', 'handoff', 'src', 'main', 'handoff.js');
+  fs.writeFileSync(corrupt, 'corrupted');
+  const result = run();
+  assert.ok(result.installed.includes('handoff'), '坏掉的文件重新部署');
+  assert.ok(!result.installed.includes('model-api'), '完好的组件不重装');
+  const { createHash } = require('node:crypto');
+  const hash = createHash('sha256').update(fs.readFileSync(corrupt)).digest('hex');
+  assert.equal(hash, catalog.components.handoff.files['src/main/handoff.js'], '重新部署后哈希恢复');
+});
+
+test('T-112 内置扩展：catalog 版本不符或 payload 缺失时返回空 installed 且不抛', (t) => {
+  const { dir, resources, run } = bundledFixture();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.deepEqual(run('0.0.0').installed, [], 'catalog 版本不符不部署');
+  fs.rmSync(path.join(resources, 'component-payloads'), { recursive: true, force: true });
+  const result = run();
+  assert.deepEqual(result.installed, [], 'payload 缺失不部署');
+  assert.deepEqual(result.skipped.map((s) => s.id).sort(), ['handoff', 'model-api']);
+});
+
+test('T-112 内置扩展只写 userData/components 之下，不碰其它文件', (t) => {
+  const { dir, resources, userData, run } = bundledFixture();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const keepConfig = path.join(userData, 'config.json');
+  const keepOther = path.join(userData, 'other', 'keep.txt');
+  const keepResource = path.join(resources, 'sentinel.txt');
+  fs.mkdirSync(path.dirname(keepOther), { recursive: true });
+  fs.writeFileSync(keepConfig, '{"fixture":true}');
+  fs.writeFileSync(keepOther, 'keep me');
+  fs.writeFileSync(keepResource, 'resource sentinel');
+  const snapshot = () => ({
+    config: fs.readFileSync(keepConfig, 'utf8'),
+    other: fs.readFileSync(keepOther, 'utf8'),
+    resource: fs.readFileSync(keepResource, 'utf8'),
+  });
+  const before = snapshot();
+  run();
+  assert.deepEqual(snapshot(), before, 'components 之外的文件原样保留');
+  const entries = fs.readdirSync(path.join(userData, 'components')).sort();
+  assert.deepEqual(entries, ['handoff', 'model-api'], 'components 下只有两个组件目录，无临时残留');
+});
