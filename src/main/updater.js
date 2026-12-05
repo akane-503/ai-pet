@@ -106,8 +106,8 @@ function createUpdater({ autoUpdater, app, log = () => {} }) {
   function install() {
     if (status.phase !== 'downloaded') return snapshot();
     try {
-      // 按产品约定：非静默参数，安装完成后自动重启进新版。
-      autoUpdater.quitAndInstall(false, true);
+      // 静默安装（与安装包 setup 的静默安装一致）：不弹 NSIS 向导，装完自动重启进新版。
+      autoUpdater.quitAndInstall(true, true);
     } catch (error) {
       publish({ phase: 'error', error: errorText(error) });
     }
