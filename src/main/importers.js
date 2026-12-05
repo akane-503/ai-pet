@@ -222,6 +222,7 @@ function loginSeeds(scanned) {
 function stateNote(state) {
   if (state === 'imported') return '已导入且启用中';
   if (state === 'off') return '已有账号，当前已停用';
+  if (state === 'conflict') return '已有账号用的是另一个 Key，没有改动';
   return '可导入并启用';
 }
 
@@ -271,7 +272,10 @@ function collect(cfg, opts = {}) {
     const target = match ? match.id : defaultProviderId(seed);
     if (!match && removed(target)) continue;
     const holds = !!match && String(match.apiKey || '') === String(seed.apiKey || '');
-    const state = holds ? (match.enabled ? 'imported' : 'off') : 'importable';
+    // 同一槽位（同类型、同地址或一方为空）已经是另一个 Key：不是「可导入」，是冲突。
+    // 一键导入绝不能静默换掉用户正在用的 Key；只有用户对单项明确 replace 才替换。
+    const state = holds ? (match.enabled ? 'imported' : 'off')
+      : (match && String(match.apiKey || '') ? 'conflict' : 'importable');
     const name = seed.type === 'deepseek' ? 'DeepSeek Key' : relayName(seed.type, seed.auth);
     push({ id, kind: 'key', type: seed.type, name, source: seed.source, state, providerId: target, note: stateNote(state) },
       { type: seed.type, baseUrl: seed.baseUrl, apiKey: seed.apiKey, auth: seed.auth });
@@ -317,7 +321,7 @@ function nextAccountId(providers, type) {
 // 把选中的计划项写进配置。规则与设置页「填入」等价（唯一实现）：
 // 同类型/同地址/同读取方式复用账号，否则新建并启用；中转站名字带地址；GLM 去掉 /api 后缀；
 // MiniMax 补 auth，按量时 lowBalance 用 5。overwrite:false 时绝不覆盖账号里已有的别的 Key。
-// 返回 { added: [账号 id], updated: [账号 id] }。
+// overwrite:false 时冲突项记进 skipped（绝不覆盖）；返回 { added, updated, skipped }。
 function applyPlan(ids, opts = {}) {
   const data = opts.config && opts.config.data ? opts.config.data : opts.config;
   if (!data || typeof data !== 'object') throw new Error('applyPlan 需要配置对象');
@@ -325,7 +329,8 @@ function applyPlan(ids, opts = {}) {
   const wanted = new Set((Array.isArray(ids) ? ids : []).filter((x) => typeof x === 'string'));
   const added = [];
   const updated = [];
-  if (!wanted.size) return { added, updated };
+  const skipped = [];
+  if (!wanted.size) return { added, updated, skipped };
   const { items, payloads } = collect(data, opts);
   const byId = new Map(items.map((i) => [i.id, i]));
   const providers = Array.isArray(data.providers) ? data.providers : (data.providers = []);
@@ -365,7 +370,7 @@ function applyPlan(ids, opts = {}) {
 
     // key：与设置页「填入」同一套合并规则
     let target = providers.find((p) => keyAccountMatches(p, payload)) || null;
-    if (target && !overwrite && String(target.apiKey || '') && String(target.apiKey) !== String(payload.apiKey || '')) continue;
+    if (target && !overwrite && String(target.apiKey || '') && String(target.apiKey) !== String(payload.apiKey || '')) { skipped.push(item.id); continue; }
     let created = false;
     if (!target) {
       const def = meta[payload.type] || {};
@@ -388,7 +393,7 @@ function applyPlan(ids, opts = {}) {
     else if (JSON.stringify(target) !== before) updated.push(target.id);
   }
 
-  return { added, updated };
+  return { added, updated, skipped };
 }
 
 // 设置页「导入」tab 用的摘要：{ at, autoImport, accounts, tools }，只含元信息。

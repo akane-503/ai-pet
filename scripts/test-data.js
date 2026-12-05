@@ -7086,7 +7086,7 @@ test('T-101 applyPlan 复用/新建/不覆盖，中转站带地址、GLM 去后�
   const plan2 = fx.importers.buildPlan(cfg2, { isInstalled: () => false });
   const deepseekId = plan2.find((i) => i.type === 'deepseek').id;
   const skipped = fx.importers.applyPlan([deepseekId], { config: cfg2, overwrite: false, isInstalled: () => false });
-  assert.deepEqual(t101Plain(skipped), { added: [], updated: [] }, '不覆盖已有别的 Key');
+  assert.deepEqual(t101Plain(skipped), { added: [], updated: [], skipped: [deepseekId] }, '不覆盖已有别的 Key，冲突项记进 skipped');
   assert.equal(cfg2.providers.find((p) => p.type === 'deepseek').apiKey, 'sk-other-key', '原 Key 保持不变');
   const replaced = fx.importers.applyPlan([deepseekId], { config: cfg2, overwrite: true, isInstalled: () => false });
   assert.ok(replaced.updated.includes('deepseek'), 'overwrite:true 才允许替换');
@@ -7113,7 +7113,7 @@ test('T-101 applyPlan 登录类：出厂模板启用、用户停用不动；工�
   const offCodex = offPlan.find((i) => i.kind === 'login' && i.type === 'codex');
   assert.equal(offCodex.state, 'off');
   const offResult = fx2.importers.applyPlan([offCodex.id], { config: cfg2, overwrite: false, isInstalled: () => false });
-  assert.deepEqual(t101Plain(offResult), { added: [], updated: [] }, '登录类被停用时不偷偷启用');
+  assert.deepEqual(t101Plain(offResult), { added: [], updated: [], skipped: [] }, '登录类被停用时不偷偷启用');
   assert.equal(cfg2.providers.find((p) => p.type === 'codex').enabled, false);
 });
 
@@ -7199,7 +7199,7 @@ test('T-101 import:summary / import:run 只接受设置窗口的 sender', async 
 
   const run = await handlers['import:run']({ sender: settingsWeb }, { ids: ['a', 7, null] });
   assert.deepEqual(t101Plain(applies[0].ids), ['a'], '只接受字符串 id');
-  assert.equal(applies[0].opts.overwrite, true, '用户点击导入直接覆盖生效');
+  assert.equal(applies[0].opts.overwrite, false, '默认不覆盖：只有 replace:true 才替换');
   assert.equal(saves.length, 1, 'import:run 写盘');
   assert.equal(pushes.length, 1, 'import:run 推送数据');
   assert.deepEqual(t101Plain(run.added), ['gemini']);
@@ -7234,4 +7234,59 @@ test('T-101 import:run 写盘后触发一次强制额度刷新，且不等待刷
   assert.deepEqual(t101Plain(refreshes[0]), { force: true, reason: 'import' }, '强制刷新并标明来源 import');
   assert.equal(run.at, 11, 'IPC 立即返回摘要，不等刷新完成');
 });
+
+test('T-101 Key 冲突标为 conflict：默认导入跳过且不覆盖，replace 才替换，首启不导入', (t) => {
+  const fx = t101ImportersFixture(t, { providers: { deepseek: { enabled: true, apiKey: 'sk-existing-other' } } });
+  const cfg = { providers: fx.providers.map((p) => ({ ...p })), providersSeen: fx.providers.map((p) => p.id), agents: null };
+  const plan = fx.importers.buildPlan(cfg, { isInstalled: () => false });
+  const conflict = plan.find((i) => i.type === 'deepseek' && i.kind === 'key');
+  assert.equal(conflict.state, 'conflict', '同槽位已有另一个非空 Key → conflict');
+  assert.equal(conflict.providerId, 'deepseek', 'providerId 指向已有账号');
+  assert.match(conflict.note, /另一个 Key/, 'note 说清没有改动');
+  assert.equal(plan.filter((i) => i.state === 'importable').some((i) => i.id === conflict.id), false, '冲突项不会被首次启动自动导入带进去');
+
+  const runDefault = fx.importers.applyPlan([conflict.id], { config: cfg, overwrite: false, isInstalled: () => false });
+  assert.deepEqual(t101Plain(runDefault), { added: [], updated: [], skipped: [conflict.id] }, '默认导入跳过冲突项并记进 skipped');
+  assert.equal(cfg.providers.find((p) => p.id === 'deepseek').apiKey, 'sk-existing-other', '已有 Key 原样保留');
+
+  const cfg2 = { providers: fx.providers.map((p) => ({ ...p })), providersSeen: fx.providers.map((p) => p.id), agents: null };
+  const runReplace = fx.importers.applyPlan([conflict.id], { config: cfg2, overwrite: true, isInstalled: () => false });
+  assert.deepEqual(t101Plain(runReplace.skipped), [], 'replace 时不算跳过');
+  assert.ok(runReplace.updated.includes('deepseek'), 'replace 才真正替换');
+  assert.equal(cfg2.providers.find((p) => p.id === 'deepseek').apiKey, fx.keys.deepseek, 'Key 已替换');
+});
+
+test('T-101 import:run 默认 replace:false（冲突进 skipped），只有 replace:true 才覆盖', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const start = source.indexOf('// 导入计划与摘要：');
+  const end = source.indexOf("ipcMain.handle('meta'", start);
+  assert.ok(start >= 0 && end > start, '导入 IPC 段存在');
+  const handlers = {};
+  const applies = [];
+  const settingsWeb = { id: 'settings' };
+  const ctx = vm.createContext({
+    ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; } },
+    settingsWin: { isDestroyed: () => false, webContents: settingsWeb },
+    launcher: { discover: async () => [] },
+    AGENT_PRESETS: [],
+    config: { data: { providers: [], autoImport: null }, save: () => {} },
+    pushData: () => {},
+    refreshAll: () => Promise.resolve(),
+    importers: {
+      summary: () => ({ at: 1, autoImport: null, accounts: [], tools: [] }),
+      applyPlan: (ids, opts) => { applies.push({ ids, opts }); return { added: [], updated: [], skipped: ['conflict-1'] }; },
+    },
+  });
+  vm.runInContext(source.slice(start, end), ctx);
+
+  const run = await handlers['import:run']({ sender: settingsWeb }, { ids: ['conflict-1'] });
+  assert.equal(applies[0].opts.overwrite, false, '默认不覆盖');
+  assert.deepEqual(t101Plain(run.skipped), ['conflict-1'], '返回值如实带出被跳过的冲突项');
+  assert.deepEqual(t101Plain(run.added), []);
+  assert.deepEqual(t101Plain(run.updated), []);
+
+  await handlers['import:run']({ sender: settingsWeb }, { ids: ['conflict-1'], replace: true });
+  assert.equal(applies[1].opts.overwrite, true, 'replace:true 才允许覆盖');
+});
+
 

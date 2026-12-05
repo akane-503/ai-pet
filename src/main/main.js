@@ -3790,11 +3790,14 @@ ipcMain.handle('import:summary', async (e) => {
   importSummaryCache = await readImportSummary();
   return importSummaryCache;
 });
-// 用户点了「导入」：明确动作，直接写盘生效，不走「保存设置」。overwrite:true 才允许替换已有 Key。
+// 用户点了「导入」：明确动作，直接写盘生效，不走「保存设置」。
+// 默认 overwrite:false：账号里已有另一个 Key 的冲突项跳过并记进 skipped，绝不静默替换；
+// 只有用户对单项明确点「替换」（payload.replace === true）才允许覆盖。
 ipcMain.handle('import:run', async (e, payload) => {
   if (!settingsWin || settingsWin.isDestroyed() || e.sender !== settingsWin.webContents) throw new Error('仅设置窗口可运行导入');
   const ids = payload && Array.isArray(payload.ids) ? payload.ids.filter((id) => typeof id === 'string') : [];
-  const result = importers.applyPlan(ids, { ...importPlanOptions(), overwrite: true, config: config.data });
+  const replace = !!(payload && payload.replace === true);
+  const result = importers.applyPlan(ids, { ...importPlanOptions(), overwrite: replace, config: config.data });
   config.save();
   importSummaryCache = null;
   pushData();
@@ -3802,7 +3805,7 @@ ipcMain.handle('import:run', async (e, payload) => {
   // 不 await（IPC 立即返回摘要），刷新失败也不影响本次导入结果。
   try { refreshAll({ force: true, reason: 'import' }).catch(() => {}); } catch (_) { /* 刷新失败不影响导入结果 */ }
   importSummaryCache = await readImportSummary();
-  return { ...importSummaryCache, added: result.added, updated: result.updated };
+  return { ...importSummaryCache, added: result.added, updated: result.updated, skipped: result.skipped || [] };
 });
 ipcMain.handle('meta', () => ({ types: providers.TYPE_META, harnessKinds: harnessKind.all(), characters: allCharacters(), characterImages: characterImages(), userData, root: ROOT, components: componentStatus, setupNeeded: !config.data.setupWizardDone, snapAvailable: winsnap.available(), version: app.getVersion(), electron: process.versions.electron }));
 ipcMain.handle('state:get', () => state.data);

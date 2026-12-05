@@ -127,7 +127,7 @@ async function runPhase(ctx, phase) {
       const before = readConfig(dataDir);
       emit(!!before, 'step2-config-readable', before ? 'config.json 可读' : 'config.json 读不到');
       if (!before) { finish(true); return; }
-      emit(!(before.providers || []).some((p) => p && p.id === 'deepseek'), 'step2-deleted-account-absent-at-start', 'deepseek 账号已从配置删除');
+      emit(!(before.providers || []).some((p) => p && p.id === 'codex'), 'step2-deleted-account-absent-at-start', 'codex 账号已从配置删除');
       // 重启前的配置快照由驱动写好：非首次启动不能改动任何账号/标志。
       let expected = null;
       try { expected = fs.readFileSync(process.env.AIPET_T101_EXPECT, 'utf8'); } catch (_) { expected = null; }
@@ -135,7 +135,7 @@ async function runPhase(ctx, phase) {
 
       await sleep(5000);
       const after = readConfig(dataDir);
-      emit(!!after && !(after.providers || []).some((p) => p && p.id === 'deepseek'), 'step2-deleted-account-not-revived', '重启后 deepseek 没有复活');
+      emit(!!after && !(after.providers || []).some((p) => p && p.id === 'codex'), 'step2-deleted-account-not-revived', '重启后 codex 没有复活');
       emit(!!after && (!expected || configSnapshot(after) === expected), 'step2-other-config-unchanged', '其它账号与首次启动标志保持不变');
 
       // ---- 第三步：import:summary / import:run ----
@@ -156,19 +156,37 @@ async function runPhase(ctx, phase) {
         const strings = allStrings(summary);
         const leaked = strings.filter((s) => fakeKeys.includes(s) || /^sk-/.test(s));
         emit(leaked.length === 0, 'step3-summary-no-keys', leaked.length === 0 ? '没有 Key 字符串' : '发现 ' + leaked.length + ' 个 Key 字符串');
-        emit(!(summary.accounts || []).some((a) => a.providerId === 'deepseek'), 'step3-summary-deleted-not-listed', '删掉的账号没有出现在可导入列表');
+        emit(!(summary.accounts || []).some((a) => a.providerId === 'codex'), 'step3-summary-deleted-not-listed', '删掉的账号没有出现在可导入列表');
 
         const gemini = (summary.accounts || []).find((a) => a.type === 'gemini' && a.state === 'importable');
         emit(!!gemini, 'step3-summary-importable-found', gemini ? 'type=gemini state=importable' : '没有可导入项');
+        const conflict = (summary.accounts || []).find((a) => a.type === 'deepseek' && a.state === 'conflict');
+        emit(!!conflict, 'step3-summary-conflict-found', conflict ? 'type=deepseek state=conflict' : '没有冲突项');
+        if (conflict) emit(/另一个 Key/.test(conflict.note || ''), 'step3-conflict-note', conflict.note || '缺 note');
+
         if (gemini) {
-          const run = await win.webContents.executeJavaScript("window.pet.invoke('import:run', { ids: [" + JSON.stringify(gemini.id) + "] })", true);
-          emit(!!run && Array.isArray(run.added) && Array.isArray(run.updated), 'step3-run-shape', run ? 'added=' + run.added.length + ' updated=' + run.updated.length : '没有返回');
+          // 「导入全部」：默认 replace:false，冲突项应只进 skipped，已有 Key 不动。
+          const allIds = [...(summary.accounts || []), ...(summary.tools || [])].map((i) => i.id);
+          const run = await win.webContents.executeJavaScript("window.pet.invoke('import:run', { ids: " + JSON.stringify(allIds) + " })", true);
+          emit(!!run && Array.isArray(run.added) && Array.isArray(run.updated) && Array.isArray(run.skipped), 'step3-run-shape', run ? 'added=' + run.added.length + ' updated=' + run.updated.length + ' skipped=' + (run.skipped || []).length : '没有返回');
           emit(!!run && (run.added.includes('gemini') || run.updated.includes('gemini')), 'step3-run-touched-gemini', run ? 'gemini 在 added/updated 里' : '没有改动 gemini');
           const disk = readConfig(dataDir);
-          const saved = disk && (disk.providers || []).find((p) => p && p.id === 'gemini');
-          emit(!!saved && saved.enabled === true, 'step3-run-written-enabled', saved ? '磁盘上 gemini enabled=' + !!saved.enabled : '磁盘上没有 gemini');
-          emit(!!saved && saved.baseUrl === fakeKeys[3] && saved.apiKey === fakeKeys[4], 'step3-run-written-credential', '磁盘上的地址与假 Key 一致（不在日志里显示）');
-          emit(!!disk && !(disk.providers || []).some((p) => p && p.id === 'deepseek'), 'step3-run-does-not-revive', 'import:run 没有复活删掉的账号');
+          const savedGemini = disk && (disk.providers || []).find((p) => p && p.id === 'gemini');
+          emit(!!savedGemini && savedGemini.enabled === true, 'step3-run-written-enabled', savedGemini ? '磁盘上 gemini enabled=' + !!savedGemini.enabled : '磁盘上没有 gemini');
+          emit(!!savedGemini && savedGemini.baseUrl === fakeKeys[3] && savedGemini.apiKey === fakeKeys[4], 'step3-run-written-credential', '磁盘上的地址与假 Key 一致（不在日志里显示）');
+          emit(!!disk && !(disk.providers || []).some((p) => p && p.id === 'codex'), 'step3-run-does-not-revive', 'import:run 没有复活删掉的账号');
+
+          const deepseekAfterAll = disk && (disk.providers || []).find((p) => p && p.id === 'deepseek');
+          emit(!!conflict && !!run && run.skipped.includes(conflict.id), 'step3-run-conflict-skipped', conflict && run ? '冲突项在 skipped 里' : '没有跳过冲突项');
+          emit(!!deepseekAfterAll && deepseekAfterAll.apiKey === fakeKeys[0], 'step3-run-conflict-key-untouched', '「导入全部」没有换掉已有 DeepSeek Key');
+
+          if (conflict) {
+            const replaced = await win.webContents.executeJavaScript("window.pet.invoke('import:run', { ids: [" + JSON.stringify(conflict.id) + "], replace: true })", true);
+            const disk2 = readConfig(dataDir);
+            const deepseekAfterReplace = disk2 && (disk2.providers || []).find((p) => p && p.id === 'deepseek');
+            emit(!!replaced && !(replaced.skipped || []).includes(conflict.id), 'step3-replace-not-skipped', 'replace:true 不再跳过');
+            emit(!!deepseekAfterReplace && deepseekAfterReplace.apiKey === fakeKeys[5], 'step3-replace-key-swapped', '只有 replace:true 才把 Key 换过来（不在日志里显示）');
+          }
         }
         emit(!!summary.autoImport && typeof summary.autoImport === 'object', 'step3-summary-auto-import', summary.autoImport ? '带首次启动记录' : '缺 autoImport');
       }
@@ -227,6 +245,7 @@ async function runDriver() {
     'https://relay.t101.invalid',              // 2 假中转站地址
     'https://gemini-relay.t101.invalid',       // 3 假 Gemini 中转地址（阶段 2 才写）
     'sk-t101-gemini-key-0000000000000000',     // 4 假 Gemini Key（阶段 2 才写）
+    'sk-t101-deepseek-alt-00000000000000',     // 5 与已有 DeepSeek 账号不同的第二个 Key（阶段 2 才写，用来造冲突）
   ];
   const log = (...a) => console.log(PREFIX, ...a);
   const result1 = path.join(root, 'phase1.txt');
@@ -268,16 +287,20 @@ async function runDriver() {
       return;
     }
 
-    // ---- 第二步的前置：删掉一个账号（deepseek），再补一份阶段 2 才出现的假 Gemini 中转 ----
+    // ---- 第二步的前置：删掉一个内置账号（codex），再补两份阶段 2 才出现的假凭据 ----
+    //  - Gemini 中转：验证可导入项会写入并启用；
+    //  - 第二个 DeepSeek Key：与阶段 1 已启用的账号不同，用来造 conflict。
     const cfg = readConfig(dataDir);
     if (!cfg) { fail('阶段 1 结束后读不到 config.json'); return; }
-    cfg.providers = (cfg.providers || []).filter((p) => !(p && p.id === 'deepseek'));
+    cfg.providers = (cfg.providers || []).filter((p) => !(p && p.id === 'codex'));
     fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify(cfg, null, 2));
     const expectFile = path.join(root, 'expected.json');
     fs.writeFileSync(expectFile, configSnapshot(cfg));
     fs.mkdirSync(path.join(fakeHome, '.gemini'), { recursive: true });
     fs.writeFileSync(path.join(fakeHome, '.gemini', '.env'), 'GEMINI_BASE_URL=' + fakeKeys[3] + '\nGEMINI_API_KEY=' + fakeKeys[4] + '\n');
-    log('step2 start', '非首次启动', '删掉 deepseek 后重启');
+    fs.mkdirSync(path.join(fakeHome, '.dsh'), { recursive: true });
+    fs.writeFileSync(path.join(fakeHome, '.dsh', 'credentials.json'), JSON.stringify({ DEEPSEEK_API_KEY: fakeKeys[5] }));
+    log('step2 start', '非首次启动', '删掉 codex 后重启');
 
     const two = await runElectron('2', Object.assign({}, env, { AIPET_T101_RESULT: result2, AIPET_T101_EXPECT: expectFile }));
     for (const line of readResults(result2)) log(line);
