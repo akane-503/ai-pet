@@ -269,7 +269,7 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
 .cp-external-open { margin-top: 4px; padding: 2px 7px; border: 1px solid var(--panel-line-strong); border-radius: var(--radius-pill); background: var(--panel-field); color: var(--panel-accent-ink); font-size: var(--font-size-2xs); cursor: pointer; }
 .cp-external-open:hover { background: var(--panel-tint); border-color: var(--color-text); color: var(--panel-ink); }
 /* 驾驶舱主体自己滚动：顶部一句话和六泳道计数留在滚动区外。 */
-.cp-scroll { max-height: min(420px, 60vh); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; margin: var(--space-2) 0; padding-right: 2px; scrollbar-width: thin; scrollbar-color: var(--panel-line-strong) transparent; }
+.cp-scroll { max-height: min(420px, 60vh); overflow-y: auto; overflow-x: hidden; margin: var(--space-2) 0; padding-right: 2px; scrollbar-width: thin; scrollbar-color: var(--panel-line-strong) transparent; }
 .cp-lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); align-items: start; gap: 6px; margin: 0; }
 .cp-lane { min-width: 0; padding: 6px 8px 7px; border: 1px solid var(--panel-line); border-left: 3px solid var(--panel-idle-ink); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--panel-shadow); }
 .cp-lane-confirm { border-left-color: var(--color-warn); background: color-mix(in srgb, var(--panel-warn-soft) 34%, var(--color-surface)); }

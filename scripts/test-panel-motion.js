@@ -256,3 +256,21 @@ test('T-115 grow branch still reclaims the right edge', () => {
   assert.equal(place.width, 560, '拉开宽度保留');
   assert.equal(place.x, WA_1080.width - 560, 'x 应贴右缘回收');
 });
+
+/* ================================================================== *
+ * T-116 驾驶舱滚轮链到外层面板：内层到底后继续滚页面（只追加）
+ * ================================================================== */
+test('T-116 panel html has no overscroll-behavior: contain that would swallow the wheel', () => {
+  // overscroll-behavior: contain 会把内层滚到底后的滚轮吃掉，外层面板不再跟着走。
+  assert.doesNotMatch(panelCss, /overscroll-behavior\s*:\s*contain/, '面板内不得再截断滚轮链');
+  assert.doesNotMatch(panelHtml, /overscroll-behavior\s*:\s*contain/, 'panel.html 里不应残留 overscroll-behavior: contain');
+  // 另一类截断写法（scroll-chaining 关闭）同样不允许出现在嵌套滚动容器上。
+  assert.doesNotMatch(panelCss, /overscroll-behavior-[xy]\s*:\s*contain/, '不得用分轴写法绕过');
+});
+
+test('T-116 .cp-scroll still scrolls itself with its capped height', () => {
+  // 只去掉滚轮截断，内层滚动与高度上限都得保留。
+  assert.match(panelCss, /\.cp-scroll \{[^}]*max-height:\s*min\(420px,\s*60vh\)/, '.cp-scroll 仍保留高度上限');
+  assert.match(panelCss, /\.cp-scroll \{[^}]*overflow-y:\s*auto/, '.cp-scroll 仍是滚动容器');
+  assert.match(panelCss, /\.cp-scroll \{[^}]*overflow-x:\s*hidden/, '.cp-scroll 横向仍不外溢');
+});
