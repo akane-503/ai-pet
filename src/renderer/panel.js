@@ -1090,8 +1090,8 @@
     // 只发送 main.js 里已存在的 open-agent-map IPC，本任务不改 main.js。
     const big = document.createElement('button');
     big.type = 'button'; big.id = 'project-open-agentmap'; big.className = 'pm-bigmap';
-    big.textContent = '大图';
-    big.title = '在独立窗口打开 Agent 架构大图（含 git 提交图谱与此刻在干活的智能体）';
+    big.textContent = '独立窗口';
+    big.title = '在独立窗口打开 Agent 架构图（含提交图谱）';
     big.setAttribute('aria-label', '在独立窗口打开 Agent 架构大图');
     big.addEventListener('click', () => { window.pet.send('open-agent-map'); });
     tabs.append(big);
