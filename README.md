@@ -1,69 +1,38 @@
 # ToolPerch
 
-Windows 10/11 x64 桌面额度监看工具。基础版可查看余额和用量，接收低额度、重置及赠额提醒。可按最近活跃的工具和模型切换桌宠角色。
+在 Windows 10/11 x64 上看 AI 工具的余额、用量和额度提醒。桌宠可跟随当前活跃的工具与模型切换角色，也能把本地会话转接给另一个 AI 工具，并查看 Project Team 项目进度。
 
-## 下载与安装
+## 安装与更新
 
-从 [GitHub 发布页](https://github.com/akane-503/ai-pet/releases/latest) 下载与你的需求相符的安装包。
+1. 从 [GitHub 最新发布](https://github.com/akane-503/ai-pet/releases/latest) 下载 `ToolPerch-Base-<版本>.exe` 并运行。
+2. 打开 **设置 → 一键导入**，选择要接入的本机账号。也可在 **账号与额度** 手动添加账号，测试连接后保存。
+3. 已安装时，到 **设置 → 关于** 检查、下载更新，再点 **重启并安装**。同一页面也能打开发布页获取手动安装包。
 
-| 下载 | 用途 |
-| --- | --- |
-| `ToolPerch-Base-1.4.0.exe` 或 `setup.exe` | 基础版，包含额度、角色及提醒 |
-| `ToolPerch-Model-API-1.4.0.zip` | 可选，调用自己的模型 API 生成角色台词 |
-| `ToolPerch-Handoff-1.4.0.zip` | 可选，在工具之间转接、继续和交回本地会话 |
+Windows 安装包随附 **模型 API**、**接手与转接** 和 **Project Team**，可在 **设置 → 扩展组件** 管理。覆盖升级沿用已有配置。
 
-先安装基础版。打开 **设置 → 账号与额度** 添加数据源，测试成功后启用。可以在首启跳过设置。新装不带任何账号或密钥，也不会自动开通模型调用。
+## 日常使用
 
-安装扩展时，解压整个 ZIP，双击 `Install.cmd`。重启 ToolPerch 后打开「设置 → 扩展组件」，启用需要的扩展。扩展版本须与基础版完全一致。卸载扩展时运行同一 ZIP 内的 `Uninstall.cmd` 并重启，配置与记录会保留。
+- **额度** · 单击桌宠显示额度气泡，点气泡翻页。右键桌宠或系统托盘图标打开菜单，双击桌宠打开对应的工具。
+- **接手与转接** · 从桌宠菜单选择来源会话和目标工具。在 **设置 → 接手与转接** 可检查来源、部署接手技能。
+- **Project Team** · 在 **设置 → 扩展组件** 查看 CLI 状态并打开 Agent 架构图。可在项目面板查看工单、进度和验收。
+- **模型台词** · 在 **设置 → 扩展组件 → 台词生成** 配置模型接口和 API Key。额度查询凭据在 **账号与额度** 管理。
 
-覆盖安装会沿用现有 Windows 安装和 `%APPDATA%\AI 桌宠` 数据。升级后如需使用模型 API 或交接，装入同版本扩展即可重新启用。自动安装基础版可用 `/S /D=<目录>`，其中 `/D=` 放在最后。下载校验值见 `SHA256SUMS.txt`。
+## 从源码运行
 
-## 可选能力
-
-- **模型 API**：在「设置 → 扩展组件」启用并填自己的模型 API Key。额度查询使用数据源的凭据，两者分开。只有模型 API 与交接扩展均可用时，才可主动发起交接摘要。
-- **本地交接**：从右键菜单选来源会话和接手工具。没有模型 API 时仍可用本地会话记录、交接文件或剪贴板接手。可按工具部署或移除 Handoff / Takeover 技能。已由其他工具通过链接管理的技能目录不会被写穿。
-- **项目面板**：先从独立的 [Project Team PM 发布页](https://github.com/akane-503/project-team-pm/releases) 获取 CLI，需要对该仓库的访问权限。再在「设置 → 扩展组件」启用 PM，可查看项目进度、工单和验收。ToolPerch 会检测全局安装的 CLI，也可通过 `TEAM_PM_CLI` 指定其绝对路径。
-
-## 日常操作
-
-| 操作 | 效果 |
-| --- | --- |
-| 单击角色 | 刷新额度并显示气泡 |
-| 点气泡 | 翻页 |
-| 拖拽角色 | 移动，可贴近屏幕边缘吸附 |
-| 双击角色 | 打开对应的工具 |
-| 右键 / 系统托盘 | 打开菜单 |
-| 悬停角色右侧的菜单钮 | 打开快捷面板 |
-
-角色设为「自动」时，可根据前台工具、最近活动和本地模型记录切换。工具没有公开额度接口时可仅用于识别，也可在「账号与额度」添加自定义 JSON 数据源。
-
-| 数据源 | 可用信息 |
-| --- | --- |
-| DeepSeek | 余额、今日已用 |
-| Codex / ChatGPT | 5 小时 / 7 天用量 |
-| 中转站（new-api / one-api） | 余额，或接口提供的今日已用 |
-| Gemini CLI | 官方 Pro / Flash 额度、中转站余额或今日用量 |
-| 智谱 GLM / Z.ai Coding Plan | 用量、各积分窗口及重置时间 |
-| Claude 订阅 | 5 小时 / 7 天用量 |
-| Cursor / Grok Bot | 所识别订阅窗口的用量及重置时间 |
-| Kimi 桌面版 | 本地上下文、模型及限流记录 |
-| 自定义 JSON 接口 | 配置 URL 和字段路径后显示余额或已用百分比 |
-
-中转站余额一般需要系统访问令牌和用户 ID。反馈问题可提供版本、数据源类型和错误文字，请勿发送自己的密钥或配置文件。
-
-## 从源码运行及打包
-
-源码需要 Windows 和 Node.js 22.12+。解压源码包后可双击 `start.cmd`，或安装项目依赖后执行：
+在 Windows 上使用 Node.js 22.12 或更新版本。
 
 ```text
-npm start      # 运行开发版
-npm test       # 运行回归测试
-npm run dist   # 生成基础安装包和两个扩展，产物见 dist/editions
-npm run pack   # 生成独立源码包
+npm ci        # 安装依赖
+npm start     # 运行开发版
+npm test      # 运行回归测试
+npm run dist  # 构建 Windows 发布产物到 dist/editions
+npm run pack  # 生成源码包
 ```
 
-组件设计、路径兼容和发布验收见 [Windows 发布契约](docs/components.md)。更新记录见 [CHANGELOG.md](CHANGELOG.md)。
+`npm run dist` 需要同级目录下的 `project-team-pm` 源码仓，也可用 `TEAM_PM_SRC` 指定它的位置。
+
+[仓库中的 Agent 源码索引](https://github.com/akane-503/ai-pet/blob/main/docs/agent-guide.json) · [Windows 发布契约](docs/components.md) · [更新记录](CHANGELOG.md) · [第三方素材说明](THIRD_PARTY_NOTICES.md)
 
 ## 许可
 
-项目代码尚未选择开源许可。角色、GIF 和音效的再分发授权尚未核实。来源见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+项目代码尚未选择开源许可证。角色、GIF 和音效的再分发授权尚未核实。

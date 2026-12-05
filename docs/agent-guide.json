@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "purpose": "按功能定位源码、契约与回归测试。路径相对于仓库根目录，命令也从仓库根目录执行。",
+  "topics": {
+    "release": {
+      "sources": [
+        {
+          "path": "package.json",
+          "keys": ["productName", "version", "engines.node", "build.nsis.artifactName", "build.publish", "scripts.dist", "scripts.pack"]
+        },
+        {
+          "path": "scripts/build-components.js",
+          "symbols": ["stageRelease", "writePmCliPayload", "verifyBase"]
+        },
+        {
+          "path": "scripts/release-files.js",
+          "symbols": ["filesForRelease", "scanRelease"]
+        },
+        {
+          "path": "src/main/components.js",
+          "symbols": ["installBundledComponents", "installBundledPm", "describeComponents"]
+        },
+        {
+          "path": "src/main/updater.js",
+          "symbols": ["createUpdater"]
+        }
+      ],
+      "contracts": ["docs/components.md"],
+      "verify": "node --test scripts/test-release.js scripts/test-update.js"
+    },
+    "transfer": {
+      "sources": [
+        {
+          "path": "src/main/main.js",
+          "symbols": ["openTransferPicker", "registerTransferIpc"]
+        },
+        {
+          "path": "src/main/handoff-api.js",
+          "symbols": ["sessionPointer", "prepareSource", "run"]
+        },
+        {
+          "path": "src/main/handoff-return.js",
+          "symbols": ["remember", "find"]
+        },
+        {
+          "path": "src/renderer/transfer.js"
+        }
+      ],
+      "contracts": ["skills/handoff/SKILL.md", "skills/takeover/SKILL.md"],
+      "verify": "node --test scripts/test-skills.js scripts/test-transfer-ui.js"
+    },
+    "sessionDetection": {
+      "sources": [
+        {
+          "path": "src/main/activity.js",
+          "symbols": ["detect", "characterForWindow", "selectCharacter"]
+        },
+        {
+          "path": "src/main/handoff-api.js",
+          "symbols": ["recentSessions", "projectSessions", "sessionWorkspace"]
+        },
+        {
+          "path": "src/main/session-scan.js",
+          "symbols": ["createSessionScan"]
+        },
+        {
+          "path": "src/main/session-reader.js",
+          "symbols": ["parseRef", "readSession", "referenceKey"]
+        }
+      ],
+      "verify": "node --test scripts/test-behavior.js scripts/test-data.js"
+    },
+    "projectManagement": {
+      "sources": [
+        {
+          "path": "src/main/project-status.js",
+          "symbols": ["cliPath", "readProjectStatus"]
+        },
+        {
+          "path": "src/main/module-status.js",
+          "symbols": ["readModuleProgress"]
+        },
+        {
+          "path": "src/main/components.js",
+          "symbols": ["acceptanceCard", "openDeliverable"]
+        },
+        {
+          "path": "src/renderer/agentmap.js"
+        }
+      ],
+      "contracts": ["docs/components.md"],
+      "verify": "node --test scripts/test-project-status-trees.js scripts/test-module-tree.js"
+    },
+    "quota": {
+      "sources": [
+        {
+          "path": "src/main/providers/index.js",
+          "symbols": ["fetchSnapshot", "TYPE_META"]
+        },
+        {
+          "path": "src/main/quota-route.js",
+          "symbols": ["detectQuotaRoutes", "effectiveQuotaProviders", "quotaSourceIdentity"]
+        },
+        {
+          "path": "src/main/usage-rate.js",
+          "symbols": ["createUsageRateTracker"]
+        }
+      ],
+      "verify": "node --test scripts/test-data.js scripts/test-agentmap-quota.js"
+    }
+  }
+}
