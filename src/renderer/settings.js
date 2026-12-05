@@ -1061,23 +1061,40 @@
   window.pet.on('notification', () => { window.pet.invoke('notifications:list').then((l) => { data = data || {}; data.notifications = l; renderNotifications(); }); });
   // ---------- 在线更新（设置 → 关于） ----------
   // 状态机在主进程 updater.js；这里只按 phase 换文案与按钮显隐，不轮询、不重建整页。
+  const UPDATE_RELEASES_URL = 'https://github.com/akane-503/ai-pet/releases/latest';
+  let lastUpdate = null;
+  function updateVersionsText(s) {
+    const current = (s && s.current) || (lastUpdate && lastUpdate.current) || '—';
+    const latest = (s && s.latest) || (lastUpdate && lastUpdate.latest) || '—';
+    return '当前版本 ' + current + ' · 最新版本 ' + latest;
+  }
   function updateStatusText(s) {
-    switch (s && s.phase) {
+    const st = s || {};
+    const current = st.current || (lastUpdate && lastUpdate.current) || '';
+    const latest = st.latest || (lastUpdate && lastUpdate.latest) || '';
+    switch (st.phase) {
       case 'dev': return '开发版不检查更新';
-      case 'checking': return '正在检查…';
-      case 'not-available': return '已是最新版本';
-      case 'available': return '发现新版本 ' + (s.latest || '');
-      case 'downloading': return '正在下载 ' + Math.max(0, Math.min(100, Math.round(Number(s.percent) || 0))) + '%';
-      case 'downloaded': return '已下载，重启即可安装';
-      case 'error': return '检查失败：' + (s.error || '未知错误');
+      case 'checking': return current ? '正在检查更新…（当前 ' + current + '）' : '正在检查更新…';
+      case 'not-available': return current ? '已是最新版本（' + current + '）' : '已是最新版本';
+      case 'available': return '发现新版本 ' + (latest || '') + (current ? '（当前 ' + current + '）' : '');
+      case 'downloading': return '正在下载 ' + (latest ? latest + '… ' : '') + Math.max(0, Math.min(100, Math.round(Number(st.percent) || 0))) + '%';
+      case 'downloaded': return (latest ? latest + ' ' : '') + '已下载，重启即可安装';
+      case 'error': return '检查失败：' + (st.error || '未知错误');
       default: return '尚未检查';
     }
   }
   function renderUpdate(s) {
     if (!s) return;
+    lastUpdate = {
+      current: s.current || (lastUpdate && lastUpdate.current) || '',
+      latest: s.latest || (lastUpdate && lastUpdate.latest) || '',
+    };
+    $('#update-versions').textContent = updateVersionsText(s);
     $('#update-status').textContent = updateStatusText(s);
     $('#update-download').classList.toggle('hidden', s.phase !== 'available');
     $('#update-install').classList.toggle('hidden', s.phase !== 'downloaded');
+    // 手动安装包入口始终可见；检查/安装出错时更显眼。
+    $('#update-manual').classList.toggle('primary', s.phase === 'error');
     const busy = s.phase === 'checking' || s.phase === 'downloading';
     $('#update-check').disabled = busy;
     $('#update-check').textContent = s.phase === 'available' || s.phase === 'not-available' || s.phase === 'downloaded' ? '重新检查' : '检查更新';
@@ -1090,6 +1107,7 @@
     $('#update-check').addEventListener('click', () => { updates.check().then(renderUpdate).catch(fail); });
     $('#update-download').addEventListener('click', () => { updates.download().then(renderUpdate).catch(fail); });
     $('#update-install').addEventListener('click', () => { updates.install().then(renderUpdate).catch(fail); });
+    $('#update-manual').addEventListener('click', () => window.pet.send('open-external', UPDATE_RELEASES_URL));
   }
   initUpdates();
   (async () => {

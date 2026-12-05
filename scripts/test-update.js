@@ -67,7 +67,7 @@ test('download progress then completion drive downloading/downloaded', async () 
   assert.deepEqual(autoUpdater.calls, ['check', 'download']);
 });
 
-test('install only runs after downloaded and asks for restart', async () => {
+test('install only runs after downloaded and silently installs (静默安装)', async () => {
   const { autoUpdater, updater } = makeUpdater();
   const checking = updater.check();
   autoUpdater.emit('update-available', { version: '2.0.24' });
@@ -78,7 +78,7 @@ test('install only runs after downloaded and asks for restart', async () => {
   autoUpdater.emit('update-downloaded', { version: '2.0.24' });
   await downloading;
   updater.install();
-  assert.deepEqual(autoUpdater.calls.find((call) => Array.isArray(call)), ['install', false, true]);
+  assert.deepEqual(autoUpdater.calls.find((call) => Array.isArray(call)), ['install', true, true], '静默安装：不弹 setup 向导，装完自动重启');
 });
 
 test('error event becomes a truncated error state and never throws', () => {
@@ -134,4 +134,22 @@ test('bundled PM CLI redeploys on version change and is kept when equal', (t) =>
   assert.equal(upgraded.version, '0.5.0', '版本变化后覆盖为内置版本');
   assert.equal(fs.readFileSync(targetCli, 'utf8'), '#!/usr/bin/env node\nconsole.log("pm cli 0.5.0");\n');
   assert.deepEqual(fs.readdirSync(userData).sort(), ['pm-cli'], '无 pm-cli.tmp-* 临时残留');
+});
+
+// 关于页源码级回归：版本信息始终可见、状态文案带当前/最新版本、手动安装包入口指向发布页。
+test('about page shows current/latest versions and a manual release entry', () => {
+  const repoRoot = path.join(__dirname, '..');
+  const html = fs.readFileSync(path.join(repoRoot, 'src/renderer/settings.html'), 'utf8');
+  const js = fs.readFileSync(path.join(repoRoot, 'src/renderer/settings.js'), 'utf8');
+  assert.match(html, /id="update-versions"/, '版本信息行常显');
+  assert.match(html, /当前版本 — · 最新版本 —/, '未拿到状态时显示占位');
+  assert.match(js, /当前版本 ' \+ current \+ ' · 最新版本 ' \+ latest/, '拿到状态后填当前/最新版本');
+  assert.match(js, /正在检查更新…（当前 /, 'checking 文案带当前版本');
+  assert.match(js, /已是最新版本（/, 'not-available 文案带当前版本');
+  assert.match(js, /发现新版本 ' \+ \(latest \|\| ''\) \+ \(current \? '（当前 '/, 'available 文案带最新与当前版本');
+  assert.match(js, /正在下载 ' \+ \(latest \? latest \+ '… ' : ''\)/, 'downloading 文案带最新版本');
+  assert.match(js, /已下载，重启即可安装/, 'downloaded 文案带最新版本');
+  assert.match(html, /id="update-manual"/, '手动安装包入口存在');
+  assert.match(html, /打开发布页（手动安装包）/, '入口文案');
+  assert.match(js, /https:\/\/github\.com\/akane-503\/ai-pet\/releases\/latest/, '入口指向发布页');
 });
