@@ -7289,4 +7289,66 @@ test('T-101 import:run 默认 replace:false（冲突进 skipped），只有 repl
   assert.equal(applies[1].opts.overwrite, true, 'replace:true 才允许覆盖');
 });
 
+test('T-103 主目录助手：USERPROFILE 优先，无环境变量才回落 app.getPath(home)', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const helper = /function homeDir\(\) \{[^\n]*\}/.exec(source);
+  assert.ok(helper, 'main.js 有唯一主目录助手 homeDir()');
+  assert.match(helper[0], /process\.env\.USERPROFILE/, '助手优先读 USERPROFILE');
+  assert.match(helper[0], /app\.getPath\('home'\)/, '助手回落到 app.getPath(home)');
+  const rest = source.replace(/^\s*\/\/.*$/gm, '').replace(helper[0], '');
+  assert.equal((rest.match(/app\.getPath\('home'\)/g) || []).length, 0, '助手之外不再直接调用 app.getPath(home)');
+});
+
+test('T-103 两处补种用 USERPROFILE，没有时才回落', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const helper = /function homeDir\(\) \{[^\n]*\}/.exec(source)[0];
+  const start = source.indexOf('// Kimi API（Moonshot 开放平台）');
+  const end = source.indexOf('// colors: [描边/主色, 正文, 提示]', start);
+  assert.ok(start >= 0 && end > start, 'Kimi / MiniMax 补种段存在');
+  const seeds = source.slice(start, end);
+
+  const run = (env, fallback) => {
+    const calls = { moonshot: [], minimax: [] };
+    const provider = (name) => ({
+      detectFromZcode: ({ home }) => { calls[name].push(home); return null; },
+      seedProvider: () => false,
+    });
+    const ctx = vm.createContext({
+      process: { env },
+      path,
+      app: { getPath: (name) => { if (name !== 'home') throw new Error('意外的 app.getPath: ' + name); return fallback; } },
+      config: { data: { providers: [] }, save: () => {} },
+      require: (id) => (id === './providers/moonshot' ? provider('moonshot') : id === './providers/minimax' ? provider('minimax') : require(id)),
+    });
+    vm.runInContext(helper + '\n' + seeds, ctx);
+    return calls;
+  };
+
+  assert.deepEqual(t101Plain(run({ USERPROFILE: 'C:\\fake-user' }, 'D:\\fallback')), { moonshot: ['C:\\fake-user'], minimax: ['C:\\fake-user'] },
+    '两处补种都拿到 USERPROFILE');
+  assert.deepEqual(t101Plain(run({}, 'D:\\fallback')), { moonshot: ['D:\\fallback'], minimax: ['D:\\fallback'] },
+    '没有 USERPROFILE 时两处都回落到 app.getPath(home)');
+});
+
+test('T-103 codexHome() 用 USERPROFILE，没有时才回落', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const helper = /function homeDir\(\) \{[^\n]*\}/.exec(source)[0];
+  const start = source.indexOf('function codexHome()');
+  const end = source.indexOf('function quipsKey()', start);
+  assert.ok(start >= 0 && end > start, 'codexHome() 存在');
+  const codexHomeSource = source.slice(start, end);
+  const run = (env, fallback) => {
+    const ctx = vm.createContext({
+      process: { env },
+      path,
+      app: { getPath: (name) => { if (name !== 'home') throw new Error('意外的 app.getPath: ' + name); return fallback; } },
+      config: { data: { providers: [], activity: {} } },
+    });
+    vm.runInContext(helper + '\n' + codexHomeSource, ctx);
+    return vm.runInContext('codexHome()', ctx);
+  };
+  assert.equal(run({ USERPROFILE: 'C:\\fake-user' }, 'D:\\fallback'), path.join('C:\\fake-user', '.codex'), '有环境变量时用 USERPROFILE');
+  assert.equal(run({}, 'D:\\fallback'), path.join('D:\\fallback', '.codex'), '没有环境变量时回落到 app.getPath(home)');
+});
+
 

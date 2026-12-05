@@ -40,10 +40,45 @@ function readConfig(dataDir) {
   try { return JSON.parse(fs.readFileSync(path.join(dataDir, 'config.json'), 'utf8').replace(/^\uFEFF/, '')); } catch (_) { return null; }
 }
 
+// 末尾总检查：证明全程只碰过本脚本的假 Key 与假用户目录。只报类型/状态，不打印任何 Key 或路径。
+function auditConfig(cfg, fakeKeys, realHome, fakeHome, emit) {
+  const providers = (cfg && Array.isArray(cfg.providers)) ? cfg.providers.filter((p) => p && typeof p === 'object') : [];
+  emit(!!cfg, 'audit-config-readable', cfg ? 'config.json 可读' : 'config.json 读不到');
+
+  const foreignKeys = providers.filter((p) => p.apiKey && !fakeKeys.includes(String(p.apiKey)));
+  emit(foreignKeys.length === 0, 'audit-keys-only-fake',
+    foreignKeys.length === 0 ? '全部 apiKey 都属于本脚本假 Key 集合' : '有 ' + foreignKeys.length + ' 个账号的 apiKey 不在假 Key 集合里');
+
+  // 出厂配置自带停用的 moonshot/minimax 模板；本脚本没有造过这两类的假文件，
+  // 所以它们只能是空白停用模板，不能带凭据或被启用（带真实 Key 的补种会在这里暴露）。
+  const seeded = providers.filter((p) => (p.type === 'moonshot' || p.type === 'minimax')
+    && (p.enabled === true || !!p.apiKey || !!p.accessToken));
+  emit(seeded.length === 0, 'audit-no-real-provider-types',
+    seeded.length === 0 ? 'moonshot/minimax 只有出厂停用模板' : '出现带凭据或已启用的 ' + [...new Set(seeded.map((p) => p.type))].join(',') + ' 账号');
+
+  const pathFields = ['credentialsPath', 'codexHome', 'dbPath', 'agentDir'];
+  const real = String(realHome || '').toLowerCase();
+  const fake = String(fakeHome || '').toLowerCase();
+  const leaked = [];
+  for (const p of providers) {
+    for (const field of pathFields) {
+      const value = p[field];
+      const lower = typeof value === 'string' ? value.toLowerCase() : '';
+      // 临时假目录本身就在真实用户目录的 Temp 下：先排除假目录，再看是否仍落在真实主目录。
+      if (lower && real && lower.startsWith(real) && !(fake && lower.startsWith(fake))) {
+        leaked.push(String(p.id || p.type || '?') + '.' + field);
+      }
+    }
+  }
+  emit(!!realHome && leaked.length === 0, 'audit-paths-not-real-home',
+    !realHome ? '没有传入真实主目录，无法审计' : (leaked.length ? '落在真实主目录的字段：' + leaked.join(',') : '没有落在真实主目录的路径字段'));
+}
+
 // ---------- 进程内：六步 ----------
 async function runPhase(ctx) {
   const dataDir = process.env[DATA_ENV];
   const resultFile = process.env[RESULT_ENV];
+  const fakeKeys = (() => { try { return JSON.parse(process.env[KEYS_HINT] || '[]'); } catch (_) { return []; } })();
   const { app, log, settingsWin, openSettings } = ctx;
   const emit = (pass, name, detail) => {
     record(resultFile, pass, name, detail);
@@ -112,18 +147,22 @@ async function runPhase(ctx) {
       status: (document.getElementById('import-status') || {}).textContent || '',
       hasImportAll: !document.getElementById('import-all').classList.contains('hidden'),
     }))()`);
-    emit(before.accounts.length >= 3, 'step3-accounts-listed', before.accounts.map((a) => a.name).join('/'));
+    // 按内容断言：本脚本用假文件造了 DeepSeek / Codex / Gemini 登录与 Claude 中转（newapi）。
+    const requiredTypes = ['deepseek', 'codex', 'gemini', 'newapi'];
+    const enabledFor = (config, type) => !!(config && Array.isArray(config.providers)
+      && config.providers.some((p) => p && p.type === type && p.enabled === true));
+    const allRequiredEnabled = (config) => requiredTypes.every((type) => enabledFor(config, type));
+    emit(['DeepSeek', 'Codex', 'Gemini'].every((name) => before.accounts.some((a) => a.name.includes(name))),
+      'step3-accounts-listed', before.accounts.map((a) => a.name).join('/'));
     emit(before.accounts.every((a) => a.method && a.method.length > 0), 'step3-each-has-import-method', '每项都有导入方式');
     emit(before.hasImportAll, 'step3-import-all-visible', '有可导入项时出现「导入全部并保存」');
     if (before.hasImportAll) {
       await js("document.getElementById('import-all').click()");
-      await waitFor(async () => {
-        const cfg = readConfig(dataDir);
-        return cfg && Array.isArray(cfg.providers) && cfg.providers.filter((p) => p && p.enabled).length >= 4;
-      }, 20000, 300);
+      await waitFor(() => allRequiredEnabled(readConfig(dataDir)), 20000, 300);
       const cfg = readConfig(dataDir);
       const enabledTypes = new Set((cfg && cfg.providers || []).filter((p) => p && p.enabled).map((p) => p.type));
-      emit(!!cfg && Array.isArray(cfg.providers) && cfg.providers.length >= 4, 'step3-config-written', cfg && cfg.providers ? 'providers=' + cfg.providers.length : '没有写盘');
+      const facts = requiredTypes.map((type) => type + '=' + (enabledFor(cfg, type) ? 'on' : 'off')).join('/');
+      emit(allRequiredEnabled(cfg), 'step3-config-written', '导入后的账号状态：' + facts);
       emit(['deepseek', 'codex', 'gemini', 'newapi'].every((t) => enabledTypes.has(t)), 'step3-states-connected', '导入的账号已启用：' + [...enabledTypes].join('/'));
       await waitFor(async () => {
         try { return await js("[...document.querySelectorAll('#import-accounts .import-action')].some((e) => e.textContent.includes('已连接'))"); } catch (_) { return false; }
@@ -168,6 +207,13 @@ async function runPhase(ctx) {
     emit(false, 'steps-exception', (e && e.stack) || String(e));
   }
 
+  // ---- 末尾总检查：只碰过本脚本的假凭据与假用户目录 ----
+  try {
+    auditConfig(readConfig(dataDir), fakeKeys, process.env.AIPET_T102_REAL_HOME || '', process.env.USERPROFILE || '', emit);
+  } catch (e) {
+    emit(false, 'audit-exception', (e && e.message) || String(e));
+  }
+
   // ---- 第 6 步：关窗回归（原样再跑 T-097 脚本，它会自己 app.quit）----
   require('./settings-close-shot.js')(ctx);
 }
@@ -208,6 +254,8 @@ async function runDriver() {
     [DATA_ENV]: dataDir,
     [RESULT_ENV]: resultFile,
     [KEYS_HINT]: JSON.stringify(fakeKeys),
+    // 审计用：驱动进程的 USERPROFILE 还是真实主目录（子进程的已被改成假目录）。
+    AIPET_T102_REAL_HOME: process.env.USERPROFILE || os.homedir(),
   });
   delete env.DEEPSEEK_API_KEY;
   delete env.GEMINI_API_KEY;
