@@ -332,7 +332,7 @@ test('radar shows Claude Code sessions as external work without inventing ticket
     projectRoot: 'D:/ai-pet',
     externalSessions: [{
       id: 'claude:session-1', host: 'claude', hostLabel: 'Claude Code', character: 'claude',
-      project: 'E:/07_Study/School/具身智能', projectName: '具身智能',
+      project: 'D:/ai-pet', projectName: '具身智能',
       title: 'Claude Code 建会话方式疑问', sessionId: 'session-1',
       lastActivityAt: new Date(RADAR_NOW - 2 * 60000).toISOString(),
       active: true, hasTeam: true,

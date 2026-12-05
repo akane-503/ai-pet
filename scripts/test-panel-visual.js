@@ -888,7 +888,7 @@ test('charrail shows active Claude Code sessions as external entries, not fake t
     now,
     externalSessions: [{
       id: 'claude:session-1', host: 'claude', hostLabel: 'Claude Code', character: 'claude',
-      project: 'E:/07_Study/School/具身智能', projectName: '具身智能',
+      project: 'D:/ai-pet/archive/worktrees/T-061', projectName: '具身智能',
       title: 'Claude Code 建会话方式疑问', sessionId: 'session-1',
       lastActivityAt: new Date(now - 2 * 60000).toISOString(),
       active: true, hasTeam: true,
