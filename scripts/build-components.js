@@ -63,11 +63,19 @@ function installationName(pkg) {
   return pkg.build.nsis.artifactName.replace('${version}', pkg.version).replace('${ext}', 'exe');
 }
 
-function installerConfig(pkg, catalog, catalogFile) {
+function installerConfig(pkg, catalog, catalogFile, workspace) {
+  // 内置扩展的 payload 不进 asar，仍走 resources：基础包安装后 resources/component-payloads/<id>
+  // 就是「装完即配好」的部署来源。workspace 未传入（纯配置单测）时不追加，保持既有断言口径。
+  const extraResources = [{ from: catalogFile, to: 'component-catalog.json' }, { ...KOFFI_NATIVE }];
+  if (workspace) {
+    for (const id of COMPONENT_IDS) {
+      extraResources.push({ from: path.join(workspace, id, 'payload'), to: path.join('component-payloads', id) });
+    }
+  }
   return {
     ...pkg.build,
     files: [...pkg.build.files, ...extensionOnlyFiles(catalog).map(name => '!' + name)],
-    extraResources: [{ from: catalogFile, to: 'component-catalog.json' }, { ...KOFFI_NATIVE }]
+    extraResources
   };
 }
 
@@ -85,6 +93,15 @@ function verifyBase(output, catalog) {
     throw new Error('Packaged component catalog does not match the release');
   }
   verifyKoffiNative(resources);
+  for (const id of COMPONENT_IDS) {
+    const payloadDir = path.join(resources, 'component-payloads', id);
+    for (const name of Object.keys(catalog.components[id].files)) {
+      const file = path.join(payloadDir, name);
+      if (!fs.existsSync(file) || sha256(file) !== catalog.components[id].files[name]) {
+        throw new Error('Bundled component payload is missing or corrupt: ' + id + '/' + name);
+      }
+    }
+  }
   const { listPackage } = require('@electron/asar');
   const appArchive = path.join(resources, 'app.asar');
   const asarFiles = new Set(listPackage(appArchive).map(name => name.replace(/\\/g, '/').replace(/^\//, '')));
@@ -119,7 +136,9 @@ function commandFor(mode) {
   ].join('\r\n');
 }
 
-function writeExtension(root, workspace, output, catalog, id) {
+// 把单个组件的 payload 落到 workspace/<id>/payload：这是基础包 extraResources 的打包来源，
+// 也是扩展 ZIP 的内容来源。写完后逐文件核对哈希，构建期文件变动立即失败。
+function writeComponentPayload(root, workspace, catalog, id) {
   const stage = path.join(workspace, id);
   const payload = path.join(stage, 'payload');
   fs.mkdirSync(payload, { recursive: true });
@@ -129,6 +148,12 @@ function writeExtension(root, workspace, output, catalog, id) {
     fs.copyFileSync(path.join(root, name), target);
     if (sha256(target) !== catalog.components[id].files[name]) throw new Error('Extension file changed during build: ' + name);
   }
+  return payload;
+}
+
+function writeExtension(root, workspace, output, catalog, id) {
+  const stage = path.join(workspace, id);
+  writeComponentPayload(root, workspace, catalog, id);
   writeJson(path.join(stage, 'component.json'), { schema: 1, id, appVersion: catalog.appVersion });
   fs.copyFileSync(path.join(root, 'build/component-setup.ps1'), path.join(stage, 'component-setup.ps1'));
   fs.writeFileSync(path.join(stage, 'Install.cmd'), commandFor('Install'));
@@ -186,7 +211,9 @@ function stageRelease(root, pkg, componentFiles, { directoryOnly = false } = {})
     const catalogFile = path.join(workspace, 'component-catalog.json');
     const configPath = path.join(workspace, 'electron-builder.json');
     writeJson(catalogFile, catalog);
-    writeJson(configPath, installerConfig(pkg, catalog, catalogFile));
+    // 内置扩展的 payload 必须在 electron-builder 打包前就位，extraResources 才能把它们带进基础包。
+    for (const id of COMPONENT_IDS) writeComponentPayload(root, workspace, catalog, id);
+    writeJson(configPath, installerConfig(pkg, catalog, catalogFile, workspace));
     execFileSync(process.execPath, [require.resolve('electron-builder/out/cli/cli.js'), '--config', configPath,
       '--win', directoryOnly ? '--dir' : 'nsis'], { cwd: root, stdio: 'inherit', windowsHide: true });
     verifyBase(output, catalog);
