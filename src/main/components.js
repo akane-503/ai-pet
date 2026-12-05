@@ -111,29 +111,32 @@ function installBundledComponents({ resources, userData, version }) {
   return { installed, skipped };
 }
 
-// 内置 PM 命令行部署：基础包把 project-team-pm CLI 放在 resources/pm-cli，首次启动（或缺失时）
+// 内置 PM 命令行部署：基础包把 project-team-pm CLI 放在 resources/pm-cli，首次启动（或版本变化时）
 // 复制到 userData/pm-cli。只写 userData 之下；不执行 npm、不联网；失败返回 null 不抛，绝不挡住应用启动。
-function pmCliResult(target) {
-  let version = '';
+function pmMetaVersion(dir) {
   try {
-    const meta = JSON.parse(fs.readFileSync(path.join(target, 'pm-cli.json'), 'utf8'));
-    if (meta && typeof meta.version === 'string') version = meta.version;
-  } catch (_) { /* 没有元数据就返回空版本 */ }
-  return { cli: path.join(target, 'bin', 'team.mjs'), version };
+    const meta = JSON.parse(fs.readFileSync(path.join(dir, 'pm-cli.json'), 'utf8'));
+    return meta && typeof meta.version === 'string' ? meta.version : '';
+  } catch (_) { return ''; }
+}
+
+function pmCliResult(target) {
+  return { cli: path.join(target, 'bin', 'team.mjs'), version: pmMetaVersion(target) };
 }
 
 function installBundledPm({ resources, userData }) {
-  const sourceCli = path.join(resources, 'pm-cli', 'bin', 'team.mjs');
-  if (!fs.existsSync(sourceCli)) return null;
+  const sourceDir = path.join(resources, 'pm-cli');
+  if (!fs.existsSync(path.join(sourceDir, 'bin', 'team.mjs'))) return null;
   const target = path.join(userData, 'pm-cli');
   const targetCli = path.join(target, 'bin', 'team.mjs');
   try {
-    if (fs.statSync(targetCli).isFile()) return pmCliResult(target);
+    // 内置 CLI 随应用版本升级：目标版本与内置版本不同（含缺失/非法版本）就覆盖重装，相等才沿用。
+    if (fs.statSync(targetCli).isFile() && pmMetaVersion(sourceDir) === pmMetaVersion(target)) return pmCliResult(target);
   } catch (_) { /* 目标不可读就重装 */ }
   const tmp = path.join(userData, 'pm-cli.tmp-' + process.pid);
   try {
     fs.rmSync(tmp, { recursive: true, force: true });
-    fs.cpSync(path.join(resources, 'pm-cli'), tmp, { recursive: true });
+    fs.cpSync(sourceDir, tmp, { recursive: true });
     fs.rmSync(target, { recursive: true, force: true });
     fs.renameSync(tmp, target);
     return pmCliResult(target);

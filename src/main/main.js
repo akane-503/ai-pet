@@ -3845,6 +3845,7 @@ ipcMain.on('settings:close-confirm', (e) => {
   settingsWin.__closeAllowed = true;
   settingsWin.close();
 });
+ipcMain.on('open-agent-map', () => openAgentMap());
 // 在线更新只对设置窗口开放：状态、检查、下载、重启安装。状态变化由 updater 订阅推给设置页。
 const fromSettingsWindow = (e) => !!settingsWin && !settingsWin.isDestroyed() && e.sender === settingsWin.webContents;
 ipcMain.handle('update:state', (e) => {
