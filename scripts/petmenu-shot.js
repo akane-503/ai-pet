@@ -1,11 +1,12 @@
 'use strict';
-// T-105 桌宠右键自绘菜单证据（开发模式，直接 electron 运行，不进 npm test、不打包）。
+// T-105 / T-110 桌宠右键自绘菜单证据（开发模式，直接 electron 运行，不进 npm test、不打包）。
 //
 // 用法：node_modules/electron/dist/electron.exe scripts/petmenu-shot.js
-// 产出（三张都把桌宠与菜单拍进同一张图）：
-//   out/petmenu-1-normal.png  普通状态：桌宠在屏内，菜单贴在桌宠右缘
-//   out/petmenu-2-flip.png    桌宠贴屏幕右缘，菜单翻到左侧
-//   out/petmenu-3-submenu.png 展开「项目与架构」子菜单（菜单窗口按重报尺寸放大）
+// 产出（四张都把桌宠与菜单拍进同一张图）：
+//   out/petmenu-1-normal.png    默认角色：桌宠在屏内，菜单贴在桌宠右缘
+//   out/petmenu-2-flip.png      默认角色：桌宠贴屏幕右缘，菜单翻到左侧
+//   out/petmenu-3-submenu.png   默认角色：展开「项目与架构」子菜单（菜单窗口按重报尺寸放大）
+//   out/petmenu-4-minimax.png   MiniMax 角色：同 petmenu-1 位置，验证菜单面板颜色跟随角色变
 // 截图区域 = 桌宠窗口 bounds ∪ 菜单窗口实际 bounds，四边各加 40px（都取 getBounds()，不写死宽高）；
 // 菜单尺寸用真实 petmenu.js 回报的 resize 值，定位用真实 petMenuPlace；离线合成，不读真实配置、不打印任何 Key。
 
@@ -24,7 +25,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const PET = { w: 143, h: 153 };
 const PAD = 40; // 桌宠 ∪ 菜单之外各留 40px，保证菜单圆角/底部不被切
 const BG = '#e7edf7';
-const CHARACTER = path.join(ASSETS, 'characters', 'deepseek-classic.png').replace(/\\/g, '/');
+// T-110：两组角色调色板（与 main.js CHARACTERS 一致），证明菜单颜色跟着角色走。
+const PORTRAITS = {
+  deepseek: path.join(ASSETS, 'characters', 'deepseek-classic.png').replace(/\\/g, '/'),
+  minimax: path.join(ASSETS, 'characters', 'minimax.png').replace(/\\/g, '/'),
+};
+const PALETTES = {
+  deepseek: ['#203170', '#536ba9', '#7b8cb3'],
+  minimax: ['#733650', '#9c5775', '#ba849c'],
+};
 
 const MODEL = {
   groups: [
@@ -48,6 +57,8 @@ const MODEL = {
     ] },
   ],
 };
+// 每个角色一套菜单模型：colors 供 petmenu.js 写到 --line/--text/--hint。
+const modelFor = (character) => ({ ...MODEL, colors: PALETTES[character] });
 
 let seq = 0;
 const tmpFile = (tag, ext) => path.join(os.tmpdir(), 'aipet-t105-' + tag + '-' + Date.now() + '-' + (seq++) + '.' + (ext || 'html'));
@@ -66,7 +77,7 @@ function petBoundsFor(kind, workArea) {
   return { x, y, width: PET.w, height: PET.h };
 }
 
-async function createPetWindow(bounds) {
+async function createPetWindow(bounds, character) {
   const win = new BrowserWindow({
     x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
     show: false, frame: false, transparent: false, backgroundColor: BG, hasShadow: false,
@@ -78,12 +89,12 @@ async function createPetWindow(bounds) {
   fs.writeFileSync(tmp, `<!doctype html><html><head><meta charset="utf-8"><style>
 html,body{margin:0;width:100%;height:100%;background:${BG};overflow:hidden}
 img{display:block;width:100%;height:100%;object-fit:contain}
-</style></head><body><img src="${toUrl(CHARACTER)}"></body></html>`);
+</style></head><body><img src="${toUrl(PORTRAITS[character])}"></body></html>`);
   await win.loadFile(tmp);
   return { win, tmp };
 }
 
-async function createMenuWindow(kind) {
+async function createMenuWindow(kind, character) {
   const win = new BrowserWindow({
     width: 320, height: 420, x: 0, y: 0,
     show: false, frame: false, transparent: false, backgroundColor: BG, hasShadow: false,
@@ -104,7 +115,7 @@ async function createMenuWindow(kind) {
 <script>window.petMenu={onModel:(fn)=>{window.__renderModel=fn;},run:()=>{},close:()=>{},resize:(size)=>{window.__menuSize=size;}};</script>
 <script>${petmenuJs}</script></body></html>`);
   await win.loadFile(tmp);
-  await win.webContents.executeJavaScript(`window.__renderModel(${JSON.stringify(MODEL)}); true`, true);
+  await win.webContents.executeJavaScript(`window.__renderModel(${JSON.stringify(modelFor(character))}); true`, true);
   await sleep(150);
   if (kind === 'submenu') {
     await win.webContents.executeJavaScript(`document.querySelector('button[data-id="project-menu"]').click(); true`, true);
@@ -115,15 +126,15 @@ async function createMenuWindow(kind) {
   return { win, tmp, size };
 }
 
-async function capture(kind, file) {
+async function capture(kind, file, character = 'deepseek') {
   const workArea = screen.getPrimaryDisplay().workArea;
-  const { win: petWin, tmp: petTmp } = await createPetWindow(petBoundsFor(kind, workArea));
+  const { win: petWin, tmp: petTmp } = await createPetWindow(petBoundsFor(kind, workArea), character);
   let menuWin = null;
   let menuTmp = null;
   let stageWin = null;
   let stageTmp = null;
   try {
-    const made = await createMenuWindow(kind);
+    const made = await createMenuWindow(kind, character);
     menuWin = made.win; menuTmp = made.tmp;
     const petBounds = petWin.getBounds(); // 桌宠窗口真实 bounds
     const anchor = { x: petBounds.x + petBounds.width, left: petBounds.x, y: petBounds.y + Math.round(petBounds.height / 4) };
@@ -181,6 +192,7 @@ app.whenReady().then(async () => {
     await capture('normal', 'petmenu-1-normal.png');
     await capture('flip', 'petmenu-2-flip.png');
     await capture('submenu', 'petmenu-3-submenu.png');
+    await capture('normal', 'petmenu-4-minimax.png', 'minimax');
     console.log('done');
     app.exit(0);
   } catch (e) {

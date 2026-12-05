@@ -28,7 +28,13 @@ const FULL_BUILD = [
   { id: 'settings', label: '设置…', click: () => {} },
 ];
 
-function modelContext({ handoff = true, pm = true, job = null, parked = null, source = null, build = FULL_BUILD } = {}) {
+// 与 main.js CHARACTERS 的 deepseek / minimax 真实调色板一致（供 petMenuModel 的 colors 断言用）。
+const TEST_CHARACTERS = [
+  { id: 'deepseek', name: 'DeepSeek', keys: ['deepseek'], colors: ['#203170', '#536ba9', '#7b8cb3'] },
+  { id: 'minimax', name: 'MiniMax', keys: ['minimax'], colors: ['#733650', '#9c5775', '#ba849c'] },
+];
+
+function modelContext({ handoff = true, pm = true, job = null, parked = null, source = null, build = FULL_BUILD, character = null } = {}) {
   return {
     canUseHandoff: () => handoff,
     canUsePm: () => pm,
@@ -41,6 +47,11 @@ function modelContext({ handoff = true, pm = true, job = null, parked = null, so
     handoffAction: () => {},
     sendPet: () => {},
     setPetVisible: () => {},
+    // 角色调色板：与 main.js CHARACTERS 里 deepseek / minimax 的真实色值一致。
+    CHARACTERS: TEST_CHARACTERS,
+    allCharacters: () => TEST_CHARACTERS,
+    currentCharacter: character,
+    resolveCharacter: () => character || 'deepseek',
   };
 }
 
@@ -48,8 +59,8 @@ function loadModel(overrides) {
   const src = read(MAIN);
   const ctx = vm.createContext(modelContext(overrides));
   vm.runInContext(src.slice(src.indexOf('function petMenuTemplate('), src.indexOf('function updateTrayMenu(')), ctx);
-  const { groups, clicks } = vm.runInContext('petMenuModel()', ctx);
-  return { groups: JSON.parse(JSON.stringify(groups)), clicks };
+  const { groups, clicks, colors } = vm.runInContext('petMenuModel()', ctx);
+  return { groups: JSON.parse(JSON.stringify(groups)), clicks, colors };
 }
 const flatten = (groups) => {
   const out = [];
@@ -205,11 +216,13 @@ const RENDER_MODEL = {
 function rendererHarness(model = RENDER_MODEL) {
   const menu = new El('div', { id: 'menu', class: 'menu' });
   menu.scrollWidth = 240; menu.scrollHeight = 200;
+  const rootStyle = {};
   const doc = {
     getElementById: (id) => (id === 'menu' ? menu : null),
     querySelector: (s) => menu.querySelector(s),
     querySelectorAll: (s) => menu.querySelectorAll(s),
     activeElement: null,
+    documentElement: { style: { setProperty: (k, v) => { rootStyle[k] = v; } } },
   };
   El.currentDocument = doc;
   const runs = [], closes = [], resizes = [];
@@ -226,7 +239,7 @@ function rendererHarness(model = RENDER_MODEL) {
   };
   vm.runInContext(read(PETMENU_JS), vm.createContext({ window: win, document: doc, console }), { filename: 'petmenu.js' });
   win.__onModel(model);
-  return { menu, doc, win, runs, closes, resizes, q: (s) => menu.querySelector(s) };
+  return { menu, doc, win, runs, closes, resizes, rootStyle, q: (s) => menu.querySelector(s) };
 }
 
 test('渲染：行文本与 emoji 图标落位，尺寸回传一次', () => {
@@ -297,4 +310,49 @@ test('零回退：渲染端零定时器、零轮询；主进程菜单段只有�
   assert.ok(block.length > 0, '找到自绘菜单源码段');
   assert.doesNotMatch(block, /setInterval/, '无轮询');
   assert.equal((block.match(/setTimeout/g) || []).length, 2, '仅 blur 120ms 与 800ms 兜底两个一次性 setTimeout');
+});
+
+/* ------------------------------------------------------------------ *
+ * T-110 配色跟随角色：模型 colors + 渲染端写 --line/--text/--hint + 样式源码
+ * ------------------------------------------------------------------ */
+test('模型：petMenuModel 返回 colors 与当前角色调色板一致，切到 minimax 变', () => {
+  const deepseek = loadModel({});
+  assert.ok(Array.isArray(deepseek.colors) && deepseek.colors.length === 3, 'colors 是 3 项数组');
+  for (const c of deepseek.colors) assert.match(c, /^#[0-9a-f]{6}$/i, 'colors 都是 #rrggbb');
+  assert.deepEqual(deepseek.colors, ['#203170', '#536ba9', '#7b8cb3'], '默认角色（deepseek）调色板一致');
+  const minimax = loadModel({ character: 'minimax' });
+  assert.deepEqual(minimax.colors, ['#733650', '#9c5775', '#ba849c'], '切到 minimax 调色板一致');
+  assert.notDeepEqual(minimax.colors, deepseek.colors, '角色切换后颜色变');
+});
+
+test('渲染：喂模型后写 --line/--text/--hint，复用窗口再喂另一套会覆盖', () => {
+  const h = rendererHarness({ ...RENDER_MODEL, colors: ['#111111', '#222222', '#333333'] });
+  assert.equal(h.rootStyle['--line'], '#111111');
+  assert.equal(h.rootStyle['--text'], '#222222');
+  assert.equal(h.rootStyle['--hint'], '#333333');
+  h.win.__onModel({ ...RENDER_MODEL, colors: ['#444444', '#555555', '#666666'] });
+  assert.equal(h.rootStyle['--line'], '#444444', '复用窗口后 --line 被覆盖');
+  assert.equal(h.rootStyle['--text'], '#555555', '复用窗口后 --text 被覆盖');
+  assert.equal(h.rootStyle['--hint'], '#666666', '复用窗口后 --hint 被覆盖');
+});
+
+test('渲染：colors 缺失或不是 3 个合法色值时回退 tokens 默认值，不抛错', () => {
+  const h1 = rendererHarness({ ...RENDER_MODEL });
+  assert.equal(h1.rootStyle['--line'], '#203170', '缺失 colors 回退默认 --line');
+  assert.equal(h1.rootStyle['--text'], '#536ba9', '缺失 colors 回退默认 --text');
+  assert.equal(h1.rootStyle['--hint'], '#9fb0d9', '缺失 colors 回退默认 --hint');
+  const h2 = rendererHarness({ ...RENDER_MODEL, colors: ['red', '#000', 123] });
+  assert.equal(h2.rootStyle['--line'], '#203170', '非法 colors 回退默认 --line');
+  assert.equal(h2.rootStyle['--text'], '#536ba9', '非法 colors 回退默认 --text');
+  assert.equal(h2.rootStyle['--hint'], '#9fb0d9', '非法 colors 回退默认 --hint');
+});
+
+test('样式：petmenu.css 面板/描边/悬停由 --line + --pet-surface 派生，不再用 --color-ink/--color-hint', () => {
+  const css = read(path.join(__dirname, '..', 'src', 'renderer', 'petmenu.css'));
+  assert.match(css, /--menu-bg:\s*color-mix\([^)]*var\(--line\)[^)]*var\(--pet-surface\)/, '面板由 --line + --pet-surface 派生');
+  assert.match(css, /--menu-line:\s*color-mix\([^)]*var\(--line\)[^)]*var\(--pet-surface\)/, '描边由 --line + --pet-surface 派生');
+  assert.match(css, /--menu-hover:\s*color-mix\([^)]*var\(--line\)[^)]*var\(--pet-surface\)/, '悬停由 --line + --pet-surface 派生');
+  assert.match(css, /--menu-focus:\s*color-mix\([^)]*var\(--line\)[^)]*var\(--pet-surface\)/, '焦点由 --line + --pet-surface 派生');
+  assert.doesNotMatch(css, /--color-ink/, '不再引用 --color-ink');
+  assert.doesNotMatch(css, /--color-hint/, '不再引用 --color-hint');
 });
