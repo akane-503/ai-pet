@@ -573,8 +573,7 @@ const DIRTY_SITES = [
   ['扩展组件勾选', "document.querySelectorAll('[data-component]').forEach((input) => input.addEventListener('change'", "$('#component-packs').addEventListener("],
   ['数据源字段输入', "$('#providers').addEventListener('input'", "$('#providers').addEventListener('click'"],
   ['删除数据源', "if (act === 'del')", "if (act === 'test')"],
-  ['添加数据源', "$('#add-provider').addEventListener(", "$('#scan').addEventListener("],
-  ['扫描「填入」', 'const i = e.target.dataset.scan;', '// ---------- Notify ----------'],
+  ['添加数据源', "$('#add-provider').addEventListener(", '  function renderImportMethod() {'],
   ['通知字段输入', "document.querySelectorAll('[data-n]').forEach((el) => el.addEventListener('input'", 'function renderRss() {'],
   ['添加 RSS 订阅', "$('#rss-add').addEventListener(", 'function renderNewsStatus('],
   ['RSS 字段输入', "$('#rss-list').addEventListener('input'", "$('#rss-list').addEventListener('click'"],
@@ -600,8 +599,8 @@ test('完整脏标记：每一个写 cfg 的入口都显式调 markDirty()（含
     assert.match(block, /markDirty\(\)/, `「${label}」写 cfg 之后没有标脏`);
   }
   assert.ok(DIRTY_SITES.length >= 8, '至少要覆盖 8 处');
-  // 任务书点名的 12 处必须都在覆盖名单里
-  for (const label of ['删除数据源', '添加数据源', '扫描「填入」', '删除 Agent', '添加 Agent', '添加 RSS 订阅', '删除 RSS 订阅',
+  // 任务书点名的写 cfg 入口必须都在覆盖名单里（「扫描本机凭据」整块已删，不再有「填入」入口）。
+  for (const label of ['删除数据源', '添加数据源', '删除 Agent', '添加 Agent', '添加 RSS 订阅', '删除 RSS 订阅',
     '选图 / 还原', '检测规则「选择 / 自动」', '启动覆盖「恢复默认 / 帮我找 / 选择程序 / 选择文件夹」', '环境列表「添加识别规则」']) {
     assert.ok(DIRTY_SITES.some(([l]) => l === label), '漏了：' + label);
   }
@@ -761,11 +760,10 @@ test('向导「跳过引导」离开主行，单独一行并写明会丢什么',
 /* ---------- E5 低频按钮归位 ---------- */
 
 const ADVANCED_BUTTONS = {
-  tools: 'environment-scan', providers: 'scan', appearance: 'recover-pet', notify: 'news-test',
-  takeover: 'takeover-check', activity: 'act-test', about: 'restart-guide',
+  tools: 'environment-scan', notify: 'news-test', takeover: 'takeover-check',
 };
 
-test('七个低频按钮都在各自 tab 的「高级」折叠区内、只出现一次、默认收起', () => {
+test('三个低频按钮都在各自 tab 的「高级」折叠区内、只出现一次、默认收起', () => {
   for (const [tab, id] of Object.entries(ADVANCED_BUTTONS)) {
     const { block, outside } = advancedBlock(tab);
     assert.match(block, new RegExp('id="' + id + '"'), `${id} 应该在 ${tab} 的「高级」里`);
@@ -777,7 +775,7 @@ test('七个低频按钮都在各自 tab 的「高级」折叠区内、只出现
     const tail = sec.slice(sec.lastIndexOf('</details>') + '</details>'.length).trim();
     assert.equal(tail, '', `${tab} 的「高级」应该在 tab 末尾`);
   }
-  assert.equal(Object.keys(ADVANCED_BUTTONS).length, 7);
+  assert.equal(Object.keys(ADVANCED_BUTTONS).length, 3);
 });
 
 test('「高级」折叠区展开态在切 tab 后保持：goto 不重置 open，折叠区也不被任何 render 重建', () => {
@@ -893,22 +891,21 @@ test('#save 仍是设置页唯一 primary；各 tab 内没有新增 primary', ()
 });
 
 test('#add-provider 之后滚的是 main 而不是 window（缺陷 8）', () => {
-  const block = slice("$('#add-provider').addEventListener(", "$('#scan').addEventListener(");
+  const block = slice("$('#add-provider').addEventListener(", '  function renderImportMethod() {');
   assert.doesNotMatch(block, /window\.scrollTo/, '滚动容器是 main，不是 window');
   assert.match(block, /querySelector\('main'\)/);
   assert.match(block, /scrollIntoView/);
 });
 
-test('进「检测规则」tab 时若 environment 为空就触发扫描（缺陷 11）', () => {
+test('进「AI 工具」tab 时若 environment 为空就触发扫描（缺陷 11）', () => {
   const gotoBlock = slice(GOTO_START, GOTO_END);
-  assert.match(gotoBlock, /\(tab === 'tools' \|\| tab === 'activity'\) && !environment && cfg\) scanEnvironment\(\)/);
+  assert.match(gotoBlock, /\(tab === 'tools' && !environment && cfg\) scanEnvironment\(\)/);
   const scanBlock = slice('  async function scanEnvironment() {', '  function renderEnvironment() {');
-  assert.match(scanBlock, /renderActivity\(\)/, '扫描完必须把检测规则字段渲染出来');
+  assert.match(scanBlock, /renderActivity\(\)/, '扫描完必须把「安装位置」的字段渲染出来');
 });
 
 test('缺陷 12 口径：#act-test 旁写明用的是已保存的规则', () => {
-  const activity = tabSection('activity');
-  assert.match(activity, /用已保存的规则/);
+  assert.match(tabSection('tools'), /用已保存的规则/);
   assert.match(tabSection('notify'), /未保存的改动也算/);
 });
 
@@ -982,3 +979,55 @@ test('G: 工具与启动两个搜索框都走约 150ms 防抖', () => {
   assert.match(settingsJs, /debounce\(renderLaunch,\s*150\)/);
   assert.doesNotMatch(settingsJs, /setInterval\s*\(/);
 });
+
+/* ------------------------------------------------------------------ *
+ * H. T-102 设置页第二轮（只追加）
+ * ------------------------------------------------------------------ */
+
+test('H: 侧栏分组依次是 桌宠 / 连接 / 提醒 / 扩展，且不再有 检测规则 / 启动覆盖 两个独立 tab', () => {
+  const labels = [...settingsHtml.matchAll(/<div class="nav-label">([^<]+)<\/div>/g)].map((m) => m[1]);
+  assert.deepEqual(labels, ['桌宠', '连接', '提醒', '扩展'], '导航分组标题与顺序');
+  const tabs = [...settingsHtml.matchAll(/<a href="#([^"]+)" data-tab="[^"]+"/g)].map((m) => m[1]);
+  for (const id of ['appearance', 'general', 'import', 'providers', 'tools', 'notify', 'notifications', 'components', 'about']) {
+    assert.ok(tabs.includes(id), '缺少 tab：' + id);
+  }
+  assert.ok(!tabs.includes('activity') && !tabs.includes('launch'), '检测规则 / 启动覆盖 不应再是独立 tab');
+  assert.doesNotMatch(settingsHtml, /id="tab-activity"|id="tab-launch"/, '旧 tab 区块应已移除');
+});
+
+test('H: 旧地址 #activity / #launch 进「AI 工具」并展开对应折叠区', () => {
+  const gotoBlock = slice(GOTO_START, GOTO_END);
+  assert.match(gotoBlock, /if \(tab === 'activity' \|\| tab === 'launch'\) tab = 'tools';/);
+  assert.match(gotoBlock, /if \(name === 'activity'\) openFold\('install-location'\)/);
+  assert.match(gotoBlock, /if \(name === 'launch'\) openFold\('launch-way'\)/);
+  assert.match(settingsHtml, /id="install-location"/);
+  assert.match(settingsHtml, /id="launch-way"/);
+});
+
+test('H: 「常规」页收开机自启与两个间隔控件', () => {
+  const sec = tabSection('general');
+  for (const id of ['autostart', 'interval', 'news-interval', 'recover-pet', 'restart-guide']) {
+    assert.match(sec, new RegExp('id="' + id + '"'), '常规页缺少 ' + id);
+  }
+});
+
+test('H: 一键导入页三种状态渲染，点「导入」调 import:run，未保存改动先走三选一', () => {
+  assert.match(settingsHtml, /id="tab-import"/);
+  assert.match(settingsJs, /window\.pet\.invoke\('import:summary'\)/);
+  assert.match(settingsJs, /window\.pet\.invoke\('import:run', \{ ids, replace: !!opts\.replace \}\)/);
+  assert.match(settingsJs, /resolveUnsaved\('导入前要先处理设置页里未保存的更改。'\)/);
+  for (const text of ['已连接', '已停用', '去开启', '导入全部并保存']) {
+    assert.ok(settingsJs.includes(text) || settingsHtml.includes(text), '缺文案：' + text);
+  }
+  assert.match(settingsJs, /data-replace=/);
+  assert.match(settingsJs, /data-import=/);
+});
+
+test('H: 每个账号类型的「导入方式」文案都在', () => {
+  for (const type of ['deepseek', 'codex', 'newapi', 'zhipu', 'gemini', 'claude-oauth', 'cursor', 'kimi', 'moonshot', 'minimax', 'custom']) {
+    assert.match(settingsJs, new RegExp(type + "['\"]?: '"), '缺导入方式：' + type);
+  }
+  assert.match(settingsJs, /自动：本机的 Codex 或 DSH 配置里有 DeepSeek Key/);
+  assert.match(settingsJs, /手动：填接口地址，并指明余额、已用、总额在返回结果里的位置。/);
+});
+

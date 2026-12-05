@@ -9,146 +9,183 @@
 </head>
 <body>
 <aside id="nav" role="tablist" aria-label="设置页导航">
-  <div class="brand">ToolPerch<small id="brand-who">额度 · 角色 · 提醒</small></div>
-  <div class="nav-label">日常</div>
+  <div class="brand">ToolPerch<small id="brand-who">AI 额度桌宠</small></div>
+  <div class="nav-label">桌宠</div>
   <a href="#appearance" data-tab="appearance" role="tab" aria-selected="false">外观</a>
-  <a href="#notifications" data-tab="notifications" role="tab" aria-selected="false">消息中心 <span id="unread" class="pill hidden"></span></a>
-  <div class="nav-label">工具</div>
-  <a href="#tools" data-tab="tools" role="tab" aria-selected="false">工具与环境</a>
+  <a href="#general" data-tab="general" role="tab" aria-selected="false">常规</a>
+  <div class="nav-label">连接</div>
+  <a href="#import" data-tab="import" role="tab" aria-selected="false">一键导入</a>
   <a href="#providers" data-tab="providers" role="tab" aria-selected="false">账号与额度</a>
-  <div class="nav-label">可选功能</div>
+  <a href="#tools" data-tab="tools" role="tab" aria-selected="false">AI 工具</a>
+  <div class="nav-label">提醒</div>
   <a href="#notify" data-tab="notify" role="tab" aria-selected="false">通知</a>
+  <a href="#notifications" data-tab="notifications" role="tab" aria-selected="false">消息中心 <span id="unread" class="pill hidden"></span></a>
+  <div class="nav-label">扩展</div>
   <a href="#components" data-tab="components" role="tab" aria-selected="false">扩展组件</a>
   <a href="#takeover" data-tab="takeover" data-capability="handoff" class="hidden" role="tab" aria-selected="false">接手与转接</a>
-  <a href="#activity" data-tab="activity" role="tab" aria-selected="false">检测规则</a>
-  <a href="#launch" data-tab="launch" role="tab" aria-selected="false">启动覆盖</a>
   <div class="nav-foot"><a href="#about" data-tab="about" role="tab" aria-selected="false">关于</a><button id="save" class="primary">保存设置</button><div id="save-msg"></div></div>
 </aside>
 <main>
   <section id="tab-tools" class="tab">
-    <div class="page-heading"><div><h1>这台机器上的 AI 工具</h1><p class="hint">启动入口、额度和模型跟随，放在一起核对。</p></div></div>
-    <div id="environment-status" class="hint" role="status">正在读取本机环境…</div>
-    <div class="tool-controls"><input id="tool-search" type="search" placeholder="搜索工具、路径或能力" aria-label="搜索工具"><select id="tool-filter" aria-label="工具范围"><option value="local">本机与已配置</option><option value="all">全部支持的工具</option><option value="attention">需要配置</option></select></div>
+    <div class="page-heading"><div><h1>AI 工具</h1><p class="hint">桌宠按这份清单认出你正在用哪个工具，并换成对应的角色。</p></div></div>
+    <div id="environment-status" class="hint" role="status">正在检测本机环境…</div>
+    <div class="tool-controls"><input id="tool-search" type="search" placeholder="搜索工具、路径或能力" aria-label="搜索工具"><select id="tool-filter" aria-label="工具范围"><option value="local">本机已检测到</option><option value="all">全部支持的工具</option><option value="attention">需要配置</option></select></div>
     <div id="environment-list"></div>
-    <details class="card extension"><summary>扩展工具接入</summary><p class="hint">添加新工具的识别规则、会话目录或模型状态文件。</p>
-    <h2>自定义 Agent</h2>
-    <p class="hint">按进程名或窗口标题认出工具，桌宠就切过去；额度在「数据源」加、对应角色选它，启动路径会自动找。</p>
+    <details class="card extension"><summary>添加清单里没有的工具</summary><p class="hint">按进程名或窗口标题认出一个新工具。额度在「账号与额度」里添加，角色在账号上选。</p>
+    <h2>自定义工具</h2>
     <div id="agents"></div>
-    <div class="toolbar"><select id="agent-preset" aria-label="Agent 预设"><option value="">自定义…</option></select><button id="add-agent">＋ 添加 Agent</button></div>
+    <div class="toolbar"><select id="agent-preset" aria-label="工具预设"><option value="">自定义…</option></select><button id="add-agent">添加</button></div>
+    </details>
+    <details class="card" id="install-location"><summary>安装位置</summary>
+      <p class="hint">工具装在了非常规位置时在这里指定。留空就自动查找。</p>
+      <div id="activity-fields"></div>
+      <div class="toolbar"><button id="act-test">立即检测</button><span class="hint" style="margin:0">用已保存的规则检测；改了规则要先保存。</span></div>
+      <pre id="act-result"></pre>
+    </details>
+    <details class="card" id="launch-way"><summary>启动方式</summary>
+      <p class="hint">双击角色或点「打开工具」时怎么启动。留空用默认方式；找不到就点「帮我找」。</p>
+      <div class="toolbar"><input id="launch-search" type="search" placeholder="搜索工具" aria-label="搜索工具"><label><input type="checkbox" id="launch-show-all"> 显示未安装的工具</label></div>
+      <div id="launch-list"></div>
+      <datalist id="wsl-distro-list"></datalist>
     </details>
     <details class="advanced"><summary>高级</summary>
-      <p class="hint">重新扫描本机运行进程、安装入口、数据目录和读取能力。现有配置始终优先，重新检测不会替你改动它们。</p>
+      <p class="hint">重新检测不会改动你已经填过的配置。</p>
       <button id="environment-scan">重新检测</button>
     </details>
   </section>
+  <section id="tab-import" class="tab hidden">
+    <div class="page-heading"><div><h1>一键导入</h1><p class="hint">自动找出这台电脑上已有的 AI 工具和登录过的账号，接进桌宠。只在本机读取，不上传。</p></div></div>
+    <p id="import-status" class="hint" role="status"></p>
+    <div class="toolbar">
+      <button id="import-all" class="hidden">导入全部并保存</button>
+      <button id="import-rescan">重新扫描</button>
+    </div>
+    <p id="import-msg" class="hint" role="status" aria-live="polite"></p>
+    <h2>账号</h2>
+    <div id="import-accounts"></div>
+    <h2>AI 工具</h2>
+    <p id="import-tools-summary" class="hint"></p>
+    <div id="import-tools"></div>
+    <p class="hint">导入的账号会出现在「账号与额度」，随时可以修改或删除。</p>
+  </section>
   <section id="tab-components" class="tab hidden">
-    <h1>扩展组件</h1>
+    <h1>扩展</h1>
     <div class="card">
-      <label><input type="checkbox" data-component="modelApi"> 启用模型 API</label>
+      <label><input type="checkbox" data-component="modelApi"> 模型 API</label>
       <p class="hint" data-component-status="modelApi" role="status"></p>
-      <label><input type="checkbox" data-component="handoff"> 启用 Handoff / Takeover</label>
+      <p class="hint">让桌宠用大模型生成台词。</p>
+      <label><input type="checkbox" data-component="handoff"> 接手与转接（Handoff / Takeover）</label>
       <p class="hint" data-component-status="handoff" role="status"></p>
-      <label><input type="checkbox" data-component="pm"> 连接 Project Team PM</label>
+      <p class="hint">把正在做的事转交给另一个 AI 工具。</p>
+      <label><input type="checkbox" data-component="pm"> Project Team</label>
       <p class="hint" data-component-status="pm" role="status"></p>
+      <p class="hint">接入项目看板，显示任务进度和 Agent 架构图。</p>
+      <button type="button" id="open-agent-map" data-capability="pm" class="hidden">打开 Agent 架构图</button>
       <div class="toolbar"><button type="button" id="component-packs">下载扩展包</button><button type="button" id="component-pm">下载独立 PM</button></div>
     </div>
     <div class="card hidden" data-capability="modelApi">
-      <h3>台词生成（DeepSeek API）</h3>
-      <p class="hint">生成的台词和内置台词一起随机出现。配置用于模型请求的密钥后可手动生成，或选用自动生成。</p>
+      <h3>台词生成</h3>
+      <p class="hint">用大模型给桌宠生成台词，和内置台词一起随机出现。</p>
       <label><input type="checkbox" data-q="enabled"> 自动生成</label>
-      <label>模型 API Key <input type="password" data-q="apiKey" autocomplete="off"></label>
-      <label><input type="checkbox" data-q="reuseQuotaKey"> 允许模型请求复用 DeepSeek 额度凭据</label>
+      <label>API Key <input type="password" data-q="apiKey" autocomplete="off"></label>
       <label>接口地址 <input type="text" data-q="baseUrl"></label>
-      <label>模型 <input type="text" data-q="model" style="width:160px"> 每 <input type="number" min="1" data-q="intervalHours" style="width:60px"> 小时一次，每个角色 <input type="number" min="5" max="60" data-q="perCharacter" style="width:60px"> 句，最多保留 <input type="number" min="20" max="500" data-q="keep" style="width:60px"> 句</label>
+      <label>模型 <input type="text" data-q="model" style="width:160px"></label>
+      <label>生成节奏：每 <input type="number" min="1" data-q="intervalHours" style="width:60px"> 小时一次，每个角色 <input type="number" min="5" max="60" data-q="perCharacter" style="width:60px"> 句，最多保留 <input type="number" min="20" max="500" data-q="keep" style="width:60px"> 句</label>
+      <label><input type="checkbox" data-q="reuseQuotaKey"> 用 DeepSeek 额度的 Key 来请求</label>
       <div style="display:flex;gap:8px;align-items:center"><button id="quips-gen">现在生成</button><span id="quips-msg" class="hint" style="margin:0"></span></div>
     </div>
   </section>
   <section id="tab-takeover" class="tab hidden">
     <h1>接手与转接</h1>
-    <div class="card"><h3>接手技能</h3><p class="hint">把 handoff / takeover 两个技能装进本机 AI 工具的 skills 目录（例如 ~/.claude/skills）。只写这两个文件夹，不动其他技能；装完再装新工具，回来补一次即可，不用重装桌宠。</p><div id="skill-tools"><p class="hint">正在读取本机工具…</p></div><div class="toolbar"><button id="skills-all">全部部署到已检测到的工具</button><span id="skill-msg" class="hint"></span></div></div>
-    <p class="hint">直接转接传递本地会话引用，目标 AI 只读取指定会话的尾部，再核对项目现场。读取器不调用模型，也不上传会话。</p>
-    <div class="card"><h3>转接前检查</h3><div id="takeover-capabilities"></div><p class="hint">有会话读取能力的工具可作为直接转接来源。目标工具还需支持本机工具操作；网页入口需要你自行粘贴指令。源会话定位有歧义时，在桌宠的来源会话菜单中明确选择。</p></div>
+    <div class="card"><h3>接手技能</h3><p class="hint">把 handoff / takeover 两个技能装进本机 AI 工具的技能目录。只写这两个文件夹；装了新工具后回来补一次就行。</p><div id="skill-tools"><p class="hint">正在读取本机工具…</p></div><div class="toolbar"><button id="skills-all">全部部署到已检测到的工具</button><span id="skill-msg" class="hint"></span></div></div>
+    <p class="hint">直接转接时，目标 AI 只读取指定会话的末尾来了解进度，不调用模型，也不上传会话。</p>
+    <div class="card"><h3>转接前检查</h3><div id="takeover-capabilities"></div><p class="hint">能读会话的工具可以直接转接。网页入口需要你自己粘贴指令。会话来源有歧义时，在桌宠的来源会话菜单里选。</p></div>
     <details class="advanced"><summary>高级</summary>
-      <div class="card"><h3>接手来源校验</h3><label class="reference-field">来源会话<input id="takeover-ref" type="text" placeholder="粘贴 zcode:、cursor: 引用或会话文件绝对路径"></label><button id="takeover-check">只读校验</button><pre id="takeover-result" role="status">尚未校验。这里只显示会话信息，不展示聊天正文。</pre></div>
+      <div class="card"><h3>检查接手来源</h3><label class="reference-field">来源会话<input id="takeover-ref" type="text" placeholder="粘贴 zcode:、cursor: 引用或会话文件路径"></label><button id="takeover-check">只读检查</button><pre id="takeover-result" role="status">尚未检查。这里只显示会话信息，不显示聊天内容。</pre></div>
     </details>
   </section>
 
   <section id="tab-providers" class="tab hidden">
-    <h1>账号与额度</h1>
-    <p class="hint">每个数据源对应一个额度来源：余额类显示金额，窗口类显示用量，凭据只存在本机 <code id="userdata"></code>。</p>
+    <div class="page-heading"><div><h1>账号与额度</h1><p class="hint">每个账号显示一种额度：余额，或一个周期里的用量。Key 只保存在这台电脑。</p></div></div>
     <div class="toolbar">
-      <select id="add-type"></select><button id="add-provider">＋ 添加</button>
+      <select id="add-type"></select><button id="add-provider">添加账号</button>
     </div>
+    <p class="hint">导入方式：<span id="import-method"></span></p>
     <div id="providers"></div>
-    <details class="advanced"><summary>高级</summary>
-      <p class="hint">扫描本机已有的登录凭据，把找到的 Key 填成新的数据源。填入后仍需点左下角「保存设置」才写盘。</p>
-      <button id="scan">扫描本机凭据</button>
-      <div id="scan-result" class="card hidden"></div>
-    </details>
+    <p class="hint"><a href="#import">本机已经登录过的账号可以直接导入，去「一键导入」</a></p>
   </section>
   <section id="tab-notify" class="tab hidden">
     <h1>通知</h1>
     <div class="card">
-      <h3>通知方式</h3>
-      <label>提醒方式 <select data-n="alertMode"><option value="quiet">安静（默认：只更新角标，用桌宠时再提醒）</option><option value="toast">系统通知</option><option value="bubble">全部桌宠气泡</option></select></label>
-      <p class="hint">安静模式下，后台额度变化只更新提醒记录。近期使用过相关工具，或正在用桌宠、面板时，才弹出气泡。</p>
+      <h3>提醒方式</h3>
+      <label>提醒方式 <select data-n="alertMode"><option value="quiet">安静（只更新角标，用到桌宠时再提醒）</option><option value="toast">系统通知</option><option value="bubble">全部用桌宠气泡</option></select></label>
+      <p class="hint">安静模式下，只有你最近用过相关工具、或正开着桌宠面板时才弹气泡。</p>
       <label><input type="checkbox" data-n="toast"> Windows 系统通知</label>
       <label><input type="checkbox" data-n="bubble"> 桌宠气泡</label>
-      <label><input type="checkbox" data-n="sound"> 系统通知带声音</label>
+      <label><input type="checkbox" data-n="sound"> 通知带声音</label>
       <label>免打扰时段 <input type="text" data-n="quietHours" placeholder="23:00-08:00" style="width:120px"></label>
     </div>
     <div class="card">
-      <h3>提醒内容</h3>
-      <label><input type="checkbox" data-n="resets"> 额度窗口重置（Codex 5h/7d、GLM、Claude）</label>
-      <label><input type="checkbox" data-n="gifts"> 送额度 / 送 token / 提前重置 / 充值到账</label>
-      <label><input type="checkbox" data-n="stuckTips"> 额度用完时提示出路（ZCode 端内重置机会 / Codex credits / 等自动重置）</label>
-      <label>赠送额度重复提醒 <input type="number" data-n="giftRemindMin" min="0" max="1440" step="5" style="width:64px"> 分钟一次（0 = 只提醒一次，点「已领取」停止）</label>
-      <label><input type="checkbox" data-n="lowBalance"> 余额不足 / 额度快用完</label>
-      <label><input type="checkbox" data-n="newModels"> 模型上新（对比各家 /models 列表与 Codex 模型缓存）</label>
+      <h3>提醒哪些</h3>
+      <label title="Codex 5h/7d、GLM、Claude"><input type="checkbox" data-n="resets"> 额度窗口重置</label>
+      <label title="送额度 / 送 token / 提前重置 / 充值到账"><input type="checkbox" data-n="gifts"> 赠送额度</label>
+      <label title="ZCode 端内重置机会 / Codex credits / 等自动重置"><input type="checkbox" data-n="stuckTips"> 额度用完时给出路</label>
+      <label><input type="checkbox" data-n="lowBalance"> 余额不足或额度快用完</label>
+      <label title="对比各家 /models 列表与 Codex 模型缓存"><input type="checkbox" data-n="newModels"> 新模型上线</label>
       <label><input type="checkbox" data-n="announcements"> 中转站公告</label>
       <label><input type="checkbox" data-n="rss"> RSS 资讯</label>
-      <label><input type="checkbox" data-n="toolNews"> 模型 / 工具更新及 Tibo 额度预告</label>
+      <label title="模型 / 工具更新及额度预告"><input type="checkbox" data-n="toolNews"> 工具更新与额度预告</label>
+      <label>赠送额度隔多久再提醒 <input type="number" data-n="giftRemindMin" min="0" max="1440" step="5" style="width:64px"> 分钟（0 = 只提醒一次）</label>
     </div>
     <div class="card">
-      <h3>更新消息来源</h3>
-      <p class="hint">启用后每 10 分钟检查各工具正式发布与 Tibo（@thsottiaux）的额度类消息，附原帖链接；首次只记基线，预告不代表额度已重置，桌宠退出时不检查。</p>
-      <h3>自定义 RSS / Atom（需勾选 RSS 资讯）</h3>
+      <h3>消息来源</h3>
+      <p class="hint">每 10 分钟检查一次各工具的正式发布和额度预告，附原帖链接。</p>
+      <h3>自定义 RSS / Atom</h3>
       <div id="rss-list"></div>
-      <button id="rss-add">＋ 添加订阅</button>
+      <button id="rss-add">添加订阅</button>
     </div>
     <details class="advanced"><summary>高级</summary>
-      <p class="hint">用当前设置检查一次来源（未保存的改动也算），只读取不发送提醒。</p>
-      <button id="news-test">检查已启用来源（不发送提醒）</button>
+      <p class="hint">用当前设置检查一次，未保存的改动也算，不会发出提醒。</p>
+      <button id="news-test">检查已启用来源</button>
       <pre id="news-status" aria-live="polite">尚未检查</pre>
     </details>
   </section>
   <section id="tab-appearance" class="tab hidden">
-    <h1>外观</h1>
-    <p class="hint">气泡边框、文字和菜单跟随角色立绘配色。</p>
+    <div class="page-heading"><div><h1>外观</h1><p class="hint">气泡、文字和菜单跟着角色的立绘配色。</p></div></div>
     <div class="card grid2">
+      <h3>角色与大小</h3>
       <label>角色 <select data-a="character"></select></label>
-      <label>无活动时回落角色 <select data-a="favorite"></select></label>
+      <label>无活动时用谁 <select data-a="favorite"></select></label>
       <label>DeepSeek 皮肤 <select data-a="deepseekSkin"><option value="classic">原版胸像（小鲸鱼挂件）</option><option value="chibi">Q 版胸像（ZipZipPipe）</option></select></label>
       <label>大小 <input type="range" min="0.5" max="2.2" step="0.05" data-a="scale"> <span id="scale-val"></span></label>
-      <label>气泡秒数 <input type="number" min="2" max="60" data-a="bubbleSeconds" style="width:70px"></label>
-      <label>互动表情 <select data-a="headpatStyle"><option value="rub">旧版揉头</option><option value="gentle">轻拍差分（卡通手）</option></select></label>
-      <label>“吃饱”余额（¥） <input type="number" min="1" data-a="fullAmountCNY" style="width:90px"> <span class="hint">余额/这个数决定胖瘦</span></label>
-      <label>音效 <select data-a="sound"><option value="off">关</option><option value="duck">小黄鸭</option><option value="fx1">音效1</option></select></label>
-      <label>音量 <input type="range" min="0" max="1" step="0.05" data-a="volume"></label>
-      <label>不透明度 <input type="range" min="0.25" max="1" step="0.05" data-a="opacity"></label>
-      <label>峰谷文案 <select data-a="peakMode"><option value="default">默认</option><option value="liang">梁文峰谷</option><option value="strong">!?强强?!</option><option value="off">关闭</option></select></label>
+    </div>
+    <div class="card grid2">
+      <h3>气泡与台词</h3>
       <label><input type="checkbox" data-a="bubbleOn"> 启用气泡</label>
+      <label>气泡停留（秒） <input type="number" min="2" max="60" data-a="bubbleSeconds" style="width:70px"></label>
       <label><input type="checkbox" data-a="quipsOn"> 随机台词</label>
       <label>闲置时每隔几分钟说一句 <input type="number" min="0" max="120" data-a="idleQuipMin" style="width:70px"> <span class="hint">0 = 不主动说</span></label>
+      <label>互动表情 <select data-a="headpatStyle"><option value="rub">旧版揉头</option><option value="gentle">轻拍差分（卡通手）</option></select></label>
+      <label>峰谷文案 <select data-a="peakMode"><option value="default">默认</option><option value="liang">梁文峰谷</option><option value="strong">!?强强?!</option><option value="off">关闭</option></select></label>
+    </div>
+    <div class="card grid2">
+      <h3>声音</h3>
+      <label>音效 <select data-a="sound"><option value="off">关</option><option value="duck">小黄鸭</option><option value="fx1">音效1</option></select></label>
+      <label>音量 <input type="range" min="0" max="1" step="0.05" data-a="volume"></label>
+    </div>
+    <div class="card grid2">
+      <h3>窗口</h3>
       <label><input type="checkbox" data-a="alwaysOnTop"> 始终置顶</label>
-      <label class="hidden" data-capability="pm">角色值守条 <select data-a="charRailMode"><option value="summon">召喚式（默认：鼠标靠近或点桌宠才展开）</option><option value="always">常显完整信息</option><option value="off">关闭</option></select></label>
-      <label><input type="checkbox" data-a="showOverFullscreen"> 其他应用全屏时仍显示桌宠</label>
+      <label><input type="checkbox" data-a="showOverFullscreen"> 其他应用全屏时仍显示</label>
       <label><input type="checkbox" data-a="snapScreen"> 靠近屏幕边缘时吸附</label>
-      <label><input type="checkbox" data-a="snapWindows"> 吸附到其他窗口（坐在窗口顶上、贴窗口两侧，并跟随窗口移动）</label>
+      <label><input type="checkbox" data-a="snapWindows"> 吸附到其他窗口</label>
+      <label>不透明度 <input type="range" min="0.25" max="1" step="0.05" data-a="opacity"></label>
+      <label class="hidden" data-capability="pm">角色值守条 <select data-a="charRailMode"><option value="summon">召唤式（默认：鼠标靠近或点击桌宠时展开）</option><option value="always">常显完整信息</option><option value="off">关闭</option></select></label>
+      <label>“吃饱”余额（¥） <input type="number" min="1" data-a="fullAmountCNY" style="width:90px"> <span class="hint">余额除以它决定胖瘦</span></label>
     </div>
     <div class="card hidden" data-capability="handoff">
-      <h3>交接操作样式</h3>
-      <p class="hint">转接气泡里「复制指令 / 取消」这些按钮的摆法。点卡片切换预览，保存后应用到桌宠。</p>
+      <h3>交接按钮样式</h3>
+      <p class="hint">转接气泡里「复制指令 / 取消」这些按钮的摆法。点卡片切换预览，保存后生效。</p>
       <div id="handoff-style-cards" class="style-cards">
         <button type="button" data-style="classic" aria-pressed="false">
           <span class="style-name">经典按钮</span>
@@ -168,34 +205,30 @@
       </div>
     </div>
     <div class="card">
-      <label><input type="checkbox" id="autostart"> 开机自启</label>
-      <label>刷新间隔（秒） <input type="number" min="60" id="interval" style="width:90px"></label>
-      <label>模型/公告/RSS 检查间隔（分钟） <input type="number" min="5" id="news-interval" style="width:90px"></label>
-    </div>
-    <div class="card">
       <h3>角色立绘</h3>
-      <p class="hint">鲸鱼娘保留原版；其他角色参考原娘化形象统一为大头半身画风。可为每个角色指定本机自定义图片（PNG 透明底最佳）。</p>
+      <p class="hint">鲸鱼娘保留原版；其他角色是大头半身的画风。可以给每个角色指定一张本机图片，PNG 透明底最好。</p>
       <div id="preview" class="preview"></div>
     </div>
-    <details class="advanced"><summary>高级</summary>
-      <p class="hint">桌宠被拖出屏幕、跑到副屏或贴到看不见的位置时，把它叫回当前屏幕。</p>
+  </section>
+  <section id="tab-general" class="tab hidden">
+    <h1>常规</h1>
+    <div class="card">
+      <h3>启动与刷新</h3>
+      <label><input type="checkbox" id="autostart"> 开机自启</label>
+      <label>额度刷新间隔（秒） <input type="number" min="60" id="interval" style="width:90px"></label>
+      <label>模型、公告、RSS 检查间隔（分钟） <input type="number" min="5" id="news-interval" style="width:90px"></label>
+    </div>
+    <div class="card">
+      <h3>桌宠不见了？</h3>
+      <p class="hint">桌宠被拖出屏幕或跑到副屏时，把它叫回当前屏幕。</p>
       <button id="recover-pet">把桌宠找回当前屏幕</button>
-    </details>
-  </section>
-  <section id="tab-activity" class="tab hidden">
-    <h1>检测规则</h1>
-    <p class="hint">优先识别前台工具，再参考近期会话写入。默认位置按当前用户环境解析；仅需调整装在其他位置的工具。留空恢复自动探测。</p>
-    <div id="activity-fields" class="card grid2"></div>
-    <details class="advanced"><summary>高级</summary>
-      <div class="card"><div class="toolbar"><button id="act-test">立即检测</button><span class="hint" style="margin:0">用已保存的规则检测；改了规则要先保存，结果才会跟着变。</span></div><pre id="act-result"></pre></div>
-    </details>
-  </section>
-  <section id="tab-launch" class="tab hidden">
-    <h1>启动覆盖</h1>
-    <div class="toolbar"><input id="launch-search" type="search" placeholder="搜索工具入口" aria-label="搜索工具入口"><label><input type="checkbox" id="launch-show-all"> 显示未安装工具</label></div>
-    <p class="hint">双击角色、右键菜单或快捷面板「打开工具」时按当前角色启动对应工具；留空用内置默认值，找不到就点「帮我找」，填路径方式会自动判断。</p>
-    <div id="launch-list"></div>
-    <datalist id="wsl-distro-list"></datalist>
+    </div>
+    <div class="card">
+      <h3>新手引导</h3>
+      <p class="hint">用三小步重新过一遍基础功能、扩展和账号。</p>
+      <button type="button" id="restart-guide">重新打开引导</button>
+      <span id="restart-guide-msg" class="hint" role="status"></span>
+    </div>
   </section>
   <section id="tab-notifications" class="tab hidden">
     <h1>消息中心</h1>
@@ -206,30 +239,26 @@
   <section id="tab-about" class="tab hidden">
     <h1>关于</h1>
     <div class="card">
-      <p><b>ToolPerch</b> — 参考「大肥鱼 / DeepSeek 余额小鲸鱼」做的桌面版，加上 Codex、中转站、GLM 等多家额度显示，以及重置/送额度/上新提醒。</p>
+      <p><b>ToolPerch</b> 是一只盯着各家 AI 额度的桌面宠物：额度快用完、窗口重置、有新模型时提醒你。</p>
       <p id="about-meta"></p>
       <h3>操作</h3>
       <ul>
-        <li>左键点角色：弹气泡并刷新；点气泡：切换内容；右键气泡：关闭</li>
-        <li>拖拽：移动，松手自动吸附屏幕边缘或其他窗口；贴左边时镜像翻转</li>
-        <li>右键角色 / 托盘图标：菜单；双击角色：打开对应工具；F12：开发者工具</li>
-        <li>悬停角色右上角 ⋯ 打开快捷面板</li>
-      </ul>
-      <h3>数据来源</h3>
-      <ul>
-        <li>DeepSeek：<code>api.deepseek.com/user/balance</code></li>
-        <li>Codex：<code>chatgpt.com/backend-api/wham/usage</code>（用 ~/.codex/auth.json 的登录态；失败时读本地会话日志里的 rate_limits）</li>
-        <li>中转站（new-api/one-api）：<code>/v1/dashboard/billing/*</code> 或 <code>/api/user/self</code>，公告来自 <code>/api/status</code></li>
-        <li>GLM：<code>/api/monitor/usage/quota/limit</code></li>
-        <li>Claude 订阅：<code>api.anthropic.com/api/oauth/usage</code></li>
+        <li>左键点角色：弹气泡并刷新；点气泡：换内容；右键气泡：关掉</li>
+        <li>拖拽移动，松手吸附屏幕边缘或其他窗口</li>
+        <li>右键角色或托盘图标：菜单；双击角色：打开对应工具；F12：开发者工具</li>
+        <li>鼠标停在角色右上角 ⋯：打开快捷面板</li>
       </ul>
     </div>
     <details class="advanced"><summary>高级</summary>
       <div class="card">
-        <h3>首次使用引导</h3>
-        <p class="hint">用三小步过一遍基础功能、可选组件和额度来源。跳过或看完都不会再自动弹出，随时可以在这里重开。</p>
-        <button type="button" id="restart-guide">重新打开引导</button>
-        <span id="restart-guide-msg" class="hint" role="status"></span>
+        <h3>数据来源</h3>
+        <ul>
+          <li>DeepSeek：<code>api.deepseek.com/user/balance</code></li>
+          <li>Codex：<code>chatgpt.com/backend-api/wham/usage</code>（用 ~/.codex/auth.json 的登录态；失败时读本地会话日志里的 rate_limits）</li>
+          <li>中转站（new-api/one-api）：<code>/v1/dashboard/billing/*</code> 或 <code>/api/user/self</code>，公告来自 <code>/api/status</code></li>
+          <li>GLM：<code>/api/monitor/usage/quota/limit</code></li>
+          <li>Claude 订阅：<code>api.anthropic.com/api/oauth/usage</code></li>
+        </ul>
       </div>
     </details>
   </section>

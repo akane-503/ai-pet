@@ -159,7 +159,7 @@ dl { display: grid; grid-template-columns: 90px minmax(0,1fr); gap: 8px 14px; fo
 dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
 .capability-line { display: grid; grid-template-columns: minmax(90px,1fr) 1fr 1.6fr; gap: 12px; border-bottom: 1px solid var(--border); padding: 10px 0; font-size: var(--font-size-sm); }
 .reference-field { flex-wrap: wrap; }.reference-field input { flex-basis: 100%; }
-#activity-fields { grid-template-columns: 1fr; } #activity-fields label { display: grid; grid-template-columns: 160px minmax(0,1fr) auto auto; }
+#activity-fields { display: grid; grid-template-columns: 1fr; } #activity-fields label { display: grid; grid-template-columns: 160px minmax(0,1fr) auto auto; }
 .empty-state { padding: 30px 20px; color: var(--muted); background: var(--surface); }
 .provider-config { margin: 0 0 4px 26px; }
 button:disabled { cursor: wait; opacity: .6; }
@@ -240,3 +240,19 @@ body.wizard-open #nav{opacity:.45;pointer-events:none}
 .prov-disabled .prov { margin-top: 10px; }
 .prov-compact { padding: 10px 14px; }
 .prov-compact .head { margin-bottom: 0; }
+
+/* 外观页四张卡：卡标题横跨两列网格 */
+.card.grid2 > h3 { grid-column: 1 / -1; margin-bottom: 2px; }
+
+/* 一键导入：账号与工具各一行，状态/操作靠右 */
+.import-row { display: flex; align-items: center; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.import-row:last-child { border-bottom: 0; }
+.import-main { flex: 1; min-width: 0; }
+.import-name { font-weight: 700; color: var(--color-ink); }
+.import-source, .import-method { color: var(--muted); }
+.import-source { font-size: var(--font-size-xs); }
+.import-method { font-size: var(--font-size-sm); }
+.import-action { flex: none; display: flex; gap: 8px; align-items: center; }
+.import-action .hint { margin: 0; font-size: var(--font-size-sm); }
+.import-action a { color: var(--text); }
+#import-accounts, #import-tools { margin-bottom: 8px; }
