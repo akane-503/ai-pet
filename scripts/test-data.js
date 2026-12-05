@@ -7445,5 +7445,41 @@ test('T-104 设置页重新扫描强制刷新，并订阅 config:changed 重读�
   assert.match(sub, /renderProviders\(\)/, '重渲染账号列表');
 });
 
+/* ---------- T-105 桌宠右键自绘菜单 ---------- */
+
+test('T-105 右键菜单不再 popup 原生菜单，改为自绘窗口 + petmenu:model', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  // 按下时预建的是模型，不再 Menu.buildFromTemplate
+  const prepare = source.slice(source.indexOf("ipcMain.on('menu:prepare'"), source.indexOf("ipcMain.on('context-menu'"));
+  assert.doesNotMatch(prepare, /Menu\.buildFromTemplate/, 'menu:prepare 不再建原生菜单');
+  assert.match(prepare, /petMenuModel\(\)/, 'menu:prepare 预建模型');
+  // 松开时主路径走自绘窗口，不再 popup；回落只藏在 fallbackPetMenuPopup 里
+  const ctxMenu = source.slice(source.indexOf("ipcMain.on('context-menu'"), source.indexOf("ipcMain.on('petmenu:resize'"));
+  assert.doesNotMatch(ctxMenu, /\.popup\(/, 'context-menu 主路径不再 popup');
+  assert.match(ctxMenu, /ensurePetMenuWindow\(\)/, 'context-menu 走自绘窗口');
+  assert.match(ctxMenu, /petmenu:model/, 'context-menu 向渲染端发模型');
+  assert.match(ctxMenu, /fallbackPetMenuPopup/, '超时/建窗失败才回落到原生菜单');
+});
+
+test('T-105 petmenu:* IPC 只认 petMenuWin.webContents 发送者', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  for (const ch of ['petmenu:run', 'petmenu:resize', 'petmenu:close']) {
+    const start = source.indexOf("ipcMain.on('" + ch + "'");
+    assert.ok(start >= 0, ch + ' 有处理器');
+    const block = source.slice(start, source.indexOf('});', start) + 3);
+    assert.match(block, /e\.sender !== petMenuWin\.webContents/, ch + ' 校验发送者是菜单窗口');
+  }
+});
+
+test('T-105 菜单关闭路径销毁窗口：destroy 后 petMenuWin 置空，run 先关菜单再跑动作', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const destroy = source.slice(source.indexOf('function destroyPetMenu('), source.indexOf('function fallbackPetMenuPopup('));
+  assert.match(destroy, /petMenuWin = null/, '销毁后 petMenuWin 置空');
+  assert.match(destroy, /win\.destroy\(\)/, '销毁窗口本体，不留隐藏渲染进程');
+  const run = source.slice(source.indexOf("ipcMain.on('petmenu:run'"), source.indexOf("ipcMain.on('petmenu:close'"));
+  assert.match(run, /destroyPetMenu\(\)/, 'run 先隐藏菜单');
+  assert.match(run, /typeof click === 'function'/, '再执行动作');
+});
+
 
 
