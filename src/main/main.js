@@ -4256,7 +4256,10 @@ app.whenReady().then(() => {
       const updates = updaterController();
       updates.check().then((next) => {
         if (next.phase === 'available' && next.latest) {
-          sendPet('cmd', { name: 'say', seconds: 4, lines: [{ t: '发现新版本 ' + next.latest + '，可在 设置 → 关于 更新', s: 'P' }] });
+          sendPet('cmd', {
+            name: 'say', seconds: 5,
+            lines: [{ t: '发现新版本 ' + next.latest, s: 'A' }, { t: '设置 → 关于 可一键更新', s: 'C' }],
+          });
         }
       }).catch(() => { /* 静默检查失败不打扰用户 */ });
     }, 15000);
