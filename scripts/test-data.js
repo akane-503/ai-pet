@@ -7634,5 +7634,57 @@ test('T-106 首启 whenReady 置 setupGuideSeen 并写盘；非首启两者都�
   assert.deepEqual(upgrade.opens, [], '升级老用户不强制开设置页');
 });
 
+/* ---------- T-108 MiniMax Code 预置 ---------- */
+
+test('T-108 MiniMax Code preset is recognized by its exact executable and borrows the minimax portrait', () => {
+  const { AGENT_PRESETS } = require('../src/main/config');
+  const ids = AGENT_PRESETS.map((a) => a.id);
+  const preset = AGENT_PRESETS.find((a) => a.id === 'minimax-code');
+  assert.ok(preset, 'AGENT_PRESETS 应包含 minimax-code');
+  assert.equal(preset.name, 'MiniMax Code');
+  assert.equal(preset.process, 'MiniMax Code.exe', '进程名必须精确到含空格的 exe');
+  assert.equal(preset.look, 'minimax', '借用内置 MiniMax 娘立绘');
+  assert.equal(preset.url, 'https://www.minimax.io');
+  assert.equal(preset.dir, undefined, '第一步不走目录扫描');
+  assert.equal(preset.modelFile, undefined, '第一步不读模型状态');
+  assert.equal(preset.portraitOnly, undefined, '不是 portraitOnly 角色');
+  assert.ok(ids.indexOf('minimax-code') > ids.indexOf('pi'), '放在 pi 之后');
+  assert.ok(ids.indexOf('minimax-code') < ids.indexOf('yuanbao'), '放在 yuanbao 之前');
+});
+
+test('T-108 MiniMax Code resolves through the existing charOf/look portrait path', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const slice = source.slice(source.indexOf('function agents()'), source.indexOf('function characterImages('));
+  const minimax = { id: 'minimax', name: 'MiniMax 娘', keys: ['minimax'], colors: ['#733650', '#9c5775', '#ba849c'], portraitOnly: true };
+  const preset = require('../src/main/config').AGENT_PRESETS.find((a) => a.id === 'minimax-code');
+  const ctx = vm.createContext({
+    CHARACTERS: [minimax],
+    config: { data: { agents: [preset], providers: [] } },
+    enabledProviders: () => [],
+    agentModel: { info: () => null },
+  });
+  vm.runInContext(slice, ctx);
+  // 自定义 agent 保留自己的 id，立绘由 look 借到 MiniMax 娘（characterImages 按 look 兜底）。
+  assert.equal(vm.runInContext("mascotOf('minimax-code')", ctx), 'minimax-code');
+  assert.equal(vm.runInContext("charOf('minimax-code')", ctx), 'minimax-code');
+  const entry = vm.runInContext("allCharacters().find((c) => c.id === 'minimax-code')", ctx);
+  assert.equal(entry.look, 'minimax', '立绘口径指向 MiniMax 娘');
+  assert.deepEqual(Array.from(entry.colors), minimax.colors, '配色沿用 MiniMax 娘');
+  assert.equal(vm.runInContext("charOf('minimax')", ctx), 'minimax', 'look 目标能被解析');
+});
+
+test('T-108 MiniMax Code foreground process matches its preset before any other rule', () => {
+  const { AGENT_PRESETS } = require('../src/main/config');
+  const win = { title: 'MiniMax Code', processName: 'MiniMax Code.exe' };
+  assert.equal(activity.characterForWindow(win, AGENT_PRESETS), 'minimax-code');
+  assert.equal(activity.routeForWindow(win, {}, [], AGENT_PRESETS), 'minimax-code');
+  // 精确匹配：多一个字或少一个字都不命中
+  assert.equal(activity.characterForWindow({ title: 'unrelated', processName: 'MiniMax Code Beta.exe' }, AGENT_PRESETS), null);
+  assert.equal(activity.characterForWindow({ title: 'unrelated', processName: 'MiniMax.exe' }, AGENT_PRESETS), null);
+  // 其他预置仍按自己的进程命中，不会被 minimax-code 抢走
+  assert.equal(activity.characterForWindow({ title: 'unrelated', processName: 'Cursor.exe' }, AGENT_PRESETS), 'cursor');
+});
+
+
 
 
