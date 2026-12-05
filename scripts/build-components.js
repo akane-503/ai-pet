@@ -95,13 +95,35 @@ function verifyKoffiNative(resources) {
   if (size < 100 * 1024) throw new Error('koffi native module did not enter the base package: ' + native);
 }
 
-function verifyBase(output, catalog) {
+function yamlVersion(text) {
+  const match = /^version:\s*['"]?([^'"\s]+)['"]?\s*$/m.exec(String(text));
+  return match ? match[1] : '';
+}
+
+function verifyBase(output, catalog, { directoryOnly = false } = {}) {
   const resources = path.join(output, 'win-unpacked', 'resources');
   const catalogPath = path.join(resources, 'component-catalog.json');
   if (JSON.stringify(JSON.parse(fs.readFileSync(catalogPath, 'utf8'))) !== JSON.stringify(catalog)) {
     throw new Error('Packaged component catalog does not match the release');
   }
   verifyKoffiNative(resources);
+  // 在线更新元数据：latest.yml 是 electron-builder 输出在安装包同级（output）的产物，
+  // 不属于 resources；app-update.yml 由 publish 配置生成并打进 resources，供 electron-updater 使用。
+  // --dir 构建不产出 latest.yml，跳过这项；打包构建缺文件或版本不符则直接失败。
+  if (!directoryOnly) {
+    const latestPath = path.join(output, 'latest.yml');
+    let latest = '';
+    try { latest = fs.readFileSync(latestPath, 'utf8'); } catch (_) { /* 下面统一报错 */ }
+    if (!latest) throw new Error('Update metadata is missing: ' + latestPath);
+    if (yamlVersion(latest) !== catalog.appVersion) throw new Error('Update metadata version does not match the release: ' + latestPath);
+  }
+  if (fs.existsSync(path.join(resources, 'latest.yml'))) throw new Error('Update metadata must not be packaged into resources');
+  let appUpdate = '';
+  try { appUpdate = fs.readFileSync(path.join(resources, 'app-update.yml'), 'utf8'); } catch (_) { /* 下面统一报错 */ }
+  if (!appUpdate) throw new Error('Packaged app-update.yml is missing');
+  for (const expected of ['provider: github', 'owner: akane-503', 'repo: ai-pet']) {
+    if (!appUpdate.includes(expected)) throw new Error('Packaged app-update.yml is missing ' + expected);
+  }
   for (const id of COMPONENT_IDS) {
     const payloadDir = path.join(resources, 'component-payloads', id);
     for (const name of Object.keys(catalog.components[id].files)) {
@@ -263,7 +285,7 @@ function stageRelease(root, pkg, componentFiles, { directoryOnly = false } = {})
     writeJson(configPath, installerConfig(pkg, catalog, catalogFile, workspace));
     execFileSync(process.execPath, [require.resolve('electron-builder/out/cli/cli.js'), '--config', configPath,
       '--win', directoryOnly ? '--dir' : 'nsis'], { cwd: root, stdio: 'inherit', windowsHide: true });
-    verifyBase(output, catalog);
+    verifyBase(output, catalog, { directoryOnly });
     if (directoryOnly) return { version: pkg.version, resources: path.join(output, 'win-unpacked', 'resources') };
 
     const baseName = installationName(pkg);
