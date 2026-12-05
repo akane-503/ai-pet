@@ -624,14 +624,13 @@ test('current project follows the ZCode active workspace, keeps non-PM skipped a
 test('MiniMax settings fields explain plan/api modes and manual credits', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/renderer/settings.js'), 'utf8');
   // 字段标签走类型覆盖表，不重写页面；通用 auth 仍是 Gemini 的 auto/relay/oauth。
-  assert.match(source, /manualCredits: \{ label: '手填积分余额（控制台查）', type: 'number'/);
-  assert.match(source, /auth: \{ label: '取数方式', type: 'text', placeholder: 'plan \/ api', hint: 'plan=订阅（M Plan，sk-cp- Key）；api=按量（钱包余额）' \}/);
+  assert.match(source, /manualCredits: \{ label: '积分余额（手动）', type: 'number'/);
+  assert.match(source, /auth: \{ label: '读取方式', type: 'text', placeholder: 'plan \/ api', hint: 'plan = 订阅，api = 按量' \}/);
   assert.match(source, /https:\/\/www\.minimax\.io/);
   assert.match(source, /const d = fieldDef\(p\.type, f\)/);
-  // 扫描结果能认出 MiniMax 源，并按 auth/地址填入对应 provider。
-  assert.match(source, /return 'MiniMax ' \+ host/);
-  assert.match(source, /\.\.\.\(x\.auth \? \{ auth: x\.auth \} : \{\}\)/);
-  assert.match(source, /a\.type === 'minimax' \? \(a\.auth === 'api' \? 'MiniMax API' : 'MiniMax M Plan'\)/);
+  // 一键导入页：MiniMax 的账号名与导入方式都覆盖到。
+  assert.match(source, /minimax: 'MiniMax'/);
+  assert.match(source, /minimax: '自动：ZCode 配置里有 MiniMax Key 就能直接导入；否则填 Key，或手填积分余额。'/);
   const importers = fs.readFileSync(path.join(__dirname, '../src/main/importers.js'), 'utf8');
   assert.match(importers, /\.\.\.minimaxCandidates\(\)\.map\(\(r\) => \(\{ \.\.\.r, type: 'minimax' \}\)\)/);
   // 启动补种与 Kimi API 同一套幂等路径；失败静默。

@@ -1372,7 +1372,7 @@ test('settings lists enabled providers first and folds disabled sources by defau
   assert.match(settingsJs, /const enabled = rows\.filter\(\(row\) => row\.p\.enabled\)/);
   assert.match(settingsJs, /const disabled = rows\.filter\(\(row\) => !row\.p\.enabled\)/);
   assert.match(settingsJs, /<details class="prov-disabled"><summary>已停用（\$\{disabled\.length\}）<\/summary>/);
-  assert.match(settingsJs, /还没有启用任何额度源/);
+  assert.match(settingsJs, /还没有账号/);
   assert.match(settingsCss, /\.prov-disabled > summary/);
   assert.match(settingsCss, /\.prov-empty/);
 });
