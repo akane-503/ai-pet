@@ -47,7 +47,7 @@
     const patch = configDiff(baseline, cfg);
     cfg = await window.pet.invoke('config:set', patch);
     baseline = clone(cfg);
-    if (patch.components || patch.quips || patch.providers) {
+    if (patch.components || patch.quips || patch.providers || patch.pmCliPath !== undefined) {
       meta = await window.pet.invoke('meta');
       renderComponents();
     }
@@ -283,13 +283,15 @@
       if (name === 'pm' && !info.enabled) {
         status.textContent = '安装独立版后启用并保存。';
       } else if (!info.installed) {
-        status.textContent = name === 'pm' ? '未找到 PM CLI。安装后重启 ToolPerch。' : (info.reason || '尚未安装扩展') + '。安装同版本扩展后重启 ToolPerch。';
+        status.textContent = name === 'pm' ? '未找到 PM CLI：先安装 project-team-pm，或在上方填写 bin/team.mjs 的路径后保存。' : (info.reason || '尚未安装扩展') + '。安装同版本扩展后重启 ToolPerch。';
       } else if (name === 'modelApi' && info.available && !info.ready) {
         status.textContent = '已启用。填写模型 API Key 后即可生成。';
       } else {
         status.textContent = info.available ? '已启用' : '已安装，未启用';
       }
     }
+    const cliPathInput = $('#pm-cli-path');
+    if (cliPathInput) cliPathInput.value = cfg.pmCliPath || '';
     document.querySelectorAll('[data-capability]').forEach((element) => {
       element.classList.toggle('hidden', !meta.components[element.dataset.capability]?.available);
     });
@@ -300,6 +302,10 @@
     cfg.components = { ...(cfg.components || {}), [input.dataset.component]: input.checked };
     markDirty();
   }));
+  $('#pm-cli-path').addEventListener('input', (e) => {
+    cfg.pmCliPath = e.target.value;
+    markDirty();
+  });
   $('#component-packs').addEventListener('click', () => window.pet.send('open-external', 'https://github.com/akane-503/ai-pet/releases'));
   $('#component-pm').addEventListener('click', () => window.pet.send('open-external', 'https://github.com/akane-503/project-team-pm/releases'));
   $('#open-agent-map').addEventListener('click', () => window.pet.send('open-agent-map'));
