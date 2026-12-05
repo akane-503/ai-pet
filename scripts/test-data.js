@@ -1843,34 +1843,77 @@ test('API handoff reads WorkBuddy sessions and keeps the real prompt out of the 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('pet right-click menu pops at the cursor (offset relative to the pet window)', () => {
+test('T-105 右键自绘菜单走窗口路径：发模型、按锚点放 bounds、贴右沿翻左、prepare 预建复用、光标兜底', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
-  const start = source.indexOf("let preparedMenu");
-  const block = source.slice(start, source.indexOf('\n});', source.indexOf("ipcMain.on('context-menu'")) + 4);
-  const on = {}; let handler = null, popped = null, built = 0;
+  const start = source.indexOf('// ---------- 自绘右键菜单（T-105）');
+  const end = source.indexOf('registerTransferIpc()', start);
+  assert.ok(start >= 0 && end > start, '找到自绘菜单源码段');
+  const block = source.slice(start, end);
+
+  const handlers = {};
+  let modelCalls = 0, created = 0, shown = 0, visible = false, bounds = null, popped = null;
+  const sent = [];
+  const wcListeners = {};
+  let winWebContents = null;
+  function makeWin() {
+    const webContents = { on: (ev, fn) => { wcListeners[ev] = fn; }, send: (ch, p) => sent.push({ ch, p }) };
+    winWebContents = webContents;
+    return {
+      webContents, isDestroyed: () => false, isVisible: () => visible,
+      setBounds: (b) => { bounds = { ...b }; }, show: () => { visible = true; shown++; }, focus: () => {},
+      destroy: () => {}, setMenu: () => {}, setAlwaysOnTop: () => {}, setVisibleOnAllWorkspaces: () => {}, loadFile: () => {}, on: () => {},
+    };
+  }
+  class FakeBrowserWindow { constructor() { created++; return makeWin(); } }
+
+  const geometry = require('../src/main/geometry');
   const ctx = vm.createContext({
-    ipcMain: { on: (ch, fn) => { on[ch] = fn; handler = on['context-menu']; } },
+    ipcMain: { on: (ch, fn) => { handlers[ch] = fn; } },
+    petMenuModel: () => { modelCalls++; return { groups: [{ items: [{ id: 'headpat', label: '摸摸头', icon: '✋', enabled: true }] }], clicks: new Map([['headpat', () => {}]]) }; },
+    petMenuTemplate: () => [],
+    Menu: { buildFromTemplate: () => ({ popup: (o) => { popped = o; } }) },
+    BrowserWindow: FakeBrowserWindow, geometry,
+    path: require('path'), __dirname: path.join(__dirname, '..', 'src', 'main'), ROOT: path.join(__dirname, '..'),
+    log: () => {}, setTimeout: () => 0, clearTimeout: () => {},
     petWin: { getBounds: () => ({ x: 1500, y: 700, width: 300, height: 360 }) },
-    screen: { getCursorScreenPoint: () => ({ x: 1620, y: 850 }) },
-    Menu: { buildFromTemplate: () => { built++; return { popup: (o) => { popped = o; } }; } },
-    petMenuTemplate: () => [], log: () => {},
+    screen: { getCursorScreenPoint: () => ({ x: 1620, y: 850 }), getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1032 } }) },
+    petRect: () => ({ x: 1520, y: 750, width: 180, height: 260 }),
+    displayFor: () => ({ id: 1 }),
+    areaFor: () => ({ x: 0, y: 0, width: 1920, height: 1032 }),
   });
   vm.runInContext(block, ctx);
-  handler = on['context-menu'];
-  handler();
-  assert.equal(popped.x, 120); assert.equal(popped.y, 150);
-  handler(null, { x: 40.6, y: 77 });
-  assert.equal(popped.x, 41); assert.equal(popped.y, 77);
-  // 按下时预建的菜单在松开时直接复用，不再重建
-  on['menu:prepare'](); const n = built; handler(null, { x: 1, y: 2 });
-  assert.equal(built, n);
-  // 锚在桌宠身体右侧；右边放不下（桌宠贴屏幕右沿）改放身体左边
-  ctx.screen.getDisplayMatching = () => ({ workArea: { x: 0, y: 0, width: 2560, height: 1440 } });
-  handler(null, { x: 220, y: 90, left: 80 });
-  assert.equal(popped.x, 220); assert.equal(popped.y, 90);
-  ctx.screen.getDisplayMatching = () => ({ workArea: { x: 0, y: 0, width: 1800, height: 1080 } });
-  handler(null, { x: 220, y: 90, left: 80 });
-  assert.equal(popped.x, 80 - 260); assert.equal(popped.y, 90);
+
+  // 右键按下：预建模型 + 建出隐藏窗口
+  handlers['menu:prepare']();
+  assert.equal(modelCalls, 1, 'prepare 预建一次模型');
+  assert.equal(created, 1, 'prepare 建出隐藏窗口');
+  wcListeners['did-finish-load'](); // 模拟渲染端加载完成
+
+  // 右键松开：复用预建模型、给菜单窗口发模型、不重复建窗
+  handlers['context-menu'](null, { x: 200, y: 50, left: 20 });
+  assert.equal(modelCalls, 1, 'context-menu 复用预建模型，不再重建');
+  assert.equal(created, 1, 'context-menu 不重复建窗');
+  assert.equal(sent.filter((s) => s.ch === 'petmenu:model').length, 1, '给菜单窗口发一次模型');
+
+  // 渲染端回报尺寸：右侧放得下 → 贴桌宠右缘 + 6，纵向夹进工作区下沿留 8px
+  handlers['petmenu:resize']({ sender: winWebContents }, { width: 200, height: 300 });
+  assert.equal(shown, 1, '首次 resize 显示并聚焦');
+  assert.equal(bounds.x, 1706, '菜单贴桌宠右缘 + 6');
+  assert.equal(bounds.y, 724, '菜单顶部夹到工作区下沿留 8px');
+  assert.equal(bounds.width, 200); assert.equal(bounds.height, 300);
+
+  // 光标兜底：回落到原生菜单时无锚点，用光标屏幕点相对桌宠窗口定位
+  vm.runInContext('fallbackPetMenuPopup()', ctx);
+  assert.equal(popped.x, 120, '1620-1500'); assert.equal(popped.y, 150, '850-700');
+
+  // 贴右沿：工作区变窄 → 菜单翻到桌宠左侧（贴可见左缘 - 6 - 宽）
+  ctx.areaFor = () => ({ x: 0, y: 0, width: 1800, height: 1032 });
+  ctx.petWin = { getBounds: () => ({ x: 1600, y: 700, width: 300, height: 360 }) };
+  ctx.petRect = () => ({ x: 1620, y: 750, width: 180, height: 260 });
+  handlers['context-menu'](null, { x: 200, y: 50, left: 20 });
+  handlers['petmenu:resize']({ sender: winWebContents }, { width: 200, height: 300 });
+  assert.equal(bounds.x, 1414, '右侧放不下翻到左侧');
+  assert.equal(bounds.y, 724);
 });
 
 test('handoff Esc arbitration: pet focused cancels at once; otherwise first Esc goes back to the app and a quick second one cancels', () => {
@@ -2271,7 +2314,7 @@ test('ZCode uses the live task index, and ignores archived chats and hidden user
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('pet right-click drops the redundant launch item: double-click already opens the tool', () => {
+test('pet right-click keeps only the current tool entry: 打开其他 stays in the tray', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const ctx = vm.createContext({ ...capabilityStubs(true),
     buildMenuTemplate: () => [{ id: 'launch-current', label: '🚀 打开 Codex' }, { id: 'launch-others', label: '🚀 打开其他…' }, { id: 'handoff', label: '🔁 转接到其他工具…' }, { id: 'headpat', label: '✋ 摸摸头' }, { id: 'notifications', label: '📨 消息记录' }, { id: 'project-menu', label: '📊 项目', submenu: [] }, { id: 'settings', label: '⚙️ 设置…' }],
@@ -2280,8 +2323,9 @@ test('pet right-click drops the redundant launch item: double-click already open
   });
   vm.runInContext(source.slice(source.indexOf('function petMenuTemplate()'), source.indexOf('function updateTrayMenu()')), ctx);
   const menu = vm.runInContext('petMenuTemplate()', ctx);
-  assert.equal(menu.some((m) => m.id === 'launch-current'), false, '「打开当前工具」不该出现在右键菜单里');
-  assert.ok(menu.some((m) => m.id === 'launch-others'), '打开其他…要留着');
+  // T-105：右键改走自绘窗口菜单，只保留「打开当前工具」；「打开其他…」留在托盘（双击/托盘多选）
+  assert.ok(menu.some((m) => m.id === 'launch-current'), '「打开当前工具」留在右键菜单里');
+  assert.equal(menu.some((m) => m.id === 'launch-others'), false, '「打开其他…」只在托盘出现，右键不再重复');
   assert.equal(menu.some((m) => m.id === 'handoff'), false, '没有正在用的工具时，不把转接一直挂在右键里');
   assert.ok(menu.some((m) => m.label === '✋ 摸摸头') && menu.some((m) => m.label === '📨 消息记录'), '快捷动作要按 id 挑，不随托盘行数增减漂移');
   assert.ok(menu.some((m) => m.label === '⚙️ 设置…'), '右键要能直接进设置');
@@ -2339,7 +2383,9 @@ test('tray and right-click menus only list tools that exist locally, three dead 
   // 最早三个入口无条件占行，托盘顶层 26 行（22 功能项 + 4 分隔线）；入口按存在性挂载后 23 行（19 功能项）；外观与开关收进子菜单后 12 行（10 功能项）。
   assert.equal(trayAbsent.length, 12, '工具全缺失时托盘顶层行数（改前同场景为 26；外观与开关收进子菜单前为 23）');
   assert.equal(rows(trayAbsent), 10, '工具全缺失时托盘功能项数（改前同场景为 22；外观与开关收进子菜单前为 19，收进去的 10 行见外观子菜单）');
-  assert.equal(petAbsent.length, 5, '工具全缺失时右键 5 行（改前同场景为 7：空的「打开其他」占一行；其后为 6，多出的首行是悬空分隔线）');
+  // 工具缺失时右键自绘菜单：快捷组「摸摸头/说句话/消息记录」3 行 + 项目 1 行 + 「设置…/隐藏桌宠」2 行，组间 2 条分隔线 = 8 行。
+  // （T-105 前右键直接复用 buildMenuTemplate 的整段，工具组为空时 6 行含 1 条分隔线）
+  assert.equal(petAbsent.length, 8, '工具全缺失时右键 8 行（3 快捷 + 1 项目 + 2 设置 + 2 分隔线）');
 
   currentAvailable = true;
   const trayPresent = vm.runInContext('buildMenuTemplate()', ctx);
@@ -2360,7 +2406,11 @@ test('tray and right-click menus only list tools that exist locally, three dead 
   assert.equal(rows(trayPresent), 13, '工具齐全时托盘功能项数（外观与开关收进子菜单前为 22；少掉的 9 行是外观 10 行并成 1 行）');
 
   const petPresent = vm.runInContext('petMenuTemplate()', ctx);
-  assert.ok(petPresent.some((m) => m.id === 'launch-others'), '右键保留「打开其他」');
+  // 工具齐全时右键 9 行：快捷组「摸摸头/说句话/打开当前工具/消息记录」4 行 + 项目 1 行 + 「设置…/隐藏桌宠」2 行 + 2 条分隔线；
+  // 「打开其他…」不再进右键（只在托盘），「转接」仍要前台有工具才出现。
+  assert.equal(petPresent.length, 9, '工具齐全时右键 9 行（4 快捷 + 1 项目 + 2 设置 + 2 分隔线）');
+  assert.ok(petPresent.some((m) => m.id === 'launch-current'), '右键保留「打开当前工具」');
+  assert.equal(petPresent.some((m) => m.id === 'launch-others'), false, '右键不重复「打开其他…」');
   assert.equal(petPresent.some((m) => m.id === 'handoff'), false, '右键的「转接」仍要前台有工具才出现');
 });
 
@@ -7443,6 +7493,42 @@ test('T-104 设置页重新扫描强制刷新，并订阅 config:changed 重读�
   assert.match(sub, /config:get/, '重读配置');
   assert.match(sub, /baseline = clone\(cfg\)/, 'baseline 一起换新');
   assert.match(sub, /renderProviders\(\)/, '重渲染账号列表');
+});
+
+/* ---------- T-105 桌宠右键自绘菜单 ---------- */
+
+test('T-105 右键菜单不再 popup 原生菜单，改为自绘窗口 + petmenu:model', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  // 按下时预建的是模型，不再 Menu.buildFromTemplate
+  const prepare = source.slice(source.indexOf("ipcMain.on('menu:prepare'"), source.indexOf("ipcMain.on('context-menu'"));
+  assert.doesNotMatch(prepare, /Menu\.buildFromTemplate/, 'menu:prepare 不再建原生菜单');
+  assert.match(prepare, /petMenuModel\(\)/, 'menu:prepare 预建模型');
+  // 松开时主路径走自绘窗口，不再 popup；回落只藏在 fallbackPetMenuPopup 里
+  const ctxMenu = source.slice(source.indexOf("ipcMain.on('context-menu'"), source.indexOf("ipcMain.on('petmenu:resize'"));
+  assert.doesNotMatch(ctxMenu, /\.popup\(/, 'context-menu 主路径不再 popup');
+  assert.match(ctxMenu, /ensurePetMenuWindow\(\)/, 'context-menu 走自绘窗口');
+  assert.match(ctxMenu, /petmenu:model/, 'context-menu 向渲染端发模型');
+  assert.match(ctxMenu, /fallbackPetMenuPopup/, '超时/建窗失败才回落到原生菜单');
+});
+
+test('T-105 petmenu:* IPC 只认 petMenuWin.webContents 发送者', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  for (const ch of ['petmenu:run', 'petmenu:resize', 'petmenu:close']) {
+    const start = source.indexOf("ipcMain.on('" + ch + "'");
+    assert.ok(start >= 0, ch + ' 有处理器');
+    const block = source.slice(start, source.indexOf('});', start) + 3);
+    assert.match(block, /e\.sender !== petMenuWin\.webContents/, ch + ' 校验发送者是菜单窗口');
+  }
+});
+
+test('T-105 菜单关闭路径销毁窗口：destroy 后 petMenuWin 置空，run 先关菜单再跑动作', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const destroy = source.slice(source.indexOf('function destroyPetMenu('), source.indexOf('function fallbackPetMenuPopup('));
+  assert.match(destroy, /petMenuWin = null/, '销毁后 petMenuWin 置空');
+  assert.match(destroy, /win\.destroy\(\)/, '销毁窗口本体，不留隐藏渲染进程');
+  const run = source.slice(source.indexOf("ipcMain.on('petmenu:run'"), source.indexOf("ipcMain.on('petmenu:close'"));
+  assert.match(run, /destroyPetMenu\(\)/, 'run 先隐藏菜单');
+  assert.match(run, /typeof click === 'function'/, '再执行动作');
 });
 
 

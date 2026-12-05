@@ -168,3 +168,51 @@ test('char rail hugs the visible character box, not the transparent window edge'
   assert.equal(right.x, leftBody.x + leftBody.width + 2);
   assert.ok(right.x >= leftBody.x + leftBody.width);
 });
+
+/* ---------- 桌宠右键自绘菜单定位（T-105） ---------- */
+const petGeo = require('../src/main/geometry');
+
+test('petMenuPlace 右侧放得下：贴右缘 + 6，顶部对齐 anchor.y - 24', () => {
+  const workArea = { x: 0, y: 0, width: 1920, height: 1032 };
+  const pet = { x: 200, y: 600, width: 180, height: 260 };
+  const r = petGeo.petMenuPlace({ anchor: { x: 380, left: 200, y: 665 }, size: { width: 220, height: 300 }, workArea, pet });
+  assert.equal(r.side, 'right');
+  assert.equal(r.x, 386);
+  assert.equal(r.y, 641);
+});
+
+test('petMenuPlace 右侧放不下翻到左侧：贴可见左缘 - 6 - 宽', () => {
+  const workArea = { x: 0, y: 0, width: 1920, height: 1032 };
+  const pet = { x: 1720, y: 400, width: 180, height: 260 };
+  const r = petGeo.petMenuPlace({ anchor: { x: 1900, left: 1720, y: 465 }, size: { width: 220, height: 300 }, workArea, pet });
+  assert.equal(r.side, 'left');
+  assert.equal(r.x, 1720 - 6 - 220);
+  assert.equal(r.y, 465 - 24);
+});
+
+test('petMenuPlace 顶部与底部夹进工作区，上下各留 8px', () => {
+  const workArea = { x: 0, y: 0, width: 1920, height: 1032 };
+  const size = { width: 220, height: 300 };
+  const top = petGeo.petMenuPlace({ anchor: { x: 100, left: 0, y: 10 }, size, workArea, pet: { x: 0, y: 0, width: 100, height: 200 } });
+  assert.equal(top.y, 8, '顶部贴到工作区上沿留 8px');
+  const bottom = petGeo.petMenuPlace({ anchor: { x: 100, left: 0, y: 2000 }, size, workArea, pet: { x: 0, y: 780, width: 100, height: 252 } });
+  assert.equal(bottom.y, 1032 - 300 - 8, '底部贴到工作区下沿留 8px');
+});
+
+test('petMenuPlace 翻边后仍与桌宠相交时水平推开，绝不盖住桌宠', () => {
+  const workArea = { x: 0, y: 0, width: 500, height: 800 };
+  const pet = { x: 200, y: 300, width: 200, height: 200 };
+  const size = { width: 300, height: 200 };
+  const r = petGeo.petMenuPlace({ anchor: { x: 400, left: 200, y: 350 }, size, workArea, pet });
+  assert.equal(r.x, 401, '右侧推不开就水平推到最近非重叠位置');
+  assert.ok(r.x >= pet.x + pet.width || r.x + size.width <= pet.x, '菜单矩形不与桌宠矩形相交');
+});
+
+test('petMenuPlace 工作区比菜单还窄：仍返回不压桌宠的位置，不抛异常', () => {
+  const workArea = { x: 0, y: 0, width: 100, height: 800 };
+  const pet = { x: 0, y: 300, width: 100, height: 200 };
+  const size = { width: 200, height: 200 };
+  const r = petGeo.petMenuPlace({ anchor: { x: 100, left: 0, y: 350 }, size, workArea, pet });
+  assert.equal(r.y, 326, '纵向仍按 anchor.y - 24');
+  assert.ok(r.x >= pet.x + pet.width || r.x + size.width <= pet.x, '菜单不与桌宠相交');
+});
