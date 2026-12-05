@@ -760,6 +760,14 @@ function panelPlace(W, H) {
   if (y + H > wa.y + wa.height) y = Math.max(wa.y, wa.y + wa.height - H);
   return { x: Math.round(x), y: Math.round(y) };
 }
+// 拉开/收起时的窗口落位：宽度按 296 下限与工作区右缘收缩；x 贴右缘回收；y 上下都夹进工作区，
+// 否则桌宠在屏幕下半部时底边越出屏幕，滚到底的内容永远在屏幕之外。
+function panelGrowPlace(b, w, h, wa) {
+  const width = Math.max(296, Math.min(Number(w) || Number(b.width) || 296, wa.width - 12));
+  const x = Math.max(wa.x, Math.min(b.x, wa.x + wa.width - width));
+  const y = Math.max(wa.y, Math.min(b.y, wa.y + wa.height - h));
+  return { width, x: Math.round(x), y: Math.round(y) };
+}
 let panelShown = false, panelFallback = null, panelTween = null;
 let panelReduceMotion = false, panelWanted = { h: 400, w: 296 }, pendingProjectTarget = null;
 // 面板先按最终尺寸摆好、内容落地后再 show()；入场动画由渲染层在 reveal 前重新起播。
@@ -820,9 +828,8 @@ function showPanelAt(h, w, reveal = false) {
   const width = Math.max(296, Math.min(Number(w) || b.width, wa.width - 12));
   let x, y;
   if (width > b.width) {
-    // 项目管理拉开：左缘固定、向右扩宽，贴屏幕右缘再往回收
-    x = Math.max(wa.x, Math.min(b.x, wa.x + wa.width - width));
-    y = b.y;
+    // 项目管理拉开：左缘固定、向右扩宽；x 贴右缘回收，y 上下都夹进工作区（底边不得越屏）
+    ({ x, y } = panelGrowPlace(b, width, h, wa));
   } else {
     ({ x, y } = panelPlace(width, h));
   }
