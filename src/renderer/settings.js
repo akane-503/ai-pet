@@ -1059,6 +1059,39 @@
     if (importSummary) loadImportSummary();
   });
   window.pet.on('notification', () => { window.pet.invoke('notifications:list').then((l) => { data = data || {}; data.notifications = l; renderNotifications(); }); });
+  // ---------- 在线更新（设置 → 关于） ----------
+  // 状态机在主进程 updater.js；这里只按 phase 换文案与按钮显隐，不轮询、不重建整页。
+  function updateStatusText(s) {
+    switch (s && s.phase) {
+      case 'dev': return '开发版不检查更新';
+      case 'checking': return '正在检查…';
+      case 'not-available': return '已是最新版本';
+      case 'available': return '发现新版本 ' + (s.latest || '');
+      case 'downloading': return '正在下载 ' + Math.max(0, Math.min(100, Math.round(Number(s.percent) || 0))) + '%';
+      case 'downloaded': return '已下载，重启即可安装';
+      case 'error': return '检查失败：' + (s.error || '未知错误');
+      default: return '尚未检查';
+    }
+  }
+  function renderUpdate(s) {
+    if (!s) return;
+    $('#update-status').textContent = updateStatusText(s);
+    $('#update-download').classList.toggle('hidden', s.phase !== 'available');
+    $('#update-install').classList.toggle('hidden', s.phase !== 'downloaded');
+    const busy = s.phase === 'checking' || s.phase === 'downloading';
+    $('#update-check').disabled = busy;
+    $('#update-check').textContent = s.phase === 'available' || s.phase === 'not-available' || s.phase === 'downloaded' ? '重新检查' : '检查更新';
+  }
+  function initUpdates() {
+    const updates = window.updates;
+    if (!updates) { $('#update-status').textContent = '当前页面不支持检查更新'; return; }
+    const fail = (error) => renderUpdate({ phase: 'error', error: error && error.message || '未知错误' });
+    updates.onState(renderUpdate);
+    $('#update-check').addEventListener('click', () => { updates.check().then(renderUpdate).catch(fail); });
+    $('#update-download').addEventListener('click', () => { updates.download().then(renderUpdate).catch(fail); });
+    $('#update-install').addEventListener('click', () => { updates.install().then(renderUpdate).catch(fail); });
+  }
+  initUpdates();
   (async () => {
     meta = await window.pet.invoke('meta');
     cfg = await window.pet.invoke('config:get');

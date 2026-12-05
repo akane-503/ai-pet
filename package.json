@@ -72,6 +72,9 @@
       "deleteAppDataOnUninstall": false,
       "guid": "4e8f21a6-32eb-5d8a-a88a-d78b212439d6"
     },
-    "npmRebuild": false
+    "npmRebuild": false,
+    "publish": [
+      { "provider": "github", "owner": "akane-503", "repo": "ai-pet", "releaseType": "release" }
+    ]
   }
 }
