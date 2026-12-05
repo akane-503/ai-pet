@@ -111,6 +111,38 @@ function installBundledComponents({ resources, userData, version }) {
   return { installed, skipped };
 }
 
+// 内置 PM 命令行部署：基础包把 project-team-pm CLI 放在 resources/pm-cli，首次启动（或缺失时）
+// 复制到 userData/pm-cli。只写 userData 之下；不执行 npm、不联网；失败返回 null 不抛，绝不挡住应用启动。
+function pmCliResult(target) {
+  let version = '';
+  try {
+    const meta = JSON.parse(fs.readFileSync(path.join(target, 'pm-cli.json'), 'utf8'));
+    if (meta && typeof meta.version === 'string') version = meta.version;
+  } catch (_) { /* 没有元数据就返回空版本 */ }
+  return { cli: path.join(target, 'bin', 'team.mjs'), version };
+}
+
+function installBundledPm({ resources, userData }) {
+  const sourceCli = path.join(resources, 'pm-cli', 'bin', 'team.mjs');
+  if (!fs.existsSync(sourceCli)) return null;
+  const target = path.join(userData, 'pm-cli');
+  const targetCli = path.join(target, 'bin', 'team.mjs');
+  try {
+    if (fs.statSync(targetCli).isFile()) return pmCliResult(target);
+  } catch (_) { /* 目标不可读就重装 */ }
+  const tmp = path.join(userData, 'pm-cli.tmp-' + process.pid);
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.cpSync(path.join(resources, 'pm-cli'), tmp, { recursive: true });
+    fs.rmSync(target, { recursive: true, force: true });
+    fs.renameSync(tmp, target);
+    return pmCliResult(target);
+  } catch (_) {
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* 清理失败不影响启动 */ }
+    return null;
+  }
+}
+
 const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const quotaKey = (config) => String((Array.isArray(config.providers) ? config.providers : [])
   .find((provider) => provider && provider.type === 'deepseek' && provider.apiKey)?.apiKey || '').trim();
@@ -248,6 +280,6 @@ async function openDeliverable({ project, value, shell }) {
 }
 
 module.exports = {
-  COMPONENT_FILES, componentRoots, installBundledComponents, componentSettings, applyComponentMigration, isLegacyConfig, describeComponents, modelKey,
+  COMPONENT_FILES, componentRoots, installBundledComponents, installBundledPm, componentSettings, applyComponentMigration, isLegacyConfig, describeComponents, modelKey,
   resolveDeliverable, resolveDeliverableUrl, deliverableTarget, acceptanceCard, openDeliverable,
 };

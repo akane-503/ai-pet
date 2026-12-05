@@ -11,6 +11,14 @@ const SHARED_FILES = new Set(['src/renderer/tokens.css']);
 // winsnap 整体退化为不可用：前台窗口识别不了（Cursor 等所有工具），一键交接也取不到来源。
 // 发布时把平台原生模块放进 resources/koffi/<triplet>，koffi 自己会从 resourcesPath 找到它。
 const KOFFI_NATIVE = Object.freeze({ from: path.join('node_modules', '@koromix', 'koffi-win32-x64', 'win32_x64'), to: path.join('koffi', 'win32_x64') });
+// 内置 PM 命令行：project-team-pm 是零依赖纯 JS CLI，随基础包离线内置。
+// 源目录默认 ai-pet 仓库的兄弟目录 project-team-pm（TEAM_PM_SRC 可覆盖）；payload 进 resources/pm-cli，不进 asar。
+const PM_CLI_DIRS = Object.freeze(['bin', 'skill', 'src', 'adapters', 'templates']);
+const PM_CLI_REQUIRED = Object.freeze(['bin/team.mjs', 'skill/scripts/team.mjs', 'src/board.mjs']);
+
+function pmSourceDir(root) {
+  return process.env.TEAM_PM_SRC || path.resolve(root, '..', 'project-team-pm');
+}
 
 function sha256(file) {
   const hash = createHash('sha256');
@@ -71,6 +79,7 @@ function installerConfig(pkg, catalog, catalogFile, workspace) {
     for (const id of COMPONENT_IDS) {
       extraResources.push({ from: path.join(workspace, id, 'payload'), to: path.join('component-payloads', id) });
     }
+    extraResources.push({ from: path.join(workspace, 'pm-cli'), to: 'pm-cli' });
   }
   return {
     ...pkg.build,
@@ -101,6 +110,18 @@ function verifyBase(output, catalog) {
         throw new Error('Bundled component payload is missing or corrupt: ' + id + '/' + name);
       }
     }
+  }
+  // 内置 PM 命令行：payload 必须在 resources/pm-cli，且版本与本次构建一致。
+  const pmCli = path.join(resources, 'pm-cli');
+  for (const name of PM_CLI_REQUIRED) {
+    if (!fs.existsSync(path.join(pmCli, name))) {
+      throw new Error('Bundled PM CLI payload is missing: ' + path.join(pmCli, name));
+    }
+  }
+  let pmCliMeta = null;
+  try { pmCliMeta = JSON.parse(fs.readFileSync(path.join(pmCli, 'pm-cli.json'), 'utf8')); } catch (_) { /* 下面统一报错 */ }
+  if (!pmCliMeta || pmCliMeta.appVersion !== catalog.appVersion) {
+    throw new Error('Bundled PM CLI version does not match the release');
   }
   const { listPackage } = require('@electron/asar');
   const appArchive = path.join(resources, 'app.asar');
@@ -149,6 +170,31 @@ function writeComponentPayload(root, workspace, catalog, id) {
     if (sha256(target) !== catalog.components[id].files[name]) throw new Error('Extension file changed during build: ' + name);
   }
   return payload;
+}
+
+// 把 project-team-pm 的 CLI payload 落到 workspace/pm-cli：这是基础包 extraResources 的打包来源。
+// 源缺关键文件就构建失败（不静默跳过），否则打出的包 PM 不可用。
+function writePmCliPayload(root, workspace, appVersion) {
+  const source = pmSourceDir(root);
+  for (const name of PM_CLI_REQUIRED) {
+    const file = path.join(source, name);
+    let ok = false;
+    try { ok = fs.lstatSync(file).isFile(); } catch (_) { ok = false; }
+    if (!ok) throw new Error('project-team-pm CLI source missing ' + name + ' (set TEAM_PM_SRC to its checkout): ' + file);
+  }
+  const pkgFile = path.join(source, 'package.json');
+  let version = '';
+  try { version = String(JSON.parse(fs.readFileSync(pkgFile, 'utf8')).version || ''); } catch (_) { /* 下面统一报错 */ }
+  if (!version) throw new Error('project-team-pm package.json missing or has no version: ' + pkgFile);
+  const target = path.join(workspace, 'pm-cli');
+  fs.rmSync(target, { recursive: true, force: true });
+  fs.mkdirSync(target, { recursive: true });
+  for (const name of PM_CLI_DIRS) {
+    fs.cpSync(path.join(source, name), path.join(target, name), { recursive: true });
+  }
+  fs.copyFileSync(pkgFile, path.join(target, 'package.json'));
+  writeJson(path.join(target, 'pm-cli.json'), { schema: 1, appVersion, source: 'project-team-pm', version });
+  return version;
 }
 
 function writeExtension(root, workspace, output, catalog, id) {
@@ -213,6 +259,7 @@ function stageRelease(root, pkg, componentFiles, { directoryOnly = false } = {})
     writeJson(catalogFile, catalog);
     // 内置扩展的 payload 必须在 electron-builder 打包前就位，extraResources 才能把它们带进基础包。
     for (const id of COMPONENT_IDS) writeComponentPayload(root, workspace, catalog, id);
+    writePmCliPayload(root, workspace, catalog.appVersion);
     writeJson(configPath, installerConfig(pkg, catalog, catalogFile, workspace));
     execFileSync(process.execPath, [require.resolve('electron-builder/out/cli/cli.js'), '--config', configPath,
       '--win', directoryOnly ? '--dir' : 'nsis'], { cwd: root, stdio: 'inherit', windowsHide: true });
@@ -261,4 +308,4 @@ function stageRelease(root, pkg, componentFiles, { directoryOnly = false } = {})
   }
 }
 
-module.exports = { componentCatalog, extensionOnlyFiles, installationName, installerConfig, promoteEditions, stageRelease, sha256, KOFFI_NATIVE, verifyKoffiNative };
+module.exports = { componentCatalog, extensionOnlyFiles, installationName, installerConfig, promoteEditions, stageRelease, sha256, KOFFI_NATIVE, verifyKoffiNative, PM_CLI_DIRS, PM_CLI_REQUIRED, pmSourceDir, writePmCliPayload };

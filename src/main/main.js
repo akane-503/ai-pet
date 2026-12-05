@@ -114,6 +114,15 @@ const state = new JsonStore(path.join(userData, 'state.json'), defaultState);
 config.load(); state.load();
 // 配置已加载：启动时就把设置里的 PM CLI 路径交给 project-status，
 // 之后每一次组建状态判断（含首次 refreshComponentStatus）都用它。
+// 没有配置路径、也没有全局/环境变量 CLI 时，用安装包内置的 PM 命令行（装完即用，离线可用）。
+if (!projectStatus.pmCliAvailable() || !projectStatus.cliPath()) {
+  const bundled = components.installBundledPm({ resources: process.resourcesPath, userData });
+  if (bundled) {
+    config.data.pmCliPath = config.data.pmCliPath || bundled.cli;
+    config.save();
+    log('pm cli', 'bundled', bundled.version);
+  }
+}
 projectStatus.setCliPath(config.data.pmCliPath);
 // 首启向导取代了安装器里的功能勾选：老配置按已有标记视为已完成，新安装才跑向导
 try {
@@ -4135,6 +4144,13 @@ app.whenReady().then(() => {
   } catch (_) { /* 部署失败不能挡住应用启动 */ }
   syncQuotaRoutes();
   pruneDisabledNotifications();
+  // 首启且 PM CLI 可用（内置部署或本机已有全局/环境路径）时启用 PM；升级安装不改开关。
+  // 包一层 try/catch：源码切片测试里没有 projectStatus，这里不能因缺桩而抛。
+  try {
+    if (firstRun && projectStatus.pmCliAvailable()) {
+      if (config.data.components.pm !== true) { config.data.components.pm = true; config.save(); }
+    }
+  } catch (_) { /* 配置还没成形就不启用 */ }
   refreshComponentStatus();
   createTray();
   createPetWindow();
