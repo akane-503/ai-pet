@@ -579,3 +579,64 @@ test('T-091: no infinite animation, persistent timer, backdrop-filter or will-ch
   }
   assert.doesNotMatch(bubbleSource, /setInterval\(/, 'pet-bubble.js must not add a persistent timer');
 });
+
+// ---------------------------------------------------------------- T-114
+// 台词按「宿主 id → 宿主 look」回退 + 五个 portraitOnly 角色的内置梗（只追加，上面任何断言未改动）
+
+function loadQuips() {
+  const start = petSource.indexOf('  const QUIPS = {');
+  const end = petSource.indexOf('  const PEAK_TEXT');
+  assert.ok(start > 0 && end > start, 'QUIPS block missing');
+  const ctx = vm.createContext({});
+  vm.runInContext(petSource.slice(start, end) + '\nglobalThis.QUIPS = QUIPS;', ctx);
+  return ctx.QUIPS;
+}
+
+function loadQuipPool() {
+  const start = petSource.indexOf('  function quipPool(');
+  const end = petSource.indexOf('  function randomLines(');
+  assert.ok(start > 0 && end > start, 'quipPool helper missing');
+  const ctx = vm.createContext({});
+  vm.runInContext(petSource.slice(start, end) + '\nglobalThis.quipPool = quipPool;', ctx);
+  return ctx.quipPool;
+}
+
+test('T-114: the five portraitOnly characters each have their own built-in quips', () => {
+  const QUIPS = loadQuips();
+  for (const id of ['minimax', 'mimo', 'hy', 'llama', 'mistral']) {
+    const lines = QUIPS[id];
+    assert.ok(Array.isArray(lines) && lines.length >= 5, `${id} must have at least 5 quips`);
+    assert.equal(new Set(lines).size, lines.length, `${id} quips must not repeat`);
+    for (const line of lines) {
+      assert.equal(typeof line, 'string', `${id} quip must be a string`);
+      assert.ok(line.length >= 4 && line.length <= 40, `${id} quip length out of range: ${line.length}「${line}」`);
+      assert.doesNotMatch(line, /["'“”]/, `${id} quip must not carry quotes`);
+    }
+  }
+});
+
+test('T-114: quipPool falls back to the host look when the host has no own lines', () => {
+  const quipPool = loadQuipPool();
+  const data = { characters: [{ id: 'minimax-code', name: 'MiniMax Code', look: 'minimax' }], quips: {} };
+  const quips = { minimax: ['海螺本螺，视频出圈'] };
+  assert.deepEqual(plain(quipPool(data, 'minimax-code', quips)), ['海螺本螺，视频出圈'],
+    'a dynamic tool with no own lines must borrow its look role quips');
+});
+
+test('T-114: quipPool prefers the host own lines over the look, and dedups overlaps', () => {
+  const quipPool = loadQuipPool();
+  // 宿主自己有内置与生成：用宿主自己的，不掺 look 的。
+  const own = quipPool(
+    { characters: [{ id: 'tool', look: 'minimax' }], quips: { tool: ['我自己的生成'], minimax: ['look 生成'] } },
+    'tool',
+    { tool: ['我自己的内置'], minimax: ['look 内置'] },
+  );
+  assert.deepEqual(plain(own), ['我自己的内置', '我自己的生成'], 'host own lines must win over look lines');
+  // 宿主没有内置、生成与 look 内置重复时，去重后只保留一次。
+  const dedup = quipPool(
+    { characters: [{ id: 'tool', look: 'minimax' }], quips: { tool: ['重复句', 'gen独有'] } },
+    'tool',
+    { minimax: ['重复句', 'look独有'] },
+  );
+  assert.deepEqual(plain(dedup), ['重复句', 'look独有', 'gen独有'], 'host/look overlap must be deduped');
+});
