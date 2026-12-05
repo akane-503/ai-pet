@@ -4093,6 +4093,10 @@ app.whenReady().then(() => {
   createPetWindow();
   syncCharRail();
   updateComponentServices({ refresh: false });
+  // 设置页在自动导入完成前就打开了，旧三步引导会依据此时读到的配置把整页盖住、挡住导入结果；
+  // 所以先把「已看过引导」落盘。只置 setupGuideSeen，setupWizardDone 仍由 autoImportOnFirstRun 负责；
+  // 引导随时可从「设置 → 常规 → 新手引导」重开。
+  if (firstRun) { config.data.setupGuideSeen = true; config.save(); }
   // 设置页还没有 import tab，会按现有规则回落到 providers；首次启动先把落点定在新的导入页。
   if (firstRun) openSettings('import');
   checkActivity();
