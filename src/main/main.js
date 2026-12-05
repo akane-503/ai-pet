@@ -3918,7 +3918,8 @@ function updateComponentServices({ refresh = true } = {}) {
 
 // 首次启动自动导入：把本机已有的凭据与已装工具一次写进配置，替代原来手点的首启引导。
 // 只在首次启动调用；已有安装升级后不扫描、不写盘，也不会启用用户停用过的账号。
-function autoImportOnFirstRun() {
+function autoImportOnFirstRun(enabled) {
+  if (!enabled) return false;
   const opts = importPlanOptions();
   const plan = importers.buildPlan(config.data, opts);
   const ids = plan.filter((item) => item.state === 'importable').map((item) => item.id);
@@ -3930,6 +3931,7 @@ function autoImportOnFirstRun() {
   importSummaryCache = null;
   updateTrayMenu();
   pushData();
+  return true;
 }
 
 // ---------- 生命周期 ----------
@@ -3954,7 +3956,7 @@ app.whenReady().then(() => {
   // 首次：只把本机装了的预设 agent 加进来
   launcher.discover([...agents(), ...AGENT_PRESETS]).then(() => {
     // 自动导入必须在探测之后（要拿工具预设的安装结果）、在老配置补预设之前（避免同一条加两遍）。
-    if (firstRun) autoImportOnFirstRun();
+    autoImportOnFirstRun(firstRun);
     if (config.data.agents) {
       // 老配置补新预设：目录存在的 dir 型 agent（如 Pi）缺失就整条补进来；
       // 已有条目缺后续版本新增的模型字段（modelFile/modelPath/modelCatalog）也按 preset 合并，不动用户改过的部分

@@ -6962,3 +6962,246 @@ test('T-100 PM 不可用时 openAgentMap / openModuleTree 转到设置页扩展�
   vm.runInContext('openModuleTree()', ctx);
   assert.deepEqual(calls, ['components', 'components'], '两个入口都落到设置页扩展组件 tab，而不是静默返回');
 });
+
+/* ---------- T-101 首次启动自动导入 ---------- */
+// vm 里创建的对象/数组和宿主 realm 原型不同，跨 realm 深比较先转成纯数据。
+const t101Plain = (value) => JSON.parse(JSON.stringify(value));
+// importers.js 在模块加载时读 USERPROFILE：用 vm 把 process.env.USERPROFILE 指向临时假用户目录，
+// 并把会读真实用户目录的依赖换成桩，保证测试不碰真实凭据。
+function t101ImportersFixture(t, overrides = {}) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-t101-unit-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const codexDir = path.join(home, '.codex');
+  const claudeDir = path.join(home, '.claude');
+  fs.mkdirSync(path.join(codexDir, 'big-fish-pet'), { recursive: true });
+  fs.mkdirSync(claudeDir, { recursive: true });
+  const keys = {
+    deepseek: 'sk-unit-deepseek-0000000000000000',
+    relay: 'sk-unit-relay-000000000000000',
+    relayUrl: 'https://relay.unit.invalid',
+  };
+  fs.writeFileSync(path.join(codexDir, 'big-fish-pet', 'deepseek-credentials.json'), JSON.stringify({ apiKey: keys.deepseek }));
+  fs.writeFileSync(path.join(codexDir, 'auth.json'), '{}');
+  fs.writeFileSync(path.join(claudeDir, 'settings.json'), JSON.stringify({ env: { ANTHROPIC_BASE_URL: keys.relayUrl, ANTHROPIC_AUTH_TOKEN: keys.relay } }));
+  const codexAuth = path.join(codexDir, 'auth.json');
+  const baseProviders = [
+    { id: 'deepseek', type: 'deepseek', name: 'DeepSeek', enabled: false, apiKey: '', lowBalance: 5, character: 'deepseek' },
+    { id: 'codex', type: 'codex', name: 'Codex / ChatGPT', enabled: false, authPath: codexAuth, codexHome: codexDir, warnPercent: 90, character: 'codex' },
+    { id: 'claude-oauth', type: 'claude-oauth', name: 'Claude 订阅', enabled: false, credentialsPath: path.join(claudeDir, '.credentials.json'), warnPercent: 90, character: 'claude' },
+    { id: 'gemini', type: 'gemini', name: 'Gemini CLI', enabled: false, baseUrl: '', apiKey: '', auth: 'auto', credentialsPath: path.join(home, '.gemini', 'oauth_creds.json'), character: 'gemini' },
+    { id: 'cursor', type: 'cursor', name: 'Cursor', enabled: false, character: 'grok' },
+    { id: 'kimi', type: 'kimi', name: 'Kimi', enabled: false, agentDir: '', character: 'kimi' },
+    { id: 'kimi-api', type: 'moonshot', name: 'Kimi API', enabled: false, baseUrl: 'https://api.moonshot.cn', apiKey: '', lowBalance: 5, character: 'kimi' },
+    { id: 'minimax-plan', type: 'minimax', name: 'MiniMax M Plan', enabled: false, auth: 'plan', baseUrl: 'https://www.minimax.cn', character: 'minimax' },
+    { id: 'zhipu', type: 'zhipu', name: '智谱 GLM', enabled: false, baseUrl: 'https://api.z.ai', apiKey: '', character: 'zcode' },
+  ];
+  const providers = baseProviders.map((p) => ({ ...p, ...((overrides.providers || {})[p.id] || {}) }));
+  const configMock = {
+    AGENT_PRESETS: overrides.presets || [],
+    // 出厂模板保持未改过的形状：覆盖只作用于「当前配置」。
+    defaultConfig: () => ({ providers: baseProviders.map((p) => ({ ...p })) }),
+  };
+  const file = path.resolve(__dirname, '../src/main/importers.js');
+  const native = createRequire(file);
+  const mod = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
+    module: mod, exports: mod.exports, __dirname: path.dirname(file), __filename: file,
+    require: (id) => {
+      if (id === './config') return configMock;
+      if (id === './activity') return { detectClaudeDirs: () => overrides.claudeDirs || [] };
+      if (id === './providers/gemini') return { readEnvFile: () => ({}) };
+      if (id === './providers/moonshot') return { detectFromZcode: () => null };
+      if (id === './providers/minimax') return { detectFromZcode: () => overrides.minimax || [] };
+      return native(id);
+    },
+    process: { env: { USERPROFILE: home, APPDATA: '' }, platform: process.platform },
+    Buffer, console, setTimeout, clearTimeout,
+  }, { filename: file });
+  return { home, keys, providers, importers: mod.exports };
+}
+
+test('T-101 buildPlan 标出 imported/off/importable，计划项不含 Key，删过的账号不复活', (t) => {
+  const fx = t101ImportersFixture(t, { providers: {
+    deepseek: { enabled: true, apiKey: 'sk-unit-deepseek-0000000000000000' },
+    // 同一读取路径（authPath）但字段被改过：不是出厂模板，视为用户停用。
+    codex: { codexHome: 'C:/modified/codex-home' },
+  } });
+  const cfg = { providers: fx.providers.map((p) => ({ ...p })), providersSeen: fx.providers.map((p) => p.id), agents: null };
+  const plan = fx.importers.buildPlan(cfg, { isInstalled: () => false });
+
+  const byType = (type, kind) => plan.find((i) => i.type === type && (!kind || i.kind === kind));
+  assert.equal(byType('deepseek', 'key').state, 'imported', '同 Key 且启用 → imported');
+  assert.equal(byType('codex', 'login').state, 'off', '有账号但被用户停用 → off');
+  const relay = byType('newapi', 'key');
+  assert.equal(relay.state, 'importable', '没有账号用这份凭据 → importable');
+  assert.equal(relay.name, '中转站');
+  for (const item of plan) {
+    assert.deepEqual(Object.keys(item).sort(), ['id', 'kind', 'name', 'note', 'providerId', 'source', 'state', 'type'], '计划项只有元信息字段');
+    assert.doesNotMatch(JSON.stringify(item), /sk-/, '计划项不得带 Key');
+  }
+  assert.equal(new Set(plan.map((i) => i.id)).size, plan.length, '计划项 id 唯一');
+
+  // 删过不复活：id 在 providersSeen、providers 里没有 → DeepSeek 项直接不进计划。
+  const seen = [...cfg.providersSeen];
+  const withoutDeepseek = { providers: cfg.providers.filter((p) => p.id !== 'deepseek'), providersSeen: seen, agents: null };
+  const plan2 = fx.importers.buildPlan(withoutDeepseek, { isInstalled: () => false });
+  assert.equal(plan2.some((i) => i.type === 'deepseek' && i.kind === 'key'), false, '删过的账号不复活');
+});
+
+test('T-101 applyPlan 复用/新建/不覆盖，中转站带地址、GLM 去后缀、MiniMax 补 auth', (t) => {
+  const fx = t101ImportersFixture(t);
+  const scan = {
+    deepseek: [{ key: fx.keys.deepseek, from: 'unit' }],
+    relays: [
+      { type: 'zhipu', baseUrl: 'https://api.z.ai/api/anthropic', apiKey: 'glm-unit-key', from: 'unit' },
+      { type: 'minimax', baseUrl: 'https://api.minimaxi.com', apiKey: 'mm-unit-key', auth: 'api', from: 'unit' },
+    ],
+    codexAuth: false, claudeCreds: [], geminiCreds: false,
+  };
+  const cfg = { providers: fx.providers.map((p) => ({ ...p })), providersSeen: fx.providers.map((p) => p.id), agents: null };
+  const plan = fx.importers.buildPlan(cfg, { scan, isInstalled: () => false });
+  const ids = plan.filter((i) => i.state === 'importable').map((i) => i.id);
+  const result = fx.importers.applyPlan(ids, { scan, config: cfg, overwrite: false, isInstalled: () => false });
+
+  const deepseek = cfg.providers.find((p) => p.type === 'deepseek');
+  assert.equal(deepseek.enabled, true, '复用默认 DeepSeek 槽位并启用');
+  assert.equal(deepseek.apiKey, fx.keys.deepseek, '填入假 Key');
+  assert.ok(result.updated.includes('deepseek'), '复用已有账号记 updated');
+
+  const zhipu = cfg.providers.find((p) => p.type === 'zhipu' && p.apiKey === 'glm-unit-key');
+  assert.ok(zhipu, 'GLM 新建账号');
+  assert.equal(zhipu.baseUrl, 'https://api.z.ai', 'GLM 地址去掉 /api 后缀');
+  assert.equal(zhipu.enabled, true);
+  assert.equal(zhipu.lowBalance, 1, '新账号默认 lowBalance 1');
+  assert.equal(zhipu.warnPercent, 90);
+
+  const minimax = cfg.providers.find((p) => p.type === 'minimax' && p.apiKey === 'mm-unit-key');
+  assert.ok(minimax, 'MiniMax 新建账号');
+  assert.equal(minimax.auth, 'api', '按量 API 补 auth=api');
+  assert.equal(minimax.lowBalance, 5, '按量时 lowBalance 用 5');
+  assert.ok(/^minimax-[0-9a-z]+/.test(minimax.id), '新 id 形如 minimax-<36 进制时间戳>');
+
+  // 不覆盖：账号已有别的 Key 时 overwrite:false 跳过。
+  const cfg2 = { providers: fx.providers.map((p) => ({ ...p, apiKey: p.type === 'deepseek' ? 'sk-other-key' : p.apiKey })), providersSeen: fx.providers.map((p) => p.id), agents: null };
+  const plan2 = fx.importers.buildPlan(cfg2, { isInstalled: () => false });
+  const deepseekId = plan2.find((i) => i.type === 'deepseek').id;
+  const skipped = fx.importers.applyPlan([deepseekId], { config: cfg2, overwrite: false, isInstalled: () => false });
+  assert.deepEqual(t101Plain(skipped), { added: [], updated: [] }, '不覆盖已有别的 Key');
+  assert.equal(cfg2.providers.find((p) => p.type === 'deepseek').apiKey, 'sk-other-key', '原 Key 保持不变');
+  const replaced = fx.importers.applyPlan([deepseekId], { config: cfg2, overwrite: true, isInstalled: () => false });
+  assert.ok(replaced.updated.includes('deepseek'), 'overwrite:true 才允许替换');
+  assert.equal(cfg2.providers.find((p) => p.type === 'deepseek').apiKey, fx.keys.deepseek);
+});
+
+test('T-101 applyPlan 登录类：出厂模板启用、用户停用不动；工具预设加入 agents', (t) => {
+  const fx = t101ImportersFixture(t, { presets: [{ id: 'pi', name: 'Pi' }] });
+  const cfg = { providers: fx.providers.map((p) => ({ ...p })), providersSeen: fx.providers.map((p) => p.id), agents: null };
+  const isInstalled = (preset) => preset.id === 'pi';
+  const plan = fx.importers.buildPlan(cfg, { isInstalled });
+  const codex = plan.find((i) => i.kind === 'login' && i.type === 'codex');
+  assert.equal(codex.state, 'importable', '出厂模板（同路径、字段未改）可导入');
+  const result = fx.importers.applyPlan(plan.filter((i) => i.state === 'importable').map((i) => i.id), { config: cfg, overwrite: false, isInstalled });
+  assert.equal(cfg.providers.find((p) => p.type === 'codex').enabled, true, '启用原 codex 账号');
+  assert.equal(cfg.providers.filter((p) => p.type === 'codex').length, 1, '不重复创建 codex 账号');
+  assert.ok(result.updated.includes('codex'));
+  assert.deepEqual(t101Plain(cfg.agents), [{ id: 'pi', name: 'Pi' }], '已装工具预设加入 agents');
+  assert.ok(result.added.includes('pi'));
+
+  const fx2 = t101ImportersFixture(t, { providers: { codex: { codexHome: 'C:/user-changed' } } });
+  const cfg2 = { providers: fx2.providers.map((p) => ({ ...p })), providersSeen: fx2.providers.map((p) => p.id), agents: [] };
+  const offPlan = fx2.importers.buildPlan(cfg2, { isInstalled: () => false });
+  const offCodex = offPlan.find((i) => i.kind === 'login' && i.type === 'codex');
+  assert.equal(offCodex.state, 'off');
+  const offResult = fx2.importers.applyPlan([offCodex.id], { config: cfg2, overwrite: false, isInstalled: () => false });
+  assert.deepEqual(t101Plain(offResult), { added: [], updated: [] }, '登录类被停用时不偷偷启用');
+  assert.equal(cfg2.providers.find((p) => p.type === 'codex').enabled, false);
+});
+
+test('T-101 首次启动自动导入写标志，非首次启动不扫描不写配置', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const start = source.indexOf('function autoImportOnFirstRun(');
+  const end = source.indexOf('// ---------- 生命周期 ----------', start);
+  assert.ok(start >= 0 && end > start, 'autoImportOnFirstRun 函数存在');
+  const saves = [], trays = [], pushes = [], plans = [], applies = [];
+  const config = { data: { setupWizardDone: false }, save: () => saves.push(1) };
+  const ctx = vm.createContext({
+    config,
+    importers: {
+      buildPlan: (data, opts) => { plans.push(opts); return [{ id: 'a', state: 'importable' }, { id: 'b', state: 'imported' }]; },
+      applyPlan: (ids, opts) => { applies.push({ ids, opts }); return { added: ['x'], updated: ['y'] }; },
+    },
+    importPlanOptions: () => ({ isInstalled: () => true }),
+    updateTrayMenu: () => trays.push(1),
+    pushData: () => pushes.push(1),
+    importSummaryCache: 'stale',
+  });
+  vm.runInContext(source.slice(start, end), ctx);
+  assert.equal(vm.runInContext('autoImportOnFirstRun(false)', ctx), false, '非首次启动直接返回');
+  assert.deepEqual(plans, [], '非首次启动不扫描');
+  assert.equal(saves.length, 0, '非首次启动不写盘');
+  assert.equal(config.data.setupWizardDone, false, '非首次启动不改标志');
+
+  assert.equal(vm.runInContext('autoImportOnFirstRun(true)', ctx), true);
+  assert.deepEqual(t101Plain(applies[0].ids), ['a'], '只导入 importable 项');
+  assert.equal(applies[0].opts.overwrite, false, '首次启动不覆盖已有 Key');
+  assert.deepEqual(t101Plain(config.data.autoImport.added), ['x']);
+  assert.deepEqual(t101Plain(config.data.autoImport.updated), ['y']);
+  assert.equal(config.data.setupWizardDone, true);
+  assert.equal(config.data.setupGuideSeen, true);
+  assert.equal(saves.length, 1, '写一次盘');
+  assert.equal(trays.length, 1);
+  assert.equal(pushes.length, 1);
+  assert.equal(ctx.importSummaryCache, null, '摘要缓存失效');
+
+  const whenStart = source.indexOf('app.whenReady()');
+  assert.ok(source.indexOf("if (firstRun) openSettings('import')", whenStart) >= 0, '首次启动落在导入 tab');
+  const call = source.indexOf('autoImportOnFirstRun(firstRun)', whenStart);
+  const seed = source.indexOf('if (config.data.agents)', whenStart);
+  assert.ok(call >= 0 && seed > call, '自动导入在探测回调里、老配置补预设之前');
+});
+
+test('T-101 import:summary / import:run 只接受设置窗口的 sender', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const start = source.indexOf('// 导入计划与摘要：');
+  const end = source.indexOf("ipcMain.handle('meta'", start);
+  assert.ok(start >= 0 && end > start, '导入 IPC 段存在');
+  const handlers = {};
+  const saves = [], pushes = [], applies = [];
+  const summaryCalls = [];
+  const settingsWeb = { id: 'settings' };
+  const ctx = vm.createContext({
+    ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; } },
+    settingsWin: { isDestroyed: () => false, webContents: settingsWeb },
+    launcher: { discover: async () => [] },
+    AGENT_PRESETS: [],
+    config: { data: { providers: [], autoImport: { at: 1, added: [], updated: [] } }, save: () => saves.push(1) },
+    pushData: () => pushes.push(1),
+    importers: {
+      summary: (data) => { summaryCalls.push(1); return { at: 7, autoImport: data.autoImport, accounts: [], tools: [] }; },
+      applyPlan: (ids, opts) => { applies.push({ ids, opts }); return { added: ['gemini'], updated: [] }; },
+    },
+  });
+  vm.runInContext(source.slice(start, end), ctx);
+  assert.ok(handlers['import:summary'] && handlers['import:run'], '两个 handler 都注册了');
+
+  const other = { sender: { id: 'other' } };
+  await assert.rejects(() => handlers['import:summary'](other), /仅设置窗口/, 'summary 拒绝非设置窗口');
+  await assert.rejects(() => handlers['import:run'](other, { ids: ['a'] }), /仅设置窗口/, 'run 拒绝非设置窗口');
+  ctx.settingsWin = null;
+  await assert.rejects(() => handlers['import:summary']({ sender: settingsWeb }), /仅设置窗口/, '窗口已销毁也拒绝');
+
+  ctx.settingsWin = { isDestroyed: () => false, webContents: settingsWeb };
+  const summary = await handlers['import:summary']({ sender: settingsWeb });
+  assert.equal(summary.at, 7);
+  assert.deepEqual(t101Plain(summary.tools), []);
+  await handlers['import:summary']({ sender: settingsWeb });
+  assert.equal(summaryCalls.length, 1, '会话内命中缓存，不再重算');
+
+  const run = await handlers['import:run']({ sender: settingsWeb }, { ids: ['a', 7, null] });
+  assert.deepEqual(t101Plain(applies[0].ids), ['a'], '只接受字符串 id');
+  assert.equal(applies[0].opts.overwrite, true, '用户点击导入直接覆盖生效');
+  assert.equal(saves.length, 1, 'import:run 写盘');
+  assert.equal(pushes.length, 1, 'import:run 推送数据');
+  assert.deepEqual(t101Plain(run.added), ['gemini']);
+  assert.equal(summaryCalls.length, 2, '导入后摘要失效并重算');
+});
