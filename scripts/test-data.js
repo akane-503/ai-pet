@@ -7351,4 +7351,99 @@ test('T-103 codexHome() 用 USERPROFILE，没有时才回落', () => {
   assert.equal(run({}, 'D:\\fallback'), path.join('D:\\fallback', '.codex'), '没有环境变量时回落到 app.getPath(home)');
 });
 
+/* ---------- T-104 一键导入两缺陷：摘要缓存与设置页旧快照 ---------- */
+test('T-104 import:summary 支持 force 跳过会话缓存并刷新缓存', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const start = source.indexOf('// 导入计划与摘要：');
+  const end = source.indexOf("ipcMain.handle('meta'", start);
+  assert.ok(start >= 0 && end > start, '导入 IPC 段存在');
+  const handlers = {};
+  const settingsWeb = { id: 'settings' };
+  let scans = 0;
+  const ctx = vm.createContext({
+    ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; } },
+    settingsWin: { isDestroyed: () => false, webContents: settingsWeb },
+    launcher: { discover: async () => [] },
+    AGENT_PRESETS: [],
+    config: { data: { providers: [], autoImport: null }, save: () => {} },
+    pushData: () => {},
+    importers: { summary: () => ({ at: ++scans, accounts: [], tools: [] }) },
+  });
+  vm.runInContext(source.slice(start, end), ctx);
+
+  const call = (payload) => handlers['import:summary']({ sender: settingsWeb }, payload);
+  assert.equal((await call()).at, 1, '首次读取扫描一次');
+  assert.equal((await call()).at, 1, '不带参数命中会话缓存');
+  assert.equal(scans, 1, '缓存命中时不重复扫描');
+  assert.equal((await call({ force: true })).at, 2, 'force:true 重新扫描');
+  assert.equal(scans, 2, 'force 时确实重扫了一次');
+  assert.equal((await call()).at, 2, 'force 的新结果写回缓存');
+  assert.equal(scans, 2, '强制刷新后的下一次读取回到缓存');
+  assert.equal((await call({ force: 'yes' })).at, 2, '只有 force === true 才跳过缓存');
+  assert.equal(scans, 2);
+});
+
+test('T-104 autoImportOnFirstRun 写盘后向设置页发 config:changed', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const start = source.indexOf('function autoImportOnFirstRun(');
+  const end = source.indexOf('// ---------- 生命周期 ----------', start);
+  assert.ok(start >= 0 && end > start, 'autoImportOnFirstRun 函数存在');
+  const body = source.slice(start, end);
+  const send = body.indexOf(".webContents.send('config:changed')");
+  assert.ok(send >= 0, '函数体内发出 config:changed');
+  const guard = body.indexOf('settingsWin && !settingsWin.isDestroyed()');
+  assert.ok(guard >= 0 && guard < send, '发送前先判 settingsWin 存在且未销毁');
+  const save = body.indexOf('config.save()');
+  assert.ok(save >= 0 && save < send, '写完盘才通知渲染层');
+
+  // 功能性核对：活的窗口收到一次事件，已销毁的窗口不再发。
+  const sent = [];
+  const run = (win) => {
+    const ctx = vm.createContext({
+      settingsWin: win,
+      config: { data: { setupWizardDone: false }, save: () => {} },
+      importers: {
+        buildPlan: () => [{ id: 'a', state: 'importable' }],
+        applyPlan: () => ({ added: ['a'], updated: [] }),
+      },
+      importPlanOptions: () => ({ isInstalled: () => true }),
+      updateTrayMenu: () => {},
+      pushData: () => {},
+      importSummaryCache: null,
+    });
+    vm.runInContext(body, ctx);
+    vm.runInContext('autoImportOnFirstRun(true)', ctx);
+  };
+  run({ isDestroyed: () => false, webContents: { send: (ch) => sent.push(ch) } });
+  assert.deepEqual(sent, ['config:changed'], '设置窗口存在时收到一次 config:changed');
+  run({ isDestroyed: () => true, webContents: { send: (ch) => sent.push(ch) } });
+  assert.deepEqual(sent, ['config:changed'], '窗口已销毁时不再发送');
+});
+
+test('T-104 设置页重新扫描强制刷新，并订阅 config:changed 重读配置', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/settings.js'), 'utf8');
+
+  const loadStart = source.indexOf('async function loadImportSummary(');
+  const loadEnd = source.indexOf('function accountName(', loadStart);
+  assert.ok(loadStart >= 0 && loadEnd > loadStart, 'loadImportSummary 存在');
+  const load = source.slice(loadStart, loadEnd);
+  assert.match(load, /window\.pet\.invoke\('import:summary', \{ force: true \}\)/, 'loadImportSummary 的强制分支传 force:true');
+  assert.match(load, /: await window\.pet\.invoke\('import:summary'\)/, '默认分支不带参数，仍走会话缓存');
+
+  const rescanStart = source.indexOf('async function rescanImport(');
+  const rescanEnd = source.indexOf("$('#import-accounts')", rescanStart);
+  assert.ok(rescanStart >= 0 && rescanEnd > rescanStart, 'rescanImport 存在');
+  assert.match(source.slice(rescanStart, rescanEnd), /loadImportSummary\(true\)/, '重新扫描走强制刷新');
+
+  const subStart = source.indexOf("window.pet.on('config:changed'");
+  assert.ok(subStart >= 0, '存在 config:changed 订阅');
+  const nextOn = source.indexOf('window.pet.on(', subStart + 10);
+  const sub = source.slice(subStart, nextOn > subStart ? nextOn : subStart + 900);
+  assert.match(sub, /if \(!cfg \|\| dirty\) return;/, '干净才处理，脏时不动 cfg');
+  assert.match(sub, /config:get/, '重读配置');
+  assert.match(sub, /baseline = clone\(cfg\)/, 'baseline 一起换新');
+  assert.match(sub, /renderProviders\(\)/, '重渲染账号列表');
+});
+
+
 
