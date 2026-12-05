@@ -65,6 +65,7 @@
     sub.hidden = !sub.hidden;
     const chev = btn.querySelector('.chevron');
     if (chev) chev.textContent = sub.hidden ? '▸' : '▾';
+    reportSize(); // 展开/收起后高度变化，重新回报真实尺寸让主进程重排窗口
   }
 
   function runId(id) { window.petMenu.run(id); }

@@ -3407,14 +3407,15 @@ let preparedPetMenu = null; // { groups, clicks, at }
 let petMenuWin = null;
 let petMenuClicks = null; // id -> click 动作表（每次打开重建）
 let petMenuLoaded = false; // 渲染端已 load（did-finish-load）
-let petMenuPending = null; // { groups, anchor } 等渲染端就绪后定位
+let petMenuAnchor = null; // 屏幕坐标锚点 { x: 右缘, left: 左缘, y: 1/4 高度 }
+let petMenuGroups = null; // 待渲染端就绪后发送的模型分组
 let petMenuBlurTimer = null; // 关闭宽限 120ms
 let petMenuFallbackTimer = null; // 渲染端 800ms 未就绪回落原生菜单
 
 function destroyPetMenu() {
   if (petMenuBlurTimer) { clearTimeout(petMenuBlurTimer); petMenuBlurTimer = null; }
   if (petMenuFallbackTimer) { clearTimeout(petMenuFallbackTimer); petMenuFallbackTimer = null; }
-  petMenuClicks = null; petMenuPending = null;
+  petMenuClicks = null; petMenuAnchor = null; petMenuGroups = null;
   const win = petMenuWin; petMenuWin = null; petMenuLoaded = false;
   if (win && !win.isDestroyed()) win.destroy();
 }
@@ -3450,11 +3451,11 @@ function ensurePetMenuWindow() {
     if (petMenuBlurTimer) clearTimeout(petMenuBlurTimer);
     petMenuBlurTimer = setTimeout(() => { if (petMenuWin === win && !win.isDestroyed()) destroyPetMenu(); }, 120);
   });
-  win.on('closed', () => { petMenuWin = null; petMenuLoaded = false; petMenuClicks = null; petMenuPending = null; });
+  win.on('closed', () => { petMenuWin = null; petMenuLoaded = false; petMenuClicks = null; petMenuAnchor = null; petMenuGroups = null; });
   win.loadFile(path.join(ROOT, 'src', 'renderer', 'petmenu.html'));
   win.webContents.on('did-finish-load', () => {
     petMenuLoaded = true;
-    if (petMenuPending && petMenuWin === win) win.webContents.send('petmenu:model', { groups: petMenuPending.groups });
+    if (petMenuGroups && petMenuWin === win) { win.webContents.send('petmenu:model', { groups: petMenuGroups }); petMenuGroups = null; }
   });
   petMenuWin = win;
   return win;
@@ -3474,33 +3475,29 @@ ipcMain.on('context-menu', (_e, pt) => {
   try { win = ensurePetMenuWindow(); } catch (_) { win = null; }
   if (!win || win.isDestroyed()) { fallbackPetMenuPopup(pt); return; }
   petMenuClicks = prepared.clicks;
-  petMenuPending = {
-    groups: prepared.groups,
-    anchor: { x: pt && Number.isFinite(pt.x) ? pt.x : 0, left: pt && Number.isFinite(pt.left) ? pt.left : 0, y: pt && Number.isFinite(pt.y) ? pt.y : 0 },
+  const b0 = petWin.getBounds();
+  petMenuAnchor = {
+    x: b0.x + (pt && Number.isFinite(pt.x) ? pt.x : 0),
+    left: b0.x + (pt && Number.isFinite(pt.left) ? pt.left : 0),
+    y: b0.y + (pt && Number.isFinite(pt.y) ? pt.y : 0),
   };
   if (petMenuLoaded) win.webContents.send('petmenu:model', { groups: prepared.groups });
+  else petMenuGroups = prepared.groups;
   if (petMenuFallbackTimer) clearTimeout(petMenuFallbackTimer);
   petMenuFallbackTimer = setTimeout(() => {
     if (petMenuWin === win && !win.isDestroyed() && !win.isVisible()) { destroyPetMenu(); fallbackPetMenuPopup(pt); }
   }, 800);
 });
 ipcMain.on('petmenu:resize', (e, size) => {
-  if (!petMenuWin || e.sender !== petMenuWin.webContents || !petMenuPending || !petWin) return;
+  if (!petMenuWin || e.sender !== petMenuWin.webContents || !petWin || !petMenuAnchor) return;
   const width = Math.max(1, Math.round(Number(size && size.width) || 0));
   const height = Math.max(1, Math.round(Number(size && size.height) || 0));
   if (petMenuFallbackTimer) { clearTimeout(petMenuFallbackTimer); petMenuFallbackTimer = null; }
-  const b = petWin.getBounds();
-  const anchor = {
-    x: b.x + (Number.isFinite(petMenuPending.anchor.x) ? petMenuPending.anchor.x : 0),
-    left: b.x + (Number.isFinite(petMenuPending.anchor.left) ? petMenuPending.anchor.left : 0),
-    y: b.y + (Number.isFinite(petMenuPending.anchor.y) ? petMenuPending.anchor.y : 0),
-  };
   const pet = petRect();
-  const place = geometry.petMenuPlace({ anchor, size: { width, height }, workArea: areaFor(displayFor(pet)), pet });
-  petMenuPending = null;
+  const place = geometry.petMenuPlace({ anchor: petMenuAnchor, size: { width, height }, workArea: areaFor(displayFor(pet)), pet });
+  const wasShown = petMenuWin.isVisible();
   petMenuWin.setBounds({ x: place.x, y: place.y, width, height });
-  petMenuWin.show();
-  petMenuWin.focus();
+  if (!wasShown) { petMenuWin.show(); petMenuWin.focus(); }
 });
 ipcMain.on('petmenu:run', (e, id) => {
   if (!petMenuWin || e.sender !== petMenuWin.webContents) return;
