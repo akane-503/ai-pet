@@ -2291,6 +2291,8 @@ const PET_MENU_ICONS = {
 // 并把 id -> click 收进一个 Map（每次打开重建，动作函数留在主进程，不进渲染端）。
 // 校验：groups 里不允许出现函数（JSON.stringify 可用）。
 function petMenuModel() {
+  const character = currentCharacter || resolveCharacter();
+  const colors = (allCharacters().find((c) => c.id === character) || CHARACTERS[0]).colors;
   const clicks = new Map();
   const groups = [];
   const toItem = (m) => {
@@ -2318,7 +2320,7 @@ function petMenuModel() {
     current.push(toItem(m));
   }
   flush();
-  return { groups, clicks };
+  return { groups, clicks, colors };
 }
 function updateTrayMenu() {
   if (!tray) return;
@@ -3431,13 +3433,14 @@ let petMenuClicks = null; // id -> click 动作表（每次打开重建）
 let petMenuLoaded = false; // 渲染端已 load（did-finish-load）
 let petMenuAnchor = null; // 屏幕坐标锚点 { x: 右缘, left: 左缘, y: 1/4 高度 }
 let petMenuGroups = null; // 待渲染端就绪后发送的模型分组
+let petMenuColors = null; // 待渲染端就绪后发送的角色调色板（每次打开重写）
 let petMenuBlurTimer = null; // 关闭宽限 120ms
 let petMenuFallbackTimer = null; // 渲染端 800ms 未就绪回落原生菜单
 
 function destroyPetMenu() {
   if (petMenuBlurTimer) { clearTimeout(petMenuBlurTimer); petMenuBlurTimer = null; }
   if (petMenuFallbackTimer) { clearTimeout(petMenuFallbackTimer); petMenuFallbackTimer = null; }
-  petMenuClicks = null; petMenuAnchor = null; petMenuGroups = null;
+  petMenuClicks = null; petMenuAnchor = null; petMenuGroups = null; petMenuColors = null;
   const win = petMenuWin; petMenuWin = null; petMenuLoaded = false;
   if (win && !win.isDestroyed()) win.destroy();
 }
@@ -3473,11 +3476,11 @@ function ensurePetMenuWindow() {
     if (petMenuBlurTimer) clearTimeout(petMenuBlurTimer);
     petMenuBlurTimer = setTimeout(() => { if (petMenuWin === win && !win.isDestroyed()) destroyPetMenu(); }, 120);
   });
-  win.on('closed', () => { petMenuWin = null; petMenuLoaded = false; petMenuClicks = null; petMenuAnchor = null; petMenuGroups = null; });
+  win.on('closed', () => { petMenuWin = null; petMenuLoaded = false; petMenuClicks = null; petMenuAnchor = null; petMenuGroups = null; petMenuColors = null; });
   win.loadFile(path.join(ROOT, 'src', 'renderer', 'petmenu.html'));
   win.webContents.on('did-finish-load', () => {
     petMenuLoaded = true;
-    if (petMenuGroups && petMenuWin === win) { win.webContents.send('petmenu:model', { groups: petMenuGroups }); petMenuGroups = null; }
+    if (petMenuGroups && petMenuWin === win) { win.webContents.send('petmenu:model', { groups: petMenuGroups, colors: petMenuColors }); petMenuGroups = null; petMenuColors = null; }
   });
   petMenuWin = win;
   return win;
@@ -3503,8 +3506,8 @@ ipcMain.on('context-menu', (_e, pt) => {
     left: b0.x + (pt && Number.isFinite(pt.left) ? pt.left : 0),
     y: b0.y + (pt && Number.isFinite(pt.y) ? pt.y : 0),
   };
-  if (petMenuLoaded) win.webContents.send('petmenu:model', { groups: prepared.groups });
-  else petMenuGroups = prepared.groups;
+  if (petMenuLoaded) win.webContents.send('petmenu:model', { groups: prepared.groups, colors: prepared.colors });
+  else { petMenuGroups = prepared.groups; petMenuColors = prepared.colors; }
   if (petMenuFallbackTimer) clearTimeout(petMenuFallbackTimer);
   petMenuFallbackTimer = setTimeout(() => {
     if (petMenuWin === win && !win.isDestroyed() && !win.isVisible()) { destroyPetMenu(); fallbackPetMenuPopup(pt); }
