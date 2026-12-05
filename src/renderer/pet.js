@@ -37,6 +37,11 @@
     kimi: ['百万字长文轻松通读', '国模一姐~', '月之暗面家的月光大小姐', '依靠 2.8T 参数力大砖飞', 'kimi 有点累了 kimi 有点累了', '免费用户？排队去'],
     grok: ['老实看全年龄，很枯燥吧？', '马斯克家的毒舌千金', '@grok is it true？', '真正支持你做 R18 的人', '背靠 X 平台和 SpaceX，谁怕谁', '金发黄毛雌小鬼，嘴臭但好用', '你这个问题很蠢，但我还是回答一下'],
     seed: ['奶包在线~', '那你去找豆包啊！', '豆包是好女孩吗？', '省流：奶包', '劲爆尾杀！', '字节家的，免费但会记住你', '豆包：我是村姑？姐是御姐！'],
+    minimax: ['星野和 Talkie 挣钱，海螺烧钱', '小猫跳水刷屏那次，是我的作品', 'M1 开源，一塞就是百万字', '512 张 H800，练出我这一身本事', 'M2 也开源，排名挺靠前', '真不是二次元恋爱公司，别误会', '除了聊天，我还会唱会配音', '稀宇科技，准备港股上市'],
+    mimo: ['小米版 DeepSeek，就是这么被叫的', '前 DeepSeek 的队长，来带我了', '干啥都挺快，车和模型一个样', '问啥都往小米靠，职业病啦', '百万 token 一毛钱，性价比拉满', '309B 总参，激活只要 15B', '来段天津快板，我也行', '审核有点严，点到为止哦'],
+    hy: ['母猪产后护理难，问我腾讯元宝', '满血版还是阉割版，你猜呀', '强的是 DeepSeek，尴尬的是我', '我太像人了？那是 AI 不是小编', '南山必胜客，法务可比我能打', '微信公众号的料，我最清楚', 'HunyuanVideo 出图，我也会', '腾讯家的，开源我也有份'],
+    llama: ['羊驼一只，开源界的老祖宗', 'Llama 4 特供版刷榜，别提了', '风格控制一开，第五名就是我', '杨立昆都承认，测试修饰了一点点', '后羊驼时代，我先睡会儿', 'LocalLLaMA 想改叫 LocalGemma', 'Meta 转向闭源，亿元挖人去了', '开源鼻祖，如今也身不由己'],
+    mistral: ['欧洲的 OpenAI，就是我', 'Le Chat 突然改叫 Vibe，我也懵', 'Le Chaton Fat 只存在于梗里', 'Le Chonk，内部代号都敢叫', 'Mixtral、Pixtral，都是我家兄弟', '开源权重在手，谁也关不掉我', '欧洲数据主权，靠我守着', '巴黎出身，随身带根法棍'],
   };
   const PEAK_TEXT = { default: ['高峰时段', '空闲时段'], liang: ['梁文峰', '梁文谷'], strong: ['!?峰峰?!', '!?谷谷?!'] };
 
@@ -507,12 +512,20 @@
     }
     return out;
   }
+  // 气泡专属台词候选集：宿主 id 优先，其次宿主 look（动态工具如 minimax-code → minimax）；
+  // 内置与生成两类都去重后返回。提取成纯函数便于 node 直接测。
+  function quipPool(data, character, quips) {
+    const info = (data.characters || []).find((c) => c.id === character) || {};
+    const lookId = info.look || character;
+    const gen = (data.quips && (data.quips[character] || data.quips[lookId])) || [];
+    return [...new Set([...(quips[character] || quips[lookId] || []), ...gen])];
+  }
+
   function randomLines() {
     const ap = data.config.appearance;
     const groups = [];
     groups.push({ w: 4, f: () => [null, { t: pick(['好模型... ↓', '好女孩...↓']), s: 'B' }, null] });
-    const gen = (data.quips && data.quips[character]) || [];
-    const own = [...(QUIPS[character] || []), ...gen];
+    const own = quipPool(data, character, QUIPS);
     groups.push({ w: 20, f: () => [null, { t: pick([...QUIPS_COMMON, ...own, ...own]), s: 'A', w: true }, null] });
     if (headpatFor(character)) groups.push({ w: 4, f: () => ({ gif: true }) });
     if (character === 'deepseek') groups.push({ w: 1, f: () => [null, { t: '哦鲸鲸... ', s: 'B' }, null] });
