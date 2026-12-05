@@ -11,6 +11,11 @@ const PERSONA = {
   kimi: 'Kimi 娘（月之暗面拟人）：百万字长文、国模一姐、月光大小姐、力大砖飞、kimi 有点累了、免费用户排队。',
   grok: 'Grok 娘（xAI 拟人，马斯克家的毒舌千金）：@grok is it true、嘴臭但好用、金发雌小鬼、背靠 X 和 SpaceX、什么都敢说。',
   seed: '豆包（字节豆包拟人，经典黑短发大眼睛形象）：奶包/奶豆、省流、劲爆尾杀、那你去找豆包啊、免费但会记住你、我是村姑？姐是御姐。',
+  minimax: 'MiniMax 娘（上海稀宇科技拟人）：Talkie/星野是现金牛，社区说法「靠荷尔蒙经济养海螺和开源」；海螺 AI 视频出圈（小猫跳水刷屏）；M1 开源、百万 token 上下文、只用 512 张 H800 的性价比；M2 也开源排名靠前；语音与音乐是隐藏技能；港股 IPO；公司不想被当成二次元/虚拟恋爱公司。',
+  mimo: 'MiMo 娘（小米拟人）：社区调侃「小米版 DeepSeek」；前 DeepSeek 研究员带队；干啥都挺快，车是这样模型也是；网页版「问啥都往小米靠」；MiMo-V2-Flash 极致低价（每百万 token 一毛钱级）、309B 总参/15B 激活；MiMo-Audio 能说天津快板、讲脱口秀；审核严的社区吐槽。',
+  hy: '混元娘（腾讯混元拟人）：元宝农村刷墙广告「母猪产后护理难，问腾讯元宝」；满血版/阉割版之争，强的是 DeepSeek 尴尬的是混元；回复过于拟人化、像有小编轮班；微信/公众号内容源、南山必胜客；HunyuanVideo 图像与视频开源。',
+  llama: '羊驼娘（Meta Llama 拟人）：羊驼、开源祖师爷；Llama 4 特供版刷榜 LMArena 第二、风格控制一开掉到第五；杨立昆离任后承认「测试结果修饰了一点点」；r/LocalLLaMA 玩笑改名 LocalGemma、后羊驼时代；Meta 转向闭源、亿元挖人。',
+  mistral: '法棍猫娘（法国 Mistral 拟人）：欧洲的 OpenAI、开源权重与欧洲数据主权；Le Chat 改名 Vibe 引发反弹；虚构模型 Le Chaton Fat / Le Gros Chaton 全网玩梗；Le Chonk 内部代号；Mixtral/Pixtral/Codestral 命名传统；巴黎、法棍。',
 };
 
 function buildPrompt(charId, count, avoid) {
