@@ -155,6 +155,18 @@ async function runPhase(ctx, phase) {
           } catch (_) { return ''; }
         }, 15000, 250);
         emit(active === 'tab-import', 'step1-settings-import-tab', active || '没有可见 tab（设置页还没渲染）');
+        // 首启直接落在导入页时，旧三步引导（.setup-guide）不能盖在导入结果上：
+        // 主进程在 openSettings('import') 之前已把 setupGuideSeen 落盘，渲染层据此不应自动打开引导。
+        let overlay = null;
+        await waitFor(async () => {
+          try {
+            overlay = await win.webContents.executeJavaScript("(() => { const g = document.querySelector('.setup-guide'); const tab = document.getElementById('tab-import'); return { guide: !!g && g.offsetParent !== null, tab: !!tab && tab.offsetParent !== null }; })()", true);
+          } catch (_) { overlay = null; }
+          return !!overlay && overlay.tab === true; // 等导入 tab 渲染出来再看引导状态
+        }, 15000, 250);
+        emit(!!overlay && overlay.guide === false && overlay.tab === true, 'step1-no-guide-overlay',
+          !overlay ? '读不到设置页引导状态'
+            : (overlay.guide ? '.setup-guide 仍然覆盖导入页' : (overlay.tab ? '无 .setup-guide 覆盖，#tab-import 可见' : '#tab-import 不可见')));
       }
     } else {
       // ---- 第二步：非首次启动不复活删掉的账号、不改其它配置 ----
