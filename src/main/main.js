@@ -2578,29 +2578,51 @@ function placeTransferMenu(height) {
   if(!dialog.win.isVisible()){dialog.shownAt=Date.now();dialog.win.show();dialog.win.focus();}
 }
 // 多模型 harness（pi 等）的可选模型目录：只取 id/name/provider，绝不外带 apiKey 等其他字段。
-function readCatalogFile(file, bag) {
+// 本机没配置凭据的 provider（常见于只有 models-store 缓存的条目）不再列模型；
+// 整份目录都拿不到配置信息时回退全收，避免把下拉清空。
+function readCatalogFile(file, entries) {
   try {
     if (fs.statSync(file).size > 4 * 1024 * 1024) return;
-    const visit = (obj, provider) => {
+    const visit = (obj, key, provider) => {
       if (!obj || typeof obj !== 'object') return;
       if (Array.isArray(obj.models)) {
-        const name = typeof obj.name === 'string' && obj.name ? obj.name : provider;
-        for (const m of obj.models) {
-          if (m && typeof m.id === 'string' && m.id && !bag.has(m.id)) bag.set(m.id, { id: m.id, name: (typeof m.name === 'string' && m.name) || m.id, provider: name });
-        }
+        // provider 身份用「所在映射键 + 自身 id/name」一起认：models.json 和 models-store.json 用哪个字段都能对上
+        const keys = [key, obj.id, obj.name].filter((k) => typeof k === 'string' && k && !/^\d+$/.test(k));
+        const name = typeof obj.name === 'string' && obj.name ? obj.name : (typeof obj.id === 'string' && obj.id ? obj.id : provider);
+        entries.push({ keys, name, models: obj.models, configured: catalogHasCredential(obj) || obj.models.some(catalogHasCredential) });
       }
-      for (const v of Object.values(obj)) if (v && typeof v === 'object') visit(v, typeof obj.id === 'string' ? obj.id : provider);
+      for (const [k, v] of Object.entries(obj)) if (v && typeof v === 'object') visit(v, k, typeof obj.id === 'string' ? obj.id : provider);
     };
-    visit(JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')), '');
+    visit(JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')), '', '');
   } catch (_) { /* 目录文件缺失或损坏就跳过这一份 */ }
+}
+const CATALOG_CREDENTIAL_KEYS = ['apiKey', 'api_key', 'apikey', 'token', 'auth', 'accessToken', 'access_token'];
+function catalogHasCredential(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+  return CATALOG_CREDENTIAL_KEYS.some((k) => typeof obj[k] === 'string' && obj[k].trim());
 }
 function modelCatalogFor(agent) {
   if (!agent || !Array.isArray(agent.modelCatalog) || !agent.modelCatalog.length) return { ok: false, models: [], current: '' };
+  const entries = [];
+  for (const f of agent.modelCatalog) readCatalogFile(f, entries);
+  // 配置优先：有凭据的 provider 记为已配置，缓存文件里的同名条目只做补充。
+  const configured = new Set();
+  for (const entry of entries) if (entry.configured) for (const k of entry.keys) configured.add(k);
   const bag = new Map();
-  for (const f of agent.modelCatalog) readCatalogFile(f, bag);
+  for (const entry of entries) {
+    // 拿不到任何配置信息（configured 为空）或匿名旧式目录时保持旧行为全收，避免下拉为空。
+    if (configured.size && entry.keys.length && !entry.keys.some((k) => configured.has(k))) continue;
+    for (const m of entry.models) {
+      if (m && typeof m.id === 'string' && m.id && !bag.has(m.id)) bag.set(m.id, { id: m.id, name: (typeof m.name === 'string' && m.name) || m.id, provider: entry.name || '' });
+    }
+  }
   const current = agentModel.info(agent.id, agent);
   const models = [...bag.values()];
-  if (current && current.ok && current.model && !bag.has(current.model)) models.unshift({ id: current.model, name: current.label || current.model, provider: '' });
+  if (current && current.ok && current.model) {
+    const at = models.findIndex((m) => m.id === current.model);
+    if (at < 0) models.unshift({ id: current.model, name: current.label || current.model, provider: '' });
+    else if (at > 0) models.unshift(models.splice(at, 1)[0]);
+  }
   return { ok: models.length > 0, models, current: current && current.ok ? current.model : '' };
 }
 // 转接启动模型只允许干净的 id，拼命令行前先过正则，防注入。

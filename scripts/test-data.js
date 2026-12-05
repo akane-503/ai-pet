@@ -4507,6 +4507,50 @@ test('window enumeration and session scans time out into a documented fallback',
   assert.deepEqual(await healthy.titledWindows(), [{ hwnd: '11', title: 'ZCode' }]);
 });
 
+test('transfer model catalog only lists models from providers configured on this machine', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const slice = source.slice(source.indexOf('function readCatalogFile'), source.indexOf('function openHandoffPicker'));
+  const ctx = vm.createContext({ fs, path, agentModel: { info: () => ({ ok: true, model: 'current-model', label: 'Current Model' }) } });
+  vm.runInContext(slice, ctx);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-pi-configured-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'models.json'), JSON.stringify({ providers: {
+      provA: { id: 'provA', name: 'Provider A', apiKey: 'sk-fixture-a', models: [{ id: 'a-one', name: 'A One' }, { id: 'a-two' }] },
+      provB: { id: 'provB', name: 'Provider B', apiKey: '', models: [{ id: 'b-only', name: 'B Only' }] },
+    } }));
+    fs.writeFileSync(path.join(dir, 'models-store.json'), JSON.stringify({
+      provA: { models: [{ id: 'a-cached', name: 'A Cached' }], checkedAt: 'fixture', etag: 'fixture' },
+      provC: { models: [{ id: 'c-one' }, { id: 'c-two' }], checkedAt: 'fixture' },
+    }));
+    const cat = vm.runInContext(`modelCatalogFor({ id: 'pi', modelCatalog: [${JSON.stringify(path.join(dir, 'models.json'))},${JSON.stringify(path.join(dir, 'models-store.json'))}], modelFile: ${JSON.stringify(path.join(dir, 'models.json'))}, modelPath: 'defaultModel' })`, ctx);
+    assert.equal(cat.ok, true);
+    assert.deepEqual([...cat.models.map((m) => m.id)].sort(), ['a-cached', 'a-one', 'a-two', 'current-model']);
+    assert.equal(cat.models[0].id, 'current-model', 'current model stays first even when absent from the catalog');
+    assert.ok(!cat.models.some((m) => ['b-only', 'c-one', 'c-two'].includes(m.id)), 'unconfigured providers stay out');
+    assert.ok(!JSON.stringify(cat).includes('sk-fixture-a'));
+    for (const m of cat.models) assert.deepEqual(Object.keys(m).sort(), ['id', 'name', 'provider']);
+    assert.equal(cat.models.find((m) => m.id === 'a-one').provider, 'Provider A');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('transfer model catalog falls back to cached models when no provider is configured', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const slice = source.slice(source.indexOf('function readCatalogFile'), source.indexOf('function openHandoffPicker'));
+  const ctx = vm.createContext({ fs, path, agentModel: { info: () => ({ ok: true, model: 'c-one', label: 'C One' }) } });
+  vm.runInContext(slice, ctx);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-pi-cache-only-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'models-store.json'), JSON.stringify({
+      provC: { models: [{ id: 'c-one', name: 'C One' }, { id: 'c-two' }], checkedAt: 'fixture' },
+      provD: { models: [{ id: 'd-one', name: 'D One' }], checkedAt: 'fixture' },
+    }));
+    const cat = vm.runInContext(`modelCatalogFor({ id: 'pi', modelCatalog: [${JSON.stringify(path.join(dir, 'models-store.json'))}], modelFile: ${JSON.stringify(path.join(dir, 'models-store.json'))}, modelPath: 'defaultModel' })`, ctx);
+    assert.equal(cat.ok, true);
+    assert.deepEqual([...cat.models.map((m) => m.id)].sort(), ['c-one', 'c-two', 'd-one']);
+    assert.equal(cat.current, 'c-one');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('handoff start times out instead of hanging when the target launch never settles', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   const sent = [];
