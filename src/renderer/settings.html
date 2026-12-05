@@ -79,6 +79,8 @@
       <p class="hint">把正在做的事转交给另一个 AI 工具。</p>
       <label><input type="checkbox" data-component="pm"> Project Team</label>
       <p class="hint" data-component-status="pm" role="status"></p>
+      <label class="wide">PM CLI 路径（选填）<input id="pm-cli-path" type="text" placeholder="留空 = 自动查找 npm 全局安装的 project-team-pm"></label>
+      <p class="hint">PM 需要本机的 <code>project-team-pm</code> 命令行：在目标机器上 <code>npm i -g project-team-pm</code>，或把它的 <code>bin/team.mjs</code> 绝对路径填在这里；保存后立即生效，不需要重启。</p>
       <p class="hint">接入项目看板，显示任务进度和 Agent 架构图。</p>
       <button type="button" id="open-agent-map" data-capability="pm" class="hidden">打开 Agent 架构图</button>
       <div class="toolbar"><button type="button" id="component-packs">下载扩展包</button><button type="button" id="component-pm">下载独立 PM</button></div>

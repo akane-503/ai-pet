@@ -27,6 +27,8 @@ function defaultConfig() {
     // 顶层：项目锁定（绝对路径；空字符串 = 自动跟随最近真实输入）。
     // ZCode 单窗口内切项目时焦点不可读，锁定后不再跟随，重启保持。
     projectLock: '',
+    // PM 命令行（project-team-pm 的 bin/team.mjs）：绝对路径；空 = 自动查找 npm 全局安装。
+    pmCliPath: '',
     appearance: {
       scale: 1.25,
       character: 'auto',          // auto | deepseek | codex | claude | glm | gemini | cat ...

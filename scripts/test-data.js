@@ -7748,3 +7748,51 @@ test('T-109 老配置补新预设：无会话目录但本机找得到 exe 的预
 
 
 
+test('T-111 cliPath 优先级：配置路径 > TEAM_PM_CLI > APPDATA 默认，相对路径忽略', (t) => {
+  const projectStatus = require('../src/main/project-status');
+  const previousEnv = process.env.TEAM_PM_CLI;
+  const previousAppData = process.env.APPDATA;
+  t.after(() => {
+    projectStatus.setCliPath('');
+    if (previousEnv === undefined) delete process.env.TEAM_PM_CLI;
+    else process.env.TEAM_PM_CLI = previousEnv;
+    if (previousAppData === undefined) delete process.env.APPDATA;
+    else process.env.APPDATA = previousAppData;
+  });
+
+  process.env.APPDATA = 'C:\\Users\\tester\\AppData\\Roaming';
+  delete process.env.TEAM_PM_CLI;
+  const defaultPath = process.platform === 'win32' && process.env.APPDATA
+    ? path.join(process.env.APPDATA, 'npm', 'node_modules', 'project-team-pm', 'bin', 'team.mjs')
+    : '';
+
+  projectStatus.setCliPath('C:\\tools\\team.mjs');
+  assert.equal(projectStatus.cliPath(), 'C:\\tools\\team.mjs', '设置里的绝对路径优先');
+
+  projectStatus.setCliPath('team.mjs');
+  assert.equal(projectStatus.cliPath(), defaultPath, '相对路径被忽略，回落到默认查找位置');
+
+  process.env.TEAM_PM_CLI = 'D:\\env\\team.mjs';
+  assert.equal(projectStatus.cliPath(), 'D:\\env\\team.mjs', '没有配置路径时用环境变量');
+
+  projectStatus.setCliPath('C:\\tools\\team.mjs');
+  assert.equal(projectStatus.cliPath(), 'C:\\tools\\team.mjs', '配置路径优先于环境变量');
+
+  projectStatus.setCliPath('   ');
+  assert.equal(projectStatus.cliPath(), 'D:\\env\\team.mjs', '空白配置等于留空，继续回落');
+});
+
+test('T-111 设置页提供 PM CLI 路径输入并说明安装方式', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../src/renderer/settings.html'), 'utf8');
+  const js = fs.readFileSync(path.join(__dirname, '../src/renderer/settings.js'), 'utf8');
+  assert.match(html, /id="pm-cli-path"/, '设置页有 PM CLI 路径输入框');
+  assert.match(html, /npm i -g project-team-pm/, '设置页写清 npm 全局安装方式');
+  assert.match(html, /bin\/team\.mjs/, '设置页说明也可以填 bin/team.mjs 的路径');
+  assert.match(js, /cfg\.pmCliPath \|\| ''/, '渲染组件时把配置值回填输入框');
+  assert.match(js, /cfg\.pmCliPath = e\.target\.value/, '输入写回配置并点亮保存');
+  assert.match(js, /先安装 project-team-pm/, 'CLI 缺失时提示安装或填写路径');
+});
+
+test('T-111 defaultConfig 带空的 pmCliPath', () => {
+  assert.equal(require('../src/main/config').defaultConfig().pmCliPath, '');
+});
