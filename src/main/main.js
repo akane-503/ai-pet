@@ -4116,6 +4116,23 @@ app.whenReady().then(() => {
   updateScreenAreas();
   const firstRun = !config.data.setupWizardDone;
   if (firstRun) { config.data.firstRunDone = true; config.save(); }
+  // 内置扩展「装完即配好」：基础包已带 payload，启动时部署到 userData/components。
+  // 只在全新安装首启自动启用本次真正部署成功的组件；升级用户只补装缺失文件、不动既有开关。
+  // 开发环境 process.resourcesPath 指向 electron 自带 resources，没有 catalog/payload，自然跳过。
+  // 部署失败绝不挡住应用启动。
+  try {
+    const boot = components.installBundledComponents({ resources: process.resourcesPath, userData, version: app.getVersion() });
+    log('components boot', 'installed=' + boot.installed.join(','), 'skipped=' + boot.skipped.map((s) => s.id + ':' + s.reason).join(','));
+    if (firstRun && boot.installed.length) {
+      const componentConfigKey = { 'model-api': 'modelApi', handoff: 'handoff' };
+      let componentChanged = false;
+      for (const id of boot.installed) {
+        const key = componentConfigKey[id];
+        if (key && config.data.components[key] !== true) { config.data.components[key] = true; componentChanged = true; }
+      }
+      if (componentChanged) config.save();
+    }
+  } catch (_) { /* 部署失败不能挡住应用启动 */ }
   syncQuotaRoutes();
   pruneDisabledNotifications();
   refreshComponentStatus();

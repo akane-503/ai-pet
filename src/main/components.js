@@ -64,6 +64,53 @@ function componentRoots({ packaged, sourceRoot, userData, resources, version }) 
   return roots;
 }
 
+// 内置扩展部署：基础包把 payload 放在 resources/component-payloads/<id>，首次启动（或补装缺失文件）
+// 把它们复制到 userData/components/<id>。与 componentRoots 同口径：catalog schema 1 且 appVersion 匹配才动手。
+// 部署失败只跳过、不抛异常，绝不挡住应用启动；只写 userData/components 之下，不碰其它目录。
+function installBundledComponents({ resources, userData, version }) {
+  let catalog = null;
+  try {
+    catalog = JSON.parse(fs.readFileSync(path.join(resources, 'component-catalog.json'), 'utf8'));
+  } catch (_) { /* 开发环境没有 catalog，自然跳过 */ }
+  if (!catalog || catalog.schema !== 1 || catalog.appVersion !== version) return { installed: [] };
+  const componentsDir = path.join(userData, 'components');
+  const installed = [];
+  const skipped = [];
+  for (const [id, files] of Object.entries(COMPONENT_FILES)) {
+    const payloadDir = path.join(resources, 'component-payloads', id);
+    if (!fs.existsSync(payloadDir)) { skipped.push({ id, reason: 'payload-missing' }); continue; }
+    const target = path.join(componentsDir, id);
+    const expected = catalog.components?.[id]?.files;
+    let existingOk = false;
+    try {
+      existingOk = expected && verifiedComponent(target, files, expected);
+    } catch (_) { existingOk = false; }
+    if (existingOk) { skipped.push({ id, reason: 'already-installed' }); continue; }
+    const tmp = path.join(componentsDir, '.' + id + '.tmp-' + process.pid);
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.mkdirSync(tmp, { recursive: true });
+      for (const name of files) {
+        const destination = path.join(tmp, name);
+        fs.mkdirSync(path.dirname(destination), { recursive: true });
+        fs.copyFileSync(path.join(payloadDir, name), destination);
+      }
+      if (!expected || !verifiedComponent(tmp, files, expected)) {
+        fs.rmSync(tmp, { recursive: true, force: true });
+        skipped.push({ id, reason: 'verify-failed' });
+        continue;
+      }
+      fs.rmSync(target, { recursive: true, force: true });
+      fs.renameSync(tmp, target);
+      installed.push(id);
+    } catch (_) {
+      try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* 清理失败不影响启动 */ }
+      skipped.push({ id, reason: 'error' });
+    }
+  }
+  return { installed, skipped };
+}
+
 const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const quotaKey = (config) => String((Array.isArray(config.providers) ? config.providers : [])
   .find((provider) => provider && provider.type === 'deepseek' && provider.apiKey)?.apiKey || '').trim();
@@ -201,6 +248,6 @@ async function openDeliverable({ project, value, shell }) {
 }
 
 module.exports = {
-  COMPONENT_FILES, componentRoots, componentSettings, applyComponentMigration, isLegacyConfig, describeComponents, modelKey,
+  COMPONENT_FILES, componentRoots, installBundledComponents, componentSettings, applyComponentMigration, isLegacyConfig, describeComponents, modelKey,
   resolveDeliverable, resolveDeliverableUrl, deliverableTarget, acceptanceCard, openDeliverable,
 };
