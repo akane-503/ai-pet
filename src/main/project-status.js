@@ -48,7 +48,16 @@ function insidePath(parent, child) {
   return relative === '' || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative));
 }
 
+// 设置页填的 PM CLI 路径（绝对路径；空 = 自动查找）。保存即生效，不需要重启。
+let configuredCliPath = '';
+function setCliPath(value) {
+  configuredCliPath = typeof value === 'string' ? value.trim() : '';
+}
+
 function cliPath() {
+  // 优先级：设置里填的路径 > 环境变量 TEAM_PM_CLI > npm 全局安装的默认位置。
+  // 相对路径一律忽略；这里不 stat 文件，可用性由 pmCliAvailable() 判断。
+  if (configuredCliPath && path.isAbsolute(configuredCliPath)) return configuredCliPath;
   const configured = process.env.TEAM_PM_CLI;
   if (configured && path.isAbsolute(configured)) return configured;
   if (process.platform === 'win32' && process.env.APPDATA) {
@@ -1024,7 +1033,7 @@ async function readProjectStatus(directory) {
 }
 
 module.exports = {
-  readProjectStatus, locateProject, samePath, cliPath, pmCliAvailable, readLegacyProject, projectTickets,
+  readProjectStatus, locateProject, samePath, cliPath, pmCliAvailable, setCliPath, readLegacyProject, projectTickets,
   // T-076：图谱与在途智能体（只增不改，供渲染层与单测使用）
   readGitGraph, selectGraphBranches, collectInFlight, decorateInFlight, parseGitLog,
   setGitGraphDeps, resetGitGraphCache,

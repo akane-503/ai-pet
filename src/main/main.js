@@ -112,6 +112,9 @@ function refreshComponentStatus() {
 const config = new JsonStore(path.join(userData, 'config.json'), defaultConfig);
 const state = new JsonStore(path.join(userData, 'state.json'), defaultState);
 config.load(); state.load();
+// 配置已加载：启动时就把设置里的 PM CLI 路径交给 project-status，
+// 之后每一次组建状态判断（含首次 refreshComponentStatus）都用它。
+projectStatus.setCliPath(config.data.pmCliPath);
 // 首启向导取代了安装器里的功能勾选：老配置按已有标记视为已完成，新安装才跑向导
 try {
   if (config.data.setupWizardDone === undefined) {
@@ -3907,6 +3910,8 @@ ipcMain.handle('config:set', (e, next) => {
   }
   config.data.components = components.componentSettings(config.data);
   config.data.features.handoff = config.data.components.handoff;
+  // 设置页填的 PM CLI 路径：先交给 project-status，下面的组建状态重算才会用它。
+  if (next.pmCliPath !== undefined) projectStatus.setCliPath(next.pmCliPath);
   if (previousProviders) resetChangedQuotaSources(previousProviders);
   // 先保留原外观，让 setAppearance 能比较前后值并真正改变窗口大小。
   if (appearance) setAppearance(appearance);
@@ -3914,7 +3919,7 @@ ipcMain.handle('config:set', (e, next) => {
   if (next.autostart !== undefined && !dataDirArg) setAutostart(next.autostart);
   if (next.refresh) scheduleRefresh();
   if (next.notify && charRailBubbles.length) { clearCharRailConversation(); sendCharRailData(); }
-  if (next.components || next.quips || next.features || next.providers) {
+  if (next.components || next.quips || next.features || next.providers || next.pmCliPath !== undefined) {
     updateComponentServices();
     updateTrayMenu();
   }
