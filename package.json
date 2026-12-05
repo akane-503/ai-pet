@@ -17,6 +17,7 @@
     "dist:editions": "node scripts/build-editions.js"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "koffi": "^3.3.2"
   },
   "devDependencies": {
