@@ -3864,7 +3864,6 @@ ipcMain.handle('update:install', (e) => {
   if (!fromSettingsWindow(e)) throw new Error('仅设置窗口可安装更新');
   return updaterController().install();
 });
-ipcMain.on('open-agent-map', () => openAgentMap());
 ipcMain.on('launch', (e, id) => {
   const fromSettings = settingsWin && !settingsWin.isDestroyed() && e.sender === settingsWin.webContents;
   if (!(fromSettings || canUseHandoff() || canUsePm())) return openSettings('providers');
