@@ -2,14 +2,14 @@
 // T-105 桌宠右键自绘菜单证据（开发模式，直接 electron 运行，不进 npm test、不打包）。
 //
 // 用法：node_modules/electron/dist/electron.exe scripts/petmenu-shot.js
-// 产出（三张都把菜单和桌宠拍进同一张图）：
+// 产出（三张都把桌宠与菜单拍进同一张图）：
 //   out/petmenu-1-normal.png  普通状态：桌宠在屏内，菜单贴在桌宠右缘
-//   out/petmenu-2-flip.png    桌宠贴右缘，菜单翻到左侧
-//   out/petmenu-3-submenu.png 打开「项目与架构」子菜单
-// 用真实 petmenu.js / petmenu.css / tokens.css 渲染菜单，用真实 petMenuPlace 算位置，
-// 用 deepseek 立绘当桌宠；离线合成，不读真实配置、不打印任何 Key。
+//   out/petmenu-2-flip.png    桌宠贴屏幕右缘，菜单翻到左侧
+//   out/petmenu-3-submenu.png 展开「项目与架构」子菜单（菜单窗口按重报尺寸放大）
+// 截图区域 = 桌宠窗口 bounds ∪ 菜单窗口实际 bounds，四边各加 40px（都取 getBounds()，不写死宽高）；
+// 菜单尺寸用真实 petmenu.js 回报的 resize 值，定位用真实 petMenuPlace；离线合成，不读真实配置、不打印任何 Key。
 
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, screen } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -22,7 +22,8 @@ const geometry = require('../src/main/geometry');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const PET = { w: 143, h: 153 };
-const STAGE = { width: 560, height: 480 };
+const PAD = 40; // 桌宠 ∪ 菜单之外各留 40px，保证菜单圆角/底部不被切
+const BG = '#e7edf7';
 const CHARACTER = path.join(ASSETS, 'characters', 'deepseek-classic.png').replace(/\\/g, '/');
 
 const MODEL = {
@@ -48,59 +49,128 @@ const MODEL = {
   ],
 };
 
-function sceneGeometry(kind) {
-  const workArea = { x: 0, y: 0, width: STAGE.width, height: STAGE.height };
-  const margin = 56;
-  const petX = kind === 'flip' ? STAGE.width - margin - PET.w : margin;
-  const petY = STAGE.height - margin - PET.h;
-  const pet = { x: petX, y: petY, width: PET.w, height: PET.h };
-  const anchor = { x: petX + PET.w, left: petX, y: petY + Math.round(PET.h / 4) };
-  const size = { width: 200, height: kind === 'submenu' ? 380 : 222 };
-  const place = geometry.petMenuPlace({ anchor, size, workArea, pet });
-  return { petX, petY, menuX: place.x, menuY: place.y, side: place.side };
+let seq = 0;
+const tmpFile = (tag, ext) => path.join(os.tmpdir(), 'aipet-t105-' + tag + '-' + Date.now() + '-' + (seq++) + '.' + (ext || 'html'));
+const toUrl = (p) => 'file:///' + p.replace(/\\/g, '/');
+const bbox = (a, b) => ({
+  x: Math.min(a.x, b.x), y: Math.min(a.y, b.y),
+  width: Math.max(a.x + a.width, b.x + b.width) - Math.min(a.x, b.x),
+  height: Math.max(a.y + a.height, b.y + b.height) - Math.min(a.y, b.y),
+});
+
+function petBoundsFor(kind, workArea) {
+  const x = kind === 'flip'
+    ? workArea.x + workArea.width - PET.w - 120 // 贴屏幕右沿，逼菜单翻边
+    : workArea.x + 120;
+  const y = workArea.y + workArea.height - PET.h - 160;
+  return { x, y, width: PET.w, height: PET.h };
+}
+
+async function createPetWindow(bounds) {
+  const win = new BrowserWindow({
+    x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
+    show: false, frame: false, transparent: false, backgroundColor: BG, hasShadow: false,
+    resizable: false, skipTaskbar: true, title: 'ToolPerch · 证据桌宠',
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false },
+  });
+  win.setMenu(null);
+  const tmp = tmpFile('pet');
+  fs.writeFileSync(tmp, `<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;width:100%;height:100%;background:${BG};overflow:hidden}
+img{display:block;width:100%;height:100%;object-fit:contain}
+</style></head><body><img src="${toUrl(CHARACTER)}"></body></html>`);
+  await win.loadFile(tmp);
+  return { win, tmp };
+}
+
+async function createMenuWindow(kind) {
+  const win = new BrowserWindow({
+    width: 320, height: 420, x: 0, y: 0,
+    show: false, frame: false, transparent: false, backgroundColor: BG, hasShadow: false,
+    resizable: false, skipTaskbar: true, title: 'ToolPerch · 证据菜单',
+    webPreferences: { contextIsolation: false, nodeIntegration: false, sandbox: false, backgroundThrottling: false },
+  });
+  win.setMenu(null);
+  const tokensCss = path.join(ROOT, 'src', 'renderer', 'tokens.css');
+  const menuCss = path.join(ROOT, 'src', 'renderer', 'petmenu.css');
+  const petmenuJs = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'petmenu.js'), 'utf8');
+  const tmp = tmpFile('menu');
+  fs.writeFileSync(tmp, `<!doctype html><html><head><meta charset="utf-8">
+<link rel="stylesheet" href="${toUrl(tokensCss)}">
+<link rel="stylesheet" href="${toUrl(menuCss)}">
+<style>html,body{margin:0;background:${BG};overflow:hidden}#menu{position:absolute;left:0;top:0}</style>
+</head><body>
+<div id="menu" role="menu" aria-label="桌宠快捷菜单"></div>
+<script>window.petMenu={onModel:(fn)=>{window.__renderModel=fn;},run:()=>{},close:()=>{},resize:(size)=>{window.__menuSize=size;}};</script>
+<script>${petmenuJs}</script></body></html>`);
+  await win.loadFile(tmp);
+  await win.webContents.executeJavaScript(`window.__renderModel(${JSON.stringify(MODEL)}); true`, true);
+  await sleep(150);
+  if (kind === 'submenu') {
+    await win.webContents.executeJavaScript(`document.querySelector('button[data-id="project-menu"]').click(); true`, true);
+    await sleep(200); // 展开后渲染端重新回报尺寸
+  }
+  const size = await win.webContents.executeJavaScript('window.__menuSize || null', true);
+  if (!size || !(size.width > 0) || !(size.height > 0)) throw new Error('菜单窗口没有回报尺寸');
+  return { win, tmp, size };
 }
 
 async function capture(kind, file) {
-  const scene = sceneGeometry(kind);
-  const tokensCss = path.join(ROOT, 'src', 'renderer', 'tokens.css').replace(/\\/g, '/');
-  const menuCss = path.join(ROOT, 'src', 'renderer', 'petmenu.css').replace(/\\/g, '/');
-  const petmenuJs = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'petmenu.js'), 'utf8');
-  const html = `<!doctype html><html><head><meta charset="utf-8">
-<link rel="stylesheet" href="file:///${tokensCss}">
-<link rel="stylesheet" href="file:///${menuCss}">
-<style>
-html,body{margin:0;background:#e7edf7;font-family:var(--font-sans)}
-#pet{position:absolute;left:${scene.petX}px;top:${scene.petY}px;width:${PET.w}px;height:${PET.h}px}
-#pet img{width:100%;height:100%;object-fit:contain;display:block}
-#menu{position:absolute;left:${scene.menuX}px;top:${scene.menuY}px}
-</style></head><body>
-<div id="pet"><img src="file:///${CHARACTER}"></div>
-<div id="menu" role="menu" aria-label="桌宠快捷菜单"></div>
-<script>window.petMenu={onModel:(fn)=>{window.__renderModel=fn;},run:()=>{},close:()=>{},resize:()=>{}};</script>
-<script>${petmenuJs}</script>
-</body></html>`;
-  const tmp = path.join(os.tmpdir(), 'aipet-t105-' + kind + '-' + Date.now() + '.html');
-  fs.writeFileSync(tmp, html);
+  const workArea = screen.getPrimaryDisplay().workArea;
+  const { win: petWin, tmp: petTmp } = await createPetWindow(petBoundsFor(kind, workArea));
+  let menuWin = null;
+  let menuTmp = null;
+  let stageWin = null;
+  let stageTmp = null;
+  try {
+    const made = await createMenuWindow(kind);
+    menuWin = made.win; menuTmp = made.tmp;
+    const petBounds = petWin.getBounds(); // 桌宠窗口真实 bounds
+    const anchor = { x: petBounds.x + petBounds.width, left: petBounds.x, y: petBounds.y + Math.round(petBounds.height / 4) };
+    const place = geometry.petMenuPlace({ anchor, size: made.size, workArea, pet: petBounds });
+    menuWin.setBounds({ x: place.x, y: place.y, width: made.size.width, height: made.size.height });
+    await sleep(150);
+    const menuBounds = menuWin.getBounds(); // 菜单窗口实际 bounds（渲染端回报尺寸定位后）
+    const region = bbox(petBounds, menuBounds);
+    region.x -= PAD; region.y -= PAD; region.width += PAD * 2; region.height += PAD * 2;
 
-  const win = new BrowserWindow({
-    width: STAGE.width, height: STAGE.height, show: false, frame: false,
-    transparent: false, skipTaskbar: true, backgroundColor: '#e7edf7',
-    webPreferences: { contextIsolation: false, nodeIntegration: false, sandbox: false, backgroundThrottling: false, spellcheck: false },
-  });
-  win.setMenu(null);
-  await win.loadFile(tmp);
-  await win.webContents.executeJavaScript(`window.__renderModel(${JSON.stringify(MODEL)}); true`, true);
-  if (kind === 'submenu') {
-    await win.webContents.executeJavaScript(`document.querySelector('button[data-id="project-menu"]').click(); true`, true);
+    petWin.showInactive();
+    await sleep(150);
+    const petPng = tmpFile('petpng', 'png');
+    fs.writeFileSync(petPng, (await petWin.webContents.capturePage()).toPNG());
+    menuWin.showInactive();
+    await sleep(150);
+    const menuPng = tmpFile('menupng', 'png');
+    fs.writeFileSync(menuPng, (await menuWin.webContents.capturePage()).toPNG());
+
+    stageWin = new BrowserWindow({
+      x: workArea.x + 20, y: workArea.y + 20, width: region.width, height: region.height,
+      show: false, frame: false, transparent: false, backgroundColor: BG, hasShadow: false,
+      resizable: false, skipTaskbar: true, title: 'ToolPerch · 证据合成',
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false },
+    });
+    stageWin.setMenu(null);
+    stageTmp = tmpFile('stage');
+    fs.writeFileSync(stageTmp, `<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;width:100%;height:100%;background:${BG};overflow:hidden}
+img{position:absolute;display:block}
+</style></head><body>
+<img src="${toUrl(petPng)}" style="left:${petBounds.x - region.x}px;top:${petBounds.y - region.y}px;width:${petBounds.width}px;height:${petBounds.height}px">
+<img src="${toUrl(menuPng)}" style="left:${menuBounds.x - region.x}px;top:${menuBounds.y - region.y}px;width:${menuBounds.width}px;height:${menuBounds.height}px">
+</body></html>`);
+    await stageWin.loadFile(stageTmp);
+    stageWin.showInactive();
+    await sleep(300);
+    const image = await stageWin.webContents.capturePage();
+    fs.writeFileSync(path.join(OUT, file), image.toPNG());
+    console.log('saved', file, 'side=' + place.side,
+      'pet=' + JSON.stringify(petBounds), 'menu=' + JSON.stringify(menuBounds), 'region=' + JSON.stringify(region));
+    try { fs.rmSync(petPng); } catch (_) { /* 临时图 */ }
+    try { fs.rmSync(menuPng); } catch (_) { /* 临时图 */ }
+  } finally {
+    for (const w of [stageWin, menuWin, petWin]) { try { if (w && !w.isDestroyed()) w.destroy(); } catch (_) { /* 已销毁 */ } }
+    for (const f of [stageTmp, menuTmp, petTmp]) { try { if (f) fs.rmSync(f); } catch (_) { /* 已删 */ } }
   }
-  await sleep(250);
-  win.showInactive();
-  await sleep(250);
-  const image = await win.webContents.capturePage();
-  fs.writeFileSync(path.join(OUT, file), image.toPNG());
-  win.destroy();
-  try { fs.rmSync(tmp); } catch (_) {}
-  console.log('saved', file, 'side=' + scene.side, 'menu=' + JSON.stringify({ x: scene.menuX, y: scene.menuY }));
 }
 
 app.disableHardwareAcceleration();
