@@ -2991,28 +2991,47 @@ test('T-130 只有 5 个正常文档窗口引入自绘 tooltip，且排在 token
   assert.doesNotMatch(panelHtml, /data-tip/, '面板不应手写 data-tip（以 title 接管为准）');
 });
 
-test('T-130 运行时接管 title：命中即摘掉、离开即恢复，且只留一个提示', () => {
+test('T-130 运行时接管 title：命中即摘掉、交互收起不恢复、真正离开才恢复，且只留一个提示', () => {
   // 捕获阶段委托，命中最近的有 title 的祖先。
   assert.match(tipJs, /document\.addEventListener\('pointerover', onEnter, true\)/, 'pointerover 必须是捕获阶段');
   assert.match(tipJs, /document\.addEventListener\('focusin', onEnter, true\)/, '键盘聚焦也要接管');
   assert.match(tipJs, /document\.addEventListener\('pointerout', onLeave, true\)/);
   assert.match(tipJs, /document\.addEventListener\('focusout', onLeave, true\)/);
   assert.match(tipJs, /target\.closest\('\[title\]'\)/, '应向上找最近的有 title 的祖先');
-  // 摘掉 title 抢在原生提示之前；恢复时写回原值。
+  // 摘掉 title 抢在原生提示之前。
   assert.match(tipJs, /el\.removeAttribute\('title'\)/, '命中后必须立刻摘掉 title');
-  assert.match(tipJs, /if \(!el\.hasAttribute\('title'\)\) el\.setAttribute\('title', text\)/, '收起时要恢复原 title');
-  assert.match(tipJs, /new WeakMap\(\)/, '原 title 文本应暂存在 WeakMap 里');
-  // 收起路径：点击 / 滚动 / resize / Escape / 窗口失焦。
-  assert.match(tipJs, /document\.addEventListener\('click', hide, true\)/);
-  assert.match(tipJs, /document\.addEventListener\('scroll', hide, \{ capture: true, passive: true \}\)/);
-  assert.match(tipJs, /window\.addEventListener\('resize', hide\)/);
-  assert.match(tipJs, /window\.addEventListener\('blur', hide\)/);
-  assert.match(tipJs, /event\.key === 'Escape'\) hide\(\)/);
-  // 单例 + 先收起再重新计时（不叠影）+ 触屏跳过。
+  // 交互收起（点击 / 滚动 / resize / Escape / 窗口失焦）只收提示，title 继续摘着，
+  // 指针或焦点还在元素上时原生提示不得复现。
+  const dismissSrc = (tipJs.match(/function dismiss\(\) \{[\s\S]*?\n  \}/) || [''])[0];
+  assert.ok(dismissSrc, '缺少 dismiss（交互收起）');
+  assert.match(dismissSrc, /hideTip\(\);/, '交互收起必须收起提示');
+  assert.doesNotMatch(dismissSrc, /setAttribute\('title'|release\(/, '交互收起里不得写回 title');
+  assert.match(tipJs, /document\.addEventListener\('click', dismiss, true\)/);
+  assert.match(tipJs, /document\.addEventListener\('scroll', dismiss, \{ capture: true, passive: true \}\)/);
+  assert.match(tipJs, /window\.addEventListener\('resize', dismiss\)/);
+  assert.match(tipJs, /window\.addEventListener\('blur', dismiss\)/);
+  assert.match(tipJs, /event\.key === 'Escape'\) dismiss\(\)/);
+  // 真正离开（pointerout / focusout / 元素被移出文档）才恢复原 title；
+  // 悬停期间脚本又写过 title 的元素不用旧值覆盖。
+  const releaseSrc = (tipJs.match(/function release\(el\) \{[\s\S]*?\n  \}/) || [''])[0];
+  assert.ok(releaseSrc, '缺少 release（离开并恢复）');
+  assert.match(releaseSrc, /if \(!state\.el\.hasAttribute\('title'\)\) state\.el\.setAttribute\('title', state\.text\);/,
+    '离开时必须恢复原 title，且不覆盖脚本新写的值');
+  assert.match(releaseSrc, /state = null;/);
+  assert.match(tipJs, /if \(next && state\.el\.contains\(next\)\) return;/, '元素内部移动不算离开');
+  const onLeaveSrc = (tipJs.match(/function onLeave\(event\) \{[\s\S]*?\n  \}/) || [''])[0];
+  assert.ok(onLeaveSrc, '缺少 onLeave');
+  assert.match(onLeaveSrc, /release\(state\.el\);/, 'pointerout / focusout 必须走恢复路径');
+  assert.doesNotMatch(onLeaveSrc, /dismiss\(\)/, '离开路径不得只收提示不还 title');
+  assert.match(tipJs, /if \(!el\.isConnected\) \{ release\(el\); return; \}/, '元素被移出文档时要恢复 title');
+  assert.match(tipJs, /function sweep\(\) \{\s*if \(state && !state\.el\.isConnected\) release\(state\.el\);/, '被移出文档的元素不得继续摘着 title');
+  // 单例 + 换元素先还回上一个的 title（不叠影）+ 触屏跳过。
   assert.match(tipJs, /let tip = null;/, '提示节点应懒创建单例');
-  assert.match(tipJs, /function arm\(el, text\) \{\s*hide\(\);/, '换元素时必须先收起上一个');
+  assert.match(tipJs, /function arm\(el, text\) \{\s*release\(\);/, '换元素时必须先还回上一个的 title');
   assert.match(tipJs, /event\.pointerType === 'touch'\) return;/, '触屏不接管');
-  assert.match(tipJs, /clearTimeout\(current\.timer\)/, '收起时必须清掉待触发的计时器');
+  assert.match(tipJs, /clearTimeout\(state\.timer\)/, '收起时必须清掉待触发的计时器');
+  // 交互收起后 title 仍摘着：指针还在元素上移动时不得重新计时。
+  assert.match(tipJs, /if \(!el\) return;/, 'title 已摘除的元素不得重新计时');
   // 无障碍：单例带 role=tooltip 且对读屏隐藏（title 已被摘掉，避免重复朗读）。
   assert.match(tipJs, /tip\.setAttribute\('role', 'tooltip'\)/);
   assert.match(tipJs, /tip\.setAttribute\('aria-hidden', 'true'\)/);
