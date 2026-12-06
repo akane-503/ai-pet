@@ -39,7 +39,7 @@ const harnessModel = require('./harness-model');
 const alertPolicy = require('./alert-policy');
 const EDITION = require('./edition');
 const components = require('./components');
-const { createUpdater } = require('./updater');
+const { createUpdater, scheduleUpdateChecks } = require('./updater');
 const projectStatus = require('./project-status');
 const claudeSessions = require('./claude-sessions');
 let handoff, handoffReturn, handoffExternal, desktopDraft, skills, quipsGen, handoffModel;
@@ -690,7 +690,27 @@ function sendPanel(ch, payload) { if (panelWin && !panelWin.isDestroyed()) panel
 // electron-updater 惰性 require：打包裁剪/依赖缺失时用一个只会报错的替身，绝不挡住启动。
 // 状态机本身在 updater.js 里，只注入 autoUpdater，不在这里绑事件。
 let updater = null;
-let updaterStartupChecked = false;
+let stopUpdateChecks;
+function showUpdateReminder(update = updater?.state()) {
+  if (update?.phase !== 'available' || !update.latest || quitting) return;
+  const seen = Array.isArray(state.data.updateRemindedVersions) ? state.data.updateRemindedVersions : [];
+  if (seen.includes(update.latest)) return;
+  if (!petReady || !petWin || petWin.isDestroyed() || !petWin.isVisible() || handoffJob
+    || charRailOverlay.open || pendingNotices.length || (petBubbleState.open && petBubbleState.mode !== 'usage-rate')) return;
+  const contents = petWin.webContents;
+  if (contents.isLoadingMainFrame() || contents.isCrashed()) return;
+  try {
+    contents.send('cmd', {
+      name: 'say', seconds: 5,
+      lines: [{ t: '发现新版本 ' + update.latest, s: 'A' }, { t: '设置 → 关于 可一键更新', s: 'C' }],
+    });
+  } catch (error) {
+    log('updater', 'reminder dispatch failed', error.message);
+    return;
+  }
+  state.data.updateRemindedVersions = [...seen, update.latest];
+  state.save();
+}
 function updaterController() {
   if (updater) return updater;
   let autoUpdater = null;
@@ -707,7 +727,10 @@ function updaterController() {
     autoUpdater.quitAndInstall = () => {};
   }
   updater = createUpdater({ autoUpdater, app, log });
-  updater.subscribe((state) => sendSettings('update:state', state));
+  updater.subscribe((update) => {
+    sendSettings('update:state', update);
+    showUpdateReminder(update);
+  });
   return updater;
 }
 function publicConfig() { return config.data; }
@@ -1212,7 +1235,7 @@ function createPetWindow() {
   petWin.webContents.on('console-message', (ev) => { const { level, message, lineNumber, sourceId } = ev; if (level !== 'info' && level !== 'debug' || process.env.AIPET_DEBUG) log('[renderer]', message, sourceId ? `(${path.basename(String(sourceId))}:${lineNumber})` : ''); });
   petWin.webContents.on('render-process-gone', (e, d) => log('renderer gone', d.reason));
   if (process.env.AIPET_DEBUG) setTimeout(async () => { try { const img = await petWin.webContents.capturePage(); fs.writeFileSync(path.join(ROOT, 'debug-pet.png'), img.toPNG()); log('debug capture saved', petWin.getBounds(), petBox); } catch (e) { log('capture failed', e.message); } }, 8000);
-  petWin.on('closed', () => { petWin = null; petPointer = null; });
+  petWin.on('closed', () => { petWin = null; petPointer = null; petReady = false; });
   petWin.webContents.on('before-input-event', (e, input) => { if (input.key === 'F12' && input.type === 'keyDown') petWin.webContents.toggleDevTools(); });
 }
 
@@ -4170,7 +4193,7 @@ function autoImportOnFirstRun(enabled) {
 // ---------- 生命周期 ----------
 app.on('second-instance', () => { setPetVisible(true); sendPet('cmd', { name: 'bubble' }); });
 app.on('window-all-closed', (e) => { /* 托盘常驻 */ });
-app.on('before-quit', () => { quitting = true; closePanel(); config.save(); state.save(); try { windowScan.close(); } catch (_) { /* 已退出 */ } try { sessionScan.close(); } catch (_) { /* 已退出 */ } });
+app.on('before-quit', () => { quitting = true; stopUpdateChecks?.(); closePanel(); config.save(); state.save(); try { windowScan.close(); } catch (_) { /* 已退出 */ } try { sessionScan.close(); } catch (_) { /* 已退出 */ } });
 
 app.whenReady().then(() => {
   updateScreenAreas();
@@ -4249,26 +4272,16 @@ app.whenReady().then(() => {
   });
   refreshAll({ force: true, reason: 'startup' });
   scheduleRefresh();
-  // 首启静默检查：只在打包环境、本进程仅一次，延迟 15 秒避开启动刷新；有新版才说一句，失败不打扰。
-  if (app.isPackaged && !updaterStartupChecked) {
-    updaterStartupChecked = true;
-    setTimeout(() => {
-      const updates = updaterController();
-      updates.check().then((next) => {
-        if (next.phase === 'available' && next.latest) {
-          sendPet('cmd', {
-            name: 'say', seconds: 5,
-            lines: [{ t: '发现新版本 ' + next.latest, s: 'A' }, { t: '设置 → 关于 可一键更新', s: 'C' }],
-          });
-        }
-      }).catch(() => { /* 静默检查失败不打扰用户 */ });
-    }, 15000);
-  }
+  stopUpdateChecks = scheduleUpdateChecks({ app, check: () => updaterController().check(), log });
   activityTimer = setInterval(checkActivity, 10000);
   samplePowerLoad();
   setInterval(samplePowerLoad, POWER_SAMPLE_MS);
   // 前台窗口 1 秒一次（角色跟手）；任务栏/工作区探测 5 秒一次即可，首次仍在 whenReady 开头立即跑。
-  setInterval(checkWindows, 1000); checkWindows();
+  setInterval(() => {
+    checkWindows();
+    showUpdateReminder();
+  }, 1000);
+  checkWindows();
   setInterval(updateScreenAreas, 5000);
   setInterval(checkQuotaResets, 15000);
   setInterval(checkGiftReminders, 60000);

@@ -4,9 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
-const { createUpdater } = require('../src/main/updater');
+const { createUpdater, scheduleUpdateChecks } = require('../src/main/updater');
 const { installBundledPm } = require('../src/main/components');
+const { JsonStore, defaultState } = require('../src/main/config');
 
 // electron-updater 的 autoUpdater 是 EventEmitter；假实例只记录调用、由测试手动发事件。
 function fakeAutoUpdater() {
@@ -100,6 +102,153 @@ test('subscribe replays current state and can unsubscribe', () => {
   off();
   autoUpdater.emit('update-available', { version: '9.9.9' });
   assert.deepEqual(seen, ['idle', 'not-available'], '取消订阅后不再收到变化');
+});
+
+test('manual and scheduled checks share one in-flight request and can retry after error', async () => {
+  const { autoUpdater, updater } = makeUpdater();
+  let rejectCheck;
+  autoUpdater.checkForUpdates = () => {
+    autoUpdater.calls.push('check');
+    return new Promise((resolve, reject) => { rejectCheck = reject; });
+  };
+  const first = updater.check();
+  const second = updater.check();
+  assert.equal(first, second);
+  await Promise.resolve();
+  assert.deepEqual(autoUpdater.calls, ['check']);
+  rejectCheck(new Error('offline'));
+  assert.equal((await first).error, 'offline');
+  autoUpdater.checkForUpdates = async () => {
+    autoUpdater.calls.push('check');
+    autoUpdater.emit('update-not-available');
+  };
+  assert.equal((await updater.check()).phase, 'not-available');
+  assert.deepEqual(autoUpdater.calls, ['check', 'check']);
+});
+
+test('checking does not discard download progress or a staged install', async () => {
+  const { autoUpdater, updater } = makeUpdater();
+  autoUpdater.checkForUpdates = async () => {
+    autoUpdater.calls.push('check');
+    autoUpdater.emit('update-available', { version: '2.0.24' });
+  };
+  await updater.check();
+  await updater.download();
+  autoUpdater.emit('download-progress', { percent: 42 });
+  assert.deepEqual(await updater.check(), updater.state());
+  assert.equal(updater.state().phase, 'downloading');
+  assert.equal(updater.state().percent, 42);
+  autoUpdater.emit('update-downloaded', { version: '2.0.24' });
+  autoUpdater.emit('update-not-available');
+  assert.equal((await updater.check()).phase, 'downloaded');
+  assert.deepEqual(autoUpdater.calls, ['check', 'download']);
+});
+
+test('scheduled checks start after 15 seconds and recur every 4 hours until stopped', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { app, autoUpdater, updater } = makeUpdater();
+  const requests = [];
+  const stop = scheduleUpdateChecks({ app, check: () => {
+    const request = updater.check();
+    requests.push(request);
+    return request;
+  } });
+  t.mock.timers.tick(14_999);
+  assert.equal(requests.length, 0);
+  t.mock.timers.tick(1);
+  assert.equal(requests.length, 1);
+  await requests[0];
+  t.mock.timers.tick(4 * 60 * 60_000 - 1);
+  assert.equal(requests.length, 1);
+  t.mock.timers.tick(1);
+  assert.equal(requests.length, 2);
+  await requests[1];
+  stop();
+  t.mock.timers.tick(8 * 60 * 60_000);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(autoUpdater.calls, ['check', 'check']);
+});
+
+test('quitting before the first check and development builds schedule no update requests', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let attempts = 0;
+  const check = async () => { attempts++; };
+  const stop = scheduleUpdateChecks({ app: { isPackaged: true }, check });
+  scheduleUpdateChecks({ app: { isPackaged: false }, check });
+  stop();
+  t.mock.timers.tick(5 * 60 * 60_000);
+  assert.equal(attempts, 0);
+});
+
+function mainUpdateFixture(state) {
+  const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const source = main.slice(main.indexOf('// ---------- 在线更新 ----------'), main.indexOf('function publicConfig()'));
+  const autoUpdater = fakeAutoUpdater();
+  const messages = [];
+  const ctx = vm.createContext({
+    createUpdater, state, require: () => ({ autoUpdater }),
+    app: { isPackaged: true, getVersion: () => '2.0.28' },
+    log: () => {}, sendSettings: (channel, update) => messages.push([channel, update]),
+    quitting: false, handoffJob: null, charRailOverlay: { open: false },
+    petBubbleState: { open: false }, pendingNotices: [], petReady: true,
+    petWin: {
+      isDestroyed: () => false, isVisible: () => true,
+      webContents: {
+        isLoadingMainFrame: () => false, isCrashed: () => false,
+        send: (channel, payload) => messages.push([channel, payload]),
+      },
+    },
+  });
+  const updater = vm.runInContext(source + '\nupdaterController()', ctx);
+  return {
+    autoUpdater, ctx, updater,
+    retry: () => vm.runInContext('showUpdateReminder()', ctx),
+    bubbles: () => messages.filter(([channel]) => channel === 'cmd').map(([, payload]) => payload),
+    lastSettingsState: () => messages.findLast(([channel]) => channel === 'update:state')?.[1],
+  };
+}
+
+test('reminder waits for a visible, idle desktop and persists each dispatched version across restart', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'toolperch-update-reminder-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'state.json');
+  const state = new JsonStore(file, defaultState);
+  state.load();
+  const first = mainUpdateFixture(state);
+  const checkVersion = async (fixture, version) => {
+    fixture.autoUpdater.checkForUpdates = async () => fixture.autoUpdater.emit('update-available', { version });
+    await fixture.updater.check();
+  };
+  first.ctx.petWin.isVisible = () => false;
+  await checkVersion(first, '2.0.29');
+  assert.equal(first.lastSettingsState().latest, '2.0.29', '关于页仍收到检查结果');
+  assert.equal(state.data.updateRemindedVersions, undefined);
+  first.ctx.petWin.isVisible = () => true;
+  first.ctx.handoffJob = { id: 1 };
+  first.retry();
+  first.ctx.handoffJob = null;
+  first.ctx.petBubbleState = { open: true, mode: 'status' };
+  first.retry();
+  first.ctx.petBubbleState = { open: false };
+  first.ctx.charRailOverlay.open = true;
+  first.retry();
+  assert.equal(first.bubbles().length, 0);
+  assert.equal(state.data.updateRemindedVersions, undefined);
+  first.ctx.charRailOverlay.open = false;
+  first.retry();
+  assert.deepEqual(Array.from(first.bubbles()[0].lines, (line) => line.t), ['发现新版本 2.0.29', '设置 → 关于 可一键更新']);
+  await checkVersion(first, '2.0.29');
+  assert.equal(first.bubbles().length, 1);
+
+  const restartedState = new JsonStore(file, defaultState);
+  restartedState.load();
+  const restarted = mainUpdateFixture(restartedState);
+  await checkVersion(restarted, '2.0.29');
+  assert.equal(restarted.bubbles().length, 0);
+  await checkVersion(restarted, '2.0.30');
+  await checkVersion(restarted, '2.0.29');
+  assert.equal(restarted.bubbles().length, 1);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).updateRemindedVersions, ['2.0.29', '2.0.30']);
 });
 
 function pmFixture() {

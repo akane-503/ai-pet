@@ -2,9 +2,11 @@
 
 // 在线更新状态机：把 electron-updater 的事件收敛成一份可序列化的状态，
 // 供主进程 IPC / 桌宠提示 / 设置页「关于」共用。autoUpdater 由调用方注入（测试用假 EventEmitter），
-// 本模块不 require electron-updater，也不启动轮询或定时器。
+// 本模块不 require electron-updater；主进程就绪后才启动打包版的定时检查。
 const NOTES_MAX = 500;
 const ERROR_MAX = 200;
+const STARTUP_CHECK_DELAY_MS = 15_000;
+const UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60_000;
 
 function truncate(value, max) {
   const text = value == null ? '' : String(value);
@@ -13,6 +15,15 @@ function truncate(value, max) {
 
 function errorText(error) {
   return truncate(error && error.message ? error.message : error, ERROR_MAX);
+}
+
+function scheduleUpdateChecks({ app, check, log = () => {} }) {
+  if (!app.isPackaged) return () => {};
+  let timer = setTimeout(function runCheck() {
+    timer = setTimeout(runCheck, UPDATE_CHECK_INTERVAL_MS);
+    check().catch((error) => log('updater', 'scheduled check failed', errorText(error)));
+  }, STARTUP_CHECK_DELAY_MS);
+  return () => clearTimeout(timer);
 }
 
 function createUpdater({ autoUpdater, app, log = () => {} }) {
@@ -30,8 +41,10 @@ function createUpdater({ autoUpdater, app, log = () => {} }) {
     error: '',
     notes: '',
   };
+  let checkInFlight = null;
   const subscribers = new Set();
   const snapshot = () => ({ ...status });
+  const hasDownload = () => status.phase === 'downloading' || status.phase === 'downloaded';
 
   function publish(patch) {
     status = { ...status, ...patch };
@@ -53,6 +66,7 @@ function createUpdater({ autoUpdater, app, log = () => {} }) {
   };
 
   autoUpdater.on('update-available', (info) => {
+    if (hasDownload()) return;
     publish({
       phase: 'available',
       latest: info && info.version ? String(info.version) : '',
@@ -62,6 +76,7 @@ function createUpdater({ autoUpdater, app, log = () => {} }) {
     });
   });
   autoUpdater.on('update-not-available', () => {
+    if (hasDownload()) return;
     publish({ phase: 'not-available', percent: 0, error: '' });
   });
   autoUpdater.on('error', (error) => {
@@ -81,15 +96,19 @@ function createUpdater({ autoUpdater, app, log = () => {} }) {
   });
 
   // 非打包环境（开发版）不联网：直接给出 dev 状态，调用方据此显示「开发版不检查更新」。
-  async function check() {
-    if (!app.isPackaged) return publish({ phase: 'dev', percent: 0, error: '', notes: '' });
+  function check() {
+    if (hasDownload()) return Promise.resolve(snapshot());
+    if (checkInFlight) return checkInFlight;
+    if (!app.isPackaged) return Promise.resolve(publish({ phase: 'dev', percent: 0, error: '', notes: '' }));
+    checkInFlight = Promise.resolve()
+      .then(() => autoUpdater.checkForUpdates())
+      .catch((error) => {
+        if (status.phase === 'checking') publish({ phase: 'error', error: errorText(error) });
+      })
+      .then(snapshot)
+      .finally(() => { checkInFlight = null; });
     publish({ phase: 'checking', percent: 0, error: '', notes: '' });
-    try {
-      await autoUpdater.checkForUpdates();
-    } catch (error) {
-      publish({ phase: 'error', error: errorText(error) });
-    }
-    return snapshot();
+    return checkInFlight;
   }
 
   async function download() {
@@ -125,4 +144,4 @@ function createUpdater({ autoUpdater, app, log = () => {} }) {
   return { state: snapshot, check, download, install, subscribe };
 }
 
-module.exports = { createUpdater };
+module.exports = { createUpdater, scheduleUpdateChecks };
