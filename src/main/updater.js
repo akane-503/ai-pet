@@ -5,6 +5,7 @@
 // 本模块不 require electron-updater；主进程就绪后才启动打包版的定时检查。
 const NOTES_MAX = 500;
 const ERROR_MAX = 200;
+const SUMMARY_WIDTH = 16;
 const STARTUP_CHECK_DELAY_MS = 15_000;
 const UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60_000;
 
@@ -15,6 +16,52 @@ function truncate(value, max) {
 
 function errorText(error) {
   return truncate(error && error.message ? error.message : error, ERROR_MAX);
+}
+
+function releaseSummary(releaseNotes, version) {
+  const notes = Array.isArray(releaseNotes)
+    ? releaseNotes.find((entry) => entry?.version === version)?.note
+    : releaseNotes;
+  if (typeof notes !== 'string') return '';
+  const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+  const lines = notes.replace(/\r\n?/g, '\n')
+    .replace(/^\s*```[^\n]*\n[\s\S]*?^\s*```[^\n]*$/gm, '')
+    .replace(/<(pre|script|style|h[1-6])\b[^>]*>[\s\S]*?<\/\1>/gi, '\n')
+    .replace(/<(p|li)\b[^>]*>([\s\S]*?)<\/\1>/gi, (_, tag, body) =>
+      '\n' + (tag.toLowerCase() === 'li' ? '- ' : '') + body.replace(/\s+/g, ' ') + '\n')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<[^>]+>/g, '')
+    .split('\n');
+  const bullets = [], paragraphs = [];
+  const marker = /^[\t ]*(?:[-+*•]|\d+[.)])\s+/;
+  let bullet = -1;
+  for (const raw of lines) {
+    const line = raw.trim();
+    const isProse = line && !/^(?:#{1,6}\s|>|[-=]{3,}$)/.test(line);
+    if (marker.test(raw)) {
+      bullet = bullets.push(raw.replace(marker, '').trim()) - 1;
+    } else if (isProse && bullet >= 0) {
+      bullets[bullet] += ' ' + line;
+    } else {
+      bullet = -1;
+      if (isProse) paragraphs.push(line);
+    }
+  }
+  // 发布说明的首条要点宜简洁，气泡只能显示一条完整的短说明。
+  for (const item of bullets.length ? bullets : paragraphs) {
+    const text = item.replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/(\*\*|__|\*|_|`)([^\r\n]+?)\1/g, '$2')
+      .replace(/&(amp|lt|gt|quot|apos|nbsp|#(?:x[\da-f]{1,6}|\d{1,7}));/gi, (entity, code) => {
+        if (!code.startsWith('#')) return entities[code.toLowerCase()];
+        const point = /^#x/i.test(code) ? parseInt(code.slice(2), 16) : Number(code.slice(1));
+        return point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : entity;
+      })
+      .replace(/\s+/g, ' ').trim();
+    const width = [...text].reduce((sum, char) => sum + (/^[\x00-\x7f]$/.test(char) && !/[MW]/.test(char) ? 1 : 2), 0);
+    if (width <= SUMMARY_WIDTH && /[\p{L}\p{N}]/u.test(text)) return text;
+  }
+  return '';
 }
 
 function scheduleUpdateChecks({ app, check, log = () => {} }) {
@@ -40,6 +87,7 @@ function createUpdater({ autoUpdater, app, log = () => {} }) {
     percent: 0,
     error: '',
     notes: '',
+    summary: '',
   };
   let checkInFlight = null;
   const subscribers = new Set();
@@ -67,10 +115,12 @@ function createUpdater({ autoUpdater, app, log = () => {} }) {
 
   autoUpdater.on('update-available', (info) => {
     if (hasDownload()) return;
+    const latest = info?.version ? String(info.version) : '';
     publish({
       phase: 'available',
-      latest: info && info.version ? String(info.version) : '',
-      notes: truncate(info && info.releaseNotes, NOTES_MAX),
+      latest,
+      notes: truncate(info?.releaseNotes, NOTES_MAX),
+      summary: releaseSummary(info?.releaseNotes, latest),
       percent: 0,
       error: '',
     });

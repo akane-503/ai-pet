@@ -51,6 +51,35 @@ test('packaged update-available records latest and truncates notes', async () =>
   assert.deepEqual(autoUpdater.calls, ['check']);
 });
 
+test('release summaries use a complete compact line from plain text or formatted notes', () => {
+  const { autoUpdater, updater } = makeUpdater();
+  const summary = (releaseNotes) => {
+    autoUpdater.emit('update-available', { version: '2.0.24', releaseNotes });
+    return updater.state().summary;
+  };
+  assert.equal(summary('更新后可看摘要'), '更新后可看摘要');
+  assert.equal(summary('## 更新说明\n- 这条更新说明太长了无法放入气泡\n- **修复通知**'), '修复通知');
+  assert.equal(summary('<h2>更新</h2>\n<ul>\n<li><strong>更新</strong>&#21518;可看摘要</li>\n</ul>'), '更新后可看摘要');
+  assert.equal(summary('1234567890123456'), '1234567890123456');
+  assert.equal(summary('WWWWWWWWW'), '');
+  assert.equal(summary('- 改善交接\n  还有较长的后续说明应保留完整'), '');
+  assert.equal(summary('这条更新说明太长了无法放入气泡'), '');
+  assert.equal(summary(''), '');
+});
+
+test('release summary is derived before settings notes are clipped', () => {
+  const { autoUpdater, updater } = makeUpdater();
+  const prefix = 'x'.repeat(494) + '\n\n- ';
+  autoUpdater.emit('update-available', { version: '2.0.24', releaseNotes: prefix + '完整的内容太长无法在提醒气泡中显示' });
+  assert.equal(updater.state().notes, prefix + '完整');
+  assert.equal(updater.state().summary, '');
+  autoUpdater.emit('update-available', {
+    version: '2.0.24',
+    releaseNotes: prefix + '完整的内容太长无法在提醒气泡中显示\n- 修复气泡',
+  });
+  assert.equal(updater.state().summary, '修复气泡');
+});
+
 test('download progress then completion drive downloading/downloaded', async () => {
   const { autoUpdater, updater } = makeUpdater();
   const checking = updater.check();
@@ -215,8 +244,8 @@ test('reminder waits for a visible, idle desktop and persists each dispatched ve
   const state = new JsonStore(file, defaultState);
   state.load();
   const first = mainUpdateFixture(state);
-  const checkVersion = async (fixture, version) => {
-    fixture.autoUpdater.checkForUpdates = async () => fixture.autoUpdater.emit('update-available', { version });
+  const checkVersion = async (fixture, version, releaseNotes) => {
+    fixture.autoUpdater.checkForUpdates = async () => fixture.autoUpdater.emit('update-available', { version, releaseNotes });
     await fixture.updater.check();
   };
   first.ctx.petWin.isVisible = () => false;
@@ -245,9 +274,10 @@ test('reminder waits for a visible, idle desktop and persists each dispatched ve
   const restarted = mainUpdateFixture(restartedState);
   await checkVersion(restarted, '2.0.29');
   assert.equal(restarted.bubbles().length, 0);
-  await checkVersion(restarted, '2.0.30');
+  await checkVersion(restarted, '2.0.30', '<ul><li>更新后可看摘要</li></ul>');
   await checkVersion(restarted, '2.0.29');
   assert.equal(restarted.bubbles().length, 1);
+  assert.equal(restarted.bubbles()[0].lines[1].t, '更新后可看摘要');
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).updateRemindedVersions, ['2.0.29', '2.0.30']);
 });
 
