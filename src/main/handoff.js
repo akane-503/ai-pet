@@ -45,7 +45,7 @@ function takeoverPrompt(file, meta = {}) {
     const guard = '（以 --from 的会话为准，不要读仓库里的 HANDOFF 文件）';
     const skill = SKILL_HOME[meta.tool];
     if (skill && fs.existsSync(path.join(meta.home || os.homedir(), skill, 'skills', 'takeover', 'SKILL.md'))) return `${skillCall(meta.tool, 'takeover')} --from "${source}"${reader}${locate}${guard}`;
-    return `接手来源会话 "${source}"${reader}${guard}：${meta.locateWorkspace?'先只读来源记录，依据 cwd、workspaceHints 和明确的工具工作目录自动定位项目；未定位前不改文件；':''}只读指定会话尾部，先确定最后真实用户请求与未完成项，核对工作目录和 Git（status + diff --stat）后继续；若已完成只报告验收，不重做、不自动提交；不新写交接文件`;
+    return `接手来源会话 "${source}"${reader}${guard}：${meta.locateWorkspace?'先只读来源记录，依据 cwd、workspaceHints 和明确的工具工作目录自动定位项目；未定位前不改文件；':''}只读会话尾部，确认最后请求与未完成项，核对工作目录和 Git 后继续；已完成只报告，不重做、不自动提交、不新写交接文件`;
   }
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').replace(/[[\]【】]/g, '').split(/[：:，,。；;、（(]/)[0].trim().slice(0, 24);
   // 交接文件名里通常已经是任务名（HANDOFF-修复桌宠工具切换与提醒.md）

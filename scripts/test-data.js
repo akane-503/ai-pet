@@ -825,7 +825,8 @@ test('direct handoff: pointer resolves the newest transcript; takeover prompt ca
   assert.equal(takeoverPrompt(null, { tool: 'claude', home, from: 'C:\\x\\s1.jsonl' }), '/takeover --from "C:/x/s1.jsonl"（以 --from 的会话为准，不要读仓库里的 HANDOFF 文件）');
   assert.equal(takeoverPrompt(null, { tool: 'zcode', home, from: 'C:\\x\\s1.jsonl' }), '$takeover --from "C:/x/s1.jsonl"（以 --from 的会话为准，不要读仓库里的 HANDOFF 文件）');
   assert.ok(takeoverPrompt(null, { tool: "cursor", home, from: "cursor:C:/db#id1" }).includes('"cursor:C:/db#id1"'));
-  assert.match(takeoverPrompt(null, { tool: 'claude', home: path.join(dir, 'nohome'), from: 'C:\\x\\s1.jsonl' }), /接手来源会话/);
+  assert.equal(takeoverPrompt(null, { tool: 'claude', home: path.join(dir, 'nohome'), from: 'C:\\x\\s1.jsonl' }), '接手来源会话 "C:/x/s1.jsonl"（以 --from 的会话为准，不要读仓库里的 HANDOFF 文件）：只读会话尾部，确认最后请求与未完成项，核对工作目录和 Git 后继续；已完成只报告，不重做、不自动提交、不新写交接文件');
+  assert.match(takeoverPrompt(null, { tool: 'claude', home: path.join(dir, 'nohome'), from: 'C:\\x\\s1.jsonl', locateWorkspace: true }), /先只读来源记录.*只读会话尾部，确认最后请求与未完成项/);
 });
 
 test('switching launch kind does not inherit a different entry and empty CLI commands never launch', async () => {
