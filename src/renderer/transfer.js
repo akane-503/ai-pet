@@ -9,14 +9,15 @@
     if(el.textContent!==text)el.textContent=text;
     for(const k of STATUS_KINDS)el.classList.toggle('status-'+k,k===kind);
   }
-  // 「更多方式」只在换了视图时收起：同视图内的动作（例如在会话页再点一次「更换」）保持展开态
-  const act=action=>{const before=flow.view;flow=window.TransferFlow.change(flow,action);setStatus('');summaryArmed=false;if(flow.view!==before)$('#more').open=false;if(action.type==='session'){workspaceInfo=null;probing=false;probeSequence++;}render();if(action.type==='session')locateWorkspace();if(action.type==='sessions')reload();};
+  // 「更多方式」只在换了视图时收起：同视图内的动作（例如在来源页再点一次「更换」）保持展开态
+  const act=action=>{const before=flow.view;flow=window.TransferFlow.change(flow,action);setStatus('');summaryArmed=false;if(flow.view!==before)$('#more').open=false;if(action.type==='session'){workspaceInfo=null;probing=false;probeSequence++;}render();if(action.type==='session')locateWorkspace();if(action.type==='sessions'||action.type==='sources')reload();};
   // 列表只在「数据集合本身」变化时重建（首次渲染、条目增删）；搜索过滤只切 hidden。
   // 按钮节点身份不变 ⇒ hover 不闪断、键盘焦点不丢、滚动位置不跳、已选条目仍在。
-  const targetList={sig:null,rows:[],empty:null},sessionList={sig:null,rows:[],empty:null};
+  const targetList={sig:null,rows:[],empty:null},sessionList={sig:null,rows:[],empty:null},sourceList={sig:null,rows:[],empty:null};
   const listHtml={
     targets:data=>data.tools.map(t=>`<button class="choice" data-target="${t.index}"><strong>${esc(t.label)}</strong><small>${esc(t.kindLabel)} · ${t.workspace?'带目录':'仅指令'}${t.models&&t.models.length?` · ${t.models.length} 个模型`:''}</small></button>`).join(''),
     sessions:data=>data.sessions.map(s=>`<button class="choice" data-session="${esc(s.file)}"><strong>${esc(s.name)}</strong><small>${esc([s.project,s.fresh].filter(Boolean).join(' / '))}</small>`).join(''),
+    sources:data=>(data.sources||[]).map(s=>`<button class="choice" data-source="${esc(s.kind)}"><strong>${esc(s.label)}</strong></button>`).join(''),
   };
   // 用渲染出来的标记当签名：任一影响外观的字段变了就重建，没变就复用既有节点
   function syncList(cache,box,html,items,textOf){
@@ -24,7 +25,7 @@
       box.innerHTML=html+'<p hidden></p>';
       cache.sig=html;
       const buttons=box.querySelectorAll('button');
-      cache.rows=items.map((item,i)=>({button:buttons[i],text:textOf(item)}));
+      cache.rows=items.map((item,i)=>({button:buttons[i],text:textOf(item),item}));
       cache.empty=box.querySelector('p');
     }
     return cache;
@@ -38,10 +39,10 @@
   }
   function render() {
     if(!data)return;
-    for(const view of ['targets','sessions','modes'])$('#'+view).hidden=flow.view!==view;
+    for(const view of ['targets','sessions','modes','sources'])$('#'+view).hidden=flow.view!==view;
     $('#back').hidden=flow.view==='targets';
     const tool=data.tools.find(t=>t.index===flow.target), session=flow.session;
-    $('#heading').textContent=flow.view==='sessions'?'选择来源会话':flow.view==='modes'?`${tool?.label||'目标工具'} · 接手方式`:'转接工具';
+    $('#heading').textContent=flow.view==='sources'?'选择来源工具':flow.view==='sessions'?'选择来源会话':flow.view==='modes'?`${tool?.label||'目标工具'} · 接手方式`:'转接工具';
     // 只在「看起来不能用」的时候解释一句：没读来源 / 没有别的工具可选
     const intro=!data.readable?'没识别到可读的来源工具：先打开来源工具、切到要转接的对话，再打开这个菜单。'
       :!data.tools.length?'没有可转接的其他工具：来源工具不会出现在这里，可在设置 → 打开工具里加一个入口。':'';
@@ -70,6 +71,10 @@
     showRows(sessionList,text=>!sessionQuery||text.includes(sessionQuery),data.loading?'正在读取来源会话…':data.sessions.length?'没有匹配的会话。':'没有读到会话。可返回使用自动识别，或重新打开此窗口检查。');
     // 选中态是流程状态而不是数据：只在既有按钮上切 class，不因此重建
     for(const row of sessionList.rows)row.button.classList.toggle('selected',!!session&&session.file===row.button.dataset.session);
+    // 来源页复用 .choices/.choice，当前来源标 selected；没有可选项时给与首页一致的提示
+    syncList(sourceList,$('#source-list'),listHtml.sources(data),data.sources||[],s=>s.label.toLowerCase());
+    showRows(sourceList,()=>true,(data.sources||[]).length?'':'没有可读的来源工具：先打开来源工具，再打开这个菜单。');
+    for(const row of sourceList.rows)row.button.classList.toggle('selected',!!row.item&&!!row.item.current);
     $('#target-list').scrollTop=targetScroll;$('#session-list').scrollTop=sessionScroll;
     $('#start-direct').disabled=busy||probing||!data.readable;
     $('#start-summary').disabled=busy||probing||!data.canSummarize;
@@ -107,7 +112,7 @@
     if(!force&&key===sizeKey)return;
     sizeKey=key;
     cancelAnimationFrame(resizeFrame);resizeFrame=requestAnimationFrame(()=>{
-      const menu=$('.menu'),list=flow.view==='targets'?$('#target-list'):flow.view==='sessions'?$('#session-list'):null;
+      const menu=$('.menu'),list=flow.view==='targets'?$('#target-list'):flow.view==='sessions'?$('#session-list'):flow.view==='sources'?$('#source-list'):null;
       let height=menu.scrollHeight;
       if(list){
         const overhead=height-list.clientHeight;
@@ -151,9 +156,29 @@
     try {const r=await window.pet.invoke('transfer:start',{target:flow.target,mode,session:flow.session?.file||null,model:pickModel});if(!r.ok)throw Error(r.error);setStatus('已启动接手，正在关闭菜单…','ok');window.pet.send('transfer:close');}
     catch(e){busy=false;render();setStatus(e.message,'error');}
   }
+  // 换来源工具：主进程校验并重算 payload，这里用返回值整页重画，再按新来源定位工作区/续轮会话扫描
+  async function switchSource(kind) {
+    if(busy||probing)return;
+    busy=true;setStatus('正在切换来源…','progress');render();
+    try {
+      const next=await window.pet.invoke('transfer:source',{kind});
+      if(!next||next.ok===false)throw new Error((next&&next.error)||'切换来源失败');
+      const sequence=++loadSequence;polls=0;
+      data=next;
+      flow=window.TransferFlow.change(flow,{type:'source',kind});
+      workspaceInfo=null;probing=false;probeSequence++;pickModel='';summaryArmed=false;
+      $('#session-search').value='';
+      $('#more').open=false;
+      render();
+      if(!workspaceInfo&&!probing)locateWorkspace();
+      if(data.loading)load(sequence);
+    } catch(e) { setStatus('切换来源失败：'+(e&&e.message||e),'error'); }
+    finally { busy=false;render(); }
+  }
   $('#target-list').addEventListener('click',e=>{const b=e.target.closest('[data-target]');if(b){act({type:'target',target:Number(b.dataset.target)});$('#start-direct').focus();}});
   $('#session-list').addEventListener('click',e=>{const b=e.target.closest('[data-session]');if(b)act({type:'session',session:data.sessions.find(s=>s.file===b.dataset.session)});});
-  $('#change-source').addEventListener('click',()=>act({type:'sessions'}));
+  $('#change-source').addEventListener('click',()=>act({type:'sources'}));
+  $('#source-list').addEventListener('click',e=>{const b=e.target.closest('[data-source]');if(b)switchSource(b.dataset.source);});
   $('#auto-source').addEventListener('click',()=>act({type:'session',session:null}));
   $('#back').addEventListener('click',()=>act({type:'back'}));
   $('#search').addEventListener('input',render);

@@ -6,6 +6,8 @@
       case 'sessions': return {...state,view:'sessions'};
       case 'session': return {...state,session:action.session||null,target:null,view:'targets'};
       case 'target': return {...state,target:action.target,view:'modes'};
+      case 'sources': return {...state,view:'sources'};
+      case 'source': return {...state,view:'targets',target:null,session:null,sourceKind:action.kind};
       case 'back': return {...state,target:null,view:'targets'};
       default: return state;
     }

@@ -2730,6 +2730,45 @@ function modelCatalogFor(agent) {
 // 转接启动模型只允许干净的 id，拼命令行前先过正则，防注入。
 const MODEL_ID_RE = /^[\w][\w.\/:@+-]{0,120}$/;
 
+// 转接来源白名单：本机「读得到会话记录」的工具（tool-registry 里带 transcript 的条目，且记录目录存在）。
+// 只做 fs.existsSync 级别的目录判断，不在这里读会话文件——来源菜单与转接窗都要秒开。
+function readableSources() {
+  let defs = [];
+  try { defs = require('./tool-registry').definitions(config.data); } catch (_) { return []; }
+  const out = [];
+  for (const t of defs) {
+    if (!t.transcript || !handoffApi.KINDS[t.id]) continue;
+    const dirs = transcriptDirs(handoffApi.KINDS[t.id]);
+    if (!dirs.some((d) => { try { return fs.existsSync(d); } catch (_) { return false; } })) continue;
+    out.push({ kind: t.id, label: t.name || t.id });
+  }
+  return out;
+}
+// 来源是否可读：来源键必须在 KINDS 里，且对应记录目录存在
+function sourceReadable(src) {
+  const kind = src && handoffSourceKey(src);
+  if (!kind || !handoffApi.KINDS[kind]) return false;
+  return transcriptDirs(handoffApi.KINDS[kind]).some((d) => { try { return fs.existsSync(d); } catch (_) { return false; } });
+}
+function sourceFromKind(kind) {
+  const hit = readableSources().find((s) => s.kind === kind);
+  return hit ? { tool: hit.kind, character: hit.kind, title: hit.label } : null;
+}
+// 没有前台来源时退回「最近有会话记录的可读工具」：只 stat 记录目录，不扫 jsonl
+function defaultHandoffSource() {
+  const sources = readableSources();
+  if (!sources.length) return null;
+  let best = sources[0], bestAt = -Infinity;
+  for (const s of sources) {
+    let at = -Infinity;
+    for (const d of transcriptDirs(handoffApi.KINDS[s.kind])) {
+      try { const st = fs.statSync(d); if (st.mtimeMs > at) at = st.mtimeMs; } catch (_) { /* 目录没了 */ }
+    }
+    if (at > bestAt) { bestAt = at; best = s; }
+  }
+  return { tool: best.kind, character: best.kind, title: best.label };
+}
+
 function openTransferPicker(source) {
   if (!canUseHandoff()) return;
   if (handoffJob) { lastSaid=''; pushHandoff(); return; }
@@ -2739,7 +2778,9 @@ function openTransferPicker(source) {
   try { sessionScan.warmup(); } catch (_) { /* 同上 */ }
   // 来源用最近一次前台识别结果，不再为了「复核窗口还在不在」等一次进程启动/枚举：
   // 菜单立刻出现；来源失效时 transfer:start 会给出错误，工作区探测也有超时降级。
-  const resolved = source === undefined ? currentHandoffSource() : source;
+  let resolved = source === undefined ? currentHandoffSource() : source;
+  // 没有前台来源（或它读不到记录）时，自动落到最近有会话的可读工具，别让菜单停在「先打开来源工具」
+  if (source === undefined && !sourceReadable(resolved)) resolved = defaultHandoffSource();
   closePanel();
   if (process.env.AIPET_DEBUG) log('openTransferPicker source', resolved && resolved.title || '(none)');
   const win = new BrowserWindow({width:300,height:380,frame:false,transparent:true,resizable:false,skipTaskbar:true,alwaysOnTop:true,show:false,hasShadow:false,parent:petWin,title:'ToolPerch：工具转接',
@@ -2764,19 +2805,18 @@ function openTransferPicker(source) {
 // 保留原函数名给菜单/IPC：内部同步建窗，调用方无需等 Promise。
 function openHandoffPicker(source) { return openTransferPicker(source); }
 function transferAccess(e) {return canUseHandoff() && transferDialog && !transferDialog.win.isDestroyed() && e.sender===transferDialog.win.webContents?transferDialog:null;}
-function registerTransferIpc() {
-ipcMain.on('transfer:size',(e,size)=>{if(transferAccess(e)&&Number.isFinite(size?.height))placeTransferMenu(size.height);});
-ipcMain.handle('transfer:data', e=>{
-  const startedAt=Date.now();
-  const dialog=transferAccess(e);if(!dialog)throw new Error('仅转接窗口可读取此信息');
+// transfer:data 与 transfer:source 共用同一份 payload：换来源后立刻按新来源重算会话与目标列表
+function transferPayload(dialog) {
   const source=dialog.source, cache=sessionsFor(source), sourceKey=source&&handoffSourceKey(source);
   for(const session of cache?.list||[]) dialog.allowedSessions.set(session.file,{kind:cache.kind,file:session.file,name:session.name});
   const readable=!!(source&&handoffApi.KINDS[sourceKey]);
   const fromLatest=handoff.latest();
-  const payload={sourceLabel:source?.title||'',autoName:cache?.auto||'',readable,canSummarize:readable&&!!quipsKey(),loading:readable&&(!cache||!!sessionPending),hasFile:!!fromLatest,
+  return {sourceLabel:source?.title||'',autoName:cache?.auto||'',readable,canSummarize:readable&&!!quipsKey(),loading:readable&&(!cache||!!sessionPending),hasFile:!!fromLatest,
     // 用哪个交接文件要写在按钮上：latest.txt 里最后一条可能来自别的项目
     file:fromLatest?fromLatest.file:'',fileDir:fromLatest?path.basename(path.dirname(fromLatest.file)):'',
     colors:(allCharacters().find(c=>c.id===currentCharacter)||CHARACTERS[0]).colors,
+    // 来源列表：本机读得到记录的工具，当前来源标 current，让「更换」页有选中态
+    sources:readableSources().map((s)=>({kind:s.kind,label:s.label,current:s.kind===sourceKey})),
     // 来源工具不进目标列表：转到同一个工具只会把指令发回它自己的旧对话
     tools:dialog.targets.map((t,index)=>({t,index})).filter(x=>x.t.id!==sourceKey).map(({t,index})=>{
       const cat=modelCatalogFor(agents().find(a=>a.id===t.id));
@@ -2787,10 +2827,29 @@ ipcMain.handle('transfer:data', e=>{
         currentModel:cat.current};
     }),
     sessions:(cache?.list||[]).map(s=>({file:s.file,name:s.name,project:s.project||'',fresh:s.fresh||''}))};
+}
+function registerTransferIpc() {
+ipcMain.on('transfer:size',(e,size)=>{if(transferAccess(e)&&Number.isFinite(size?.height))placeTransferMenu(size.height);});
+ipcMain.handle('transfer:data', e=>{
+  const startedAt=Date.now();
+  const dialog=transferAccess(e);if(!dialog)throw new Error('仅转接窗口可读取此信息');
+  const payload=transferPayload(dialog);
+  const sourceKey=dialog.source&&handoffSourceKey(dialog.source);
   const spent=Date.now()-startedAt;
   if(process.env.AIPET_DEBUG)log('transfer data done',spent+'ms',sourceKey||'(no source)');
   if(spent>300)log('transfer data slow',spent+'ms',sourceKey||'(no source)');
   return payload;
+});
+ipcMain.handle('transfer:source',(e,request)=>{
+  const dialog=transferAccess(e);if(!dialog)throw new Error('仅转接窗口可切换来源');
+  const kind=String(request?.kind||'').trim();
+  const next=sourceFromKind(kind);
+  if(!next)return {ok:false,error:'该来源读不到本机会话记录'};
+  dialog.source=next;
+  dialog.allowedSessions.clear();
+  sessionCache=null;sessionPending='';
+  log('transfer source switch',kind);
+  return transferPayload(dialog);
 });
 ipcMain.handle('transfer:workspace',async (e,request)=>{
   const startedAt=Date.now();
