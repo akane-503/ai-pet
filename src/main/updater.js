@@ -88,6 +88,7 @@ function createUpdater({ autoUpdater, app, log = () => {} }) {
     error: '',
     notes: '',
     summary: '',
+    checkedAt: 0, // 最近一次检查完成时间（epoch ms；0 = 尚未检查）
   };
   let checkInFlight = null;
   const subscribers = new Set();
@@ -155,6 +156,8 @@ function createUpdater({ autoUpdater, app, log = () => {} }) {
       .catch((error) => {
         if (status.phase === 'checking') publish({ phase: 'error', error: errorText(error) });
       })
+      // 无论成功 / 无更新 / 有更新 / 失败，检查一结束就记录完成时间。
+      .then(() => publish({ checkedAt: Date.now() }))
       .then(snapshot)
       .finally(() => { checkInFlight = null; });
     publish({ phase: 'checking', percent: 0, error: '', notes: '' });

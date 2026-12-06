@@ -374,3 +374,34 @@ test('about page shows current/latest versions and a manual release entry', () =
   assert.match(html, /打开发布页（手动安装包）/, '入口文案');
   assert.match(js, /https:\/\/github\.com\/akane-503\/ai-pet\/releases\/latest/, '入口指向发布页');
 });
+
+// T-131：关于页打开即显示最近检查状态与时间——状态机新增 checkedAt（epoch ms）。
+test('state starts with checkedAt 0 and subscribe replays it', () => {
+  const { updater } = makeUpdater();
+  assert.equal(updater.state().checkedAt, 0, '尚未检查时 checkedAt 为 0');
+  const seen = [];
+  updater.subscribe((state) => seen.push(state.checkedAt));
+  assert.deepEqual(seen, [0], '订阅回放也要带上 checkedAt');
+});
+
+test('check() stamps a finite epoch ms checkedAt and advances it on the next check', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  // 模拟时钟默认从 epoch 0 起；先拨到真实时间量级，确保断言的是「正的时间戳」而非测试夹具。
+  t.mock.timers.setTime(1_700_000_000_000);
+  const { autoUpdater, updater } = makeUpdater();
+  autoUpdater.checkForUpdates = async () => autoUpdater.emit('update-not-available');
+  const first = await updater.check();
+  assert.equal(first.phase, 'not-available');
+  assert.ok(Number.isFinite(first.checkedAt) && first.checkedAt > 0, '检查完成后 checkedAt 是正有限时间戳');
+  t.mock.timers.tick(60_000);
+  const second = await updater.check();
+  assert.ok(second.checkedAt > first.checkedAt, '再次检查后 checkedAt 更新');
+});
+
+test('failed check still stamps checkedAt', async () => {
+  const { autoUpdater, updater } = makeUpdater();
+  autoUpdater.checkForUpdates = () => Promise.reject(new Error('offline'));
+  const state = await updater.check();
+  assert.equal(state.phase, 'error');
+  assert.ok(Number.isFinite(state.checkedAt) && state.checkedAt > 0, '失败检查也记录 checkedAt');
+});
