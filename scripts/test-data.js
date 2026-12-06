@@ -3544,11 +3544,11 @@ test('Gemini desktop, browser and CLI retain separate quota displays when the ma
   win = browser;
   vm.runInContext('checkWindows()', ctx);
   assert.equal(updates.length, 5);
-  assert.deepEqual(visible(), [['Gemini 网页', '网页版额度不可读', '额度由 Google 账号管理']]);
+  assert.deepEqual(visible(), [['Gemini 网页']]);
   assert.equal(vm.runInContext('providerForCharacter(character)', ctx), null);
   win = { hwnd: 'app', processName: 'Gemini.exe', title: 'Gemini' };
   vm.runInContext('checkWindows()', ctx);
-  assert.deepEqual(visible(), [['Gemini 桌面版', '网页版额度不可读', '额度由 Google 账号管理']]);
+  assert.deepEqual(visible(), [['Gemini 桌面版']]);
   win = cli;
   vm.runInContext('checkWindows()', ctx);
   assert.equal(updates.length, 7);
