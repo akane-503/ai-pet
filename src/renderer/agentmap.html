@@ -5,6 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
 <title>ToolPerch · Agent 架构</title>
 <link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="tooltip.css">
 <style>
 * { box-sizing: border-box; }
 body { margin: 0; height: 100vh; display: flex; flex-direction: column; font-family: var(--font-sans); font-size: var(--font-size-md); line-height: 1.5; color: var(--panel-ink); background: linear-gradient(180deg, color-mix(in srgb, var(--color-page) 86%, var(--color-surface)), var(--color-page)); }
@@ -147,6 +148,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(-
   <div id="quota-view"></div>
   <div id="reception-view"></div>
 </main>
+<script src="tooltip.js"></script>
 <script src="agentmap.js"></script>
 </body>
 </html>

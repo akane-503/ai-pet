@@ -5,6 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; script-src 'self'">
 <title>ToolPerch · 协作看板</title>
 <link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="tooltip.css">
 <style>
 * { box-sizing: border-box; }
 body { margin: 0; height: 100vh; display: flex; flex-direction: column; font-family: var(--font-sans); font-size: var(--font-size-md); color: var(--panel-ink); background: linear-gradient(180deg, color-mix(in srgb, var(--color-page) 86%, var(--color-surface)), var(--color-page)); }
@@ -176,6 +177,7 @@ main { flex: 1; overflow: auto; padding: var(--space-4); scrollbar-width: thin; 
   <p id="notice" role="alert" hidden><b id="notice-title"></b><span id="notice-hint"></span></p>
   <div id="view"><p class="hint">选一个项目，就能看到 AI 在做什么、做到哪、额度还剩多少。</p></div>
 </main>
+<script src="tooltip.js"></script>
 <script src="../shared/portrait-tier.js"></script>
 <script src="module-tree-view.js"></script>
 <script src="moduletree.js"></script>

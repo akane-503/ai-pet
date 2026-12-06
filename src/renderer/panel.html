@@ -3,6 +3,7 @@
 <head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
 <link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="tooltip.css">
 <style>
 * { box-sizing: border-box; user-select: none; }
 html, body { margin: 0; background: transparent; font-family: var(--font-sans); font-size: var(--font-size-sm); color: var(--panel-ink); overflow: hidden; }
@@ -431,5 +432,6 @@ input[type=checkbox] { accent-color: var(--line); width: 14px; height: 14px; mar
   </details>
   <div class="panel-foot"><button data-act="quit" id="quit-btn" class="quit">退出</button><button data-act="quit-cancel" id="quit-cancel" hidden>取消</button></div>
 </div>
+<script src="tooltip.js"></script>
 <script src="../shared/usage.js"></script>
 <script src="panel.js"></script></body></html>
