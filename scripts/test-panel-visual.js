@@ -2951,3 +2951,130 @@ test('T-129 panel secondary actions are icon buttons with Chinese accessible nam
   // 「打开工具」仍是整行文字主按钮。
   assert.match(btns, /<button data-act="launch" id="launch-btn">打开工具<\/button>/);
 });
+
+/* ------------------------------------------------------------------ *
+ * T-130 全局自绘 tooltip（只追加，只读源码断言）
+ *   运行时接管原生 title：调用点一个字不改，静态 HTML 与 JS 动态 `.title =` 都覆盖。
+ *   真实悬停观感需人工验收（submit --needs-human）。
+ * ------------------------------------------------------------------ */
+const tipCssRaw = read('tooltip.css');
+const tipCss = strip(tipCssRaw);
+const tipJsRaw = read('tooltip.js');
+// 源码契约一律对着「去掉注释后的代码」断言，避免把注释掉的实现当成实现。
+const tipJs = tipJsRaw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"\\])\/\/[^\n]*/g, '$1');
+const settingsHtmlT130 = read('settings.html');
+const transferHtmlT130 = read('transfer.html');
+const petHtml = read('pet.html');
+const petMenuHtml = read('petmenu.html');
+
+test('T-130 只有 5 个正常文档窗口引入自绘 tooltip，且排在 tokens.css 之后、页面脚本之前', () => {
+  for (const [name, html, ownScript] of [
+    ['panel.html', panelHtml, 'panel.js'],
+    ['settings.html', settingsHtmlT130, 'settings.js'],
+    ['transfer.html', transferHtmlT130, 'transfer.js'],
+    ['moduletree.html', moduleHtml, 'moduletree.js'],
+    ['agentmap.html', agentHtml, 'agentmap.js'],
+  ]) {
+    const links = [...html.matchAll(/<link[^>]*rel="stylesheet"[^>]*href="([^"]+)"/g)].map((m) => m[1]);
+    const scripts = [...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => m[1]);
+    assert.ok(links.includes('tooltip.css'), name + ' 没有链接 tooltip.css');
+    assert.ok(scripts.includes('tooltip.js'), name + ' 没有载入 tooltip.js');
+    assert.ok(links.indexOf('tokens.css') >= 0, name + ' 没有链接 tokens.css');
+    assert.ok(links.indexOf('tokens.css') < links.indexOf('tooltip.css'), name + '：tooltip.css 必须排在 tokens.css 之后');
+    assert.ok(scripts.indexOf('tooltip.js') < scripts.indexOf(ownScript), name + '：tooltip.js 必须排在页面脚本之前');
+  }
+  // 桌宠气泡窗 / 桌宠菜单 / 值守条不引入：前两者按内容裁剪、值守条已有自绘悬停卡。
+  for (const [name, html] of [['pet.html', petHtml], ['petmenu.html', petMenuHtml], ['charrail.html', charRailHtml]]) {
+    assert.doesNotMatch(html, /tooltip\.(?:css|js)/, name + ' 不应引入自绘 tooltip');
+  }
+  // 面板三个图标按钮靠 title 自动接管，不手写 data-tip。
+  assert.doesNotMatch(panelHtml, /data-tip/, '面板不应手写 data-tip（以 title 接管为准）');
+});
+
+test('T-130 运行时接管 title：命中即摘掉、离开即恢复，且只留一个提示', () => {
+  // 捕获阶段委托，命中最近的有 title 的祖先。
+  assert.match(tipJs, /document\.addEventListener\('pointerover', onEnter, true\)/, 'pointerover 必须是捕获阶段');
+  assert.match(tipJs, /document\.addEventListener\('focusin', onEnter, true\)/, '键盘聚焦也要接管');
+  assert.match(tipJs, /document\.addEventListener\('pointerout', onLeave, true\)/);
+  assert.match(tipJs, /document\.addEventListener\('focusout', onLeave, true\)/);
+  assert.match(tipJs, /target\.closest\('\[title\]'\)/, '应向上找最近的有 title 的祖先');
+  // 摘掉 title 抢在原生提示之前；恢复时写回原值。
+  assert.match(tipJs, /el\.removeAttribute\('title'\)/, '命中后必须立刻摘掉 title');
+  assert.match(tipJs, /if \(!el\.hasAttribute\('title'\)\) el\.setAttribute\('title', text\)/, '收起时要恢复原 title');
+  assert.match(tipJs, /new WeakMap\(\)/, '原 title 文本应暂存在 WeakMap 里');
+  // 收起路径：点击 / 滚动 / resize / Escape / 窗口失焦。
+  assert.match(tipJs, /document\.addEventListener\('click', hide, true\)/);
+  assert.match(tipJs, /document\.addEventListener\('scroll', hide, \{ capture: true, passive: true \}\)/);
+  assert.match(tipJs, /window\.addEventListener\('resize', hide\)/);
+  assert.match(tipJs, /window\.addEventListener\('blur', hide\)/);
+  assert.match(tipJs, /event\.key === 'Escape'\) hide\(\)/);
+  // 单例 + 先收起再重新计时（不叠影）+ 触屏跳过。
+  assert.match(tipJs, /let tip = null;/, '提示节点应懒创建单例');
+  assert.match(tipJs, /function arm\(el, text\) \{\s*hide\(\);/, '换元素时必须先收起上一个');
+  assert.match(tipJs, /event\.pointerType === 'touch'\) return;/, '触屏不接管');
+  assert.match(tipJs, /clearTimeout\(current\.timer\)/, '收起时必须清掉待触发的计时器');
+  // 无障碍：单例带 role=tooltip 且对读屏隐藏（title 已被摘掉，避免重复朗读）。
+  assert.match(tipJs, /tip\.setAttribute\('role', 'tooltip'\)/);
+  assert.match(tipJs, /tip\.setAttribute\('aria-hidden', 'true'\)/);
+});
+
+test('T-130 延迟 300ms，多行按行排版，位置夹在视口内且上方不足时翻到下方', () => {
+  assert.match(tipJs, /const DELAY_MS = 300;/, '延迟常量必须是 300ms');
+  assert.match(tipJs, /\}, DELAY_MS\);/, '显示必须由 DELAY_MS 计时器触发');
+  assert.match(tipJs, /const GAP = 6;/, '与目标元素间距 6px');
+  assert.match(tipJs, /const EDGE = 6;/, '视口边距 6px');
+  // 多行：按 \n 拆行、丢空行；CSS 用 pre-line 保行。
+  assert.match(tipJs, /\.split\('\\n'\)/, '多行 title 必须按 \\n 拆行');
+  assert.match(tipJs, /\.filter\(\(line\) => line !== ''\)/, '空行必须忽略');
+  assert.match(tipCss, /white-space:\s*pre-line;/, '多行必须按行渲染');
+  // 位置：居中后水平夹进视口；上方放不下翻到下方；只读一次目标几何。
+  assert.match(tipJs, /let left = target\.left \+ target\.width \/ 2 - width \/ 2;/);
+  assert.match(tipJs, /left = Math\.max\(EDGE, Math\.min\(left, viewportWidth - width - EDGE\)\);/, '水平必须夹在视口内');
+  assert.match(tipJs, /let top = target\.top - height - GAP;/, '默认放在目标上方');
+  assert.match(tipJs, /if \(top < EDGE\) top = target\.bottom \+ GAP;/, '上方空间不足必须翻到下方');
+  assert.match(tipJs, /top = Math\.max\(EDGE, Math\.min\(top, viewportHeight - height - EDGE\)\);/, '垂直也要夹在视口内');
+  assert.equal((tipJs.match(/getBoundingClientRect\(\)/g) || []).length, 1, '目标几何只读一次，不做逐帧布局');
+  assert.doesNotMatch(tipJs, /requestAnimationFrame|setInterval/, '不得引入逐帧或常驻定时器');
+});
+
+test('T-130 tooltip 样式只用令牌：深色小卡片、max-width、120ms 淡入、减动效分支、无无限动画', () => {
+  assert.match(tipCss, /\.aipet-tip \{[^}]*position:\s*fixed;/);
+  assert.match(tipCss, /\.aipet-tip \{[^}]*pointer-events:\s*none;/, '提示不得拦截命中');
+  assert.match(tipCss, /\.aipet-tip \{[^}]*max-width:\s*260px;/, '长文本必须在 260px 处换行');
+  assert.match(tipCss, /\.aipet-tip \{[^}]*background:\s*var\(--panel-ink\);/);
+  assert.match(tipCss, /\.aipet-tip \{[^}]*color:\s*var\(--color-surface\);/);
+  assert.match(tipCss, /\.aipet-tip \{[^}]*border-radius:\s*var\(--radius-sm\);/);
+  assert.match(tipCss, /\.aipet-tip \{[^}]*box-shadow:\s*var\(--panel-shadow\);/);
+  assert.match(tipCss, /\.aipet-tip \{[^}]*font-size:\s*var\(--font-size-xs\);/);
+  assert.match(tipCss, /\.aipet-tip \{[^}]*line-height:\s*1\.45;/);
+  assert.match(tipCss, /\.aipet-tip \{[^}]*padding:\s*6px 9px;/);
+  assert.match(tipCss, /\.aipet-tip \{[^}]*overflow-wrap:\s*anywhere;/, '长串不得撑破 max-width');
+  // 出现动画：只动 opacity / transform，时长走 --dur-fast（.12s）。
+  assert.match(tipCss, /\.aipet-tip \{[^}]*opacity:\s*0;[^}]*transform:\s*translateY\(2px\);/);
+  assert.match(tipCss, /\.aipet-tip \{[^}]*transition:\s*opacity var\(--dur-fast\) ease, transform var\(--dur-fast\) ease;/);
+  assert.match(tipCss, /\.aipet-tip\[data-show="1"\] \{[^}]*opacity:\s*1;[^}]*transform:\s*none;/);
+  // 减动效分支：不位移、不淡入。
+  assert.match(tipCss, new RegExp('@media \\(prefers-reduced-motion: reduce\\) \\{[\\s\\S]*?\\.aipet-tip[^{]*\\{[^}]*transition:\\s*none;[^}]*transform:\\s*none;'));
+  // 动效卫生：无无限动画、无 backdrop-filter、无 will-change。
+  assert.equal((tipCss.match(/\binfinite\b/g) || []).length, 0, 'tooltip.css 不得出现 infinite 动画');
+  assert.equal((tipCssRaw.match(/\binfinite\b/g) || []).length, 0, 'tooltip.css 注释里也不得出现 infinite');
+  assert.equal((tipJs.match(/\binfinite\b/g) || []).length, 0, 'tooltip.js 不得出现 infinite 动画');
+  assert.equal((tipJsRaw.match(/\binfinite\b/g) || []).length, 0, 'tooltip.js 注释里也不得出现 infinite');
+  assert.equal((tipCss.match(/\bbackdrop-filter\b/g) || []).length, 0);
+  assert.equal((tipCss.match(/\bwill-change\b/g) || []).length, 0);
+  // 零裸色值。
+  for (const [name, text] of [['tooltip.css', tipCss], ['tooltip.css（含注释）', tipCssRaw], ['tooltip.js', tipJs], ['tooltip.js（含注释）', tipJsRaw]]) {
+    assert.doesNotMatch(text, /#[0-9a-fA-F]{3,8}\b/, name + ' 出现裸十六进制色值');
+    assert.doesNotMatch(text, /\b(?:rgba?|hsla?)\(/, name + ' 出现裸 rgb/hsl 色值');
+  }
+  // 引用的每个 var(--x) 都在 tokens.css 里有定义（缺变量会静默失效）。
+  const defined = new Set([...tokens.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)].map((m) => m[1]));
+  const used = [...new Set([...tipCss.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/g)].map((m) => m[1]))];
+  assert.ok(used.length > 0, 'tooltip.css 必须引用令牌');
+  assert.deepEqual(used.filter((name) => !defined.has(name)).sort(), [], 'tooltip.css 引用了 tokens.css 里没有的变量');
+  // 字号不得低于 --font-size-2xs 下限。
+  const floor = Number((tokens.match(/--font-size-2xs:\s*(\d+)px/) || [])[1]);
+  for (const match of tipCss.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)) {
+    assert.ok(Number(match[1]) >= floor, 'tooltip.css 写死了低于 --font-size-2xs 的字号');
+  }
+});
