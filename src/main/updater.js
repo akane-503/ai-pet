@@ -7,7 +7,7 @@ const NOTES_MAX = 500;
 const ERROR_MAX = 200;
 const SUMMARY_WIDTH = 16;
 const STARTUP_CHECK_DELAY_MS = 15_000;
-const UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60_000;
+const UPDATE_CHECK_INTERVAL_MS = 30 * 60_000;
 
 function truncate(value, max) {
   const text = value == null ? '' : String(value);

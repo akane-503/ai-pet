@@ -173,7 +173,7 @@ test('checking does not discard download progress or a staged install', async ()
   assert.deepEqual(autoUpdater.calls, ['check', 'download']);
 });
 
-test('scheduled checks start after 15 seconds and recur every 4 hours until stopped', async (t) => {
+test('scheduled checks start after 15 seconds and recur every 30 minutes until stopped', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { app, autoUpdater, updater } = makeUpdater();
   const requests = [];
@@ -187,13 +187,13 @@ test('scheduled checks start after 15 seconds and recur every 4 hours until stop
   t.mock.timers.tick(1);
   assert.equal(requests.length, 1);
   await requests[0];
-  t.mock.timers.tick(4 * 60 * 60_000 - 1);
+  t.mock.timers.tick(30 * 60_000 - 1);
   assert.equal(requests.length, 1);
   t.mock.timers.tick(1);
   assert.equal(requests.length, 2);
   await requests[1];
   stop();
-  t.mock.timers.tick(8 * 60 * 60_000);
+  t.mock.timers.tick(60 * 60_000);
   assert.equal(requests.length, 2);
   assert.deepEqual(autoUpdater.calls, ['check', 'check']);
 });
@@ -279,6 +279,48 @@ test('reminder waits for a visible, idle desktop and persists each dispatched ve
   assert.equal(restarted.bubbles().length, 1);
   assert.equal(restarted.bubbles()[0].lines[1].t, '更新后可看摘要');
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).updateRemindedVersions, ['2.0.29', '2.0.30']);
+});
+
+test('downloaded version bubbles once, survives restart, and re-arms for a new version', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'toolperch-update-ready-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'state.json');
+  const state = new JsonStore(file, defaultState);
+  state.load();
+  const first = mainUpdateFixture(state);
+  first.autoUpdater.emit('update-downloaded', { version: '2.0.29' });
+  assert.equal(first.bubbles().length, 1);
+  assert.deepEqual(Array.from(first.bubbles()[0].lines, (line) => line.t), ['新版本 2.0.29 已下载', '重启桌宠完成更新']);
+  first.autoUpdater.emit('update-downloaded', { version: '2.0.29' });
+  assert.equal(first.bubbles().length, 1, '同版本只弹一次');
+  assert.equal(state.data.updateRemindedVersions, undefined, '已下载去重与发现新版本去重分离');
+
+  const restartedState = new JsonStore(file, defaultState);
+  restartedState.load();
+  const restarted = mainUpdateFixture(restartedState);
+  restarted.autoUpdater.emit('update-downloaded', { version: '2.0.29' });
+  assert.equal(restarted.bubbles().length, 0, '重启后同版本仍不重复');
+  restarted.autoUpdater.emit('update-downloaded', { version: '2.0.30' });
+  assert.equal(restarted.bubbles().length, 1, '新版本可再弹');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).updateReadyNotified, ['2.0.29', '2.0.30']);
+});
+
+test('resume triggers one update check and never throws', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'toolperch-update-resume-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const state = new JsonStore(path.join(dir, 'state.json'), defaultState);
+  state.load();
+  const fixture = mainUpdateFixture(state);
+  let checks = 0;
+  const runResume = () => vm.runInContext('checkUpdatesOnResume()', fixture.ctx);
+  fixture.updater.check = () => { checks++; return Promise.resolve(fixture.updater.state()); };
+  runResume();
+  assert.equal(checks, 1, '恢复后补查一次');
+  fixture.updater.check = () => { checks++; throw new Error('resume check boom'); };
+  assert.doesNotThrow(runResume, 'check 抛错只记日志不向上抛');
+  assert.equal(checks, 2);
+  const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  assert.match(main, /powerMonitor\.on\('resume', checkUpdatesOnResume\)/, '主进程在 resume 时接入补查');
 });
 
 function pmFixture() {

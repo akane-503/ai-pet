@@ -695,23 +695,31 @@ function sendPanel(ch, payload) { if (panelWin && !panelWin.isDestroyed()) panel
 let updater = null;
 let stopUpdateChecks;
 function showUpdateReminder(update = updater?.state()) {
-  if (update?.phase !== 'available' || !update.latest || quitting) return;
-  const seen = Array.isArray(state.data.updateRemindedVersions) ? state.data.updateRemindedVersions : [];
+  if (!update?.latest || quitting) return;
+  let field;
+  let lines;
+  if (update.phase === 'available') {
+    field = 'updateRemindedVersions';
+    lines = [{ t: '发现新版本 ' + update.latest, s: 'A' }, { t: update.summary || '关于页更新', s: 'C' }];
+  } else if (update.phase === 'downloaded') {
+    field = 'updateReadyNotified';
+    lines = [{ t: '新版本 ' + update.latest + ' 已下载', s: 'A' }, { t: '重启桌宠完成更新', s: 'C' }];
+  } else {
+    return;
+  }
+  const seen = Array.isArray(state.data[field]) ? state.data[field] : [];
   if (seen.includes(update.latest)) return;
   if (!petReady || !petWin || petWin.isDestroyed() || !petWin.isVisible() || handoffJob
     || charRailOverlay.open || pendingNotices.length || (petBubbleState.open && petBubbleState.mode !== 'usage-rate')) return;
   const contents = petWin.webContents;
   if (contents.isLoadingMainFrame() || contents.isCrashed()) return;
   try {
-    contents.send('cmd', {
-      name: 'say', seconds: 5,
-      lines: [{ t: '发现新版本 ' + update.latest, s: 'A' }, { t: update.summary || '关于页更新', s: 'C' }],
-    });
+    contents.send('cmd', { name: 'say', seconds: 5, lines });
   } catch (error) {
     log('updater', 'reminder dispatch failed', error.message);
     return;
   }
-  state.data.updateRemindedVersions = [...seen, update.latest];
+  state.data[field] = [...seen, update.latest];
   state.save();
 }
 function updaterController() {
@@ -735,6 +743,14 @@ function updaterController() {
     showUpdateReminder(update);
   });
   return updater;
+}
+// 系统从睡眠/休眠恢复后立即补查一次更新：错误只记日志，绝不向上抛，避免影响恢复流程。
+function checkUpdatesOnResume() {
+  try {
+    updaterController().check().catch((error) => log('updater', 'resume check failed', error && error.message));
+  } catch (error) {
+    log('updater', 'resume check failed', error && error.message);
+  }
 }
 function publicConfig() { return config.data; }
 function pushData() {
@@ -4290,6 +4306,7 @@ app.whenReady().then(() => {
   setInterval(checkQuotaResets, 15000);
   setInterval(checkGiftReminders, 60000);
   powerMonitor.on('resume', () => setTimeout(() => refreshAll({ force: true, reason: 'resume' }), 5000));
+  powerMonitor.on('resume', checkUpdatesOnResume);
   screen.on('display-metrics-changed', () => setTimeout(() => { updateScreenAreas(); ensureOnScreen(); updateCharRailPosition(true); }, 500));
   // 旧版（1.0.4 及以前，散装 electron.exe）留下的自启快捷方式指向已卸载的目录：安装版每次启动按当前 exe 重写
   if (!dataDirArg) {
