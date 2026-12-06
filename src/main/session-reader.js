@@ -10,7 +10,7 @@ function normalizeWorkspace(value) {
   return /^(?:[a-z]:[\\/]|\\\\)/i.test(s)?path.win32.normalize(s):s;
 }
 function referenceKey(ref) {
-  const m=/^(zcode|cursor):(.+)#([^#]+)$/.exec(String(ref));
+  const m=/^(zcode|cursor|minimax):(.+)#([^#]+)$/.exec(String(ref));
   let file=normalizeWorkspace(m?m[2]:ref).replace(/\\/g,'/');
   if(process.platform==='win32')file=file.toLowerCase();
   return (m?m[1]+':':'')+file+(m?'#'+m[3]:'');
@@ -35,10 +35,10 @@ function codexMetadata(file) {
 }
 function parseRef(value) {
   const raw = String(value || '').trim().replace(/^"(.*)"$/, '$1');
-  const m = /^(zcode|cursor):(.+)#([^#]+)$/.exec(raw);
+  const m = /^(zcode|cursor|minimax):(.+)#([^#]+)$/.exec(raw);
   const kind = m ? m[1] : /\.jsonl\.zstd$/i.test(raw) ? 'dsh' : 'jsonl';
   let file = m ? m[2] : raw;
-  if (!file || /[\r\n\0]/.test(file) || !path.isAbsolute(file)) throw new Error('来源必须是本机绝对路径或 zcode:/cursor: 会话引用');
+  if (!file || /[\r\n\0]/.test(file) || !path.isAbsolute(file)) throw new Error('来源必须是本机绝对路径或 zcode:/cursor:/minimax: 会话引用');
   let repaired = false;
   if (!fs.existsSync(file)) {
     // 某些输入框吞掉 Users/<name> 与隐藏目录间的分隔符；只在唯一候选存在时修复。
@@ -98,7 +98,7 @@ function readSession(value, { limit = 18, maxBytes = MAX_BYTES } = {}) {
   limit = Math.max(2, Math.min(60, Number(limit) || 18));
   maxBytes = Math.max(4096, Math.min(MAX_BYTES, Number(maxBytes) || MAX_BYTES));
   const result = { ...ref, project: '', title: '', messages: [], workspaceHints: [], truncated: false, indexed: false };
-  if (ref.kind === 'zcode' || ref.kind === 'cursor') {
+  if (ref.kind === 'zcode' || ref.kind === 'cursor' || ref.kind === 'minimax') {
     const { DatabaseSync } = require('node:sqlite');
     const db = new DatabaseSync(ref.file, { readOnly: true });
     try {
@@ -121,6 +121,21 @@ function readSession(value, { limit = 18, maxBytes = MAX_BYTES } = {}) {
             return typeof p.text==='string' && p.text ? [p.text] : [];
           });
           if (texts.length) result.messages.push({ role, text: texts.join('\n') });
+        }
+      } else if (ref.kind === 'minimax') {
+        const session = db.prepare('select title, workspace_dir, project_workspace_dir from local_runtime_sessions where session_id = ?').get(ref.id);
+        if (!session) throw new Error('指定的 MiniMax Code 会话不存在');
+        result.title = session.title || '';
+        result.project = session.workspace_dir || session.project_workspace_dir || '';
+        if (result.project) result.indexed = true;
+        const rows = db.prepare('select role, data_json from local_runtime_message_rows where session_id = ? order by created_at_ms desc, id desc limit ?').all(ref.id, limit + 1);
+        result.truncated = rows.length > limit;
+        for (const row of rows.slice(0, limit).reverse()) {
+          let d; try { d = JSON.parse(row.data_json); } catch (_) { continue; }
+          const text = String((d && d.msg_content) || '').trim();
+          if (!text) continue;
+          const role = String((d && d.role) || row.role || '').toLowerCase();
+          result.messages.push({ role: role === 'assistant' ? 'assistant' : 'user', text });
         }
       } else {
         const row = db.prepare('select value from cursorDiskKV where key=?').get('composerData:' + ref.id);

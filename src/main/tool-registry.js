@@ -21,8 +21,8 @@ const TOOLS = [
   { id:'qwen',name:'千问',home:'.qwen',activityKey:'qwenDir' },
   { id:'kimi',name:'Kimi',activityKey:'kimiDir' },
   { id:'grok',name:'Grok Bot',data:()=>path.join(APPDATA,'Grok Bot') },
-  ...AGENT_PRESETS.map(a=>({id:a.id,name:a.name,preset:a,home:'.'+a.id,transcript:['cursor','workbuddy'].includes(a.id)?a.id:null,
-    data:a.id==='cursor'?()=>path.join(APPDATA,'Cursor','User','globalStorage','state.vscdb'):a.id==='workbuddy'?()=>path.join(HOME,'.workbuddy','workbuddy.db'):null})),
+  ...AGENT_PRESETS.map(a=>({id:a.id,name:a.name,preset:a,home:'.'+a.id,transcript:['cursor','workbuddy'].includes(a.id)?a.id:(a.id==='minimax-code'?'minimax':null),
+    data:a.id==='cursor'?()=>path.join(APPDATA,'Cursor','User','globalStorage','state.vscdb'):a.id==='workbuddy'?()=>path.join(HOME,'.workbuddy','workbuddy.db'):a.id==='minimax-code'?()=>a.sessionDb:null})),
 ];
 function exists(p) { try { return !!p && fs.existsSync(p); } catch (_) { return false; } }
 function definitions(config) {
@@ -36,7 +36,7 @@ function inspect(config, specs, { available = () => false, modelInfo = () => nul
     const agent=t.agent||t.preset, spec=specs[t.id]||null;
     const field=ACTIVITY_FIELDS.find(f=>f.key===t.activityKey);
     const provider=(config.providers||[]).find(p=>p.type === (t.id==='grok'?'cursor':t.id));
-    const dataPath=(t.id==='cursor' && provider?.dbPath) || (t.id==='codex' && provider?.codexHome) || (t.activityKey && (activity[t.activityKey] || field?.suggested)) || t.agent?.dbPath || t.data?.() || t.agent?.dir || '';
+    const dataPath=(t.id==='cursor' && provider?.dbPath) || (t.id==='codex' && provider?.codexHome) || (t.activityKey && (activity[t.activityKey] || field?.suggested)) || t.agent?.dbPath || t.agent?.sessionDb || t.data?.() || t.agent?.dir || '';
     const dataFound=exists(dataPath), installed=!!(spec && available(spec));
     const model=t.id==='cursor'?cursorInfo():modelInfo(t.id,t.agent||{});
     const skill=t.home?path.join(HOME,t.home,'skills','takeover','SKILL.md'):'';

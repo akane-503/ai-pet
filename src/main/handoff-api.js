@@ -10,7 +10,8 @@ const LATEST = path.join(os.homedir(), '.handoff', 'latest.txt');
 const cursorModel = require('./cursor-model');
 
 // 角色 → 记录格式；deepseek 角色也包括网页版，run 里再用窗口标题确认是 DSH
-const KINDS = { claude: 'claude', codex: 'codex', workbuddy: 'workbuddy', zcode: 'zcode', cursor: 'cursor', deepseek: 'dsh' };
+// minimax-code 的工具 id 与角色 id（minimax）都归到 minimax 记录格式（sqlite）。
+const KINDS = { claude: 'claude', codex: 'codex', workbuddy: 'workbuddy', zcode: 'zcode', cursor: 'cursor', deepseek: 'dsh', minimax: 'minimax', 'minimax-code': 'minimax' };
 const DIGEST_CHARS = 60000;
 
 function jsonlFiles(dir, depth, out = [], ext = '.jsonl') {
@@ -221,6 +222,8 @@ function newestTranscript(kind, dirs, winTitle = '') {
   // WorkBuddy：~/.workbuddy/projects/<编码后的工作区>/<sessionId>.jsonl；同样跳过还没有用户发言的
   if (kind === 'workbuddy') return (dirs.flatMap((d) => jsonlFiles(path.join(d, 'projects'), 2)).sort((a, b) => b.m - a.m).slice(0, 10)
     .find((f) => { try { return readTranscript(f.p).includes('"role":"user"'); } catch (_) { return false; } }) || {}).p || null;
+  // MiniMax Code：按最新消息时间取最近会话
+  if (kind === 'minimax') return (minimaxSessions(dirs, 20)[0] || {}).p || null;
   const all = dirs.flatMap((d) => kind === 'codex' ? jsonlFiles(path.join(d, 'sessions'), 3) : jsonlFiles(path.join(d, 'projects'), 1)).sort((a, b) => b.m - a.m);
   const recent = all.slice(0, 5).filter((f) => f.m > Date.now() - 24 * 3600e3);
   const norm = (t) => String(t).replace(/\s+/g, '');
@@ -492,6 +495,50 @@ function zcodeText(file) {
   } finally { sqlite.close(); }
 }
 
+// MiniMax Code 的会话在 sqlite 里，合成路径形如 minimax:<db 路径>#<sessionId>，与 zcode/cursor 同构。
+const MINIMAX = 'minimax:';
+function minimaxOpen(file) {
+  const { DatabaseSync } = require('node:sqlite');
+  const s = String(file).slice(MINIMAX.length);
+  const i = s.lastIndexOf('#');
+  return new DatabaseSync(s.slice(0, i), { readOnly: true });
+}
+// 列出最近会话：排除 archived / visibility='hidden' 的内部会话（如 ~/.minimax/bunny），按最新消息时间倒序。
+function minimaxSessions(dirs, n) {
+  const { DatabaseSync } = require('node:sqlite');
+  const out = [];
+  for (const d of dirs || []) {
+    const file = String(d || ''); if (!file) continue;
+    let db; try { db = new DatabaseSync(file, { readOnly: true }); } catch (_) { continue; }
+    try {
+      const rows = db.prepare(
+        "select s.session_id id, s.title, s.workspace_dir, s.project_workspace_dir, coalesce(m.t, s.updated_at_ms, 0) at " +
+        "from local_runtime_sessions s left join (select session_id, max(created_at_ms) t from local_runtime_message_rows group by session_id) m on m.session_id = s.session_id " +
+        "where coalesce(s.archived, 0) = 0 and coalesce(s.visibility, 'visible') <> 'hidden' order by at desc limit ?"
+      ).all(Math.max(1, n));
+      for (const r of rows) out.push({ p: `${MINIMAX}${file}#${r.id}`, m: Number(r.at) || 0, size: 0, name: r.title || '', dir: r.workspace_dir || r.project_workspace_dir || '' });
+    } catch (_) { /* 老版本没这些表 */ } finally { try { db.close(); } catch (_) { /* */ } }
+  }
+  return out.sort((a, b) => b.m - a.m).slice(0, n);
+}
+// 把一条 minimax 会话渲染成 jsonl 文本（与 zcode/cursor/workbuddy 同一形状），供 parseTranscript 复用。
+function minimaxText(file) {
+  const id = String(file).slice(String(file).lastIndexOf('#') + 1);
+  const sqlite = minimaxOpen(file);
+  try {
+    const s = sqlite.prepare('select title, workspace_dir, project_workspace_dir from local_runtime_sessions where session_id = ?').get(id) || {};
+    const lines = [{ type: 'ai-title', aiTitle: s.title || '', cwd: s.workspace_dir || s.project_workspace_dir || '' }];
+    for (const m of sqlite.prepare('select role, data_json from local_runtime_message_rows where session_id = ? order by created_at_ms, id').all(id)) {
+      let d; try { d = JSON.parse(m.data_json); } catch (_) { continue; }
+      const text = String((d && d.msg_content) || '').trim();
+      if (!text) continue;
+      const role = String((d && d.role) || m.role || '').toLowerCase();
+      lines.push({ type: 'message', role: role === 'assistant' ? 'assistant' : 'user', content: [{ type: role === 'assistant' ? 'output_text' : 'input_text', text }] });
+    }
+    return lines.map((l) => JSON.stringify(l)).join('\n');
+  } finally { sqlite.close(); }
+}
+
 // Cursor 把会话写在本机 state.vscdb：composerData:<id> 是会话索引，bubbleId:<composerId>:<bubbleId>
 // 是单条消息。这里把一次 composer 合成 cursor:<db>#<id>，复用前面的解析/整理流程。
 // 聊天正文在部分旧会话里已经不在本地（只剩 textPreview），所以用户原话只认完整气泡，缺了就跳过。
@@ -713,6 +760,7 @@ function watchZcodeSent(dirs, want) {
 function readTranscript(file, from = 0) {
   if (String(file).startsWith(CURSOR)) return cursorText(file);
   if (String(file).startsWith(ZCODE)) return zcodeText(file);
+  if (String(file).startsWith(MINIMAX)) return minimaxText(file);
   let b; const fd = fs.openSync(file, 'r');
   try { b = Buffer.alloc(Math.max(0, fs.fstatSync(fd).size - from)); fs.readSync(fd, b, 0, b.length, from); } finally { fs.closeSync(fd); }
   if (!file.endsWith('.zstd')) return b.toString('utf8');
@@ -727,6 +775,7 @@ function readTranscript(file, from = 0) {
 function recentTranscripts(kind, dirs, n) {
   if (kind === 'cursor') return cursorSessions(cursorDb(dirs), n).map((s) => ({ p: s.ref, m: s.at, size: 0, name: s.name, dir: s.project, current: s.current }));
   if (kind === 'zcode') return zcodeSessions(dirs, n);
+  if (kind === 'minimax') return minimaxSessions(dirs, n);
   const list = (d) => kind === 'codex' ? jsonlFiles(path.join(d, 'sessions'), 3) : kind === 'dsh' ? jsonlFiles(path.join(d, 'sessions'), 2, [], '.jsonl.zstd') : kind === 'workbuddy' ? jsonlFiles(path.join(d, 'projects'), 2) : jsonlFiles(path.join(d, 'projects'), 1);
   return dirs.flatMap(list).sort((a, b) => b.m - a.m).slice(0, n);
 }
@@ -799,6 +848,12 @@ function threadLabel(kind, file, dir, cwd) {
       try {
         const r = sqlite.prepare('select title, time_updated, time_created from session where id = ?').get(String(file).slice(String(file).lastIndexOf('#') + 1)) || {};
         name = r.title || ''; updated = r.time_updated || 0; born = r.time_created || 0;
+      } finally { sqlite.close(); }
+    } else if (kind === 'minimax') {
+      const sqlite = minimaxOpen(file);
+      try {
+        const r = sqlite.prepare('select title, updated_at_ms, created_at_ms from local_runtime_sessions where session_id = ?').get(String(file).slice(String(file).lastIndexOf('#') + 1)) || {};
+        name = r.title || ''; updated = Number(r.updated_at_ms) || 0; born = Number(r.created_at_ms) || 0;
       } finally { sqlite.close(); }
     } else if (kind === 'cursor') {
       const { db, id } = parseCursorRef(file);
@@ -920,6 +975,10 @@ function recentSessions(kind, dirs, n = 5) {
       const minutes = f.m ? Math.max(0, Math.round((Date.now() - f.m) / 60000)) : null;
       return { file: f.p, name: (f.name || '（无标题）').slice(0, 40), project: f.dir || '', fresh: freshText(minutes), minutes, current: !!f.current };
     }
+    if (kind === 'minimax') {
+      const minutes = f.m ? Math.max(0, Math.round((Date.now() - f.m) / 60000)) : null;
+      return { file: f.p, name: (f.name || '（无标题）').slice(0, 40), project: f.dir ? path.basename(f.dir) : '', fresh: freshText(minutes), minutes };
+    }
     if (kind === 'dsh') {
       const meta = dshMeta(f.p), minutes = f.m ? Math.max(0, Math.round((Date.now() - f.m) / 60000)) : null;
       return { file: f.p, minutes, fresh: freshText(minutes), users: meta.users,
@@ -960,8 +1019,9 @@ function parseTranscript(text, kind) {
         if (o.role === 'user') { if (!isNoise(t) && !CURSOR_NOISE.test(t.trim())) { user.push(t.trim()); items.push({ role: 'user', t }); } }
         else if (o.role === 'assistant' && t.trim()) items.push({ role: 'ai', t });
       }
-    } else if (kind === 'workbuddy' || kind === 'zcode') {
+    } else if (kind === 'workbuddy' || kind === 'zcode' || kind === 'minimax') {
       // CodeBuddy 系：{type:'message', role, content:[{type:'input_text'|'output_text'|'function_call'}]}
+      // MiniMax 用同一形状（minimaxText 合成），user 原话直接落在 input_text，没有 <user_query> 包裹。
       if (o.type === 'ai-title') { if (o.cwd) cwd = String(o.cwd).replace(/^\\\\\?\\/, ''); }
       else if (o.type === 'message') {
         // WorkBuddy 把「真正的提问」包在 <user_query> 里，前面是整段 <system-reminder> 脚手架
