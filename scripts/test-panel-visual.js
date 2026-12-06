@@ -2910,3 +2910,44 @@ test('T-077 agent map new sections add no raw colors, no infinite animation and 
     }
   }
 });
+
+/* ------------------------------------------------------------------ *
+ * T-129 快捷面板次要操作改图标按钮（只追加）
+ *   第二行三个次要操作只剩图标 + 中文无障碍名称，窄面板下不再把「刷新额度」截成「刷…」。
+ * ------------------------------------------------------------------ */
+test('T-129 panel secondary actions are icon buttons with Chinese accessible names', () => {
+  const btns = (panelHtml.match(/<div class="btns">[\s\S]*?<\/div>/) || [''])[0];
+  assert.ok(btns, '找不到 .btns 主按钮组');
+  const buttonOf = (act) => (btns.match(new RegExp('<button[^>]*data-act="' + act + '"[^>]*>[\\s\\S]*?</button>')) || [''])[0];
+  for (const [act, label, idAttr] of [
+    ['transfer', '转接到其他工具', 'id="transfer-btn"'],
+    ['refresh', '刷新额度', 'id="quota-refresh-btn"'],
+    ['settings', '设置', ''],
+  ]) {
+    const button = buttonOf(act);
+    assert.ok(button, '缺少 data-act=' + act + ' 的按钮');
+    if (idAttr) assert.ok(button.includes(idAttr), act + ' 的 id 变了：' + button);
+    assert.match(button, /class="icon-btn"/, act + ' 应是图标按钮');
+    assert.match(button, new RegExp('aria-label="' + label + '"'), act + ' 缺 aria-label');
+    assert.match(button, new RegExp('title="' + label + '"'), act + ' 缺 title（悬停中文提示）');
+    // 图标：内联 16×16 SVG，描边跟随文字色，对读屏隐藏；不引外部资源。
+    assert.match(button, /<svg width="16" height="16" viewBox="0 0 16 16"[^>]*stroke="currentColor"[^>]*aria-hidden="true">/);
+    assert.doesNotMatch(button, /<img|<use\b|href=/, act + ' 不得引外部图标资源');
+    // 按钮里不再有文字节点：中文全称只走 aria-label / title。
+    const text = button.replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]*>/g, '').trim();
+    assert.equal(text, '', act + ' 按钮内不应再有文字：' + text);
+    assert.doesNotMatch(button, /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u, act + ' 不得用 emoji');
+  }
+  // 三个图标按钮等分第二行、图标居中，高度沿用 .btns button 的 30px；hidden 仍能把转接撤掉。
+  assert.match(panelCss, /\.btns \.icon-btn \{[^}]*flex:\s*1\s+1\s+0;[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*justify-content:\s*center;/);
+  assert.match(panelCss, /\.btns \.icon-btn\[hidden\] \{ display: none; \}/, '转接被 capabilities 关掉时不得占位');
+  assert.match(panelCss, /\.btns \.icon-btn svg \{[^}]*width:\s*16px;[^}]*height:\s*16px;/);
+  assert.match(panelCss, /\.btns button \{[^}]*height: 30px;/, '图标按钮沿用 30px 高度');
+  assert.doesNotMatch(panelCss, /\.btns \.icon-btn \{[^}]*height:/, '图标按钮不改高度');
+  // 新增规则只用令牌，不带裸色值。
+  for (const rule of panelCss.match(/\.btns \.icon-btn[^{]*\{[^}]*\}/g) || []) {
+    assert.doesNotMatch(rule, /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(/, '图标按钮规则出现裸色值：' + rule);
+  }
+  // 「打开工具」仍是整行文字主按钮。
+  assert.match(btns, /<button data-act="launch" id="launch-btn">打开工具<\/button>/);
+});

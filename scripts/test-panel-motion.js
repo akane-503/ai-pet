@@ -183,7 +183,9 @@ test('T-085 pull-open (pm-focus) keeps a reachable quit entry outside the hidden
 
 test('T-085 only the launch button is emphasized and transfer no longer owns a full row', () => {
   assert.match(panelCss, /\.btns #launch-btn \{[^}]*flex: 1 0 100%;/, '只有打开工具是整行主操作');
-  assert.match(panelCss, /\.btns #transfer-btn \{[^}]*flex: 2 1 auto;/, '转接降为次级');
+  // T-129：转接与刷新/设置同为第二行的图标按钮，三者等分；旧的文字次级宽度规则（flex: 2 1 auto）不再存在。
+  assert.match(panelCss, /\.btns \.icon-btn \{[^}]*flex:\s*1\s+1\s+0;/, '第二行图标按钮等分整行');
+  assert.doesNotMatch(panelCss, /\.btns #transfer-btn \{[^}]*flex:\s*2\s+1\s+auto;/, '转接不再用文字按钮的次级宽度');
   assert.doesNotMatch(panelCss, /\.btns #transfer-btn \{[^}]*flex:\s*1\s+0\s+100%;/, '转接不得再独占整行');
   // 退出已挪出主行：.btns 这个 div 内部没有 data-act=quit。
   const btnsBlock = (panelHtml.match(/<div class="btns">[\s\S]*?<\/div>/) || [''])[0];
