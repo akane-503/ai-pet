@@ -8,6 +8,7 @@ const path = require('path');
 const { characterForModel, prettyModel } = require('./cursor-model');
 
 const WORKBUDDY_DB = path.join(process.env.USERPROFILE || '', '.workbuddy', 'workbuddy.db');
+const MINIMAX_DB = path.join(process.env.USERPROFILE || '', '.minimax', 'v2', 'sqlite', 'runtime-state.sqlite');
 const CACHE_MS = 4000;
 // WorkBuddy 自家档位名（算力档，不是厂商模型）：别拿去映射，原样显示
 const TIER_RE = /^(?:fast|smart|auto|default)[-_ ]?model$/i;
@@ -37,7 +38,38 @@ function readWorkbuddy(dbPath = WORKBUDDY_DB) {
   } finally { if (q) { try { q.close(); } catch (_) { /* */ } } }
 }
 
-const READERS = { workbuddy: readWorkbuddy };
+// MiniMax Code：最近一条未归档且非 hidden 的会话，其 extra_data_json.effectiveModel 形如 minimax/MiniMax-M4。
+// 与 WorkBuddy 同一套映射：characterForModel 映射角色、prettyModel 出 label；读不到返回 ok:false，不编造模型。
+function readMinimax(dbPath = MINIMAX_DB) {
+  const fail = (error) => ({ ok: false, model: '', label: '', character: null, auto: false, at: 0, error });
+  if (!dbPath || !fs.existsSync(dbPath)) return fail('没找到 MiniMax Code 本地数据');
+  let q = null;
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    q = new DatabaseSync(dbPath, { readOnly: true });
+    const row = q.prepare("select extra_data_json, updated_at_ms from local_runtime_sessions where coalesce(archived, 0) = 0 and coalesce(visibility, 'visible') <> 'hidden' and extra_data_json is not null order by updated_at_ms desc limit 1").get();
+    if (!row) return { ok: true, model: '', label: '', character: null, auto: false, at: 0, error: null };
+    let edj = null;
+    try { edj = JSON.parse(String(row.extra_data_json)); } catch (_) { return fail('extra_data_json 不是 JSON'); }
+    const model = String((edj && edj.effectiveModel) || '').trim();
+    if (!model) return { ok: true, model: '', label: '', character: null, auto: false, at: 0, error: null };
+    // effectiveModel 形如 minimax/MiniMax-M4：厂商前缀不进显示名，正文仍按完整 id 映射角色。
+    const modelId = model.includes('/') ? model.slice(model.lastIndexOf('/') + 1) : model;
+    return {
+      ok: true,
+      model,
+      label: prettyModel(modelId),
+      character: characterForModel(model, ''),
+      auto: false,
+      at: Number(row.updated_at_ms || 0),
+      error: null,
+    };
+  } catch (e) {
+    return fail(e.message);
+  } finally { if (q) { try { q.close(); } catch (_) { /* */ } } }
+}
+
+const READERS = { workbuddy: readWorkbuddy, 'minimax-code': readMinimax };
 const cache = new Map();
 const lastGood = new Map();
 function readModelFile(file, field) {
@@ -50,13 +82,14 @@ function readModelFile(file, field) {
     return {ok:true,model,label:auto?model:prettyModel(model),character:auto?null:characterForModel(model,''),auto,at:fs.statSync(file).mtimeMs};
   } catch(e) { return {ok:false,model:'',label:'',character:null,auto:true,error:e.message}; }
 }
-function info(agentId, { dbPath, modelFile, modelPath } = {}) {
+function info(agentId, { dbPath, sessionDb, modelFile, modelPath } = {}) {
   const reader = modelFile ? () => readModelFile(modelFile, modelPath) : READERS[agentId];
   if (!reader) return null;
-  const cacheKey = JSON.stringify([agentId,dbPath||'',modelFile||'',modelPath||'']);
+  const db = dbPath || sessionDb;
+  const cacheKey = JSON.stringify([agentId, db || '', modelFile || '', modelPath || '']);
   const hit = cache.get(cacheKey);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.info;
-  const next = reader(dbPath);
+  const next = reader(db);
   // 读失败（工具正写库/锁住）沿用上一次成功结果，避免角色闪动；读到档位名是真实状态，不沿用
   if (next.ok) lastGood.set(cacheKey, next);
   else if (lastGood.has(cacheKey) && !modelFile) { const prev = lastGood.get(cacheKey); cache.set(cacheKey, { at: Date.now(), info: prev }); return prev; }
@@ -65,4 +98,4 @@ function info(agentId, { dbPath, modelFile, modelPath } = {}) {
 }
 function resetCache() { cache.clear(); lastGood.clear(); }
 
-module.exports = { info, resetCache, readWorkbuddy, readModelFile, WORKBUDDY_DB };
+module.exports = { info, resetCache, readWorkbuddy, readMinimax, readModelFile, WORKBUDDY_DB, MINIMAX_DB };

@@ -40,6 +40,26 @@ function codexActivity(codexDir) {
   return best;
 }
 
+// MiniMax Code：会话在 ~/.minimax/v2/sqlite/runtime-state.sqlite（WAL）。最新消息时间 = 人在用它。
+// 读库失败（不存在/被锁/表缺失）一律返回 0，不影响其它工具。
+function minimaxActivity(dbPath) {
+  if (!dbPath) return 0;
+  let db;
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    db = new DatabaseSync(dbPath, { readOnly: true });
+  } catch (_) { return 0; }
+  try {
+    let t = 0;
+    const m = db.prepare('select coalesce(max(created_at_ms), 0) t from local_runtime_message_rows').get();
+    if (m) t = Math.max(t, Number(m.t) || 0);
+    const s = db.prepare('select coalesce(max(updated_at_ms), 0) t from local_runtime_sessions').get();
+    if (s) t = Math.max(t, Number(s.t) || 0);
+    return t;
+  } catch (_) { return 0; }
+  finally { try { db.close(); } catch (_) { /* */ } }
+}
+
 function claudeActivity(claudeDir) {
   if (!claudeDir) return 0;
   return newestInDir(path.join(claudeDir, 'projects'), { depth: 1, filter: (n) => n.endsWith('.jsonl'), limitDirs: 5 });
@@ -115,6 +135,10 @@ function detect(cfg, providers, agents = []) {
   // Kimi 桌面版：kimi-agent 目录下的状态文件（会话用量/模型/改动日志）随 Kimi Work 干活更新
   if (cfg.kimiDir) { const t = newestInDir(cfg.kimiDir, { depth: 0, filter: (n) => n.endsWith('.json') }); if (t) det.kimi = Math.max(det.kimi || 0, t); }
   for (const a of agents) { const t = a.dir ? newestInDir(a.dir, { depth: 1, limitDirs: 4 }) : 0; if (t) det[a.id] = Math.max(det[a.id] || 0, t); }
+  // MiniMax Code：预置没有 dir，会话在 sqlite；用 agent 的 sessionDb（测试可覆盖）否则用预置默认路径。
+  const minimaxDb = (agents.find((a) => a && a.id === 'minimax-code' && a.sessionDb) || {}).sessionDb
+    || (require('./config').AGENT_PRESETS.find((a) => a.id === 'minimax-code') || {}).sessionDb;
+  if (minimaxDb) { const t = minimaxActivity(minimaxDb); if (t) det['minimax-code'] = Math.max(det['minimax-code'] || 0, t); }
   let active = null, at = 0;
   for (const [k, t] of Object.entries(det)) { if (t > at) { at = t; active = k; } }
   if (!active || now - at > windowMs) return { active: null, at, details: det };

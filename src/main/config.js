@@ -16,8 +16,9 @@ const AGENT_PRESETS = [
   { id: 'codebuddy', name: 'CodeBuddy', process: 'CodeBuddy.exe', look: 'kimi', url: 'https://www.codebuddy.ai' },
   { id: 'workbuddy', name: 'WorkBuddy', process: 'WorkBuddy.exe', look: 'qwen', dir: path.join(WIN_HOME, '.workbuddy', 'sessions'), url: 'https://www.workbuddy.cn' },
   { id: 'pi', name: 'Pi', look: 'claude', dir: path.join(WIN_HOME, '.pi', 'agent', 'sessions'), modelFile: path.join(WIN_HOME, '.pi', 'agent', 'settings.json'), modelPath: 'defaultModel', modelCatalog: [path.join(WIN_HOME, '.pi', 'agent', 'models.json'), path.join(WIN_HOME, '.pi', 'agent', 'models-store.json')], cli: 'pi', url: 'https://pi.dev' },
-  // MiniMax Code 只有精确进程名可认（exe 名含空格，别写成通配）。会话在 sqlite，第一步不填 dir/modelFile。
-  { id: 'minimax-code', name: 'MiniMax Code', process: 'MiniMax Code.exe', look: 'minimax', url: 'https://www.minimax.io' },
+  // MiniMax Code 只有精确进程名可认（exe 名含空格，别写成通配）。会话在 sqlite，不填 dir/modelFile（不走目录扫描）。
+  // sessionDb 是只读活动/会话来源：~/.minimax/v2/sqlite/runtime-state.sqlite（WAL 模式）。
+  { id: 'minimax-code', name: 'MiniMax Code', process: 'MiniMax Code.exe', look: 'minimax', sessionDb: path.join(WIN_HOME, '.minimax', 'v2', 'sqlite', 'runtime-state.sqlite'), url: 'https://www.minimax.io' },
   { id: 'yuanbao', name: '元宝', process: 'yuanbao.exe', title: '^腾讯元宝', look: 'deepseek', url: 'https://yuanbao.tencent.com' },
 ];
 
