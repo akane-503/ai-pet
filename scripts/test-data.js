@@ -8042,3 +8042,44 @@ test('Gemini with no CLI foreground reports external web instead of falling back
   ctx.foreground = { character: 'gemini', quotaTool: null, quotaDisplay: 'Gemini 桌面版', at: Date.now() };
   assert.deepEqual(route('gemini'), { tool: 'gemini', mode: 'external', label: 'Gemini 桌面版' });
 });
+
+test('news feedsFor filters preset sources by newsPresetOff and keeps custom RSS', () => {
+  const file = path.resolve(__dirname, '../src/main/news.js');
+  const native = createRequire(file); const module = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
+    module, exports: module.exports, __dirname: path.dirname(file), __filename: file,
+    require: (id) => (id === './http' ? { request: () => {}, requestRetry: () => {} } : native(id)),
+    process, Buffer, console, setTimeout, clearTimeout, URL,
+  }, { filename: file });
+  const news = module.exports;
+  const presetNames = news.PRESETS.map((p) => p.name);
+  assert.equal(presetNames.length, 4, '4 个预设源');
+  const gemini = presetNames.find((n) => /Gemini CLI/.test(n));
+  assert.ok(gemini, 'Gemini CLI 预设存在');
+
+  // toolNews 开、无静音 => 4 个预设全返回
+  assert.deepEqual(news.feedsFor({ toolNews: true }).map((f) => f.name), presetNames);
+
+  // 静音 Gemini CLI：该源被过滤，其余 3 个仍在
+  const filtered = news.feedsFor({ toolNews: true, newsPresetOff: [gemini] }).map((f) => f.name);
+  assert.equal(filtered.length, 3);
+  assert.ok(!filtered.includes(gemini));
+  assert.deepEqual(filtered, presetNames.filter((n) => n !== gemini));
+
+  // 未知名称忽略：不影响任何预设源
+  assert.deepEqual(news.feedsFor({ toolNews: true, newsPresetOff: ['不存在的源'] }).map((f) => f.name), presetNames);
+
+  // 与自定义 rss 共存：静音只作用于预设，自定义 rss 不受影响
+  const mixed = news.feedsFor({ toolNews: true, newsPresetOff: [gemini], rss: true, rssFeeds: [{ name: '自定义源', url: 'https://example.com/feed.xml', enabled: true }] });
+  assert.ok(mixed.some((f) => f.name === '自定义源'));
+  assert.ok(!mixed.some((f) => f.name === gemini));
+
+  // toolNews:false 时所有预设都不返回（保持现状）
+  assert.equal(news.feedsFor({ toolNews: false, newsPresetOff: [gemini] }).length, 0);
+
+  // 缺字段 / 非数组按空处理，不报错
+  assert.equal(news.feedsFor({ toolNews: true }).length, 4);
+  assert.equal(news.feedsFor({ toolNews: true, newsPresetOff: 'Gemini CLI' }).length, 4);
+  assert.equal(news.feedsFor({ toolNews: true, newsPresetOff: null }).length, 4);
+  assert.equal(news.feedsFor({}).length, 0);
+});

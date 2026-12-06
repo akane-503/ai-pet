@@ -4060,6 +4060,7 @@ ipcMain.handle('import:run', async (e, payload) => {
 ipcMain.handle('meta', () => ({ types: providers.TYPE_META, harnessKinds: harnessKind.all(), characters: allCharacters(), characterImages: characterImages(), userData, root: ROOT, components: componentStatus, setupNeeded: !config.data.setupWizardDone, snapAvailable: winsnap.available(), version: app.getVersion(), electron: process.versions.electron }));
 ipcMain.handle('state:get', () => state.data);
 ipcMain.handle('notifications:list', () => state.data.notifications);
+ipcMain.handle('news:presets', () => news.PRESETS.map((p) => p.name));
 ipcMain.handle('news:check', async (e, cfg) => {
   if (!settingsWin || settingsWin.isDestroyed() || e.sender !== settingsWin.webContents) return null;
   const r = await news.checkFeeds(news.feedsFor(cfg || config.data.notify), {}, {});

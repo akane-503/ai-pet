@@ -32,7 +32,10 @@ function parseFeed(xml) {
   })).filter(i => i.id && i.title);
 }
 function feedsFor(cfg = {}) {
-  const feeds = [...(cfg.toolNews ? PRESETS : []), ...(cfg.rss ? cfg.rssFeeds || [] : [])];
+  // 用户可在设置页逐项静音预设源：按 PRESETS 的 name 精确匹配；缺失/非数组按空处理，自定义 rss 不受影响。
+  const presetOff = Array.isArray(cfg.newsPresetOff) ? cfg.newsPresetOff : [];
+  const presets = cfg.toolNews ? PRESETS.filter((p) => !presetOff.includes(p.name)) : [];
+  const feeds = [...presets, ...(cfg.rss ? cfg.rssFeeds || [] : [])];
   return [...new Map(feeds.filter(f => f && f.enabled !== false && safeLink(f.url)).map(f => [f.url, f])).values()];
 }
 function cleanPost(s) { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > 280 ? t.slice(0, 280) + '…' : t; }

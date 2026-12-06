@@ -627,12 +627,36 @@
   $('#import-rescan').addEventListener('click', rescanImport);
 
   // ---------- Notify ----------
+  // 预设源名称由主进程通过 IPC 提供，渲染层不复制名称常量。
+  let newsPresets = [];
+  function renderNewsPresets() {
+    const host = $('#news-presets');
+    if (!host || !cfg) return;
+    const on = !!cfg.notify.toolNews;
+    host.classList.toggle('hidden', !on);
+    if (!on) { host.innerHTML = ''; return; }
+    const off = Array.isArray(cfg.notify.newsPresetOff) ? cfg.notify.newsPresetOff : [];
+    host.innerHTML = newsPresets.map((name) => `<label><input type="checkbox" data-news-preset="${esc(name)}" ${off.includes(name) ? '' : 'checked'}> ${esc(name)}</label>`).join('');
+  }
   function renderNotify() {
     document.querySelectorAll('[data-n]').forEach((el) => { const k = el.dataset.n; if (el.type === 'checkbox') el.checked = !!cfg.notify[k]; else el.value = cfg.notify[k] ?? ''; });
+    renderNewsPresets();
     renderRss();
     renderNewsStatus(data && data.newsStatus);
   }
   document.querySelectorAll('[data-n]').forEach((el) => el.addEventListener('input', () => { cfg.notify[el.dataset.n] = el.type === 'checkbox' ? el.checked : el.value; markDirty(); }));
+  const toolNewsInput = document.querySelector('[data-n="toolNews"]');
+  if (toolNewsInput) toolNewsInput.addEventListener('input', () => renderNewsPresets());
+  $('#news-presets').addEventListener('input', (e) => {
+    const name = e.target.dataset.newsPreset; if (!name) return;
+    if (!Array.isArray(cfg.notify.newsPresetOff)) cfg.notify.newsPresetOff = [];
+    const off = cfg.notify.newsPresetOff;
+    const i = off.indexOf(name);
+    if (e.target.checked) { if (i >= 0) off.splice(i, 1); }
+    else if (i < 0) off.push(name);
+    markDirty();
+  });
+  window.pet.invoke('news:presets').then((r) => { newsPresets = Array.isArray(r) ? r : []; renderNewsPresets(); }).catch(() => {});
   function renderRss() {
     $('#rss-list').innerHTML = (cfg.notify.rssFeeds || []).map((f, i) => `<div class="rss-row" data-i="${i}"><input type="checkbox" data-r="enabled" ${f.enabled !== false ? 'checked' : ''}><input type="text" data-r="name" value="${esc(f.name)}" placeholder="名称" style="max-width:140px"><input type="url" data-r="url" value="${esc(f.url)}" placeholder="https://.../feed.xml"><button data-r="del">×</button></div>`).join('');
   }
