@@ -417,7 +417,7 @@
     const portrait = activePortrait();
     const exclusiveHost = currentHarness();
     const exclusive = exclusiveHost?.kind === 'exclusive';
-    if (route?.mode === 'external') return [{ lines: [{ t: route.label, s: 'S' }] }];
+    if (route?.mode === 'external') return [{ lines: [{ t: route.label, s: 'A' }, { t: '网页版额度不可读', s: 'S', w: true }, { t: '额度由 Google 账号管理', s: 'C', w: true }] }];
     if (route?.mode === 'direct') return [{ lines: [{ t: route.label, s: 'A' }, { t: '额度不可查询', s: 'S' }, { t: 'API Key 直连', s: 'C' }] }];
     const ids = Array.isArray(data.activeProviders) && data.activeProviders.length ? data.activeProviders : [];
     let ordered = ids.map((id) => cfgP.find((p) => p.id === id)).filter(Boolean);

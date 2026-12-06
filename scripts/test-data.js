@@ -3544,11 +3544,11 @@ test('Gemini desktop, browser and CLI retain separate quota displays when the ma
   win = browser;
   vm.runInContext('checkWindows()', ctx);
   assert.equal(updates.length, 5);
-  assert.deepEqual(visible(), [['Gemini 网页']]);
+  assert.deepEqual(visible(), [['Gemini 网页', '网页版额度不可读', '额度由 Google 账号管理']]);
   assert.equal(vm.runInContext('providerForCharacter(character)', ctx), null);
   win = { hwnd: 'app', processName: 'Gemini.exe', title: 'Gemini' };
   vm.runInContext('checkWindows()', ctx);
-  assert.deepEqual(visible(), [['Gemini 桌面版']]);
+  assert.deepEqual(visible(), [['Gemini 桌面版', '网页版额度不可读', '额度由 Google 账号管理']]);
   win = cli;
   vm.runInContext('checkWindows()', ctx);
   assert.equal(updates.length, 7);
@@ -8016,4 +8016,29 @@ test('T-113 构建侧：writePmCliPayload 复制 payload 并写 pm-cli.json，�
   assert.deepEqual(meta, { schema: 1, appVersion: '9.9.9', source: 'project-team-pm', version: '1.2.3' });
   fs.rmSync(path.join(source, 'src', 'board.mjs'));
   assert.throws(() => writePmCliPayload(source, workspace, '9.9.9'), /missing src\/board\.mjs/, '源缺关键文件时构建失败');
+});
+
+test('Gemini with no CLI foreground reports external web instead of falling back to the CLI relay', () => {
+  const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const ctx = vm.createContext({
+    ...capabilityStubs(true),
+    foreground: {}, recent: {},
+    quotaRoutes: { gemini: { mode: 'unmatched' } },
+    enabledProviders: () => [{ id: 'gemini', type: 'gemini', auth: 'relay', baseUrl: 'https://chat.ekt.cc/v1' }],
+    roleQuotaRoute: (_character, _tool, route) => route,
+  });
+  vm.runInContext(main.slice(main.indexOf('function focusedQuotaRoute('), main.indexOf('function characterFocus(')), ctx);
+  const route = (character) => ({ ...vm.runInContext(`focusedQuotaRoute(${JSON.stringify(character)})`, ctx) });
+  // 无 focus：不得回落到 quotaRoutes.gemini（CLI 中转站），而是中性 external 网页版。
+  assert.deepEqual(route('gemini'), { tool: 'gemini', mode: 'external', label: 'Gemini 网页版' });
+  // quotaTool 为 null（桌面版/网页版兜底）时同样 external，不读 CLI 路由。
+  ctx.foreground = { character: 'gemini', quotaTool: null, at: Date.now() };
+  assert.deepEqual(route('gemini'), { tool: 'gemini', mode: 'external', label: 'Gemini 网页版' });
+  // 终端 Gemini CLI（quotaTool === 'gemini'）仍挂 CLI 路由、标签仍为 Gemini CLI。
+  ctx.quotaRoutes.gemini = { mode: 'matched', id: 'route' };
+  ctx.foreground = { character: 'gemini', quotaTool: 'gemini', at: Date.now() };
+  assert.deepEqual(route('gemini'), { tool: 'gemini', mode: 'matched', id: 'route', label: 'Gemini CLI' });
+  // 桌面版/网页版前台：quotaDisplay 优先，label 取现有显示名，不读 CLI 路由。
+  ctx.foreground = { character: 'gemini', quotaTool: null, quotaDisplay: 'Gemini 桌面版', at: Date.now() };
+  assert.deepEqual(route('gemini'), { tool: 'gemini', mode: 'external', label: 'Gemini 桌面版' });
 });

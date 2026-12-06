@@ -382,6 +382,9 @@ function focusedQuotaRoute(character) {
     : recent.character === character && Date.now() - recent.at < 10000 ? recent : null;
   if (focus?.quotaDisplay) return { tool: 'gemini', mode: 'external', label: focus.quotaDisplay };
   if (foreground.character === character && foreground.quotaBrowser) return null;
+  // Gemini 桌面版 / 网页版没有公开额度接口，额度由 Google 账号管理；只有终端里的
+  // Gemini CLI（quotaTool === 'gemini'）才挂 CLI 数据源，无前台时不能回落到 ~/.gemini。
+  if (character === 'gemini' && focus?.quotaTool !== 'gemini') return { tool: 'gemini', mode: 'external', label: 'Gemini 网页版' };
   const tool = focus?.quotaTool || character;
   const route = roleQuotaRoute(character, tool, quotaRoutes[tool], enabledProviders());
   if (tool === 'gemini') return { tool, ...route, label: 'Gemini CLI' };
