@@ -4273,9 +4273,9 @@ test('news establishes a silent baseline, deduplicates and preserves it across r
 test('news preferences are opt-in and separate preset/tool updates from custom RSS', () => {
   const custom = { name: 'Custom', url: 'https://example.com/rss' };
   assert.deepEqual(news.feedsFor({ rssFeeds: [custom] }), []);
-  assert.equal(news.feedsFor({ toolNews: true }).length, 4);
+  assert.equal(news.feedsFor({ toolNews: true }).length, 5);
   assert.deepEqual(news.feedsFor({ rss: true, rssFeeds: [custom] }), [custom]);
-  assert.equal(news.feedsFor({ toolNews: true, rss: true, rssFeeds: [newsFeed] }).length, 4);
+  assert.equal(news.feedsFor({ toolNews: true, rss: true, rssFeeds: [newsFeed] }).length, 5);
 });
 
 
@@ -8053,16 +8053,16 @@ test('news feedsFor filters preset sources by newsPresetOff and keeps custom RSS
   }, { filename: file });
   const news = module.exports;
   const presetNames = news.PRESETS.map((p) => p.name);
-  assert.equal(presetNames.length, 4, '4 个预设源');
+  assert.equal(presetNames.length, 5, '5 个预设源');
   const gemini = presetNames.find((n) => /Gemini CLI/.test(n));
   assert.ok(gemini, 'Gemini CLI 预设存在');
 
-  // toolNews 开、无静音 => 4 个预设全返回
+  // toolNews 开、无静音 => 5 个预设全返回
   assert.deepEqual(news.feedsFor({ toolNews: true }).map((f) => f.name), presetNames);
 
-  // 静音 Gemini CLI：该源被过滤，其余 3 个仍在
+  // 静音 Gemini CLI：该源被过滤，其余 4 个仍在
   const filtered = news.feedsFor({ toolNews: true, newsPresetOff: [gemini] }).map((f) => f.name);
-  assert.equal(filtered.length, 3);
+  assert.equal(filtered.length, 4);
   assert.ok(!filtered.includes(gemini));
   assert.deepEqual(filtered, presetNames.filter((n) => n !== gemini));
 
@@ -8078,8 +8078,48 @@ test('news feedsFor filters preset sources by newsPresetOff and keeps custom RSS
   assert.equal(news.feedsFor({ toolNews: false, newsPresetOff: [gemini] }).length, 0);
 
   // 缺字段 / 非数组按空处理，不报错
-  assert.equal(news.feedsFor({ toolNews: true }).length, 4);
-  assert.equal(news.feedsFor({ toolNews: true, newsPresetOff: 'Gemini CLI' }).length, 4);
-  assert.equal(news.feedsFor({ toolNews: true, newsPresetOff: null }).length, 4);
+  assert.equal(news.feedsFor({ toolNews: true }).length, 5);
+  assert.equal(news.feedsFor({ toolNews: true, newsPresetOff: 'Gemini CLI' }).length, 5);
+  assert.equal(news.feedsFor({ toolNews: true, newsPresetOff: null }).length, 5);
   assert.equal(news.feedsFor({}).length, 0);
+});
+
+// 官方 X 动态（RSSHub）替换失效的 Tibo 转录源，并只把额度/重置卡类帖子变成通知。
+const xcardFeed = news.PRESETS.find((f) => f.type === 'xcard');
+const xcardXml = (title, id = '9001', date = new Date(newsNow).toUTCString()) => `<rss><channel><item><guid>${id}</guid><title><![CDATA[${title}]]></title><link>https://x.com/MiniMax_AI/status/${id}</link><pubDate>${date}</pubDate></item></channel></rss>`;
+const xcardItem = (title, id, date) => news.parseFeed(xcardXml(title, id, date))[0];
+
+test('official X preset uses RSSHub and drops the dead Tibo endpoint', () => {
+  const tibo = news.PRESETS.find((f) => f.type === 'tibo');
+  assert.ok(tibo, 'Tibo 预设仍存在');
+  assert.equal(tibo.url, 'https://rsshub.ktachibana.party/twitter/user/thsottiaux');
+  assert.ok(!news.PRESETS.some((f) => String(f.url).includes('x.noodl3.net')), '预设不再引用失效的 x.noodl3.net');
+  assert.ok(xcardFeed, 'MiniMax 官方动态预设存在');
+  assert.equal(xcardFeed.name, 'MiniMax 官方动态');
+  assert.equal(xcardFeed.url, 'https://rsshub.ktachibana.party/twitter/user/MiniMax_AI');
+  // toolNews 打开时自动带进预设清单，也能单独静音
+  const names = news.feedsFor({ toolNews: true }).map((f) => f.name);
+  assert.ok(names.includes('MiniMax 官方动态'));
+  assert.ok(!news.feedsFor({ toolNews: true, newsPresetOff: ['MiniMax 官方动态'] }).some((f) => f.type === 'xcard'));
+});
+
+test('MiniMax official X posts surface only quota / reset-card news', () => {
+  const reset = news.eventFor(xcardItem('MiniMax 重置卡已到账，记得签到领取'), xcardFeed, newsNow);
+  assert.equal(reset.kind, 'quota-news');
+  assert.equal(reset.accountHint, 'minimax');
+  assert.equal(reset.title, '📣 MiniMax 官方动态');
+  assert.match(reset.body, /X 官方动态，具体以控制台为准/);
+  assert.match(reset.body, /重置卡/);
+  assert.equal(reset.eventKey, `news:${xcardFeed.url}:9001`);
+  assert.equal(reset.link, 'https://x.com/MiniMax_AI/status/9001');
+
+  // 英文关键词同样命中
+  const english = news.eventFor(xcardItem('Quota reset plus bonus credits for everyone this week', '9002'), xcardFeed, newsNow);
+  assert.equal(english.kind, 'quota-news');
+
+  // 普通产品帖不推
+  assert.equal(news.eventFor(xcardItem('MiniMax M4 is now available for all developers', '9003'), xcardFeed, newsNow), null);
+  // 超过 48 小时 / 无日期 不推
+  assert.equal(news.eventFor(xcardItem('重置卡已到账', '9004', new Date(newsNow - 49 * 3600e3).toUTCString()), xcardFeed, newsNow), null);
+  assert.equal(news.eventFor({ ...xcardItem('赠送额度来了', '9005'), date: '' }, xcardFeed, newsNow), null);
 });
