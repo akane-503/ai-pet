@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const activity = require('../src/main/activity');
+const alertPolicy = require('../src/main/alert-policy');
 const { diffSnapshots } = require('../src/main/notify');
 const gifts = require('../src/main/gifts');
 const { breathMode, LOAD_LIMIT } = require('../src/shared/breath-mode');
@@ -139,6 +140,54 @@ test('early resets obey gifts setting independently of normal resets', () => {
   const prev = snapshot(5, now + 3000), next = snapshot(0, now + 18000);
   assert.equal(diffSnapshots(prev, next, provider, { ...config, resets: false })[0].kind, 'gift');
   assert.equal(diffSnapshots(prev, next, provider, { ...config, gifts: false }).length, 0);
+});
+
+test('card event classification covers gifts only; low and reset stay silent classes', () => {
+  assert.equal(alertPolicy.isCardEvent('gift'), true);
+  assert.equal(alertPolicy.isCardEvent('low'), false);
+  assert.equal(alertPolicy.isCardEvent('reset'), false);
+  assert.equal(alertPolicy.isCardEvent('announcement'), false);
+  assert.equal(alertPolicy.isCardEvent(''), false);
+  assert.equal(alertPolicy.isCardEvent(undefined), false);
+});
+
+test('early reset keeps the ZCode card hint but leaves MiniMax as a clean fact', () => {
+  const prev = snapshot(5, now + 3000), next = snapshot(0, now + 18000);
+  const zhipu = diffSnapshots(prev, next, { ...provider, type: 'zhipu', name: 'Z.ai' }, config)[0];
+  assert.equal(zhipu.kind, 'gift');
+  assert.match(zhipu.body, /刚在 ZCode 里用了重置卡/);
+  const minimax = diffSnapshots(prev, next, { ...provider, type: 'minimax', name: 'MiniMax' }, config)[0];
+  assert.equal(minimax.kind, 'gift');
+  assert.match(minimax.title, /提前重置了/);
+  assert.match(minimax.body, /已用 5% → 0%/);
+  assert.match(minimax.body, /新额度可用了/);
+  // MiniMax 不猜卡片：不带任何重置卡提示（既不说发了卡，也不做条件推理）。
+  assert.doesNotMatch(minimax.body, /重置卡/);
+  assert.doesNotMatch(minimax.body, /发了/);
+  // 非提前的周期重置不点破卡片。
+  const normal = diffSnapshots(snapshot(5, now - 30), snapshot(0, now + 18000), { ...provider, type: 'minimax', name: 'MiniMax' }, config)[0];
+  assert.equal(normal.kind, 'reset');
+  assert.doesNotMatch(normal.body, /重置卡/);
+});
+
+test('gift quota events bubble through the alert gate while low/reset stay silent', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const start = source.indexOf('function pushNotification(ev, providerId)');
+  const end = source.indexOf('// ---------- 送额度待领取 ----------');
+  assert.ok(start > 0 && end > start, 'pushNotification 应可定位');
+  const fn = source.slice(start, end);
+  // 卡片分支：gift + 非 toast 模式 + 气泡开启 + 非免打扰，才走 bubble gate。
+  assert.match(fn, /alertPolicy\.isCardEvent\(ev\.kind\) && alertMode !== 'toast' && nc\.bubble && !quiet/);
+  assert.match(fn, /alertPolicy\.gate\(\{ mode: 'bubble', host, quiet, now, policy: alertPolicyState\(\) \}\)/);
+  assert.match(fn, /if \(verdict\.allow\) \{/);
+  // 带 claim 的 gift 保持未读；气泡走 sendPet 或 pendingNotices。
+  assert.match(fn, /if \(!ev\.claim\) n\.read = true;/);
+  assert.match(fn, /pendingNotices\.push\(n\)/);
+  // low / reset 不被卡片分支认领，仍走静默/系统通知路径。
+  assert.doesNotMatch(fn, /isCardEvent\('low'\)|isCardEvent\('reset'\)/);
+  assert.match(fn, /alertMode === 'toast'/);
+  const policySource = fs.readFileSync(path.join(__dirname, '../src/main/alert-policy.js'), 'utf8');
+  assert.match(policySource, /function isCardEvent\(kind\) \{\s*\n\s*return kind === 'gift';/);
 });
 
 test('different quota cycles have different notification identities', () => {
