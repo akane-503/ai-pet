@@ -8137,6 +8137,8 @@ test('MiniMax activity reads the newest sqlite message time and stays silent whe
   db.exec('create table local_runtime_sessions (session_id text primary key, updated_at_ms integer)');
   const at = Date.now() - 5000;
   db.prepare('insert into local_runtime_message_rows (id, session_id, role, created_at_ms, data_json) values (?, ?, ?, ?, ?)').run(1, 's1', 'user', at, '{"msg_content":"hi"}');
+  // 后台 agent 的 assistant 消息比用户消息更新，也不能算「人在用它」（T-137）
+  db.prepare('insert into local_runtime_message_rows (id, session_id, role, created_at_ms, data_json) values (?, ?, ?, ?, ?)').run(2, 's1', 'assistant', at + 4000, '{"msg_content":"done"}');
   db.close();
   // 用 agent 的 sessionDb 覆盖默认路径，读到最新消息时间
   const r = activity.detect({}, [], [{ id: 'minimax-code', sessionDb: dbPath }]);
@@ -8144,6 +8146,22 @@ test('MiniMax activity reads the newest sqlite message time and stays silent whe
   // 库缺失：不出现在 det 且不抛错
   const r2 = activity.detect({}, [], [{ id: 'minimax-code', sessionDb: path.join(dir, 'nope.sqlite') }]);
   assert.equal('minimax-code' in r2.details, false);
+});
+
+test('MiniMax activity ignores assistant-only messages and does not fall back to session state (T-137)', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-minimax-user-'));
+  t.after(() => { assert.ok(dir.startsWith(path.join(os.tmpdir(), 'aipet-minimax-user-'))); fs.rmSync(dir, { recursive: true, force: true }); });
+  const { DatabaseSync } = require('node:sqlite');
+  const dbPath = path.join(dir, 'runtime-state.sqlite');
+  const db = new DatabaseSync(dbPath);
+  db.exec('create table local_runtime_message_rows (id integer primary key, session_id text, role text, created_at_ms integer, data_json text)');
+  db.exec('create table local_runtime_sessions (session_id text primary key, updated_at_ms integer)');
+  // 只有后台 agent 写的 assistant 消息；会话状态机还很新（updated_at_ms 兜底已去掉）
+  db.prepare('insert into local_runtime_message_rows (id, session_id, role, created_at_ms, data_json) values (?, ?, ?, ?, ?)').run(1, 's1', 'assistant', Date.now() - 2000, '{"msg_content":"background"}');
+  db.prepare('insert into local_runtime_sessions (session_id, updated_at_ms) values (?, ?)').run('s1', Date.now() - 1000);
+  db.close();
+  const r = activity.detect({}, [], [{ id: 'minimax-code', sessionDb: dbPath }]);
+  assert.equal('minimax-code' in r.details, false, '只有 assistant 消息不算人活跃');
 });
 
 test('MiniMax model reader maps effectiveModel to the minimax character and fails cleanly', (t) => {

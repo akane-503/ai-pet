@@ -40,7 +40,9 @@ function codexActivity(codexDir) {
   return best;
 }
 
-// MiniMax Code：会话在 ~/.minimax/v2/sqlite/runtime-state.sqlite（WAL）。最新消息时间 = 人在用它。
+// MiniMax Code：会话在 ~/.minimax/v2/sqlite/runtime-state.sqlite（WAL）。
+// 只认「人」的消息：后台 agent 会写 role='assistant'，按任意消息判断会把它和 ZCode 来回抢。
+// 也不拿 local_runtime_sessions.updated_at_ms 兜底：该字段随状态机写，后台运行同样会更新。
 // 读库失败（不存在/被锁/表缺失）一律返回 0，不影响其它工具。
 function minimaxActivity(dbPath) {
   if (!dbPath) return 0;
@@ -50,12 +52,8 @@ function minimaxActivity(dbPath) {
     db = new DatabaseSync(dbPath, { readOnly: true });
   } catch (_) { return 0; }
   try {
-    let t = 0;
-    const m = db.prepare('select coalesce(max(created_at_ms), 0) t from local_runtime_message_rows').get();
-    if (m) t = Math.max(t, Number(m.t) || 0);
-    const s = db.prepare('select coalesce(max(updated_at_ms), 0) t from local_runtime_sessions').get();
-    if (s) t = Math.max(t, Number(s.t) || 0);
-    return t;
+    const m = db.prepare("select coalesce(max(created_at_ms), 0) t from local_runtime_message_rows where role = 'user'").get();
+    return m ? (Number(m.t) || 0) : 0;
   } catch (_) { return 0; }
   finally { try { db.close(); } catch (_) { /* */ } }
 }
