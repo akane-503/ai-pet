@@ -8123,3 +8123,100 @@ test('MiniMax official X posts surface only quota / reset-card news', () => {
   assert.equal(news.eventFor(xcardItem('重置卡已到账', '9004', new Date(newsNow - 49 * 3600e3).toUTCString()), xcardFeed, newsNow), null);
   assert.equal(news.eventFor({ ...xcardItem('赠送额度来了', '9005'), date: '' }, xcardFeed, newsNow), null);
 });
+
+// —— MiniMax Code 接入（T-136）：认作当前工具并读出会话 ——
+// 会话在 ~/.minimax/v2/sqlite/runtime-state.sqlite（WAL），只读访问，不碰 auth/。
+
+test('MiniMax activity reads the newest sqlite message time and stays silent when the db is missing', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-minimax-'));
+  t.after(() => { assert.ok(dir.startsWith(path.join(os.tmpdir(), 'aipet-minimax-'))); fs.rmSync(dir, { recursive: true, force: true }); });
+  const { DatabaseSync } = require('node:sqlite');
+  const dbPath = path.join(dir, 'runtime-state.sqlite');
+  const db = new DatabaseSync(dbPath);
+  db.exec('create table local_runtime_message_rows (id integer primary key, session_id text, role text, created_at_ms integer, data_json text)');
+  db.exec('create table local_runtime_sessions (session_id text primary key, updated_at_ms integer)');
+  const at = Date.now() - 5000;
+  db.prepare('insert into local_runtime_message_rows (id, session_id, role, created_at_ms, data_json) values (?, ?, ?, ?, ?)').run(1, 's1', 'user', at, '{"msg_content":"hi"}');
+  db.close();
+  // 用 agent 的 sessionDb 覆盖默认路径，读到最新消息时间
+  const r = activity.detect({}, [], [{ id: 'minimax-code', sessionDb: dbPath }]);
+  assert.equal(r.details['minimax-code'], at);
+  // 库缺失：不出现在 det 且不抛错
+  const r2 = activity.detect({}, [], [{ id: 'minimax-code', sessionDb: path.join(dir, 'nope.sqlite') }]);
+  assert.equal('minimax-code' in r2.details, false);
+});
+
+test('MiniMax model reader maps effectiveModel to the minimax character and fails cleanly', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-minimax-am-'));
+  t.after(() => { assert.ok(dir.startsWith(path.join(os.tmpdir(), 'aipet-minimax-am-'))); fs.rmSync(dir, { recursive: true, force: true }); });
+  const { DatabaseSync } = require('node:sqlite');
+  const mk = (name, extra) => {
+    const dbPath = path.join(dir, name);
+    const db = new DatabaseSync(dbPath);
+    db.exec('create table local_runtime_sessions (session_id text primary key, extra_data_json text, updated_at_ms integer, archived integer, visibility text)');
+    if (extra) db.prepare('insert into local_runtime_sessions (session_id, extra_data_json, updated_at_ms, archived, visibility) values (?, ?, ?, ?, ?)').run(...extra);
+    db.close();
+    return dbPath;
+  };
+  const am = require('../src/main/agent-model');
+  const good = am.readMinimax(mk('mm-good.sqlite', ['s1', '{"effectiveModel":"minimax/MiniMax-M4"}', 2000, 0, 'visible']));
+  assert.equal(good.ok, true);
+  assert.equal(good.character, 'minimax');
+  assert.equal(good.model, 'minimax/MiniMax-M4');
+  assert.equal(good.label, 'MiniMax M4');
+  // 库缺失 → ok:false，不编造模型
+  assert.equal(am.readMinimax(path.join(dir, 'nope.sqlite')).ok, false);
+});
+
+test('tool-registry lists MiniMax Code as a minimax transcript; handoffReadable follows the db path', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-minimax-tr-'));
+  t.after(() => { assert.ok(dir.startsWith(path.join(os.tmpdir(), 'aipet-minimax-tr-'))); fs.rmSync(dir, { recursive: true, force: true }); });
+  const tr = require('../src/main/tool-registry');
+  const def = tr.definitions({}).find((x) => x.id === 'minimax-code');
+  assert.equal(def.transcript, 'minimax');
+  const existing = path.join(dir, 'runtime-state.sqlite');
+  fs.writeFileSync(existing, '');
+  const inspect = (sessionDb) => tr.inspect({ agents: [{ id: 'minimax-code', sessionDb }], activity: {}, providers: [] }, {}, { modelInfo: () => null });
+  assert.equal(inspect(existing).tools.find((x) => x.id === 'minimax-code').handoffReadable, true);
+  assert.equal(inspect(path.join(dir, 'nope.sqlite')).tools.find((x) => x.id === 'minimax-code').handoffReadable, false);
+});
+
+test('MiniMax handoff lists visible sessions only and parses minimax refs', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipet-minimax-ho-'));
+  t.after(() => { assert.ok(dir.startsWith(path.join(os.tmpdir(), 'aipet-minimax-ho-'))); fs.rmSync(dir, { recursive: true, force: true }); });
+  const { DatabaseSync } = require('node:sqlite');
+  const dbPath = path.join(dir, 'runtime-state.sqlite');
+  const db = new DatabaseSync(dbPath);
+  db.exec('create table local_runtime_sessions (session_id text primary key, title text, workspace_dir text, project_workspace_dir text, updated_at_ms integer, created_at_ms integer, archived integer, visibility text)');
+  db.exec('create table local_runtime_message_rows (id integer primary key, session_id text, role text, created_at_ms integer, data_json text)');
+  const now = Date.now();
+  const insS = db.prepare('insert into local_runtime_sessions (session_id, title, workspace_dir, project_workspace_dir, updated_at_ms, created_at_ms, archived, visibility) values (?,?,?,?,?,?,?,?)');
+  insS.run('s1', '可见会话', path.join(dir, 'proj', 'p1'), '', now - 1000, now - 2000, 0, 'visible');
+  insS.run('s2', '归档会话', path.join(dir, 'proj', 'p2'), '', now - 500, now - 1500, 1, 'visible');
+  insS.run('s3', '隐藏会话', path.join(dir, '.minimax', 'bunny'), '', now - 300, now - 1200, 0, 'hidden');
+  const insM = db.prepare('insert into local_runtime_message_rows (id, session_id, role, created_at_ms, data_json) values (?,?,?,?,?)');
+  insM.run(1, 's1', 'user', now - 900, '{"msg_content":"你好"}');
+  insM.run(2, 's2', 'user', now - 400, '{"msg_content":"归档"}');
+  insM.run(3, 's3', 'user', now - 200, '{"msg_content":"隐藏"}');
+  db.close();
+
+  const h = require('../src/main/handoff-api');
+  assert.equal(h.KINDS.minimax, 'minimax');
+  assert.equal(h.KINDS['minimax-code'], 'minimax');
+  const list = h.recentSessions('minimax', [dbPath], 10);
+  const ids = list.map((s) => String(s.file).slice(String(s.file).lastIndexOf('#') + 1));
+  assert.deepEqual(ids, ['s1'], '归档与 hidden 会话都排除');
+  assert.equal(list[0].name, '可见会话');
+  assert.equal(list[0].project, 'p1');
+
+  const sr = require('../src/main/session-reader');
+  const p = sr.parseRef(`minimax:${dbPath}#s1`);
+  assert.equal(p.kind, 'minimax');
+  assert.equal(p.id, 's1');
+  assert.equal(p.file, dbPath);
+  const rs = sr.readSession(`minimax:${dbPath}#s1`);
+  assert.equal(rs.title, '可见会话');
+  assert.equal(rs.messages.length, 1);
+  assert.equal(rs.messages[0].role, 'user');
+  assert.equal(rs.messages[0].text, '你好');
+});
