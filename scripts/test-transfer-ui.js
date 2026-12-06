@@ -1021,7 +1021,9 @@ test('T-134 切换来源：transfer:source 入参 {kind}，用返回 payload 重
   assert.equal(sources().length, 1, '发起一次 transfer:source');
   assert.deepEqual(sources()[0].args, { kind: 'zcode' }, '入参是 {kind}');
   assert.equal(h.el('#sources').hidden, true, '切换后离开来源页');
-  assert.equal(h.el('#targets').hidden, false, '回到首页');
+  assert.equal(h.el('#sessions').hidden, false, '切换后进入该来源的会话列表');
+  assert.equal(h.el('#targets').hidden, true, '还没回首页，等挑定会话');
+  assert.equal(h.el('#heading').textContent, '选择来源会话', '进入会话选择页');
   assert.equal(h.el('#source-project').textContent, 'ZCode', '来源行更新为新工具');
   const afterSessions = h.el('#session-list').querySelectorAll('button');
   assert.equal(afterSessions.length, 1, '会话列表重建为新来源的会话');
@@ -1029,6 +1031,12 @@ test('T-134 切换来源：transfer:source 入参 {kind}，用返回 payload 重
   assert.ok(afterSessions[0].textContent.includes('ZCode 会话'), '新来源会话名出现');
   // 换来源后确认态清空（summaryArmed=false），来源相关的临时态跟着新来源重算
   assert.equal(h.el('#start-summary-label').textContent, 'DS 总结后接手', 'summary 确认态已复位');
+  // 能从列表里挑任意旧会话：选中后回到首页，来源行显示这条会话
+  h.el('#session-list').emit('click', { target: afterSessions[0] });
+  await h.settle();
+  assert.equal(h.el('#sessions').hidden, true, '挑定会话后离开会话页');
+  assert.equal(h.el('#targets').hidden, false, '挑定会话后回到首页');
+  assert.equal(h.el('#source-name').textContent, 'ZCode 会话', '来源行显示挑中的旧会话');
 });
 
 test('T-134 切换来源失败：主进程拒绝时给错误态，视图留在来源页不静默', async () => {
