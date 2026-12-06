@@ -975,8 +975,21 @@ function pushNotification(ev, providerId) {
   const nc = config.data.notify;
   const quiet = notifyEngine.inQuietHours(nc.quietHours);
   if (providerId && QUOTA_POPUP_KINDS.has(ev.kind)) {
-    // 额度消息只在系统通知模式真的弹出，其他模式不应消耗值守气泡冷却。
-    if (alertPolicy.normalizeMode(nc.alertMode) === 'toast') {
+    const alertMode = alertPolicy.normalizeMode(nc.alertMode);
+    // 卡片事件（充值/赠送/提前重置）是罕见正向事件：气泡开启且非免打扰时主动念一句。
+    // low / reset 不在此列，仍只进消息中心/托盘，避免回到「额度消息乱弹」。
+    if (alertPolicy.isCardEvent(ev.kind) && alertMode !== 'toast' && nc.bubble && !quiet) {
+      const now = Date.now();
+      const host = alertPolicy.hostForProvider(providerById(providerId));
+      const verdict = alertPolicy.gate({ mode: 'bubble', host, quiet, now, policy: alertPolicyState() });
+      saveAlertPolicy(verdict.policy);
+      if (verdict.allow) {
+        // 送额度待领取保持未读，直到用户点「已领取」；其余气泡念过即已读。
+        if (!ev.claim) n.read = true;
+        if (petReady) sendPet('notify', n); else pendingNotices.push(n);
+      }
+    } else if (alertMode === 'toast') {
+      // 系统通知模式保持原状；quiet / 冷却 / 不活跃时只更新托盘与消息中心。
       const now = Date.now();
       const host = alertPolicy.hostForProvider(providerById(providerId));
       const verdict = alertPolicy.gate({

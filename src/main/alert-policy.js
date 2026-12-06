@@ -41,6 +41,14 @@ function normalizeMode(value) {
   return MODES.includes(value) ? value : 'quiet';
 }
 
+/**
+ * 充值卡 / 重置卡 / 送额度这类罕见的正向卡片事件。
+ * 只有 gift 主动说；low（快用完）与 reset（周期正常重置）仍走静默路径。
+ */
+function isCardEvent(kind) {
+  return kind === 'gift';
+}
+
 function emptyPolicy() {
   return { version: 1, lastPopupAt: '', lastPopupByHost: {}, lastDigestAt: '' };
 }
@@ -137,6 +145,7 @@ module.exports = {
   HOST_POPUP_MS,
   DIGEST_POPUP_MS,
   normalizeMode,
+  isCardEvent,
   emptyPolicy,
   normalizePolicy,
   hostForProvider,

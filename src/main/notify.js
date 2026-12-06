@@ -81,7 +81,8 @@ function diffSnapshots(prev, next, provider, notifyCfg) {
       const reset = (elapsed && (advanced || newlyExpired || (drop > 0 && w.usedPercent === 0))) || (drop > 0 && (advanced || (w.usedPercent === 0 && !pw.resetsAt)));
       if (reset && !pw.expired) {
         const early = pw.resetsAt && now < pw.resetsAt - 120;
-        // Z.ai 端内重置卡用掉的表现就是周期内突然回满：顺带点破，别让人以为凭空恢复
+        // Z.ai 端内重置卡用掉的表现就是周期内突然回满：顺带点破，别让人以为凭空恢复。
+        // 只保留既有 ZCode 文案；MiniMax 只给干净的事实描述，不猜卡片。
         const cardHint = early && provider.type === 'zhipu' ? '；如果是刚在 ZCode 里用了重置卡，就是它生效了' : '';
         if (early ? notifyCfg.gifts : notifyCfg.resets) ev.push({ kind: early ? 'gift' : 'reset', eventKey: `reset:${w.key}:${pw.resetsAt || prev.at}:${w.resetsAt || next.at}`, title: early ? `🎁 ${name} ${w.label}额度提前重置了` : `⏰ ${name} ${w.label}额度已重置`, body: `已用 ${Math.round(pw.usedPercent)}% → ${Math.round(w.usedPercent)}%，${w.expired ? '已到重置时间（本地估算，待接口确认）' : '新额度可用了'}${cardHint}` });
       }
