@@ -236,7 +236,7 @@ test('reminder waits for a visible, idle desktop and persists each dispatched ve
   assert.equal(state.data.updateRemindedVersions, undefined);
   first.ctx.charRailOverlay.open = false;
   first.retry();
-  assert.deepEqual(Array.from(first.bubbles()[0].lines, (line) => line.t), ['发现新版本 2.0.29', '设置 → 关于 可一键更新']);
+  assert.deepEqual(Array.from(first.bubbles()[0].lines, (line) => line.t), ['发现新版本 2.0.29', '关于页更新']);
   await checkVersion(first, '2.0.29');
   assert.equal(first.bubbles().length, 1);
 

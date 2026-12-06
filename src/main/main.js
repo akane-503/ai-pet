@@ -702,7 +702,7 @@ function showUpdateReminder(update = updater?.state()) {
   try {
     contents.send('cmd', {
       name: 'say', seconds: 5,
-      lines: [{ t: '发现新版本 ' + update.latest, s: 'A' }, { t: '设置 → 关于 可一键更新', s: 'C' }],
+      lines: [{ t: '发现新版本 ' + update.latest, s: 'A' }, { t: '关于页更新', s: 'C' }],
     });
   } catch (error) {
     log('updater', 'reminder dispatch failed', error.message);
