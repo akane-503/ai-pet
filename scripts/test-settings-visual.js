@@ -1031,3 +1031,30 @@ test('H: 每个账号类型的「导入方式」文案都在', () => {
   assert.match(settingsJs, /手动：填接口地址，并指明余额、已用、总额在返回结果里的位置。/);
 });
 
+
+/* ------------------------------------------------------------------ *
+ * J. 关于页打开即显示最近检查状态与时间（T-131 源码契约）
+ * ------------------------------------------------------------------ */
+test('J: 关于页 initUpdates 打开即回读状态，稳定态文案尾部补「上次检查 HH:MM」', () => {
+  const block = slice('// ---------- 在线更新（设置 → 关于） ----------', 'initUpdates();');
+  // 先订阅，再立即回读主进程已有状态：不等下一轮自动检查，也不等用户点按钮。
+  assert.match(block, /updates\.onState\(renderUpdate\)/, '缺少状态订阅');
+  assert.match(block, /updates\.state\(\)\.then\(renderUpdate\)/, '打开关于页要立即读取主进程已有状态');
+  assert.match(block, /updates\.state\(\)\.then\(renderUpdate\)\.catch\(fail\)/, '回读失败只按 error 状态渲染，不抛');
+  // 文案：本地 HH:MM 拼接，不引库。
+  assert.match(block, /' · 上次检查 '/, '稳定态文案要拼「· 上次检查」');
+  assert.match(block, /getHours\(\)/, '时间格式用本地小时');
+  assert.match(block, /getMinutes\(\)/, '时间格式用本地分钟');
+  // 从未检查 / 非法时间戳的兜底：不显示时间；默认分支仍是「尚未检查」。
+  assert.match(block, /at <= 0\) return ''/, 'checkedAt 为 0/空时不要显示时间');
+  assert.match(block, /default: return '尚未检查'/, '从未检查过仍显示「尚未检查」');
+  // 有结论的状态才带时间；检查中 / 下载中不显示。
+  for (const phase of ['not-available', 'available', 'downloaded', 'error']) {
+    const line = block.split('\n').find((l) => l.includes("case '" + phase + "': return")) || '';
+    assert.match(line, /\+ checked/, phase + ' 状态末尾要补「上次检查」');
+  }
+  for (const phase of ['checking', 'downloading']) {
+    const line = block.split('\n').find((l) => l.includes("case '" + phase + "': return")) || '';
+    assert.doesNotMatch(line, /\+ checked/, phase + ' 进行中不显示上次检查时间');
+  }
+});

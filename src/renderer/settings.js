@@ -1092,18 +1092,26 @@
     const latest = (s && s.latest) || (lastUpdate && lastUpdate.latest) || '—';
     return '当前版本 ' + current + ' · 最新版本 ' + latest;
   }
+  // 上次检查时间：用本地 HH:MM，不引库；checkedAt 为 0/空表示从未检查，不显示。
+  function lastCheckedText(checkedAt) {
+    const at = Number(checkedAt);
+    if (!Number.isFinite(at) || at <= 0) return '';
+    const d = new Date(at);
+    return ' · 上次检查 ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
   function updateStatusText(s) {
     const st = s || {};
     const current = st.current || (lastUpdate && lastUpdate.current) || '';
     const latest = st.latest || (lastUpdate && lastUpdate.latest) || '';
+    const checked = lastCheckedText(st.checkedAt);
     switch (st.phase) {
       case 'dev': return '开发版不检查更新';
       case 'checking': return current ? '正在检查更新…（当前 ' + current + '）' : '正在检查更新…';
-      case 'not-available': return current ? '已是最新版本（' + current + '）' : '已是最新版本';
-      case 'available': return '发现新版本 ' + (latest || '') + (current ? '（当前 ' + current + '）' : '');
+      case 'not-available': return (current ? '已是最新版本（' + current + '）' : '已是最新版本') + checked;
+      case 'available': return '发现新版本 ' + (latest || '') + (current ? '（当前 ' + current + '）' : '') + checked;
       case 'downloading': return '正在下载 ' + (latest ? latest + '… ' : '') + Math.max(0, Math.min(100, Math.round(Number(st.percent) || 0))) + '%';
-      case 'downloaded': return (latest ? latest + ' ' : '') + '已下载，重启即可安装';
-      case 'error': return '检查失败：' + (st.error || '未知错误');
+      case 'downloaded': return (latest ? latest + ' ' : '') + '已下载，重启即可安装' + checked;
+      case 'error': return '检查失败：' + (st.error || '未知错误') + checked;
       default: return '尚未检查';
     }
   }
@@ -1128,6 +1136,8 @@
     if (!updates) { $('#update-status').textContent = '当前页面不支持检查更新'; return; }
     const fail = (error) => renderUpdate({ phase: 'error', error: error && error.message || '未知错误' });
     updates.onState(renderUpdate);
+    // 打开关于页立即回读主进程已有状态，不等下一轮自动检查或手动点「检查更新」。
+    updates.state().then(renderUpdate).catch(fail);
     $('#update-check').addEventListener('click', () => { updates.check().then(renderUpdate).catch(fail); });
     $('#update-download').addEventListener('click', () => { updates.download().then(renderUpdate).catch(fail); });
     $('#update-install').addEventListener('click', () => { updates.install().then(renderUpdate).catch(fail); });
