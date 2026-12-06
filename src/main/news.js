@@ -4,7 +4,8 @@ const PRESETS = [
   { name: 'Codex 正式版', url: 'https://github.com/openai/codex/releases.atom', type: 'release' },
   { name: 'Claude Code 正式版', url: 'https://github.com/anthropics/claude-code/releases.atom', type: 'release' },
   { name: 'Gemini CLI 正式版', url: 'https://github.com/google-gemini/gemini-cli/releases.atom', type: 'release' },
-  { name: 'Tibo · OpenAI（X 第三方转录）', url: 'https://x.noodl3.net/thsottiaux/rss', type: 'tibo' },
+  { name: 'Tibo · OpenAI（X 第三方转录）', url: 'https://rsshub.ktachibana.party/twitter/user/thsottiaux', type: 'tibo' },
+  { name: 'MiniMax 官方动态', url: 'https://rsshub.ktachibana.party/twitter/user/MiniMax_AI', type: 'xcard' },
 ];
 function decode(s) {
   return String(s).replace(/&(?:amp|lt|gt|quot|apos|#(\d+)|#x([0-9a-f]+));/gi, (m, d, h) => {
@@ -45,6 +46,13 @@ function eventFor(item, feed, now) {
     if (!Number.isFinite(date) || now - date > 48 * 3600e3 || date > now + 5 * 60000) return null;
   }
   if (feed.type === 'release' && /(?:^|[\W_])(?:alpha|beta|rc\d*|preview|nightly|canary|dev)(?:$|[\W_])/i.test(item.title)) return null;
+  if (feed.type === 'xcard') {
+    // 官方 X 动态只放行额度 / 重置卡 / 加量 / 赠送类帖子；普通产品帖不进消息中心。
+    const text = String(item.title || '');
+    const quota = /(?:reset\s*card|重置卡|额度恢复|额度赠送|赠送额度|加量|额外额度|quota\s*reset|quota\s*gift|free\s*quota|bonus\s*quota|bonus\s*credits|check-in|签到)/i;
+    if (!quota.test(text)) return null;
+    return { kind: 'quota-news', eventKey: `news:${feed.url}:${item.id}`, title: `📣 ${feed.name}`, body: `${cleanPost(text)}\nX 官方动态，具体以控制台为准`, link: item.link, accountHint: 'minimax' };
+  }
   let kind = 'rss', title = `📰 ${feed.name || '资讯'}`, link = item.link;
   if (feed.type === 'release') { kind = 'tool-update'; title = `🆕 ${feed.name}发布`; }
   if (feed.type === 'tibo') {
