@@ -150,6 +150,10 @@ const baseData = () => ({
     { file: 's1', name: '会话一', project: 'D:/proj/alpha', fresh: '3 分钟前' },
     { file: 's2', name: '会话二', project: 'D:/proj/beta', fresh: '1 小时前' },
   ],
+  sources: [
+    { kind: 'codex', label: 'Codex', current: true },
+    { kind: 'zcode', label: 'ZCode', current: false },
+  ],
 });
 
 async function harness({ data = baseData, workspace = () => ({ project: 'D:/proj/alpha', name: 'alpha' }) } = {}) {
@@ -953,3 +957,120 @@ test('零回退：A/B/C 之后没有裸色值与动效，交互走完不留常�
   assert.equal((transferSource.match(/\brequestIdleCallback\s*\(/g) || []).length, 0, '没有 requestIdleCallback');
   assert.equal((transferSource.match(/new\s+(?:Worker|EventSource|WebSocket)\b/g) || []).length, 0, '没有新增后台线程或长连接');
 });
+
+/* ------------------------------------------------------------------ *
+ * F. T-134 来源可手选：来源页渲染、切换后会话列表重建、
+ *    主进程 allowedSessions 重算与无前台来源时的默认回退（只追加）
+ * ------------------------------------------------------------------ */
+const MAIN_SOURCE = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+// 让 transfer:source 按队列应答（夹具默认返回 null），其余通道走夹具原样；返回已发起的切换调用
+const answerSource = (h, replies) => {
+  const original = h.win.pet.invoke;
+  h.win.pet.invoke = async (channel, args) => {
+    if (channel !== 'transfer:source') return original(channel, args);
+    h.calls.push({ channel, args });
+    return replies.shift();
+  };
+  return () => h.calls.filter((c) => c.channel === 'transfer:source');
+};
+
+test('T-134 来源页渲染：点「更换」进入来源列表，当前来源标 selected，每个来源都是 button', async () => {
+  const h = await harness();
+  assert.equal(h.el('#sources').hidden, true, '初始在首页，来源页隐藏');
+  h.el('#change-source').emit('click');
+  await h.settle();
+  assert.equal(h.el('#sources').hidden, false, '点「更换」进入来源页');
+  assert.equal(h.el('#targets').hidden, true, '首页收起');
+  assert.equal(h.el('#heading').textContent, '选择来源工具', '来源页标题');
+  const buttons = h.el('#source-list').querySelectorAll('button');
+  assert.equal(buttons.length, 2, '来源列表渲染出两个可读来源');
+  for (const b of buttons) assert.equal(b.tagName.toLowerCase(), 'button', '每个来源都是 button');
+  assert.equal(buttons[0].classList.contains('selected'), true, '当前来源有选中态');
+  assert.equal(buttons[1].classList.contains('selected'), false);
+  assert.ok(isShown(h.el('#source-list')), '来源列表自身及各层祖先都没有 hidden');
+  // 返回键回首页：不关窗，来源页收起
+  h.el('#back').emit('click');
+  await h.settle();
+  assert.equal(h.el('#sources').hidden, true, '来源页返回后收起');
+  assert.equal(h.el('#targets').hidden, false, '回到首页');
+});
+
+test('T-134 切换来源：transfer:source 入参 {kind}，用返回 payload 重画，来源行与会话列表同步更新', async () => {
+  const replies = [];
+  const h = await harness();
+  const sources = answerSource(h, replies);
+  h.el('#change-source').emit('click');
+  await h.settle();
+  const srcButtons = h.el('#source-list').querySelectorAll('button');
+  const beforeSessions = h.el('#session-list').querySelectorAll('button');
+  assert.equal(beforeSessions.length, 2, '切换前会话列表还是旧来源的');
+
+  replies.push({
+    ...baseData(),
+    sourceLabel: 'ZCode',
+    sources: [
+      { kind: 'codex', label: 'Codex', current: false },
+      { kind: 'zcode', label: 'ZCode', current: true },
+    ],
+    sessions: [{ file: 'z1', name: 'ZCode 会话', project: 'D:/proj/z', fresh: '刚刚' }],
+  });
+  h.el('#source-list').emit('click', { target: srcButtons[1] });
+  await h.settle();
+  h.flushFrames();
+
+  assert.equal(sources().length, 1, '发起一次 transfer:source');
+  assert.deepEqual(sources()[0].args, { kind: 'zcode' }, '入参是 {kind}');
+  assert.equal(h.el('#sources').hidden, true, '切换后离开来源页');
+  assert.equal(h.el('#targets').hidden, false, '回到首页');
+  assert.equal(h.el('#source-project').textContent, 'ZCode', '来源行更新为新工具');
+  const afterSessions = h.el('#session-list').querySelectorAll('button');
+  assert.equal(afterSessions.length, 1, '会话列表重建为新来源的会话');
+  assert.notStrictEqual(afterSessions[0], beforeSessions[0], '会话列表确实重建（节点替换）');
+  assert.ok(afterSessions[0].textContent.includes('ZCode 会话'), '新来源会话名出现');
+  // 换来源后确认态清空（summaryArmed=false），来源相关的临时态跟着新来源重算
+  assert.equal(h.el('#start-summary-label').textContent, 'DS 总结后接手', 'summary 确认态已复位');
+});
+
+test('T-134 切换来源失败：主进程拒绝时给错误态，视图留在来源页不静默', async () => {
+  const replies = [];
+  const h = await harness();
+  const sources = answerSource(h, replies);
+  h.el('#change-source').emit('click');
+  await h.settle();
+  const srcButtons = h.el('#source-list').querySelectorAll('button');
+  replies.push({ ok: false, error: '该来源读不到本机会话记录' });
+  h.el('#source-list').emit('click', { target: srcButtons[1] });
+  await h.settle();
+  assert.equal(sources().length, 1, '发起了 transfer:source');
+  assert.equal(h.el('#status').textContent, '切换来源失败：该来源读不到本机会话记录', '错误态给出原因');
+  assert.deepEqual(['progress', 'error', 'ok'].filter((k) => h.el('#status').classList.contains(`status-${k}`)), ['error']);
+});
+
+test('T-134 主进程：transferPayload 只定义一次，transfer:source 清空 allowedSessions 并复用同一份 payload', () => {
+  assert.equal((MAIN_SOURCE.match(/function transferPayload\(/g) || []).length, 1, 'transferPayload 只定义一次');
+  assert.match(MAIN_SOURCE, /transfer:data[^{]*\{[\s\S]*?return payload;/, 'transfer:data 返回 transferPayload 的 payload');
+  assert.match(MAIN_SOURCE, /transfer:source[^{]*\{[\s\S]*?return transferPayload\(dialog\);/, 'transfer:source 也返回 transferPayload，不复制逻辑');
+  assert.match(MAIN_SOURCE, /dialog\.allowedSessions\.clear\(\);/, '切换来源先清空 allowedSessions（旧来源会话立刻失效）');
+  assert.match(MAIN_SOURCE, /sessionCache=null;sessionPending='';/, '切换来源重置会话缓存与扫描挂起态');
+  assert.match(MAIN_SOURCE, /log\('transfer source switch',kind\)/, '切换来源写一行排查日志');
+  // payload 带 sources：来自 readableSources，当前来源标 current
+  assert.match(MAIN_SOURCE, /sources:readableSources\(\)\.map/, 'payload 带 sources');
+  assert.match(MAIN_SOURCE, /current:s\.kind===sourceKey/, '当前来源标 current');
+  // readableSources 白名单：tool-registry 带 transcript、KINDS 里存在、目录存在，才列为可读来源
+  assert.match(MAIN_SOURCE, /definitions\(config\.data\)/, '来源清单来自 tool-registry definitions');
+  assert.match(MAIN_SOURCE, /!t\.transcript/, '只保留带 transcript 的条目');
+  assert.match(MAIN_SOURCE, /handoffApi\.KINDS\[t\.id\]/, 'kind 必须在 KINDS 白名单内');
+  assert.match(MAIN_SOURCE, /fs\.existsSync\(d\)/, '记录目录存在才保留（existsSync 级别，不读会话文件）');
+});
+
+test('T-134 主进程：无前台来源时 openTransferPicker 回退到最近有会话的可读工具', () => {
+  assert.match(MAIN_SOURCE, /function defaultHandoffSource\(/, '有默认来源回退函数');
+  const picker = MAIN_SOURCE.slice(MAIN_SOURCE.indexOf('function openTransferPicker('), MAIN_SOURCE.indexOf('function openHandoffPicker('));
+  assert.match(picker, /!sourceReadable\(resolved\)/, '来源为空或不可读才回退');
+  assert.match(picker, /defaultHandoffSource\(\)/, '回退到默认可读来源');
+  assert.match(MAIN_SOURCE, /function sourceReadable\(/, '来源可读性判断独立成函数');
+  const fallback = MAIN_SOURCE.slice(MAIN_SOURCE.indexOf('function defaultHandoffSource('), MAIN_SOURCE.indexOf('function openTransferPicker('));
+  assert.match(fallback, /st\.mtimeMs > at/, '按记录目录 mtime 挑最近来源（轻量 stat）');
+  assert.doesNotMatch(fallback, /recentSessions|jsonlFiles|readSession/, '回退只 stat 目录，不扫会话文件');
+});
+
