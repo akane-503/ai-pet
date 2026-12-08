@@ -1,0 +1,85 @@
+{
+  "name": "ai-pet",
+  "productName": "Spectretta",
+  "version": "2.0.44",
+  "description": "Spectretta: Windows desktop quota monitor with optional extensions",
+  "main": "src/main/main.js",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "start": "electron .",
+    "pack": "node scripts/pack.js",
+    "test": "node --test scripts/test-behavior.js scripts/test-data.js scripts/test-release.js scripts/test-geometry.js scripts/test-skills.js scripts/test-module-tree.js scripts/test-pet-visual.js scripts/test-panel-visual.js scripts/test-panel-motion.js scripts/test-transfer-ui.js scripts/test-portrait-tier.js scripts/test-panel-incremental.js scripts/test-settings-visual.js scripts/test-pet-window.js scripts/test-pet-bubble.js scripts/test-agentmap-git.js scripts/test-charrail-tip.js scripts/test-host-execution.js scripts/test-project-status-trees.js scripts/test-agentmap-quota.js scripts/test-pet-menu.js scripts/test-update.js scripts/test-relay-discovery.js scripts/test-harness-quota.js scripts/test-antigravity-quota.js scripts/test-antigravity-routing.js scripts/test-session-context.js",
+    "dist": "node scripts/build-editions.js",
+    "dist:editions": "node scripts/build-editions.js"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11",
+    "koffi": "^3.3.2"
+  },
+  "devDependencies": {
+    "electron": "^44.4.5",
+    "electron-builder": "^26.15.3"
+  },
+  "allowScripts": {
+    "koffi@3.3.2": true
+  },
+  "build": {
+    "appId": "com.akane503.aipet",
+    "productName": "Spectretta",
+    "executableName": "Spectretta",
+    "electronDist": "node_modules/electron/dist",
+    "directories": {
+      "output": "dist/installer",
+      "buildResources": "build"
+    },
+    "files": [
+      "package.json",
+      "src/**/*",
+      "assets/**/*"
+    ],
+    "asarUnpack": [
+      "src/main/dsh-draft.ps1",
+      "src/main/session-reader.js"
+    ],
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/app.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Spectretta",
+      "installerIcon": "assets/app.ico",
+      "uninstallerIcon": "assets/app.ico",
+      "include": "build/installer.nsh",
+      "artifactName": "Spectretta-Base-${version}.${ext}",
+      "deleteAppDataOnUninstall": false,
+      "guid": "4e8f21a6-32eb-5d8a-a88a-d78b212439d6"
+    },
+    "npmRebuild": false,
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "akane-503",
+        "repo": "ai-pet",
+        "releaseType": "release"
+      }
+    ]
+  }
+}

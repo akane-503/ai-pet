@@ -1,0 +1,152 @@
+:root { --base: 260px; --u: calc(var(--base) / 1026); --chub: 1; --line: var(--color-primary); --text: var(--color-text); --hint: var(--color-hint); }
+* { box-sizing: border-box; user-select: none; -webkit-user-drag: none; }
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; font-family: var(--font-sans); }
+.root { position: absolute; right: var(--pad, 12px); bottom: var(--pad, 12px); width: var(--base); height: var(--base); }
+.root.left { transform: scaleX(-1); }
+.body { position: absolute; inset: 0; transform-origin: 50% 100%; transition: transform var(--dur-base) var(--ease-spring); }
+.body.pressed { transform: scale(.97); }
+.img-wrap { position: absolute; right: 0; bottom: 0; width: 59.45%; height: 59.45%; transform-origin: 50% 100%; transition: transform var(--dur-fast) ease-out; }
+.img { position: absolute; left: 0; bottom: 0; width: 100%; height: 100%; object-fit: contain; object-position: center bottom; pointer-events: none; transform-origin: 50% 100%; transform: scaleX(var(--chub)); filter: drop-shadow(0 2px 3px var(--pet-figure-shadow)); }
+/* 悬停反馈只改投影与亮度，不动几何，避免影响命中测试与吸附框。
+   .img 上不再挂 transition: filter —— 呼吸每帧改 transform 时不再连带重算滤镜，
+   悬停只在进/出各重算一次。 */
+.root.hover .img { filter: drop-shadow(0 3px 5px var(--pet-figure-shadow)) brightness(1.03); }
+/* 呼吸由 pet.js 按供电/负载自适应驱动；
+   常驻循环动画会让透明置顶窗按刷新率持续出帧，GPU 常驻 20%+。 */
+.hop .body { animation: hop .5s var(--ease-spring); }
+@keyframes hop { 0% { transform: translateY(0) } 35% { transform: translateY(calc(var(--u) * -40)) scale(1.03) } 70% { transform: translateY(0) scale(.99) } 100% { transform: none } }
+/* 前后台/切换工具：旧立绘淡出 + 轻微上滑，新立绘 200ms 淡入下滑，避免硬切。
+   时长保持字面 200ms（值恰等于 --dur-base）：test-panel-visual.js:1313 钉死字面，
+   令牌化需先改写集外守卫，T-091 不越权。 */
+.img.prev { opacity: 0; }
+.char-swap .img.prev { animation: char-prev 200ms ease both; }
+.char-swap #char-img { animation: char-in 200ms var(--ease-out-soft) both; }
+@keyframes char-in { from { opacity: 0; transform: translateY(calc(var(--u) * 8)) scaleX(var(--chub)); } to { opacity: 1; transform: translateY(0) scaleX(var(--chub)); } }
+@keyframes char-prev { from { opacity: 1; transform: translateY(0) scaleX(var(--chub)); } to { opacity: 0; transform: translateY(calc(var(--u) * -6)) scaleX(var(--chub)); } }
+
+/* 气泡（原版几何） */
+.bubble { position: absolute; left: 0; top: 0; width: 100%; aspect-ratio: 1026/700; pointer-events: none; z-index: 1; }
+.bubble svg { display: block; width: 100%; height: 100%; }
+.bubble .bshape, .bubble .b1, .bubble .b2, .bubble .puff { fill: var(--pet-surface); }
+.bubble .bshape, .bubble .b1, .bubble .b2 { stroke: var(--line); }
+/* 收起→出现：云朵从下方（向内）收拢并淡入，只用位移/缩放 ≤1，不越出窗口边界 */
+.bubble .bshape, .bubble .b1, .bubble .b2 { opacity: 0; transform: scale(.7) translateY(calc(var(--u) * 14)); transform-box: fill-box; transform-origin: 50% 50%; transition: opacity var(--dur-base) var(--ease-out-soft), transform var(--dur-base) var(--ease-out-soft); }
+.bubble.open .bshape, .bubble.open .b1, .bubble.open .b2 { opacity: 1; transform: none; }
+.bubble.open .b2 { transition-delay: 0s; } .bubble.open .b1 { transition-delay: .13s; } .bubble.open .bshape { transition-delay: .26s; }
+.bubble .bshape { transition-delay: .1s; } .bubble .b1 { transition-delay: .2s; } .bubble .b2 { transition-delay: .3s; }
+.bubble.open { pointer-events: auto; }
+/* T-073 让位兜底：状态晚到/极端同显时，ziagent 卡片期间主气泡一律不可见、不可点。
+   T-091 曾尝试去掉 !important（pet.js 只切 class、无内联样式竞争，同特异性下源顺序
+   已定胜负），但 test-panel-visual.js:1587/1945 钉死「visibility: hidden !important」，
+   按既有契约保留三个 !important；语义与竞争关系不变。 */
+.bubble.yielding { visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }
+/* 整体出现/收起：整朵云向内抬升 4~7px，子元素仍按原阶梯淡出 */
+@media (prefers-reduced-motion: no-preference) {
+  .bubble { translate: 0 calc(var(--u) * 18); transition: translate var(--dur-bubble-in) var(--ease-out-soft); }
+  .bubble.open { translate: 0 0; }
+}
+/* 悬停反馈：只在气泡上浮起一层柔和光晕，不改轮廓、不放大。
+   T-095：filter 不是合成器属性，过渡它会在光晕渐变期间每帧重栅格化整张 SVG；
+   改为叠层——halo 层静态带投影（filter 不参与过渡），默认 opacity: 0，
+   悬停打开时到 1，只过渡 opacity（合成器属性，淡入淡出都在 GPU 上跑，不重栅格化、不强制布局）。
+   halo 层 pointer-events: none、绝对定位，不参与布局；opacity: 0 时整层被合成器跳过，无空闲出帧成本。 */
+.bubble .halo { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: -1; opacity: 0; filter: drop-shadow(0 3px 8px var(--pet-halo)); transition: opacity var(--dur-quick) ease; }
+.bubble .halo use { fill: var(--pet-surface); }
+.bubble .halo-handoff, .bubble.handoff .halo-normal { display: none; }
+.bubble.handoff .halo-handoff { display: inline; }
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  .bubble.open:hover .halo { opacity: 1; }
+}
+.bubble.open svg path, .bubble.open svg ellipse { pointer-events: visiblePainted; cursor: pointer; }
+.bubble.notice .bshape, .bubble.notice .b1, .bubble.notice .b2 { fill: var(--pet-surface); stroke: var(--line); }
+.text { position: absolute; left: 44.25%; top: 37%; width: 62%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--u) * 6); text-align: center; color: var(--pet-ink); line-height: 1.4; white-space: normal; pointer-events: none; opacity: 0; transition: opacity var(--dur-quick) ease, transform var(--dur-slow) ease; }
+/* 正文不做位移：字号适配按屏幕矩形回算 SVG 坐标，位移中的文字会让拟合偏小 */
+.bubble.open .text { opacity: 1; transition: opacity var(--dur-quick) ease var(--dur-base), transform var(--dur-slow) ease; }
+.root.left .text { transform: translate(-50%, -50%) scaleX(-1); }
+.text.fade { animation: tfade var(--dur-base) ease; }
+@keyframes tfade { from { opacity: 0 } to { opacity: 1 } }
+.label { color: var(--pet-ink); font-size: calc(var(--u) * 68); font-weight: 700; letter-spacing: 0; line-height: 1.35; }
+.label.tight { font-size: calc(var(--u) * 58); }
+.label.wrap { font-size: calc(var(--u) * 58); line-height: 1.45; max-width: 100%; }
+.amount { color: var(--pet-ink-strong); font-size: calc(var(--u) * 124); font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.amount.mid { font-size: calc(var(--u) * 104); }
+.amount.small { font-size: calc(var(--u) * 86); }
+.hint { font-size: calc(var(--u) * 54); color: var(--pet-ink-soft); letter-spacing: 0; margin-top: 0; min-height: 0; line-height: 1.4; }
+.wrap { white-space: normal; max-width: 100%; line-height: 1.45; overflow-wrap: break-word; }
+.bubble.notice .text { color: var(--text); width: 61%; top: 36%; max-height: 51%; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; pointer-events: auto; cursor: pointer; overscroll-behavior: contain; }
+/* compact（交接进度）：大气泡左上角长出一个小云朵，小云朵写"交接 → 目标"，大气泡写进度 */
+.bubble .puff { stroke: var(--line); opacity: 0; transform: scale(.7); transform-box: fill-box; transform-origin: 50% 100%; transition: opacity var(--dur-base) ease, transform var(--dur-base) ease; }
+.bubble:not(.compact) .puff { pointer-events: none; }
+.bubble.open.compact .puff { opacity: 1; transform: none; transition-delay: .4s; }
+.puff-text { position: absolute; left: 28.27%; top: 14.29%; transform: translate(-50%, -50%); width: calc(var(--u) * 450); text-align: center; overflow: hidden; text-overflow: ellipsis; font-size: calc(var(--u) * 44); font-weight: 700; color: var(--pet-ink); white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity var(--dur-quick) ease; }
+.bubble.open.compact .puff-text { opacity: 1; transition-delay: .55s; }
+.root.left .puff-text { transform: translate(-50%, -50%) scaleX(-1); }
+.bubble.compact .text { width: 61%; top: 47%; white-space: normal; }
+.bubble.notice .label, .bubble.compact .label { font-size: calc(var(--u) * 58); letter-spacing: 0; line-height: 1.4; }
+.bubble.notice .amount, .bubble.compact .amount { font-size: calc(var(--u) * 54); font-weight: 700; line-height: 1.4; margin-top: 0; white-space: normal; }
+.bubble.notice .hint, .bubble.compact .hint { color: var(--pet-ink-soft); font-size: calc(var(--u) * 50); min-height: 0; line-height: 1.4; }
+.bubble.notice .wrap, .bubble.compact .wrap { max-width: none; overflow-wrap: break-word; }
+.bubble.compact .label { font-size: calc(var(--u) * 60); }
+.bubble.compact .amount { font-size: calc(var(--u) * 66); font-weight: 800; }
+.bubble.compact .hint { font-size: calc(var(--u) * 52); }
+.bubble.compact .amount, .bubble.compact .hint { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.bubble.compact .amount { line-height: 1.35; }
+.bubble.compact .hint { line-height: 1.4; }
+.bubble.compact.dense .amount { font-size: calc(var(--u) * 58); }
+.bubble.compact.dense .hint { font-size: calc(var(--u) * 50); }
+/* 交接沿用聊天气泡轮廓与角色色，文字和操作有自己的布局。 */
+.bubble.handoff { left: calc(-32 * var(--u)); top: calc(-30 * var(--u)); }
+.handoff-shape { display: none; fill: var(--pet-surface); stroke: var(--line); }
+.handoff-content[hidden], .handoff-actions button[hidden] { display: none; }
+.bubble.handoff .bshape, .bubble.handoff #text, .bubble.handoff #gif { display: none; }
+.bubble.handoff .handoff-shape { display: block; transform-box: fill-box; transform-origin: center; animation: handoff-cloud .25s ease-out; }
+@keyframes handoff-cloud { from { opacity: 0; transform: scale(.95); } to { opacity: 1; transform: none; } }
+.bubble.handoff .puff { display: none; }
+.bubble.handoff .puff-text { display: none; }
+.handoff-content { position: absolute; left: 44.25%; top: 37%; width: 64%; display: flex; flex-direction: column; align-items: center; gap: calc(var(--u) * 10); transform: translate(-50%, -50%); color: var(--text); text-align: center; pointer-events: auto; cursor: default; }
+.root.left .handoff-content { transform: translate(-50%, -50%) scaleX(-1); }
+.handoff-target { font-size: calc(var(--u) * 48); font-weight: 600; opacity: .8; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 1.3; max-width: 100%; }
+.handoff-heading { font-size: calc(var(--u) * 62); font-weight: 700; line-height: 1.35; margin: 0; white-space: normal; overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.handoff-detail { font-size: calc(var(--u) * 50); line-height: 1.45; margin: 0; max-width: 100%; white-space: pre-line; overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.handoff-bar { width: 70%; height: calc(var(--u) * 12); margin: calc(var(--u) * 4) auto 0; border-radius: var(--radius-pill); overflow: hidden; background: color-mix(in srgb, var(--line) 18%, var(--pet-surface)); }
+.handoff-bar i { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--line); transition: width 0.9s linear; }
+.handoff-steps { display: flex; justify-content: center; gap: calc(var(--u) * 16); margin: calc(var(--u) * 9) 0 calc(var(--u) * 14); }
+.handoff-steps i { width: calc(var(--u) * 72); height: calc(var(--u) * 9); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--line) 16%, var(--pet-surface)); }
+.handoff-steps i.done { background: var(--line); }
+.handoff-steps i.current { background: var(--text); box-shadow: 0 0 0 calc(var(--u) * 3) color-mix(in srgb, var(--text) 26%, transparent); }
+.handoff-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: calc(var(--u) * 12); max-width: 100%; }
+.bubble.handoff .handoff-steps { display: none; }
+.bubble.handoff:not(.handoff-actions-on) .handoff-actions { display: none; }
+.bubble.handoff.handoff-actions-on .handoff-actions { display: flex; }
+.handoff-actions button { border: 0; border-radius: var(--radius-pill); padding: calc(var(--u) * 8) calc(var(--u) * 22); color: var(--text); background: color-mix(in srgb, var(--line) 9%, var(--pet-surface)); font-family: var(--font-sans); font-weight: 600; font-size: calc(var(--u) * 46); line-height: 1.3; cursor: pointer; transition: background var(--dur-quick), transform var(--dur-quick); }
+.handoff-actions button:first-child { color: var(--pet-surface); background: var(--line); }
+.handoff-actions button:hover { transform: translateY(-1px); filter: brightness(1.12); }
+.handoff-actions button:focus-visible { outline: 2px solid var(--hint); outline-offset: 2px; }
+.handoff-actions button:disabled { opacity: .45; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .handoff-steps i.current, .handoff-content.changed .handoff-message, .bubble.handoff .handoff-shape { animation: none; } }
+.gif { position: absolute; left: 44.25%; top: 38%; transform: translate(-50%, -50%); width: 46%; display: none; pointer-events: none; }
+.root.left .gif { transform: translate(-50%, -50%) scaleX(-1); }
+
+/* 汉堡按钮：尺寸/偏移一律走 --u，--base 130～624px 两端都贴在立绘右侧同一比例位置 */
+.menu-btn { position: absolute; top: calc(40.55% + var(--u) * 16); right: calc(var(--u) * 16); width: max(18px, calc(var(--u) * 102)); height: max(18px, calc(var(--u) * 102)); border: none; border-radius: calc(var(--u) * 24); background: var(--line); opacity: 0; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: max(2px, calc(var(--u) * 16)); padding: 0; z-index: 3; transition: opacity var(--dur-quick) ease, background var(--dur-quick) ease, box-shadow var(--dur-quick) ease; }
+/* 汉堡图标与面板图标同族：16 网格 / 线宽 1.5 / round 端点；mask 着色跟随 currentColor */
+#menu-btn { --menu-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5h10M3 8h10M3 11.5h10'/%3E%3C/svg%3E"); }
+.menu-btn::before { content: ""; display: block; width: 54%; height: 54%; background: currentColor; mask: var(--menu-icon, none) center / contain no-repeat; pointer-events: none; }
+.menu-btn:hover { background: color-mix(in srgb, var(--line) 84%, var(--color-surface)); box-shadow: 0 2px 6px var(--pet-halo); }
+/* 键盘焦点必须看得见：可聚焦但透明会把焦点丢到看不见的按钮上 */
+.menu-btn:focus-visible { opacity: 1; outline: 2px solid var(--pet-ring); outline-offset: 2px; }
+.root.hover .menu-btn, .root.menu-open .menu-btn { opacity: 1; }
+.root.left .menu-btn { transform: scaleX(-1); }
+
+/* 系统减动效：新增的出现/收起位移与悬停过渡一律关闭，只留静态层次与轮廓。
+   T-091 补齐：正文淡入（含 .48s 延迟与 tfade）、云朵阶梯（.bshape/.b1/.b2
+   在 no-preference 守卫之外，必须在此显式关掉）、小云朵与绒毛文字、菜单按钮。 */
+@media (prefers-reduced-motion: reduce) {
+  .bubble, .bubble.open { translate: none !important; transition: none !important; }
+  /* 防御性保留：主 svg 已无过渡声明（test-pet-visual.js:288 钉该行存在） */
+  .bubble > svg { transition: none !important; }
+  .img { transition: none !important; }
+  .char-swap .img, .char-swap #char-img { animation: none !important; }
+  .text, .text.fade, .bubble .bshape, .bubble .b1, .bubble .b2, .bubble .puff, .puff-text, .menu-btn { transition: none !important; animation: none !important; }
+  .root.hover .img { filter: drop-shadow(0 2px 3px var(--pet-figure-shadow)) !important; }
+}
