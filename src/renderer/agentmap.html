@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>Spectretta · Agent 架构</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="tooltip.css">
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; font-family: var(--font-sans); font-size: var(--font-size-md); line-height: 1.5; color: var(--panel-ink); background: linear-gradient(180deg, color-mix(in srgb, var(--color-page) 86%, var(--color-surface)), var(--color-page)); }
+header { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; padding: 10px 16px; background: color-mix(in srgb, var(--color-surface) 94%, var(--color-page)); border-bottom: 1px solid var(--panel-line); flex: none; }
+header b { font-size: var(--font-size-lg); letter-spacing: .3px; color: var(--line); white-space: nowrap; }
+/* T-087：主操作在视觉首位；禁用控件如实表达「现在点不动」。 */
+button:disabled { cursor: not-allowed; opacity: .55; box-shadow: none; }
+button:disabled:hover { background: var(--color-surface); border-color: var(--panel-line-strong); color: var(--panel-accent-ink); box-shadow: none; }
+header b::before { content: ''; display: inline-block; width: 4px; height: 16px; margin-right: 8px; border-radius: 2px; background: linear-gradient(180deg, var(--line), var(--color-primary-soft)); vertical-align: -2px; }
+#map-root { flex: 1 1 240px; min-width: 0; height: 34px; border: 1px solid var(--panel-line-strong); border-radius: var(--radius-md); padding: 0 12px; font: inherit; font-size: var(--font-size-sm); color: var(--panel-ink); background: var(--color-field); transition: border-color var(--dur-panel), box-shadow var(--dur-panel); }
+#map-root:hover { border-color: var(--color-text); }
+#map-root:focus-visible, button:focus-visible { outline: 2px solid var(--color-text); outline-offset: 1px; box-shadow: 0 0 0 3px var(--panel-focus); }
+button { height: 34px; border: 1px solid var(--panel-line-strong); background: var(--color-surface); color: var(--panel-accent-ink); border-radius: var(--radius-md); padding: 0 14px; cursor: pointer; font: inherit; font-size: var(--font-size-sm); white-space: nowrap; transition: background-color var(--dur-panel), border-color var(--dur-panel), color var(--dur-panel), box-shadow var(--dur-panel); }
+button:hover { background: var(--panel-tint); border-color: var(--color-text); color: var(--panel-ink); box-shadow: var(--panel-shadow); }
+button:active { background: var(--panel-tint-strong); }
+#map-read { background: var(--line); border-color: var(--line); color: var(--color-surface); font-weight: 700; }
+#map-read:hover { color: var(--color-surface); background: color-mix(in srgb, var(--line) 88%, var(--color-ink)); box-shadow: var(--panel-shadow); }
+.meta { color: var(--panel-ink-soft); font-size: var(--font-size-xs); white-space: nowrap; }
+main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-3); padding: 14px 16px 12px; overflow-y: auto; overflow-x: hidden; }
+.hint { color: var(--panel-ink-soft); margin: 0; }
+/* T-087：思维导图区不再抢一个固定高度的内层竖向滚动条 —— 画布按内容撑开，整页只留 main 一个竖向滚动容器。 */
+#map-view { flex: none; min-height: 300px; min-width: 0; }
+#live-view, #graph-view { flex: none; min-width: 0; max-width: 100%; }
+/* T-077 新增两块：额度与转接、任务接收情况。追加规则，不改上面任何既有选择器。 */
+#quota-view, #reception-view { flex: none; min-width: 0; max-width: 100%; }
+.q-list, .rc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.q-row, .rc-row { background: var(--color-surface); border: 1px solid var(--panel-line); border-radius: var(--radius-xl); padding: 9px 12px; box-shadow: var(--panel-shadow); }
+.q-row.q-out { border-color: color-mix(in srgb, var(--color-danger) 42%, var(--panel-line)); background: linear-gradient(180deg, var(--color-surface), var(--panel-danger-soft)); }
+.rc-row.rc-attention { border-color: color-mix(in srgb, var(--color-warn) 52%, var(--panel-line)); background: linear-gradient(180deg, var(--color-surface), var(--panel-warn-soft)); }
+.q-top, .rc-top { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin: 0; }
+.q-dot { flex: none; width: 9px; height: 9px; border-radius: var(--radius-pill); background: var(--color-ok); }
+.q-dot.q-dot-out { background: var(--color-danger); }
+.q-name, .rc-title { font-weight: 700; color: var(--panel-ink); overflow-wrap: anywhere; }
+.q-row p, .rc-row p { margin: 3px 0; overflow-wrap: anywhere; }
+.q-row p.q-sub, .rc-row p.rc-sub { padding-left: 10px; color: var(--panel-ink-faint); font-size: var(--font-size-xs); }
+/* 新增两块：与思维导图区并存，不替换它。 */
+.sect { display: flex; flex-direction: column; gap: var(--space-2); max-width: 100%; }
+.sect-head { display: flex; align-items: center; gap: var(--space-2); }
+.sect-head h2 { margin: 0; font-size: var(--font-size-md); font-weight: 700; color: var(--panel-ink-strong); }
+.sect-head button { height: 26px; padding: 0 12px; }
+.sect-note { margin: 0; color: var(--panel-ink-soft); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
+.sect-desc { margin: 0; color: var(--panel-ink-soft); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
+.graph-scroll { max-width: 100%; max-height: 420px; overflow: auto; background: var(--color-surface); border-radius: var(--radius-xl); box-shadow: var(--panel-shadow), inset 0 0 0 1px var(--panel-line); scrollbar-width: thin; scrollbar-color: var(--panel-line-strong) transparent; }
+.git-graph { display: block; }
+.ge { fill: none; stroke: color-mix(in srgb, var(--color-text) 34%, var(--color-surface)); stroke-width: 2; }
+.ge.ge-merge { stroke: color-mix(in srgb, var(--color-text) 60%, var(--color-surface)); stroke-dasharray: 5 4; }
+.gn { cursor: pointer; }
+.gn circle { fill: var(--color-surface); stroke: var(--color-text); stroke-width: 2; }
+.gn-merge circle { fill: var(--panel-tint); stroke: var(--color-primary); }
+.gn-task circle { stroke-width: 3; }
+.gn-task.t0 circle { stroke: var(--color-primary); }
+.gn-task.t1 circle { stroke: var(--color-ok); }
+.gn-task.t2 circle { stroke: var(--color-warn); }
+.gn-task.t3 circle { stroke: var(--color-danger); }
+.gn-task.t4 circle { stroke: var(--color-primary-soft); }
+.gn-task.t5 circle { stroke: var(--color-hint); }
+.gn-head circle { fill: var(--line); stroke: var(--line); stroke-width: 3; }
+.gn-label { font-size: var(--font-size-xs); fill: var(--panel-ink-soft); }
+.gn-task .gn-label { fill: var(--panel-ink); font-weight: 700; }
+.gn:focus-visible circle, .gn:hover circle { stroke-width: 4; }
+.gn:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
+.graph-inspect { margin: 0; color: var(--panel-ink-soft); font-size: var(--font-size-xs); min-height: 1.5em; overflow-wrap: anywhere; }
+.graph-copy { position: absolute; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
+.live-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.live-row { background: var(--color-surface); border: 1px solid var(--panel-line); border-radius: var(--radius-xl); padding: 9px 12px; box-shadow: var(--panel-shadow); }
+.live-top { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin: 0; }
+.live-title { font-weight: 700; color: var(--panel-ink); }
+.live-row p { margin: 3px 0; overflow-wrap: anywhere; }
+.live-row p.mm-sub { padding-left: 10px; color: var(--panel-ink-faint); font-size: var(--font-size-xs); }
+#map-view > .hint { margin: auto; text-align: center; max-width: 560px; line-height: 1.7; }
+.mm-wrap { display: flex; flex-direction: column; gap: var(--space-2); height: 100%; min-height: 0; }
+.mm-graph { position: relative; flex: none; min-height: 0; max-width: 100%; background: var(--color-surface); border-radius: var(--radius-xl); overflow: auto; box-shadow: var(--panel-shadow), inset 0 0 0 1px var(--panel-line); scrollbar-width: thin; scrollbar-color: var(--panel-line-strong) transparent; }
+.mm-graph > svg { position: absolute; top: 0; left: 0; pointer-events: none; }
+.mm-graph svg path { fill: none; stroke: color-mix(in srgb, var(--color-text) 34%, var(--color-surface)); stroke-width: 2.5; }
+/* 进行中连线：静态虚线（不再跑常驻 dash 位移，窗口不可见/减动效时天然无重绘）。 */
+.mm-graph svg path.lk-active { stroke: var(--color-text); stroke-width: 3; stroke-dasharray: 7 5; }
+.mm-graph svg path.lk-blocked { stroke: color-mix(in srgb, var(--color-danger) 55%, var(--color-surface)); stroke-dasharray: 3 4; }
+.mm-graph svg path.lk-done { stroke: color-mix(in srgb, var(--color-ok) 45%, var(--color-surface)); }
+.mm-graph svg path.lk-idle { stroke: color-mix(in srgb, var(--color-hint) 30%, var(--color-surface)); }
+.mm-arrow-head { fill: var(--color-hint); }
+.mm-node { position: absolute; width: 280px; background: var(--color-surface); border: 1px solid var(--panel-line); border-radius: var(--radius-xl); padding: 11px 14px 11px 16px; box-shadow: var(--panel-shadow); cursor: default; transition: border-color var(--dur-panel), box-shadow var(--dur-panel), background-color var(--dur-panel); }
+/* T-087：只有可展开的卡片才提示可点，并给出键盘焦点环（走令牌，不新增裸色值）。 */
+.mm-node.mm-toggle { cursor: pointer; }
+.mm-node:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
+.mm-node:hover { border-color: var(--panel-line-strong); box-shadow: var(--panel-shadow-lift); }
+.mm-node.open { border-color: var(--panel-line-strong); box-shadow: var(--panel-shadow-lift); background: linear-gradient(180deg, var(--color-surface), color-mix(in srgb, var(--panel-tint) 38%, var(--color-surface))); }
+.mm-node::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 4px; border-radius: var(--radius-pill); background: transparent; }
+.mm-node.s-working::before { background: var(--color-text); }
+.mm-node.s-ready::before { background: var(--color-warn); }
+.mm-node.s-done::before { background: var(--color-ok); }
+.mm-node.s-blocked::before { background: var(--color-danger); }
+.mm-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.mm-avatar { position: relative; flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 15px; background: var(--panel-tint); border: 2px solid var(--panel-line); transition: border-color var(--dur-panel), box-shadow var(--dur-panel); }
+/* 进行中：静态柔环 + 只动 opacity 的伪元素，跑完 3 次就停（box-shadow 动画不走合成器）。 */
+.mm-node.s-working .mm-avatar { border-color: var(--color-text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-text) 18%, transparent); }
+.mm-node.s-working .mm-avatar::after { content: ''; position: absolute; inset: -6px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--color-text) 30%, transparent); animation: mm-breathe 2.4s ease-in-out 3; pointer-events: none; }
+.mm-node.s-ready .mm-avatar { border-color: var(--color-warn); }
+.mm-node.s-done .mm-avatar { border-color: var(--color-ok); }
+.mm-node.s-blocked .mm-avatar { border-color: var(--color-danger); }
+@keyframes mm-breathe { 0%, 100% { opacity: .9; } 50% { opacity: .1; } }
+.mm-ring { flex: none; }
+.mm-ring text { font: 700 var(--font-size-2xs) var(--font-sans); fill: var(--color-surface); }
+.mm-ring-track { stroke: color-mix(in srgb, var(--color-surface) 26%, transparent); }
+.mm-ring-fill { stroke: color-mix(in srgb, var(--color-ok) 58%, var(--color-surface)); }
+.mm-node.root { border-color: color-mix(in srgb, var(--line) 70%, var(--color-primary-soft)); background: linear-gradient(135deg, var(--line), var(--panel-grad-to)); box-shadow: var(--panel-shadow), inset 0 1px 0 var(--panel-sheen); }
+.mm-node.root .mm-title { flex: 1; min-width: 0; color: var(--color-surface); }
+.mm-node.root .mm-chip { background: var(--panel-sheen); color: var(--color-surface); border-color: color-mix(in srgb, var(--color-surface) 18%, transparent); }
+.mm-node.root .mm-avatar { background: var(--panel-sheen-strong); border-color: color-mix(in srgb, var(--color-surface) 40%, transparent); }
+.mm-title { margin: 0; font-weight: 700; font-size: 14px; color: var(--panel-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.mm-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.mm-chip { display: inline-flex; align-items: center; font-size: var(--font-size-xs); line-height: 1.7; border-radius: var(--radius-pill); padding: 0 8px; background: var(--panel-idle-soft); color: var(--panel-idle-ink); border: 1px solid transparent; white-space: nowrap; }
+.mm-chip.role { background: color-mix(in srgb, var(--line) 12%, var(--color-surface)); color: var(--panel-accent-ink); border-color: color-mix(in srgb, var(--line) 18%, transparent); }
+.mm-chip.ok, .mm-chip.st-done { background: var(--panel-ok-soft); color: var(--panel-ok-ink); }
+.mm-chip.st-working { background: color-mix(in srgb, var(--line) 12%, var(--color-surface)); color: var(--panel-accent-ink); }
+.mm-chip.st-ready { background: var(--panel-warn-soft); color: var(--panel-warn-ink); }
+.mm-chip.st-blocked { background: var(--panel-danger-soft); color: var(--panel-danger-ink); }
+.mm-node .mm-task { font-family: var(--font-mono); background: var(--color-surface); border-color: var(--panel-line); color: var(--panel-ink-soft); }
+.mm-detail { margin-top: var(--space-2); border-top: 1px dashed var(--panel-line); padding-top: 7px; font-size: var(--font-size-xs); color: var(--panel-ink-soft); user-select: text; }
+.mm-detail p { margin: 3px 0; overflow-wrap: anywhere; }
+.mm-detail p.mm-sub { padding-left: 10px; color: var(--panel-ink-faint); }
+.mm-legend { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; color: var(--panel-ink-soft); font-size: var(--font-size-xs); }
+.mm-legend .mm-chip { cursor: default; }
+@media (prefers-reduced-motion: reduce) {
+  body, body * { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<header>
+  <b>Agent 架构</b>
+  <input id="map-root" type="text" placeholder="项目目录的完整路径" aria-label="项目目录的完整路径">
+  <button id="map-read" type="button">读取</button>
+  <button id="map-detect" type="button">自动识别当前项目</button>
+  <span id="map-meta" class="meta" role="status"></span>
+</header>
+<main>
+  <div id="map-view"><p class="hint">填项目目录后读取，或点「自动识别当前项目」。<br>决策者 → 工作线 → 执行，点节点展开该 agent 的任务、工作树、租约和最近报告。<br>与快捷面板共用最近使用的项目。只读，数据不出本机。</p></div>
+  <div id="live-view"></div>
+  <div id="graph-view"></div>
+  <div id="quota-view"></div>
+  <div id="reception-view"></div>
+</main>
+<script src="tooltip.js"></script>
+<script src="agentmap.js"></script>
+</body>
+</html>

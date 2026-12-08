@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; script-src 'self'">
+<title>Spectretta · 值守</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; user-select: none; }
+  body { font-family: var(--font-sans); color: var(--panel-ink); }
+  .rail {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+    padding: 6px; width: max-content; min-width: min(178px, 100vw); max-width: 468px; position: relative;
+  }
+  .rail[data-side="left"] { align-items: flex-end; }
+  /* 卡片高度按需留出车道（--tip-lane 只涨不缩）；主泡另占一层（--bubble-space）；
+     展开的工单卡贴着头像再占一层（--list-space）。三层相加，头像钉在底部。 */
+  .bubbles {
+    position: relative; width: 100%;
+    height: max(52px, calc(var(--tip-lane, 0px) + var(--list-space, 0px) + var(--bubble-space, 0px)));
+    pointer-events: none;
+  }
+  .tip {
+    position: absolute; bottom: calc(7px + var(--bubble-space, 0px) + var(--list-space, 0px)); left: var(--tip-x, 0px);
+    box-sizing: border-box; width: max-content; max-width: min(224px, 100%);
+    padding: 7px 9px; border-radius: var(--radius-xl);
+    border: 1px solid var(--panel-line); background: var(--panel-surface);
+    box-shadow: 0 3px 9px var(--panel-line-strong);
+    color: var(--panel-ink); font-size: var(--font-size-xs); line-height: 15px;
+    overflow-wrap: anywhere; pointer-events: auto; animation: bubble-in var(--dur-quick) var(--ease-out-soft) both;
+  }
+  /* 主泡或工单卡在卡片下方时，尾巴会指向别的卡而不是头像，改为不画尾巴。 */
+  .bubbles[data-stacked="1"] .tip::after,
+  .bubbles[data-list="1"] .tip::after { display: none; }
+  .tip::after {
+    content: ""; position: absolute; left: var(--tail-x, 50%); bottom: -4px;
+    width: 6px; height: 6px; box-sizing: border-box; background: var(--panel-surface);
+    border-right: 1px solid var(--panel-line); border-bottom: 1px solid var(--panel-line);
+    transform: translateX(-50%) rotate(45deg);
+  }
+  .tip-head, .tip-details { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
+  .tip-name { min-width: 0; color: var(--panel-ink-strong); font-weight: 700; }
+  .tip-status {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: var(--font-size-2xs); color: var(--panel-ink-soft); white-space: nowrap;
+  }
+  .tip-status::before {
+    content: ""; width: 5px; height: 5px; border-radius: 50%;
+    background: var(--color-hint);
+  }
+  .tip[data-recent="true"] .tip-status::before,
+  .tip[data-status="working"] .tip-status::before { background: var(--color-ok); }
+  .tip[data-status="confirm"] .tip-status::before { background: var(--color-warn); }
+  .tip[data-status="blocked"] .tip-status::before { background: var(--color-danger); }
+  .tip-head + .tip-meta { margin-top: 3px; }
+  .tip-meta, .tip-model { color: var(--panel-ink-soft); font-size: var(--font-size-2xs); line-height: 13px; }
+  /* T-058：宿主/额度源徽标。静态小圆角 chip，不跑动画；颜色全部来自令牌。 */
+  .src-badge {
+    display: inline-block; margin: 0 1px; padding: 0 4px; border-radius: var(--radius-pill);
+    font-size: var(--font-size-2xs); line-height: 13px; font-weight: 700; white-space: nowrap;
+    background: var(--panel-idle-soft); color: var(--panel-idle-ink);
+  }
+  .src-badge[data-kind="official"] { background: var(--panel-ok-soft); color: var(--panel-ok-ink); }
+  .src-badge[data-kind="api"] {
+    --src-badge-api: color-mix(in srgb, var(--color-primary) 52%, var(--color-danger) 48%);
+    background: color-mix(in srgb, var(--src-badge-api) 15%, var(--color-surface));
+    color: color-mix(in srgb, var(--src-badge-api) 82%, var(--color-ink));
+  }
+  .src-badge[data-kind="relay"] { background: var(--panel-warn-soft); color: var(--panel-warn-ink); }
+  .src-badge[data-kind="open"] { background: var(--panel-tint); color: var(--panel-ink-soft); }
+  .tip-task {
+    color: var(--panel-ink-strong); line-height: 14px;
+    display: block; overflow-wrap: anywhere;
+  }
+  /* T-078：「在干什么」行与项目行可点进项目面板。命中区用透明伪元素外扩到 ≥24px，
+     不改布局、不把卡片撑高（与 T-068 面板同一做法）；两个可点行上下相邻，
+     所以各自只往「不可点的邻居」那一侧外扩，互不抢命中区。
+     没有工单 / 没有项目时这两行不带 .clickable：纯文本、无 hover、无 cursor:pointer。 */
+  .tip-work, .tip-where { position: relative; }
+  .tip-work.clickable, .tip-where.clickable { cursor: pointer; }
+  .tip-where.clickable::after { content: ''; position: absolute; inset: -11px -2px 0 -2px; }
+  .tip-work.clickable::after { content: ''; position: absolute; inset: 0 -2px -10px -2px; }
+  .tip-work.clickable:hover .tip-task, .tip-where.clickable:hover { color: var(--panel-accent-ink); }
+  .tip-work.clickable:focus-visible, .tip-where.clickable:focus-visible {
+    outline: 2px solid var(--color-primary); outline-offset: 1px;
+  }
+  .tip-progress { color: var(--panel-ink-soft); font-size: var(--font-size-2xs); line-height: 13px; }
+  .tip-reason {
+    color: var(--panel-danger-ink); font-size: var(--font-size-2xs); line-height: 13px;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  }
+  .tip-details { margin-top: 4px; padding-top: 3px; border-top: 1px solid var(--panel-line); }
+  .tip-quota { font-size: var(--font-size-2xs); color: var(--panel-ink-soft); }
+  .tip-quota[data-tone="exhausted"] { color: var(--panel-danger-ink); }
+  .tip-quota[data-tone="low"] { color: var(--panel-warn-ink); }
+  .tip-quota[data-tone="ok"] { color: var(--panel-ok-ink); }
+  #bubbles { position: absolute; inset: 0; }
+  .bubble {
+    position: absolute; bottom: calc(5px + var(--list-space, 0px)); left: var(--bubble-x, 0px);
+    width: max-content; max-width: min(190px, 100%); min-height: 27px;
+    padding: 5px 10px; text-align: left; font-family: inherit;
+    border: 1px solid var(--panel-line); border-radius: var(--radius-xl);
+    background: var(--panel-surface); color: var(--panel-ink-strong);
+    box-shadow: 0 3px 9px var(--panel-line-strong);
+    cursor: pointer; pointer-events: auto;
+    animation: bubble-in var(--dur-quick) var(--ease-out-soft) both;
+  }
+  .bubble:hover { border-color: var(--panel-line-strong); }
+  .bubble:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+  .bubble::after {
+    content: ""; position: absolute; left: var(--tail-x, 50%); bottom: -5px;
+    width: 7px; height: 7px; box-sizing: border-box;
+    background: var(--panel-surface);
+    border-right: 1px solid var(--panel-line); border-bottom: 1px solid var(--panel-line);
+    border-bottom-right-radius: 2px; transform: translateX(-50%) rotate(45deg);
+    pointer-events: none;
+  }
+  /* 工单卡在头像和主泡之间时，主泡的尾巴会指向卡片而不是头像，改为不画尾巴。 */
+  .bubbles[data-list="1"] .bubble::after { display: none; }
+  @keyframes bubble-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+  .bubble .msg { display: block; font-size: var(--font-size-xs); line-height: 16px; font-weight: 650; }
+  .bubble .detail {
+    display: block; font-size: var(--font-size-2xs); line-height: 15px;
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--panel-ink-soft);
+  }
+  .bubble .meta {
+    display: block; font-size: var(--font-size-2xs); line-height: 14px; color: var(--panel-ink-faint);
+    overflow-wrap: anywhere;
+  }
+  .bubble[data-tone="blocked"] .msg, .bubble[data-tone="quota"] .msg { color: var(--panel-danger-ink); }
+  .bubble[data-tone="confirm"] .msg { color: var(--panel-warn-ink); }
+  .row { position: relative; display: flex; align-items: flex-start; gap: 4px; }
+  .host {
+    position: relative; width: 64px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px;
+    padding: 2px 1px 4px; border-radius: var(--radius-md); cursor: pointer;
+    background: transparent; border: 0; color: inherit; font: inherit; text-align: center;
+    transition: background var(--dur-quick) var(--ease-out-soft);
+  }
+  /* 不再缩放/上浮：悬停时命中框跟着动，鼠标轻移就会在相邻头像间来回跳。 */
+  .host-gap { flex: 0 0 64px; pointer-events: none; }
+  .rail.compact .host-gap { flex-basis: 52px; }
+  .host:hover { background: var(--pet-halo); z-index: 2; }
+  .host.selected { background: var(--panel-idle-soft); }
+  .host:focus-visible, .more:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+  /* 展开 200ms + 头像 30ms stagger；收起 140ms 反向。
+     entering 只在窗口重新出现时短暂挂上，轮询重建行不会重播动画。 */
+  .rail.entering .host, .rail.entering .more { animation: host-in 200ms var(--ease-out-soft) both; animation-delay: calc(var(--i, 0) * 30ms); }
+  .rail.closing .host, .rail.closing .more { animation: host-out 140ms ease-in both; }
+  @keyframes host-in { from { opacity: 0; transform: scale(.92) translateY(4px); } to { opacity: 1; transform: none; } }
+  @keyframes host-out { to { opacity: 0; transform: scale(.96) translateY(3px); } }
+  /* 召唤态默认只露头像 + 状态环；工单 chip / 额度条 / 标题等详情点开才看。 */
+  .rail.compact { max-width: 620px; }
+  .rail.compact .chip, .rail.compact .title, .rail.compact .quota, .rail.compact .qtext,
+  .rail.compact .free, .rail.compact .extra { display: none; }
+  .rail.compact .host { width: 52px; gap: 0; padding: 2px 0 4px; }
+  .rail.compact .ring { width: 46px; height: 46px; }
+  .rail.compact .face { width: 40px; height: 40px; }
+  .ring {
+    position: relative; width: 50px; height: 50px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    border: 2px solid var(--panel-line-strong); background: var(--panel-surface);
+    transition: border-color var(--dur-quick) var(--ease-out-soft), box-shadow var(--dur-quick) var(--ease-out-soft);
+  }
+  .face { width: 44px; height: 44px; border-radius: 50%; object-fit: contain; display: block; }
+  .mono {
+    display: none; width: 40px; height: 40px; border-radius: 50%;
+    align-items: center; justify-content: center;
+    color: var(--color-surface); font-size: var(--font-size-lg); font-weight: 700;
+    background: var(--mono-tone, var(--color-text));
+  }
+  .host[data-mono="1"] .face { display: none; }
+  .host[data-mono="1"] .mono { display: flex; }
+  /* 四态：在做 / 等你确认 / 卡住 / 空闲。用静态边框色 + 轻微光晕表达，
+     不再跑 infinite 动画：值守条常驻置顶窗，持续出帧会白占 GPU。 */
+  .host[data-state="working"] .ring { border-color: var(--color-ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-ok) 16%, transparent); }
+  .host[data-state="confirm"] .ring { border-color: var(--color-warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-warn) 16%, transparent); }
+  .host[data-state="blocked"] .ring { border-color: var(--color-danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-danger) 16%, transparent); }
+  .host[data-state="blocked"] .face, .host[data-state="blocked"] .mono { filter: grayscale(.85) brightness(.92); }
+  .host[data-state="idle"][data-recent="true"] .ring { border-color: var(--color-ok); }
+  /* 当前宿主的高亮放在四态之后，保证它仍然最醒目。 */
+  .host.active .ring { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 38%, transparent); }
+  .host[data-placeholder="true"] .face, .host[data-placeholder="true"] .mono {
+    filter: grayscale(.65) saturate(.55); opacity: .82;
+  }
+  .badge {
+    position: absolute; top: -3px; right: -4px; min-width: 16px; height: 16px; padding: 0 3px;
+    border-radius: var(--radius-pill); background: var(--color-danger); color: var(--color-surface);
+    font-size: var(--font-size-2xs); line-height: 16px; font-weight: 700;
+  }
+  .host[data-state="confirm"] .badge { background: var(--color-warn); }
+  .extra {
+    position: absolute; bottom: -1px; right: -5px; height: 15px; padding: 0 3px;
+    border-radius: var(--radius-pill); background: var(--color-primary); color: var(--color-surface);
+    font-size: var(--font-size-2xs); line-height: 15px; font-weight: 700;
+  }
+  .free {
+    position: absolute; top: -2px; left: -6px; height: 15px; padding: 0 3px;
+    border-radius: var(--radius-pill); background: var(--panel-ok-soft); color: var(--panel-ok-ink);
+    font-size: var(--font-size-2xs); line-height: 15px; font-weight: 600; white-space: nowrap;
+  }
+  /* T-071：字号下限提到 --font-size-2xs（10px），100% DPI 下才读得出。
+     host 宽度保持 64px：6 个头像 + 4px 间隙 + 「+N」+ 12px padding 正好落在 rail 的 468px 上限里，
+     加宽会溢出；所以靠 nowrap + ellipsis 收长文案，主信息（工单号 / 状态）不被挤掉。 */
+  .chip { width: 100%; font-size: var(--font-size-2xs); line-height: 12px; color: var(--panel-accent-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chip b { color: var(--panel-ink-strong); font-weight: 700; }
+  .title { width: 100%; font-size: var(--font-size-2xs); line-height: 12px; color: var(--panel-ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .quota { width: 56px; height: 4px; margin-top: 1px; border-radius: var(--radius-pill); background: var(--panel-line); overflow: hidden; }
+  .quota i { display: block; height: 100%; border-radius: inherit; background: var(--quota-tone, var(--color-hint)); }
+  .quota[data-quota="ok"] { --quota-tone: var(--color-ok); }
+  .quota[data-quota="low"] { --quota-tone: var(--color-warn); }
+  .quota[data-quota="exhausted"] { --quota-tone: var(--color-danger); }
+  .quota[data-quota="unknown"] { --quota-tone: var(--color-hint); }
+  .qtext { font-size: var(--font-size-2xs); line-height: 12px; color: var(--panel-ink-faint); white-space: nowrap; }
+  .more {
+    box-sizing: border-box; width: 48px; height: 50px; padding: 0; flex: none; align-self: center;
+    display: grid; place-items: center; border: 0; border-radius: var(--radius-md);
+    background: transparent; color: var(--panel-ink); cursor: pointer;
+  }
+  .more-pill {
+    box-sizing: border-box; width: 42px; height: 24px; display: flex; align-items: center; justify-content: center; gap: 3px;
+    border: 1px solid var(--panel-line-strong); border-radius: var(--radius-pill); background: var(--panel-surface);
+    font: 600 var(--font-size-xs)/1 var(--font-sans); font-variant-numeric: tabular-nums; white-space: nowrap;
+    pointer-events: none; transition: background var(--dur-quick) var(--ease-out-soft);
+  }
+  .more-pill::after {
+    content: ''; box-sizing: border-box; width: 6px; height: 6px; flex: none;
+    border: solid var(--panel-ink-soft); border-width: 1.5px 1.5px 0 0; transform: rotate(var(--more-arrow, 45deg));
+  }
+  .rail[data-side="left"] .more, .more[aria-expanded="true"] { --more-arrow: 225deg; }
+  .rail[data-side="left"] .more[aria-expanded="true"] { --more-arrow: 45deg; }
+  .more:hover .more-pill, .more:focus-visible .more-pill { background: var(--panel-tint-strong); }
+  /* 选中的头像展开一张工单卡：白底和内容同一个盒子，宽度跟着内容走（max-content），
+     定位贴着该头像（--list-x/--list-tail-x），不再铺一条 100% 宽的白板。
+     工单卡钉在头像正上方；主泡再往上让一层，所以主泡弹出/收起时这张卡不会跟着跳。 */
+  .list {
+    position: absolute; bottom: 7px; left: var(--list-x, 0px);
+    box-sizing: border-box; width: max-content; max-width: min(300px, 100%);
+    display: flex; flex-direction: column; gap: 2px;
+    padding: 5px 6px; border-radius: var(--radius-xl);
+    background: var(--panel-surface); border: 1px solid var(--panel-line);
+    box-shadow: 0 3px 9px var(--panel-line-strong);
+    pointer-events: auto; animation: bubble-in var(--dur-quick) var(--ease-out-soft) both;
+  }
+  .list[hidden] { display: none; }
+  .list::after {
+    content: ""; position: absolute; left: var(--list-tail-x, 50%); bottom: -5px;
+    width: 7px; height: 7px; box-sizing: border-box; background: var(--panel-surface);
+    border-right: 1px solid var(--panel-line); border-bottom: 1px solid var(--panel-line);
+    border-bottom-right-radius: 2px; transform: translateX(-50%) rotate(45deg);
+    pointer-events: none;
+  }
+  .list .who { font-size: var(--font-size-2xs); color: var(--panel-ink-soft); }
+  /* 项目来源小胶囊：只在悬停卡里出现，不占值守条常驻空间；静态、无动画。 */
+  .project-mode {
+    display: inline-block; padding: 0 5px; border: 1px solid var(--panel-line);
+    border-radius: var(--radius-pill); font-size: var(--font-size-2xs); line-height: 13px;
+    white-space: nowrap;
+  }
+  .project-mode[data-mode="locked"] { border-color: var(--color-text); color: var(--color-text); background: var(--panel-tint); }
+  .project-mode[data-mode="auto"] { border-color: var(--panel-line); color: var(--color-hint); }
+  .ticket {
+    display: flex; align-items: center; gap: 6px; padding: 3px 4px; border: 0;
+    border-radius: var(--radius-xs); background: transparent; color: inherit; font: inherit;
+    font-size: var(--font-size-xs); line-height: 15px; cursor: pointer; text-align: left;
+  }
+  .ticket:hover { background: var(--panel-tint); }
+  .ticket .tid { flex: none; font-weight: 700; color: var(--panel-ink-strong); }
+  .ticket .ttl { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ticket .lane { flex: none; font-size: var(--font-size-2xs); color: var(--panel-ink-soft); }
+  .ticket[data-lane="blocked"] .lane { color: var(--panel-danger-ink); }
+  .ticket[data-lane="confirm"] .lane, .ticket[data-lane="review"] .lane { color: var(--panel-warn-ink); }
+  .ticket[data-lane="working"] .lane { color: var(--panel-ok-ink); }
+  .ticket.session .lane { color: var(--panel-ok-ink); }
+  .list .linked {
+    margin: 2px 4px 3px; padding-top: 3px; border-top: 1px dashed var(--panel-line);
+    font-size: var(--font-size-2xs); color: var(--panel-ink-soft);
+    overflow-wrap: anywhere;
+  }
+  .empty { font-size: var(--font-size-xs); color: var(--panel-ink-faint); padding: 4px; }
+  /* 每个宿主的无图头像用首字圆片兜底。 */
+  [data-character="codex"] { --mono-tone: var(--color-primary); }
+  [data-character="claude"] { --mono-tone: var(--color-warn); }
+  [data-character="deepseek"] { --mono-tone: var(--color-primary-soft); }
+  [data-character="zcode"] { --mono-tone: var(--color-ok); }
+  [data-character="grok"] { --mono-tone: var(--color-muted); }
+  [data-character="gemini"] { --mono-tone: var(--color-text); }
+  [data-character="kimi"] { --mono-tone: var(--color-danger); }
+  @media (prefers-reduced-motion: reduce) {
+    body, body * { animation: none !important; transition: none !important; }
+    .bubble { opacity: 1; transform: none; }
+  }
+</style>
+</head>
+<body>
+<div id="rail" class="rail">
+  <div class="bubbles">
+    <!-- T-090：工单卡是可聚焦的按钮容器，语义是「一组」；悬停卡里也有可点行，
+         所以不再标成 tooltip 语义（tooltip 不该含交互内容）。 -->
+    <div id="host-list" class="list" role="group" hidden></div>
+    <div id="tip" class="tip" role="group" aria-label="宿主详情" hidden></div>
+    <!-- 事件气泡出现时由读屏播报；polite 不打断用户当前的朗读。 -->
+    <div id="bubbles" aria-live="polite"></div>
+  </div>
+  <div id="row" class="row"></div>
+</div>
+<script src="../shared/bubble-yield.js"></script>
+<script src="../shared/portrait-tier.js"></script>
+<script src="charrail.js"></script>
+</body>
+</html>
