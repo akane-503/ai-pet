@@ -1,0 +1,49 @@
+/* ============================================================
+   全局自绘提示（tooltip.css）· T-130
+
+   取代原生 title 提示：颜色、字号、圆角、阴影、时长全部走 tokens.css，
+   本文件不出现任何裸色值。5 个正常文档窗口（panel / settings / transfer /
+   moduletree / agentmap）在 tokens.css 之后链接本文件；桌宠气泡窗、桌宠菜单
+   与值守条不链接（它们按内容裁剪 / 已有自绘悬停卡）。
+
+   结构由 tooltip.js 运行时创建：挂在 <body> 末尾的单个 .aipet-tip，
+   position: fixed + pointer-events: none，所以不参与任何窗口的布局与命中。
+   ============================================================ */
+.aipet-tip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 9999;
+  max-width: 260px;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--panel-ink);
+  color: var(--color-surface);
+  box-shadow: var(--panel-shadow);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+  text-align: left;
+  /* 多行 title 里的 \n 按行保留，长行在 max-width 处正常折行。 */
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity var(--dur-fast) ease, transform var(--dur-fast) ease;
+}
+
+/* 出现：淡入 + 2px 上浮（--dur-fast = .12s）。只有这一档，不做无限动画。 */
+.aipet-tip[data-show="1"] {
+  opacity: 1;
+  transform: none;
+}
+
+/* 减动效：直接落位，不做位移与淡入。 */
+@media (prefers-reduced-motion: reduce) {
+  .aipet-tip,
+  .aipet-tip[data-show="1"] {
+    transition: none;
+    transform: none;
+  }
+}

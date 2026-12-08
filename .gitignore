@@ -1,0 +1,30 @@
+node_modules/
+dist/
+work/
+outputs/
+*.log
+config.json*
+state.json*
+.env*
+*.png.tmp
+dbg-*.png
+debug-*.png
+debug-*.err
+debug-*.log
+scripts/crawl/
+scripts/gen/
+scripts/debug-*.js
+scripts/test-koffi.js
+scripts/screenshot.ps1
+shot.png
+shot-*.png
+notice-*.png
+ui-shots/
+/HANDOFF*.md
+.claude/
+
+# project-team 本地状态（租约/会话/证据）
+.team/local/
+
+# 本地归档（旧交接文档、构建暂存）
+archive/

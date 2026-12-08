@@ -1,0 +1,646 @@
+{
+  "claude-signin.png": {
+    "srcBytes": 1643953,
+    "tiers": {
+      "128": {
+        "bytes": 9610,
+        "file": "claude-signin@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 24054,
+        "file": "claude-signin@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 59364,
+        "file": "claude-signin@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "claude.png": {
+    "srcBytes": 1506920,
+    "tiers": {
+      "128": {
+        "bytes": 10328,
+        "file": "claude@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 26090,
+        "file": "claude@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 63570,
+        "file": "claude@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "codex-complete.png": {
+    "srcBytes": 1620294,
+    "tiers": {
+      "128": {
+        "bytes": 9554,
+        "file": "codex-complete@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 24632,
+        "file": "codex-complete@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 58978,
+        "file": "codex-complete@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "codex.png": {
+    "srcBytes": 1490518,
+    "tiers": {
+      "128": {
+        "bytes": 9630,
+        "file": "codex@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 24976,
+        "file": "codex@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 60034,
+        "file": "codex@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "deepseek-chibi.png": {
+    "srcBytes": 1402874,
+    "tiers": {
+      "128": {
+        "bytes": 9206,
+        "file": "deepseek-chibi@128.webp",
+        "h": 128,
+        "w": 123
+      },
+      "256": {
+        "bytes": 25424,
+        "file": "deepseek-chibi@256.webp",
+        "h": 256,
+        "w": 246
+      },
+      "512": {
+        "bytes": 69772,
+        "file": "deepseek-chibi@512.webp",
+        "h": 512,
+        "w": 493
+      }
+    }
+  },
+  "deepseek-classic-rest.png": {
+    "srcBytes": 1473252,
+    "tiers": {
+      "128": {
+        "bytes": 7840,
+        "file": "deepseek-classic-rest@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 18602,
+        "file": "deepseek-classic-rest@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 43008,
+        "file": "deepseek-classic-rest@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "deepseek-classic.png": {
+    "srcBytes": 255988,
+    "tiers": {
+      "128": {
+        "bytes": 6950,
+        "file": "deepseek-classic@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 16074,
+        "file": "deepseek-classic@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 37024,
+        "file": "deepseek-classic@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "gemini-working.png": {
+    "srcBytes": 1673739,
+    "tiers": {
+      "128": {
+        "bytes": 9876,
+        "file": "gemini-working@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 25452,
+        "file": "gemini-working@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 62274,
+        "file": "gemini-working@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "gemini.png": {
+    "srcBytes": 1586671,
+    "tiers": {
+      "128": {
+        "bytes": 10374,
+        "file": "gemini@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 26086,
+        "file": "gemini@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 63104,
+        "file": "gemini@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "grok-rest.png": {
+    "srcBytes": 1627425,
+    "tiers": {
+      "128": {
+        "bytes": 10236,
+        "file": "grok-rest@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 26406,
+        "file": "grok-rest@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 62856,
+        "file": "grok-rest@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "grok.png": {
+    "srcBytes": 1596039,
+    "tiers": {
+      "128": {
+        "bytes": 10486,
+        "file": "grok@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 26706,
+        "file": "grok@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 62662,
+        "file": "grok@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "hy-rest.png": {
+    "srcBytes": 1485563,
+    "tiers": {
+      "128": {
+        "bytes": 8320,
+        "file": "hy-rest@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 20362,
+        "file": "hy-rest@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 45794,
+        "file": "hy-rest@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "hy.png": {
+    "srcBytes": 1813920,
+    "tiers": {
+      "128": {
+        "bytes": 9274,
+        "file": "hy@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 25530,
+        "file": "hy@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 63712,
+        "file": "hy@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "kimi-rest.png": {
+    "srcBytes": 1604316,
+    "tiers": {
+      "128": {
+        "bytes": 8714,
+        "file": "kimi-rest@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 21192,
+        "file": "kimi-rest@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 51500,
+        "file": "kimi-rest@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "kimi.png": {
+    "srcBytes": 1505518,
+    "tiers": {
+      "128": {
+        "bytes": 9354,
+        "file": "kimi@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 22840,
+        "file": "kimi@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 54904,
+        "file": "kimi@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "llama.png": {
+    "srcBytes": 1706100,
+    "tiers": {
+      "128": {
+        "bytes": 9394,
+        "file": "llama@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 23786,
+        "file": "llama@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 57936,
+        "file": "llama@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "mimo-rest.png": {
+    "srcBytes": 1574147,
+    "tiers": {
+      "128": {
+        "bytes": 8800,
+        "file": "mimo-rest@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 21344,
+        "file": "mimo-rest@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 49642,
+        "file": "mimo-rest@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "mimo.png": {
+    "srcBytes": 1950305,
+    "tiers": {
+      "128": {
+        "bytes": 12018,
+        "file": "mimo@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 31804,
+        "file": "mimo@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 81744,
+        "file": "mimo@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "minimax.png": {
+    "srcBytes": 1727207,
+    "tiers": {
+      "128": {
+        "bytes": 10372,
+        "file": "minimax@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 28820,
+        "file": "minimax@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 74082,
+        "file": "minimax@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "mistral.png": {
+    "srcBytes": 1785013,
+    "tiers": {
+      "128": {
+        "bytes": 11528,
+        "file": "mistral@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 28340,
+        "file": "mistral@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 71120,
+        "file": "mistral@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "qoder-rest.png": {
+    "srcBytes": 853148,
+    "tiers": {
+      "128": {
+        "bytes": 8392,
+        "file": "qoder-rest@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 20612,
+        "file": "qoder-rest@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 49678,
+        "file": "qoder-rest@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "qoder.png": {
+    "srcBytes": 836690,
+    "tiers": {
+      "128": {
+        "bytes": 8638,
+        "file": "qoder@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 21108,
+        "file": "qoder@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 51510,
+        "file": "qoder@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "qwen-rest.png": {
+    "srcBytes": 1618913,
+    "tiers": {
+      "128": {
+        "bytes": 9906,
+        "file": "qwen-rest@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 24680,
+        "file": "qwen-rest@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 59528,
+        "file": "qwen-rest@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "qwen.png": {
+    "srcBytes": 1548241,
+    "tiers": {
+      "128": {
+        "bytes": 9994,
+        "file": "qwen@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 24948,
+        "file": "qwen@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 60402,
+        "file": "qwen@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "seed.png": {
+    "srcBytes": 1218624,
+    "tiers": {
+      "128": {
+        "bytes": 7090,
+        "file": "seed@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 16084,
+        "file": "seed@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 34560,
+        "file": "seed@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "zcode-rest.png": {
+    "srcBytes": 1610949,
+    "tiers": {
+      "128": {
+        "bytes": 8808,
+        "file": "zcode-rest@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 21462,
+        "file": "zcode-rest@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 49092,
+        "file": "zcode-rest@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "zcode-retry.png": {
+    "srcBytes": 1600675,
+    "tiers": {
+      "128": {
+        "bytes": 8844,
+        "file": "zcode-retry@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 21264,
+        "file": "zcode-retry@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 49282,
+        "file": "zcode-retry@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  },
+  "zcode.png": {
+    "srcBytes": 1530598,
+    "tiers": {
+      "128": {
+        "bytes": 9254,
+        "file": "zcode@128.webp",
+        "h": 128,
+        "w": 128
+      },
+      "256": {
+        "bytes": 22690,
+        "file": "zcode@256.webp",
+        "h": 256,
+        "w": 256
+      },
+      "512": {
+        "bytes": 52520,
+        "file": "zcode@512.webp",
+        "h": 512,
+        "w": 512
+      }
+    }
+  }
+}
